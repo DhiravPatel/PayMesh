@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to `github.com/paymesh/paymesh-go` are documented here. The SDK follows
+semantic versioning independently of the PayMesh API version.
+
+## 0.1.0 — 2026-12-04
+
+Initial release. Default `PayMesh-Version: 2026-12-01`.
+
+- `paymesh.NewClient(key, opts...)` with resources `Payments`, `Checkout.Sessions`, `Refunds`,
+  `Customers` (+ saved payment methods), `PaymentLinks`, `Mandates`, `Disputes`, `Events` and
+  `Admin` (adapters, connections, routing policies + simulate, routing decisions, webhook
+  endpoints, event redelivery, API keys, reconciliation, analytics).
+- Typed models for every documented object; enums tolerate unknown values.
+- Automatic UUID v4 `Idempotency-Key` on mutating calls, reused across SDK retries.
+- Retries (max 2) only on connection errors, `409 idempotency_request_in_progress`, `429` and
+  `5xx`, exponential backoff with full jitter, `Retry-After` honoured.
+- Timeouts: 30 s for mutating calls, 10 s for reads (configurable, per-request override).
+- `*paymesh.Error` with `Kind` and `errors.Is` sentinels for `InvalidRequestError`,
+  `AuthenticationError`, `PermissionError`, `RateLimitError`, `IdempotencyError`,
+  `PaymentError`, `APIError`; `*paymesh.ConnectionError` for network failures.
+- Auto-paging iterators (`Iter`) over cursor pagination.
+- Package `webhook`: `ConstructEvent`, `VerifySignature`, `GenerateSignature`,
+  `GenerateTestHeaders`, rotation-aware (multiple `v1=` values), 300 s tolerance.
+- Request options: idempotency key, API version, timeout, `PayMesh-Tenant`, extra headers,
+  max retries.

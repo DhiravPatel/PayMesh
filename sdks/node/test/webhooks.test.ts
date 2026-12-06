@@ -1,0 +1,132 @@
+import { createHmac } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
+
+const secret = "whsec_test_secret";
+const now = 1764399600;
+const event = {
+  id: "evt_01",
+  object: "event",
+  type: "payment.succeeded",
+  api_version: "2026-12-01",
+  created_at: "2026-11-29T07:00:00.000Z",
+  livemode: false,
+  tenant_id: "ten_01",
+  data: { object: { id: "pay_01", object: "payment", order_id: "order_12345", status: "succeeded" } },
+  sequence: 4,
+};
+const body = JSON.stringify(event);
+const sign = (payload: string, s: string, ts: number | string) =>
+  createHmac("sha256", s).update(`${ts}.${payload}`).digest("hex");
+
+function expectFailure(fn: () => unknown, code: string) {
+  try {
+    fn();
+  } catch (e) {
+    expect(e).toBeInstanceOf(SignatureVerificationError);
+    expect((e as SignatureVerificationError).code).toBe(code);
+    return;
+  }
+  throw new Error("expected SignatureVerificationError");
+}
+
+describe("webhooks.constructEvent", () => {
+  const paymesh = new PayMesh("sk_test_x");
+
+  it("verifies a valid signature (string body) and returns the parsed event", () => {
+    const ev = paymesh.webhooks.constructEvent(body, `v1=${sign(body, secret, now)}`, String(now), secret, 300, now);
+    expect(ev.id).toBe("evt_01");
+    expect(ev.type).toBe("payment.succeeded");
+    expect(ev.data.object.order_id).toBe("order_12345");
+  });
+
+  it("accepts a Buffer / Uint8Array body", () => {
+    const ev = webhooks.constructEvent(Buffer.from(body), `v1=${sign(body, secret, now)}`, String(now), secret, 300, now);
+    expect(ev.id).toBe("evt_01");
+    const u8 = new TextEncoder().encode(body);
+    expect(webhooks.constructEvent(u8, `v1=${sign(body, secret, now)}`, String(now), secret, 300, now).id).toBe("evt_01");
+  });
+
+  it("uses the system clock by default", () => {
+    const ts = Math.floor(Date.now() / 1000);
+    const ev = PayMesh.webhooks.constructEvent(body, `v1=${sign(body, secret, ts)}`, String(ts), secret);
+    expect(ev.id).toBe("evt_01");
+  });
+
+  it("rejects a tampered body", () => {
+    const sig = `v1=${sign(body, secret, now)}`;
+    expectFailure(() => webhooks.constructEvent(body.replace("250000", "1").replace("order_12345", "order_99999"), sig, String(now), secret, 300, now), "signature_mismatch");
+  });
+
+  it("rejects a tampered timestamp", () => {
+    const sig = `v1=${sign(body, secret, now)}`;
+    expectFailure(() => webhooks.constructEvent(body, sig, String(now + 1), secret, 300, now), "signature_mismatch");
+  });
+
+  it("rejects the wrong secret", () => {
+    expectFailure(() => webhooks.constructEvent(body, `v1=${sign(body, "whsec_other", now)}`, String(now), secret, 300, now), "signature_mismatch");
+  });
+
+  it("rejects an expired timestamp (> tolerance in the past)", () => {
+    const ts = now - 301;
+    expectFailure(() => webhooks.constructEvent(body, `v1=${sign(body, secret, ts)}`, String(ts), secret, 300, now), "timestamp_outside_tolerance");
+  });
+
+  it("rejects a timestamp too far in the future", () => {
+    const ts = now + 301;
+    expectFailure(() => webhooks.constructEvent(body, `v1=${sign(body, secret, ts)}`, String(ts), secret, 300, now), "timestamp_outside_tolerance");
+  });
+
+  it("accepts exactly at the tolerance boundary and honours a custom tolerance", () => {
+    const ts = now - 300;
+    expect(webhooks.constructEvent(body, `v1=${sign(body, secret, ts)}`, String(ts), secret, 300, now).id).toBe("evt_01");
+    const old = now - 1000;
+    expect(webhooks.constructEvent(body, `v1=${sign(body, secret, old)}`, String(old), secret, 1200, now).id).toBe("evt_01");
+  });
+
+  it("accepts any of multiple v1 signatures during secret rotation", () => {
+    const header = `v1=${sign(body, "whsec_new", now)}, v1=${sign(body, secret, now)}`;
+    expect(webhooks.constructEvent(body, header, String(now), secret, 300, now).id).toBe("evt_01");
+    expect(webhooks.constructEvent(body, header, String(now), "whsec_new", 300, now).id).toBe("evt_01");
+    expectFailure(() => webhooks.constructEvent(body, header, String(now), "whsec_third", 300, now), "signature_mismatch");
+  });
+
+  it("tolerates odd spacing and ignores unknown schemes", () => {
+    const header = ` v0=deadbeef ,v1=${sign(body, secret, now)},  v2=abc `;
+    expect(webhooks.constructEvent(body, header, String(now), secret, 300, now).id).toBe("evt_01");
+  });
+
+  it("rejects a header without v1 values", () => {
+    expectFailure(() => webhooks.constructEvent(body, "v0=abc", String(now), secret, 300, now), "no_signatures");
+    expectFailure(() => webhooks.constructEvent(body, "", String(now), secret, 300, now), "no_signatures");
+    expectFailure(() => webhooks.constructEvent(body, undefined, String(now), secret, 300, now), "no_signatures");
+  });
+
+  it("rejects a missing or non-numeric timestamp", () => {
+    const sig = `v1=${sign(body, secret, now)}`;
+    expectFailure(() => webhooks.constructEvent(body, sig, "abc", secret, 300, now), "invalid_timestamp");
+    expectFailure(() => webhooks.constructEvent(body, sig, undefined, secret, 300, now), "invalid_timestamp");
+  });
+
+  it("rejects an empty secret and parsed-JSON bodies", () => {
+    expectFailure(() => webhooks.constructEvent(body, `v1=${sign(body, secret, now)}`, String(now), "", 300, now), "missing_secret");
+    expectFailure(
+      () => webhooks.constructEvent(event as unknown as string, `v1=${sign(body, secret, now)}`, String(now), secret, 300, now),
+      "invalid_payload",
+    );
+  });
+
+  it("rejects a correctly signed but non-JSON payload", () => {
+    const raw = "not json";
+    expectFailure(() => webhooks.constructEvent(raw, `v1=${sign(raw, secret, now)}`, String(now), secret, 300, now), "invalid_payload");
+  });
+
+  it("generateSignature and generateTestHeaders round-trip", () => {
+    const w = new Webhooks();
+    expect(w.generateSignature(body, secret, now)).toBe(sign(body, secret, now));
+    const headers = w.generateTestHeaders({ payload: body, secret: ["whsec_new", secret], timestamp: now });
+    expect(headers["PayMesh-Timestamp"]).toBe(String(now));
+    expect(parseSignatureHeader(headers["PayMesh-Signature"])).toHaveLength(2);
+    expect(w.constructEvent(body, headers["PayMesh-Signature"], headers["PayMesh-Timestamp"], secret, 300, now).id).toBe("evt_01");
+  });
+});

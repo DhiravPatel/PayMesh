@@ -1,0 +1,27 @@
+{
+  "name": "@paymesh/checkout",
+  "version": "0.1.0",
+  "description": "PayMesh embedded checkout (checkout.js): renders payment methods and handles every next_action type in the browser.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/checkout.js",
+  "files": [
+    "dist/checkout.js",
+    "dist/checkout.js.sri"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "size": "node scripts/size.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "jsdom": "^25.0.1",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

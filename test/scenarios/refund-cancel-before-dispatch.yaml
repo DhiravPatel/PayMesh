@@ -1,0 +1,27 @@
+# The provider rate-limits the refund (not processed), so PayMesh keeps it pending for a retry on
+# the same connection (REQ-RFD-010). It has not been dispatched, so the merchant may cancel it
+# (03 §3.11 pending → cancelled); the reservation is released and the retry never runs.
+name: refund-cancel-before-dispatch
+tags: [fast]
+steps:
+  - create_payment: { amount: 60000, scenario: instant_success, method: { type: card, card: {} } }
+  - expect: { payment.status: succeeded }
+  - refund: { amount: 25000 }
+  - provider: sandbox
+    on: refund
+    do: rate_limited
+  - expect:
+      refund.status: pending
+      payment.amount_refund_pending: 25000
+      provider_calls: { sandbox.refund: 1 }
+  - cancel_refund:
+  - advance_clock: 30s
+  - expect:
+      refund.status: cancelled
+      payment.amount_refund_pending: 0
+      payment.amount_refunded: 0
+      payment.refund_status: none
+      provider_calls: { sandbox.refund: 1 }
+  - refund: { amount: 60000 }
+  - advance_clock: 10s
+  - expect: { refund.status: succeeded, payment.refund_status: full }

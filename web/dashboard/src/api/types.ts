@@ -1,0 +1,1010 @@
+/**
+ * TypeScript shapes for every PayMesh object the dashboard consumes.
+ * Source: docs/dev/IMPLEMENTATION_NOTES.md §6 and specification chapters 04, 06, 07, 08.
+ *
+ * Enums are typed as `Known | (string & {})` because the API contract says clients MUST
+ * handle unknown enum values gracefully (04 §4.1).
+ */
+
+/** Allows known literals while still accepting future values. */
+export type Open<T extends string> = T | (string & {});
+
+export type Environment = 'test' | 'live';
+export type Id = string;
+export type Timestamp = string; // RFC 3339 UTC with milliseconds
+export type Metadata = Record<string, string>;
+
+// ---------------------------------------------------------------------------
+// Envelopes
+// ---------------------------------------------------------------------------
+
+export interface ListResponse<T> {
+  object: 'list';
+  data: T[];
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+export interface ProviderErrorInfo {
+  code: string;
+  connection_id?: string;
+  provider_code?: string;
+  raw_code?: string;
+}
+
+export interface ApiErrorBody {
+  type: Open<
+    | 'invalid_request_error'
+    | 'authentication_error'
+    | 'permission_error'
+    | 'rate_limit_error'
+    | 'payment_error'
+    | 'provider_error'
+    | 'api_error'
+  >;
+  code: string;
+  message: string;
+  param?: string | null;
+  request_id?: string;
+  retryable?: boolean;
+  doc_url?: string;
+  provider?: ProviderErrorInfo | null;
+  details?: Record<string, unknown>;
+}
+
+export interface ErrorEnvelope {
+  error: ApiErrorBody;
+}
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+export type Role = Open<'owner' | 'admin' | 'developer' | 'finance' | 'support' | 'read_only' | 'auditor'>;
+
+export interface SessionUser {
+  id: Id;
+  email: string;
+  mfa_enabled: boolean;
+}
+
+export interface Membership {
+  tenant_id: Id;
+  tenant_name: string;
+  role: Role;
+}
+
+export interface SessionResponse {
+  user: SessionUser;
+  memberships: Membership[];
+  csrf_token: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+  totp_code?: string;
+}
+
+export interface ReauthRequest {
+  password: string;
+  totp_code?: string;
+}
+
+export interface ReauthResponse {
+  reauthenticated_at: Timestamp;
+}
+
+export interface MfaSetupResponse {
+  secret: string;
+  otpauth_url: string;
+}
+
+// ---------------------------------------------------------------------------
+// Payments
+// ---------------------------------------------------------------------------
+
+export type PaymentStatus = Open<
+  | 'created'
+  | 'requires_review'
+  | 'requires_customer_action'
+  | 'processing'
+  | 'authorized'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'expired'
+>;
+
+export type AttemptStatus = Open<
+  | 'initialized'
+  | 'request_sent'
+  | 'requires_action'
+  | 'processing'
+  | 'authorized'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'expired'
+  | 'unknown'
+>;
+
+export type PaymentMethodType = Open<
+  'upi' | 'card' | 'netbanking' | 'wallet' | 'emi' | 'bnpl' | 'bank_transfer'
+>;
+
+export interface PaymentMethod {
+  type: PaymentMethodType;
+  upi?: { flow?: Open<'intent' | 'qr' | 'collect'>; vpa?: string; payer_vpa_masked?: string };
+  card?: {
+    token?: string;
+    network_preference?: string;
+    installments?: number | null;
+    provider_hosted?: boolean;
+    brand?: string;
+    last4?: string;
+    /** BIN metadata; used by routing simulation (see report). */
+    network?: string;
+    issuer_country?: string;
+    type?: string;
+    bin?: string;
+  };
+  netbanking?: { bank_code?: string };
+  wallet?: { provider?: string };
+  emi?: { kind?: string; tenure_months?: number; bank_code?: string };
+  bnpl?: { provider?: string };
+  bank_transfer?: { kind?: string };
+  /** Provider-reported, masked method details. */
+  details?: Record<string, unknown>;
+}
+
+export interface NextAction {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface PaymentAttempt {
+  id: Id;
+  object: 'payment_attempt';
+  sequence: number;
+  provider: string;
+  connection_id: Id;
+  status: AttemptStatus;
+  reached_provider: Open<'yes' | 'no' | 'maybe'>;
+  reached_customer: boolean | Open<'yes' | 'no'>;
+  failure_code?: string;
+  failure_category?: string;
+  failover_reason?: string;
+  /** PayMesh asked the provider to run 3-D Secure on this attempt. */
+  three_ds_requested?: boolean;
+  /** Same-connection re-attempt that is not a failover (`authentication_required`). */
+  reattempt_reason?: string;
+  provider_payment_id?: string;
+  provider_order_id?: string;
+  provider_reference: string;
+  rrn?: string;
+  utr?: string;
+  arn?: string;
+  created_at: Timestamp;
+  request_sent_at?: Timestamp;
+  completed_at?: Timestamp;
+}
+
+export type RefundStatus = Open<'pending' | 'processing' | 'succeeded' | 'failed' | 'unknown' | 'cancelled'>;
+export type RefundReason = Open<'requested_by_customer' | 'duplicate' | 'fraudulent' | 'order_cancelled' | 'other'>;
+
+export interface Refund {
+  id: Id;
+  object: 'refund';
+  payment_id: Id;
+  amount: number;
+  currency: string;
+  status: RefundStatus;
+  provider: string;
+  provider_refund_id?: string;
+  speed_requested?: Open<'normal' | 'instant'>;
+  speed_processed?: Open<'normal' | 'instant'>;
+  arn?: string | null;
+  rrn?: string;
+  utr?: string;
+  reason?: RefundReason;
+  refund_reference?: string;
+  failure_code?: string;
+  origin: Open<'merchant' | 'provider_auto' | 'duplicate_auto'>;
+  metadata: Metadata;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  livemode: boolean;
+}
+
+export interface Payment {
+  id: Id;
+  object: 'payment';
+  order_id: string;
+  amount: number;
+  currency: string;
+  status: PaymentStatus;
+  outcome_uncertain: boolean;
+  payment_method?: PaymentMethod;
+  capture_method: Open<'automatic' | 'manual'>;
+  provider?: string;
+  connection_id?: Id;
+  next_action?: NextAction;
+  checkout_url?: string;
+  amount_captured: number;
+  amount_capturable: number;
+  amount_refunded: number;
+  amount_refund_pending: number;
+  refund_status: Open<'none' | 'partial' | 'full'>;
+  late_success: boolean;
+  failure_code?: string;
+  failure_message?: string;
+  customer_id?: Id;
+  mandate_id?: Id;
+  checkout_session_id?: Id;
+  description?: string;
+  return_url?: string;
+  expires_at?: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  livemode: boolean;
+  metadata: Metadata;
+  simulated?: boolean;
+  attempts?: PaymentAttempt[];
+  refunds?: Refund[];
+}
+
+export interface PaymentListFilters {
+  status?: string;
+  order_id?: string;
+  customer_id?: string;
+  /** Not in 04 §4.3.4 — requested from backend (mandate executions list). */
+  mandate_id?: string;
+  provider?: string;
+  connection_id?: string;
+  payment_method_type?: string;
+  currency?: string;
+  'created[gte]'?: string;
+  'created[lt]'?: string;
+  'amount[gte]'?: string;
+  'amount[lte]'?: string;
+  outcome_uncertain?: string;
+}
+
+export type TimelineKind = Open<
+  | 'routing'
+  | 'attempt'
+  | 'observation'
+  | 'failover'
+  | 'inquiry'
+  | 'event'
+  | 'webhook_delivery'
+  | 'inbound_webhook'
+  | 'refund'
+>;
+
+export interface TimelineEntry {
+  at: Timestamp;
+  kind: TimelineKind;
+  attempt_id?: Id;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface Timeline {
+  payment_id: Id;
+  entries: TimelineEntry[];
+}
+
+export interface CreateRefundRequest {
+  amount?: number;
+  reason?: RefundReason;
+  speed?: 'normal' | 'instant';
+  refund_reference?: string;
+  metadata?: Metadata;
+}
+
+// ---------------------------------------------------------------------------
+// Checkout sessions
+// ---------------------------------------------------------------------------
+
+export interface CheckoutSession {
+  id: Id;
+  object: 'checkout_session';
+  status: Open<'open' | 'complete' | 'expired' | 'cancelled'>;
+  amount: number;
+  currency: string;
+  order_id: string;
+  allowed_methods: string[];
+  method_order: string[];
+  url: string;
+  client_secret?: string;
+  payment_id?: Id;
+  return_url: string;
+  ui: Record<string, unknown>;
+  expires_at: Timestamp;
+  created_at: Timestamp;
+  livemode: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Customers, saved methods, mandates
+// ---------------------------------------------------------------------------
+
+export interface Customer {
+  id: Id;
+  object: 'customer';
+  reference?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  metadata: Metadata;
+  anonymised: boolean;
+  created_at: Timestamp;
+  livemode?: boolean;
+}
+
+export interface PaymentMethodToken {
+  id: Id;
+  object?: string;
+  type: PaymentMethodType;
+  card?: { brand?: string; last4?: string; exp_month?: number; exp_year?: number; issuer_country?: string };
+  upi?: { vpa_masked?: string; payer_vpa_masked?: string };
+  connection_id: Id;
+  provider_token_kind: Open<'provider_token' | 'network_token'>;
+  portable: boolean;
+  created_at?: Timestamp;
+}
+
+export type MandateStatus = Open<
+  | 'created'
+  | 'requires_customer_action'
+  | 'pending_confirmation'
+  | 'active'
+  | 'paused'
+  | 'revoked'
+  | 'expired'
+  | 'failed'
+>;
+
+export interface Mandate {
+  id: Id;
+  object: 'mandate';
+  customer_id: Id;
+  connection_id: Id;
+  provider: string;
+  method: { type: PaymentMethodType; [key: string]: unknown };
+  status: MandateStatus;
+  amount_rule: Open<'max' | 'fixed'>;
+  max_amount: number;
+  currency: string;
+  frequency: Open<'monthly' | 'weekly' | 'daily' | 'yearly' | 'as_presented'>;
+  start_at?: Timestamp;
+  end_at?: Timestamp;
+  provider_mandate_id?: string;
+  next_action?: NextAction;
+  created_at: Timestamp;
+  livemode: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Disputes
+// ---------------------------------------------------------------------------
+
+export type DisputeStatus = Open<
+  'needs_response' | 'under_review' | 'won' | 'lost' | 'accepted' | 'warning_needs_response' | 'warning_closed'
+>;
+
+export interface Dispute {
+  id: Id;
+  object: 'dispute';
+  payment_id: Id;
+  attempt_id: Id;
+  connection_id: Id;
+  provider: string;
+  provider_dispute_id: string;
+  amount: number;
+  currency: string;
+  reason: string;
+  network_reason_code?: string;
+  status: DisputeStatus;
+  evidence_due_by?: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  livemode?: boolean;
+}
+
+/** Body for POST /v1/disputes/{id}/evidence (see report: shape not pinned in notes). */
+export interface DisputeEvidenceRequest {
+  text?: string;
+  file_ids?: Id[];
+  submit?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+export interface PayMeshEvent {
+  id: Id;
+  object: 'event';
+  type: string;
+  api_version: string;
+  created_at: Timestamp;
+  livemode: boolean;
+  tenant_id: Id;
+  data: { object: Record<string, unknown>; previous_attributes?: Record<string, unknown> };
+  sequence: number;
+}
+
+// ---------------------------------------------------------------------------
+// Providers / connections / adapters
+// ---------------------------------------------------------------------------
+
+export type Maturity = Open<
+  'planned' | 'experimental' | 'sandbox_verified' | 'test_account_verified' | 'production_verified' | 'deprecated'
+>;
+
+export interface FeeScheduleRow {
+  method: string;
+  network?: string;
+  percent_bps: number;
+  fixed: number;
+  tax_bps?: number;
+  currency?: string;
+}
+
+export interface Connection {
+  id: Id;
+  object: 'provider_connection';
+  provider: string;
+  display_name: string;
+  environment: Environment;
+  status: Open<'active' | 'disabled_for_new_payments' | 'disabled'>;
+  enabled_methods: string[];
+  currencies: string[];
+  limits: Record<string, { min_amount?: number; max_amount?: number } & Record<string, unknown>>;
+  fees: FeeScheduleRow[];
+  settings: Record<string, unknown>;
+  allow_experimental: boolean;
+  credential_fingerprint: string;
+  webhook_url: string;
+  adapter: { code: string; version: string; maturity: Maturity };
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface CreateConnectionRequest {
+  provider: string;
+  display_name: string;
+  environment: Environment;
+  credentials: Record<string, string>;
+  enabled_methods: string[];
+  currencies: string[];
+  limits: Record<string, { min_amount?: number; max_amount?: number }>;
+  fees: FeeScheduleRow[];
+  settings: Record<string, unknown>;
+  allow_experimental?: boolean;
+}
+
+export type BreakerState = Open<'closed' | 'half_open' | 'open' | 'forced_open' | 'forced_closed' | 'degraded'>;
+
+export interface MethodHealth {
+  method: string;
+  state: BreakerState;
+  opened_at?: Timestamp;
+  window: { requests: number; provider_failures: number; failure_ratio: number; p95_ms: number };
+  updated_at: Timestamp;
+}
+
+export interface ConnectionHealth {
+  connection_id: Id;
+  methods: MethodHealth[];
+}
+
+export interface Capability {
+  name: string;
+  supported: boolean;
+  maturity: Maturity;
+  notes?: string;
+}
+
+/** GET /v1/admin/connections/{id}/capabilities (see report: shape not pinned in notes). */
+export interface ConnectionCapabilities {
+  connection_id: Id;
+  capabilities: Capability[];
+}
+
+export interface AdapterCredentialField {
+  name: string;
+  label: string;
+  secret: boolean;
+  optional: boolean;
+}
+
+export interface AdapterManifest {
+  code: string;
+  display_name: string;
+  version: string;
+  maturity: Maturity;
+  docs_url: string;
+  credentials: AdapterCredentialField[];
+  settings_schema: Record<string, unknown>;
+  methods: { type: string; flows: string[]; verified: boolean }[];
+  currencies: string[];
+  live_allowed: boolean;
+}
+
+export interface ValidationIssue {
+  path: string;
+  code: string;
+  message: string;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  issues: ValidationIssue[];
+}
+
+// ---------------------------------------------------------------------------
+// Routing
+// ---------------------------------------------------------------------------
+
+export type ConditionOp = Open<
+  'eq' | 'neq' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'prefix' | 'exists' | 'in_list'
+>;
+
+export type ConditionValue = string | number | boolean | (string | number)[] | null;
+
+export interface LeafCondition {
+  field: string;
+  op: ConditionOp;
+  value?: ConditionValue;
+}
+export interface AllCondition {
+  all: Condition[];
+}
+export interface AnyCondition {
+  any: Condition[];
+}
+export interface NotCondition {
+  not: Condition;
+}
+export type Condition = LeafCondition | AllCondition | AnyCondition | NotCondition;
+
+export type StrategyType = Open<'priority' | 'weighted' | 'lowest_cost' | 'best_success_rate' | 'fixed' | 'hybrid'>;
+
+export interface Strategy {
+  type: StrategyType;
+  connections?: string[] | 'all_eligible';
+  weights?: Record<string, number>;
+  [key: string]: unknown;
+}
+
+export interface RoutingRule {
+  id: string;
+  when?: Condition;
+  strategy: Strategy;
+  [key: string]: unknown;
+}
+
+export interface PolicyDocument {
+  name: string;
+  description?: string;
+  defaults?: {
+    max_attempts?: number;
+    failover?: {
+      enabled?: boolean;
+      on_codes?: string[];
+      after_customer_action?: boolean;
+      /** Parallel attempts while an outcome is unknown (06 §6.9.4): owner only, audited. */
+      allow_parallel_on_unknown?: boolean;
+      same_connection_retry?: boolean;
+    };
+    [key: string]: unknown;
+  };
+  rules: RoutingRule[];
+  fallback?: Strategy;
+  [key: string]: unknown;
+}
+
+export interface PolicyVersion {
+  version: number;
+  created_by: string;
+  created_at: Timestamp;
+  document_sha256: string;
+}
+
+export interface RoutingPolicy {
+  id: Id;
+  object: 'routing_policy';
+  name: string;
+  description?: string;
+  active_version?: number;
+  draft: PolicyDocument;
+  versions: PolicyVersion[];
+  created_at: Timestamp;
+}
+
+export interface RoutingCandidate {
+  connection_id: Id;
+  rank: number;
+  health: BreakerState;
+  estimated_fee?: number;
+  weight?: number;
+  score?: number;
+}
+
+export interface RoutingExclusion {
+  connection_id: Id;
+  reason: string;
+  since?: Timestamp;
+  detail?: string;
+}
+
+export interface RoutingDecision {
+  id?: Id;
+  payment_id?: Id;
+  policy_id?: Id;
+  policy_version?: number;
+  matched_rule?: string | null;
+  strategy?: string;
+  candidates: RoutingCandidate[];
+  excluded: RoutingExclusion[];
+  risk?: { outcome: string; rules_evaluated?: number; reasons?: string[] };
+  random_draw?: number | null;
+  evaluated_at?: Timestamp;
+  evaluation_ms?: number;
+  explanation?: string | string[];
+}
+
+export interface SimulationPayment {
+  amount: number;
+  currency: string;
+  payment_method: PaymentMethod;
+  customer?: Record<string, unknown>;
+  metadata?: Metadata;
+  channel?: string;
+}
+
+export interface SimulationRequest {
+  payment: SimulationPayment;
+  policy_id?: Id;
+  document?: PolicyDocument;
+}
+
+// ---------------------------------------------------------------------------
+// Risk
+// ---------------------------------------------------------------------------
+
+export interface RiskRule {
+  id: string;
+  when: Condition;
+  action: Open<'allow' | 'review' | 'block'>;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface RiskRules {
+  rules: RiskRule[];
+  fail_mode: Open<'open' | 'closed'>;
+  [key: string]: unknown;
+}
+
+export interface RiskSimulationResult {
+  outcome: Open<'allow' | 'review' | 'block'>;
+  matched_rules?: string[];
+  reasons?: string[];
+  score?: number;
+  [key: string]: unknown;
+}
+
+export type BlocklistName = 'vpa' | 'email_domain' | 'ip' | 'card_bin';
+
+export interface BlocklistEntry {
+  id: Id;
+  object?: string;
+  list: BlocklistName | string;
+  value: string;
+  note?: string;
+  created_at: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// Webhooks
+// ---------------------------------------------------------------------------
+
+export interface WebhookEndpoint {
+  id: Id;
+  object: 'webhook_endpoint';
+  url: string;
+  events: string[];
+  api_version: string;
+  description?: string;
+  /** `disabled` is set only by PayMesh (auto-disable); resume re-enables it. */
+  status: Open<'active' | 'paused' | 'disabled'>;
+  /** Why PayMesh disabled the endpoint; cleared on resume. */
+  disabled_reason?: string;
+  last_success_at?: Timestamp;
+  /** First failure since the last success; the auto-disable window counts from here. */
+  failing_since?: Timestamp;
+  secret?: string;
+  created_at: Timestamp;
+}
+
+export interface WebhookDelivery {
+  id: Id;
+  endpoint_id: Id;
+  event_id: Id;
+  event_type: string;
+  status: Open<'pending' | 'succeeded' | 'failed' | 'dead'>;
+  attempt_count: number;
+  next_attempt_at?: Timestamp;
+  last_status_code?: number;
+  last_error?: string;
+  last_response_excerpt?: string;
+  delivered_at?: Timestamp;
+  created_at: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// Reconciliation and files
+// ---------------------------------------------------------------------------
+
+export type ReconOutcome = Open<
+  | 'matched'
+  | 'missing_in_paymesh'
+  | 'missing_at_provider'
+  | 'status_mismatch'
+  | 'amount_mismatch'
+  | 'currency_mismatch'
+  | 'duplicate'
+  | 'refund_mismatch'
+  | 'fee_mismatch'
+  | 'unsettled_overdue'
+  | 'settlement_mismatch'
+  | 'bank_missing'
+>;
+
+export interface ReconciliationRun {
+  id: Id;
+  object: 'reconciliation_run';
+  connection_id: Id;
+  source: Open<'provider_api' | 'file'>;
+  file_id?: Id;
+  period_start: Timestamp;
+  period_end: Timestamp;
+  status: Open<'queued' | 'running' | 'completed' | 'failed'>;
+  summary?: {
+    counts: Record<string, number>;
+    amounts: Record<string, number>;
+    fees_actual: number;
+    fees_estimated: number;
+    net_settled: number;
+    currency?: string;
+  };
+  created_at: Timestamp;
+  completed_at?: Timestamp;
+}
+
+export type ReconResolution = 'accept_provider' | 'accept_paymesh' | 'link_to_attempt' | 'write_off' | 'ignore';
+
+export interface ReconciliationItem {
+  id: Id;
+  run_id: Id;
+  outcome: ReconOutcome;
+  paymesh_object_type?: string;
+  paymesh_object_id?: Id;
+  details: Record<string, unknown>;
+  resolution?: ReconResolution | string;
+  resolved_by?: string;
+  resolved_at?: Timestamp;
+  note?: string;
+}
+
+export interface FeeAuditRow {
+  connection_id: Id;
+  method: string;
+  currency?: string;
+  transactions?: number;
+  fees_actual: number;
+  fees_estimated: number;
+  drift: number;
+}
+
+/** GET /v1/admin/reconciliation/fee_audit (see report: shape not pinned in notes). */
+export interface FeeAuditReport {
+  from?: Timestamp;
+  to?: Timestamp;
+  rows: FeeAuditRow[];
+}
+
+export interface FileObject {
+  id: Id;
+  object?: 'file';
+  purpose: string;
+  filename?: string;
+  size?: number;
+  sha256?: string;
+  created_at?: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
+
+export interface AnalyticsSummaryRow {
+  connection_id?: Id;
+  provider?: string;
+  method?: string;
+  attempts: number;
+  succeeded: number;
+  failed: number;
+  abandoned: number;
+  success_rate: number;
+  success_rate_ci: [number, number];
+  enough_data: boolean;
+  latency_p50_ms: number;
+  latency_p95_ms: number;
+  amount_succeeded: number;
+  estimated_fees: number;
+  currency?: string;
+}
+
+export interface AnalyticsSummary {
+  from: Timestamp;
+  to: Timestamp;
+  rows: AnalyticsSummaryRow[];
+}
+
+export interface TimeseriesPoint {
+  t: Timestamp;
+  value: number;
+  n: number;
+}
+
+export interface Timeseries {
+  metric: string;
+  interval: string;
+  points: TimeseriesPoint[];
+}
+
+export interface Overview {
+  today: { payments: number; amount_succeeded: number; success_rate: number; currency?: string };
+  by_method: { method: string; success_rate: number; n: number }[];
+  breakers_open: { connection_id: Id; method: string; since: Timestamp }[];
+  unknown_outcomes: number;
+  webhook_health: {
+    pending: number;
+    failed_24h: number;
+    dlq: number;
+    /** Endpoints PayMesh disabled automatically (07 §7.2.3); absent from older servers. */
+    disabled_endpoints?: number;
+  };
+  reconciliation_discrepancies: number;
+}
+
+// ---------------------------------------------------------------------------
+// Developers / settings
+// ---------------------------------------------------------------------------
+
+export interface ApiKey {
+  id: Id;
+  object: 'api_key';
+  name: string;
+  kind: Open<'secret' | 'restricted' | 'publishable'>;
+  environment: Environment;
+  scopes: string[];
+  ip_allowlist: string[];
+  prefix: string;
+  secret?: string;
+  expires_at?: Timestamp;
+  last_used_at?: Timestamp;
+  revoked_at?: Timestamp;
+  created_at: Timestamp;
+}
+
+export interface CreateApiKeyRequest {
+  name: string;
+  environment: Environment;
+  kind?: 'secret' | 'restricted' | 'publishable';
+  scopes: string[];
+  ip_allowlist: string[];
+  expires_at?: Timestamp;
+}
+
+export interface RequestLog {
+  id: Id;
+  method: string;
+  path: string;
+  status: number;
+  request_id: string;
+  api_key_id?: Id;
+  actor?: string;
+  duration_ms?: number;
+  ip?: string;
+  request_body?: unknown;
+  response_body?: unknown;
+  created_at: Timestamp;
+}
+
+export interface SandboxClock {
+  now: Timestamp;
+  offset_seconds?: number;
+  [key: string]: unknown;
+}
+
+export interface User {
+  id: Id;
+  object: 'user';
+  email: string;
+  role: Role;
+  mfa_enabled: boolean;
+  status: Open<'active' | 'invited' | 'disabled'>;
+  created_at: Timestamp;
+  /**
+   * Largest refund, in minor units of the account's default currency, that a support user may issue. Null when no
+   * limit is set: a support user without a limit cannot refund at all. Ignored for every other role.
+   */
+  refund_limit?: number | null;
+  /** One-time invitation link, returned only by the request that created the invitation. */
+  invite_url?: string;
+}
+
+export interface Tenant {
+  id: Id;
+  object: 'tenant';
+  name: string;
+  parent_tenant_id?: Id;
+  country: string;
+  default_currency: string;
+  timezone: string;
+  api_version: string;
+  settings: Record<string, unknown>;
+  status: string;
+  created_at: Timestamp;
+}
+
+export interface AuditEvent {
+  seq: number;
+  actor_type: string;
+  actor_id: string;
+  action: string;
+  object_type?: string;
+  object_id?: string;
+  details: Record<string, unknown>;
+  ip?: string;
+  created_at: Timestamp;
+}
+
+/** POST /v1/admin/audit/verify (see report: response shape not pinned in notes). */
+export interface AuditVerifyResult {
+  valid: boolean;
+  checked: number;
+  first_invalid_seq?: number | null;
+  message?: string;
+}
+
+export interface DataExport {
+  id: Id;
+  object: 'export';
+  objects: string[];
+  format: Open<'csv' | 'jsonl'>;
+  from: Timestamp;
+  to: Timestamp;
+  status: Open<'queued' | 'running' | 'completed' | 'failed'>;
+  row_count?: number;
+  file_id?: Id;
+  created_at: Timestamp;
+  completed_at?: Timestamp;
+}
+
+/** GET /v1/admin/license (see report: shape not pinned in notes). */
+export interface License {
+  edition: Open<'community' | 'enterprise'>;
+  status: Open<'valid' | 'expired' | 'invalid' | 'none'>;
+  licensee?: string;
+  expires_at?: Timestamp;
+  features?: string[];
+  [key: string]: unknown;
+}

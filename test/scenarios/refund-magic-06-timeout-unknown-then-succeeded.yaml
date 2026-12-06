@@ -1,0 +1,22 @@
+# Magic refund amount ending 06: the provider accepts the refund but the response is lost, so
+# PayMesh records it unknown and keeps the amount reserved. Refunds never fail over and are
+# never resent blindly: the provider's own "processing" webhook resolves the uncertainty, and
+# its later success settles the refund. One refund call in total.
+name: refund-magic-06-timeout-unknown-then-succeeded
+steps:
+  - create_payment: { amount: 80000, scenario: instant_success, method: { type: card, card: {} } }
+  - refund: { amount: 30006 }
+  - expect:
+      refund.status: processing
+      payment.amount_refund_pending: 30006
+      payment.amount_refunded: 0
+      provider_calls: { sandbox.refund: 1 }
+  - advance_clock: 11s
+  - expect:
+      refund.status: succeeded
+      payment.amount_refund_pending: 0
+      payment.amount_refunded: 30006
+      payment.refund_status: partial
+      refunds: 1
+      refund_events: [refund.created, refund.processing, refund.succeeded]
+      provider_calls: { sandbox.refund: 1 }

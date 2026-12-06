@@ -1,0 +1,145 @@
+package adyen
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
+)
+
+// apiError is Adyen's service error envelope.
+type apiError struct {
+	Status       int    `json:"status"`
+	ErrorCode    string `json:"errorCode"`
+	Message      string `json:"message"`
+	ErrorType    string `json:"errorType"`
+	PSPReference string `json:"pspReference"`
+}
+
+// livePrefixRe guards the host name built from a merchant setting (no host injection).
+var livePrefixRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// baseURL returns the Checkout endpoint for the connection environment [Verified 2026-12]:
+//
+//	test: https://checkout-test.adyen.com/v71
+//	live: https://{prefix}-checkout-live.adyenpayments.com/checkout/v71
+func baseURL(conn sdk.Connection) (string, error) {
+	if conn.Environment != sdk.EnvLive {
+		return testBase, nil
+	}
+	p := conn.Setting("live_url_prefix", "")
+	if !livePrefixRe.MatchString(p) {
+		return "", badRequest("live_url_prefix setting missing or invalid")
+	}
+	return "https://" + p + "-checkout-live.adyenpayments.com/checkout/" + apiVersion, nil
+}
+
+func merchantAccount(conn sdk.Connection) (string, error) {
+	ma := conn.Setting("merchant_account", "")
+	if ma == "" {
+		return "", badRequest("merchant_account setting required")
+	}
+	return ma, nil
+}
+
+// call POSTs a JSON body to the Checkout API. idemKey is sent as idempotency-key when set.
+// Non-2xx responses return the body and a classified *sdk.AdapterError.
+func (a *Adapter) call(ctx context.Context, conn sdk.Connection, path string, body any, idemKey string) (int, []byte, error) {
+	base, err := baseURL(conn)
+	if err != nil {
+		return 0, nil, err
+	}
+	key, err := sdk.GetString(ctx, conn.Credentials, credAPIKey)
+	if err != nil || key == "" {
+		return 0, nil, &sdk.AdapterError{Class: sdk.ErrAuthentication, ReachedProvider: sdk.ReachNo, NotProcessed: true,
+			Err: errors.New("adyen: api_key credential not configured")}
+	}
+	payload, err := json.Marshal(body) // map keys are sorted: same operation → same body
+	if err != nil {
+		return 0, nil, badRequest("cannot encode request")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, badRequest("cannot build request")
+	}
+	req.Header.Set("X-API-Key", key)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if idemKey != "" {
+		req.Header.Set("idempotency-key", idemKey)
+	}
+	if a.logger != nil {
+		sdk.LogRedacted(ctx, a.logger, "adyen request", payload, "provider.operation", "POST "+path)
+	}
+	resp, err := sdk.Do(ctx, conn.HTTPClient, req)
+	if err != nil {
+		ae := sdk.AsAdapterError(err)
+		if idemKey != "" && ae.Class != sdk.ErrCanceled {
+			ae.RetryableSameOp = true // strong idempotency: resending the same key is safe
+		}
+		return 0, nil, ae
+	}
+	defer func() { _ = resp.Body.Close() }() // ReadBody closes it too; this keeps every path covered
+	b, err := sdk.ReadBody(resp, maxBody)
+	if err != nil {
+		ae := sdk.AsAdapterError(err)
+		ae.RetryableSameOp = idemKey != ""
+		return resp.StatusCode, nil, ae
+	}
+	if a.logger != nil {
+		sdk.LogRedacted(ctx, a.logger, "adyen response", b, "provider.operation", "POST "+path, "http.status", resp.StatusCode)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return resp.StatusCode, b, httpError(conn, resp.StatusCode, resp.Header, b)
+	}
+	return resp.StatusCode, b, nil
+}
+
+// httpError classifies a non-2xx Adyen response [Verified 2026-12 for 704 and transient-error]:
+//   - 409/422 with errorCode 704: the same idempotency key is in flight or already processed —
+//     outcome unknown, resend the same key later;
+//   - transient-error: true marks a failure that may be retried with the same key; when it is
+//     absent the request must not be retried with that key.
+func httpError(conn sdk.Connection, status int, h http.Header, body []byte) *sdk.AdapterError {
+	var e apiError
+	_ = json.Unmarshal(body, &e) // best effort
+	summary := fmt.Sprintf("adyen: http %d", status)
+	if e.ErrorType != "" {
+		summary += " type=" + e.ErrorType
+	}
+	// Provider messages are not included: they can echo request values.
+	ae := sdk.HTTPStatusError(status, e.ErrorCode, sdk.ParseRetryAfter(h.Get("Retry-After"), conn.Now()), errors.New(summary))
+	if (status == http.StatusConflict || status == http.StatusUnprocessableEntity) && e.ErrorCode == "704" {
+		ae.Class, ae.ReachedProvider, ae.NotProcessed, ae.RetryableSameOp = sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, true
+	}
+	if status == http.StatusTooManyRequests {
+		ae.RetryableSameOp = true
+	}
+	if strings.EqualFold(h.Get("transient-error"), "true") {
+		ae.RetryableSameOp = true
+	}
+	return ae
+}
+
+func badRequest(format string, args ...any) *sdk.AdapterError {
+	return &sdk.AdapterError{Class: sdk.ErrBadRequest, ReachedProvider: sdk.ReachNo, NotProcessed: true,
+		Err: fmt.Errorf("adyen: "+format, args...)}
+}
+
+func unsupported(format string, args ...any) *sdk.AdapterError {
+	return &sdk.AdapterError{Class: sdk.ErrUnsupported, ReachedProvider: sdk.ReachNo, NotProcessed: true,
+		Err: fmt.Errorf("adyen: "+format, args...)}
+}
+
+func idempotencyKey(op string) (string, error) {
+	if strings.TrimSpace(op) == "" {
+		return "", badRequest("operation id required for idempotency key")
+	}
+	return sdk.IdempotencyKeyFor(op, idempotencyKeyMaxLen), nil
+}

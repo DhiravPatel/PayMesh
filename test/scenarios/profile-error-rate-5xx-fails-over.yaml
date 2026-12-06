@@ -1,0 +1,18 @@
+# Simulated provider profile: the first provider answers every create with 503, not processed
+# (error_rate_5xx 1.0). PayMesh fails over to the second provider; one provider payment exists.
+name: profile-error-rate-5xx-fails-over
+tenant: { connections: [primary: {profile: {error_rate_5xx: 1.0}}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250000, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: requires_customer_action
+      attempts: 2
+      attempts.0.failure_code: provider_unavailable
+      attempts.0.reached_provider: "yes"
+      provider_calls: { primary.create: 1, secondary.create: 1 }
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      attempts.1.status: succeeded
+      provider_payments: { primary: 0, secondary: 1 }

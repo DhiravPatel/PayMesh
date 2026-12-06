@@ -1,0 +1,148 @@
+import { lazy, Suspense } from 'react';
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { isApiError } from './api/errors';
+import { SessionProvider, useSession } from './lib/session';
+import { ToastProvider } from './components/Toasts';
+import { ReauthProvider } from './components/Reauth';
+import { ErrorState, Loading } from './components/States';
+import { AppShell } from './layout/AppShell';
+
+const Login = lazy(() => import('./pages/Login'));
+const AcceptInvite = lazy(() => import('./pages/AcceptInvite'));
+const Home = lazy(() => import('./pages/Home'));
+const PaymentsList = lazy(() => import('./pages/payments/PaymentsList'));
+const PaymentDetail = lazy(() => import('./pages/payments/PaymentDetail'));
+const RefundsList = lazy(() => import('./pages/refunds/RefundsList'));
+const RefundDetail = lazy(() => import('./pages/refunds/RefundDetail'));
+const DisputesList = lazy(() => import('./pages/disputes/DisputesList'));
+const DisputeDetail = lazy(() => import('./pages/disputes/DisputeDetail'));
+const CustomersList = lazy(() => import('./pages/customers/CustomersList'));
+const CustomerDetail = lazy(() => import('./pages/customers/CustomerDetail'));
+const MandatesList = lazy(() => import('./pages/mandates/MandatesList'));
+const MandateDetail = lazy(() => import('./pages/mandates/MandateDetail'));
+const ConnectionsList = lazy(() => import('./pages/providers/ConnectionsList'));
+const AddConnectionWizard = lazy(() => import('./pages/providers/AddConnectionWizard'));
+const ConnectionDetail = lazy(() => import('./pages/providers/ConnectionDetail'));
+const PoliciesList = lazy(() => import('./pages/routing/PoliciesList'));
+const PolicyEditorPage = lazy(() => import('./pages/routing/PolicyEditorPage'));
+const DecisionLog = lazy(() => import('./pages/routing/DecisionLog'));
+const RiskPage = lazy(() => import('./pages/risk/RiskPage'));
+const WebhooksList = lazy(() => import('./pages/webhooks/WebhooksList'));
+const WebhookDetail = lazy(() => import('./pages/webhooks/WebhookDetail'));
+const ReconRunsList = lazy(() => import('./pages/reconciliation/ReconRunsList'));
+const ReconRunDetail = lazy(() => import('./pages/reconciliation/ReconRunDetail'));
+const AnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
+const DevelopersPage = lazy(() => import('./pages/developers/DevelopersPage'));
+const EventDetail = lazy(() => import('./pages/developers/EventDetail'));
+const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'));
+const NotFound = lazy(() => import('./pages/NotFound'));
+
+export function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 15_000,
+        refetchOnWindowFocus: false,
+        retry: (count, err) => {
+          if (isApiError(err) && err.status > 0 && err.status < 500 && err.status !== 429) return false;
+          return count < 2;
+        },
+      },
+      mutations: { retry: false },
+    },
+  });
+}
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { status } = useSession();
+  const location = useLocation();
+  if (status !== 'authenticated') {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
+  return <>{children}</>;
+}
+
+function AuthedShell() {
+  const { user } = useSession();
+  return (
+    <RequireAuth>
+      <ReauthProvider mfaEnabled={user?.mfa_enabled ?? false}>
+        <AppShell />
+      </ReauthProvider>
+    </RequireAuth>
+  );
+}
+
+export function AppRoutes() {
+  const { status, loadError, retryLoad } = useSession();
+  if (status === 'loading') return <Loading label="Loading your session…" />;
+  if (status === 'error') {
+    return (
+      <main className="centered">
+        <ErrorState title="Could not reach PayMesh" error={new Error(loadError ?? 'Unknown error')} onRetry={retryLoad} />
+      </main>
+    );
+  }
+  return (
+    <Suspense fallback={<Loading label="Loading page…" />}>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/accept-invite" element={<AcceptInvite />} />
+        <Route element={<AuthedShell />}>
+          <Route index element={<Home />} />
+          <Route path="payments" element={<PaymentsList />} />
+          <Route path="payments/:id" element={<PaymentDetail />} />
+          <Route path="refunds" element={<RefundsList />} />
+          <Route path="refunds/:id" element={<RefundDetail />} />
+          <Route path="disputes" element={<DisputesList />} />
+          <Route path="disputes/:id" element={<DisputeDetail />} />
+          <Route path="customers" element={<CustomersList />} />
+          <Route path="customers/:id" element={<CustomerDetail />} />
+          <Route path="mandates" element={<MandatesList />} />
+          <Route path="mandates/:id" element={<MandateDetail />} />
+          <Route path="providers" element={<ConnectionsList />} />
+          <Route path="providers/new" element={<AddConnectionWizard />} />
+          <Route path="providers/:id" element={<ConnectionDetail />} />
+          <Route path="routing" element={<PoliciesList />} />
+          <Route path="routing/decisions" element={<DecisionLog />} />
+          <Route path="routing/new" element={<PolicyEditorPage />} />
+          <Route path="routing/:id" element={<PolicyEditorPage />} />
+          <Route path="risk" element={<RiskPage />} />
+          <Route path="webhooks" element={<WebhooksList />} />
+          <Route path="webhooks/:id" element={<WebhookDetail />} />
+          <Route path="reconciliation" element={<ReconRunsList />} />
+          <Route path="reconciliation/:id" element={<ReconRunDetail />} />
+          <Route path="analytics" element={<AnalyticsPage />} />
+          <Route path="developers" element={<Navigate to="/developers/api-keys" replace />} />
+          <Route path="developers/events/:id" element={<EventDetail />} />
+          <Route path="developers/:tab" element={<DevelopersPage />} />
+          <Route path="settings" element={<Navigate to="/settings/tenant" replace />} />
+          <Route path="settings/:tab" element={<SettingsPage />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+    </Suspense>
+  );
+}
+
+export function Providers({ client, children }: { client: QueryClient; children: ReactNode }) {
+  return (
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <SessionProvider>{children}</SessionProvider>
+      </ToastProvider>
+    </QueryClientProvider>
+  );
+}
+
+export function App({ client }: { client: QueryClient }) {
+  return (
+    <Providers client={client}>
+      <BrowserRouter basename="/dashboard">
+        <AppRoutes />
+      </BrowserRouter>
+    </Providers>
+  );
+}

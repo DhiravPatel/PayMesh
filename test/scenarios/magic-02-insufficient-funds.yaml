@@ -1,0 +1,23 @@
+# Magic amount ending 02: insufficient_funds (wallet_insufficient_balance for wallets). A hard
+# decline: another provider cannot fix the customer's balance, so there is no failover
+# (TST-FOV-005).
+name: magic-02-insufficient-funds
+tenant: { connections: [primary: {}, secondary: {sandbox_scenario: success_after_action}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250002, method: { type: card, card: {} } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: insufficient_funds
+      attempts: 1
+      attempts.0.reached_provider: "yes"
+      events: [payment.created, payment.failed]
+      merchant_webhooks_delivered: 2
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+  - create_payment: { amount: 250002, method: { type: wallet, wallet: { provider: paytm } } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: wallet_insufficient_balance
+      attempts: 1
+      events: [payment.created, payment.failed]
+      provider_calls: { primary.create: 2, secondary.create: 0 }

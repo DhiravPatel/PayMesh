@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/settlement.reported.json",
+  "title": "settlement.reported",
+  "description": "Provider settlement ingested. Envelope per spec 07 §7.2.1; `data.object` is a Settlement rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "settlement.reported"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Settlement"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "Settlement": {
+      "type": "object",
+      "description": "Provider settlement ingested by reconciliation (08 §8.6). Shape not fixed by the implementation notes; fields follow the normalized `recon_record`.",
+      "required": [
+        "id",
+        "object",
+        "connection_id",
+        "provider",
+        "provider_settlement_id",
+        "currency",
+        "net",
+        "created_at",
+        "livemode"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^stl_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "settlement"
+        },
+        "connection_id": {
+          "type": "string",
+          "pattern": "^conn_[0-9A-Za-z]+$"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "provider_settlement_id": {
+          "type": "string"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "gross": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "refunds": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "chargebacks": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "fees": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "tax": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "net": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "item_count": {
+          "type": "integer"
+        },
+        "utr": {
+          "type": "string"
+        },
+        "settled_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "period_start": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        }
+      }
+    }
+  }
+}

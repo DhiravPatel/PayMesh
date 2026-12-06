@@ -1,0 +1,27 @@
+# Magic amount ending 01: an immediate decline, card_declined for cards and
+# upi_customer_declined for UPI. A decline is a payment outcome, not an API error
+# (TST-PAY-017), and a customer decline never fails over to the second connection.
+name: magic-01-immediate-decline
+tags: [fast]
+tenant: { connections: [primary: {}, secondary: {sandbox_scenario: success_after_action}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250001, method: { type: card, card: {} } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: card_declined
+      payment.next_action: null
+      attempts: 1
+      attempts.0.status: failed
+      attempts.0.failure_code: card_declined
+      events: [payment.created, payment.failed]
+      merchant_webhooks_delivered: 2
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+  - create_payment: { amount: 250001, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: upi_customer_declined
+      attempts: 1
+      events: [payment.created, payment.failed]
+      merchant_webhooks_delivered: 2
+      provider_calls: { primary.create: 2, secondary.create: 0 }

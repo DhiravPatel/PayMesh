@@ -1,0 +1,20 @@
+# Magic amount ending 17, the 3-D Secure half: when the request carries the customer's browser
+# details the provider runs the 3DS challenge instead of soft-declining, and the payment
+# succeeds once the customer completes it. (The soft decline and PayMesh's own re-attempt are
+# in magic-17-authentication-required-soft-decline.yaml.)
+name: magic-17-authentication-required-with-3ds
+steps:
+  - create_payment:
+      amount: 250017
+      method: { type: card, card: {} }
+      browser_info: { user_agent: "Mozilla/5.0 (scenario)", accept_header: "text/html", language: en-IN, screen_width: 1280, screen_height: 800 }
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: redirect
+      attempts: 1
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      attempts: 1
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 3

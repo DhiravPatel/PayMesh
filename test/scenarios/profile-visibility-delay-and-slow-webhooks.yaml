@@ -1,0 +1,30 @@
+# Simulated provider profile: payments stay invisible to status inquiry for 30 s
+# (visibility_delay) and webhooks arrive two minutes late (webhook_delay). After a lost response
+# the inquiry answers not-found inside the declared window; PayMesh keeps waiting (no failover)
+# and the inquiry after the window finds the payment, before any webhook.
+name: profile-visibility-delay-and-slow-webhooks
+tenant: { connections: [primary: {profile: {idempotency: weak, visibility_delay: 30s, webhook_delay: 120s}}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250006, method: { type: upi, upi: { flow: intent } } }
+  - sync:
+  - expect:
+      payment.status: processing
+      payment.outcome_uncertain: true
+      attempts.0.status: unknown
+      provider_calls: { secondary.create: 0 }
+  - advance_clock: 20s
+  - sync:
+  - expect:
+      payment.status: processing
+      attempts.0.status: unknown
+      provider_calls: { secondary.create: 0 }
+  - advance_clock: 15s
+  - sync:
+  - expect:
+      payment.status: succeeded
+      attempts: 1
+      provider_webhooks_sent: 0
+      events: [payment.created, payment.processing, payment.succeeded]
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+      provider_payments: { primary: 1, secondary: 0 }

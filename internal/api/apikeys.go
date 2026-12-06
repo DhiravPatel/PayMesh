@@ -1,0 +1,463 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/paymesh/paymesh/internal/apierr"
+	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/httpx"
+)
+
+// adminAccess authorizes an administration endpoint (04 §4.3 x-paymesh-scopes /
+// x-paymesh-dashboard-roles):
+//
+//   - dashboard users need scope (when set) and, when roles is non-empty, one of the roles;
+//   - unrestricted secret keys pass, except for scopes secret keys never hold
+//     (platform:act_as, tenant:dangerous);
+//   - restricted keys pass only when restricted is true and they were granted scope. Endpoints
+//     whose contract lists no scopes are closed to restricted keys, so a restricted key can
+//     never mint or widen credentials.
+func adminAccess(r *http.Request, scope string, restricted bool, roles ...string) (*auth.Principal, error) {
+	p, err := requireMerchant(r)
+	if err != nil {
+		return nil, err
+	}
+	deny := func() (*auth.Principal, error) {
+		if p.Kind == auth.KindUser {
+			return nil, apierr.New("permission_denied", "your role (%s) cannot perform this action", p.Role)
+		}
+		return nil, apierr.New("permission_denied", "this action requires an unrestricted secret key or a dashboard session")
+	}
+	switch {
+	case p.Kind == auth.KindUser:
+		if len(roles) > 0 && !slices.Contains(roles, p.Role) {
+			return deny()
+		}
+		if scope != "" && !p.Can(scope) {
+			return deny()
+		}
+	case p.Kind == auth.KindAPIKey && p.KeyKind == "secret":
+		if scope != "" && !p.Can(scope) {
+			return deny()
+		}
+	case p.Kind == auth.KindAPIKey && p.KeyKind == "restricted":
+		if !restricted || scope == "" || !p.Can(scope) {
+			return deny()
+		}
+	default:
+		return deny()
+	}
+	return p, nil
+}
+
+func (s *Server) apiKeyRoutes(m httpx.Mux) {
+	httpx.Route(m, "POST /v1/admin/api_keys", s.createAPIKey)
+	httpx.Route(m, "GET /v1/admin/api_keys", s.listAPIKeys)
+	httpx.Route(m, "GET /v1/admin/api_keys/{id}", s.getAPIKey)
+	httpx.Route(m, "POST /v1/admin/api_keys/{id}/roll", s.rollAPIKey)
+	httpx.Route(m, "DELETE /v1/admin/api_keys/{id}", s.revokeAPIKey)
+}
+
+// apiKeyOut renders an API key (ApiKey schema). prefix is the display form before the
+// ellipsis ("sk_test_abcd", 12 characters); display keeps the last four characters too.
+type apiKeyOut struct {
+	ID          string   `json:"id"`
+	Object      string   `json:"object"`
+	Name        string   `json:"name"`
+	Kind        string   `json:"kind"`
+	Environment string   `json:"environment"`
+	Livemode    bool     `json:"livemode"`
+	Status      string   `json:"status"`
+	Scopes      []string `json:"scopes"`
+	IPAllowlist []string `json:"ip_allowlist"`
+	Prefix      string   `json:"prefix"`
+	Display     string   `json:"display"`
+	Secret      string   `json:"secret,omitempty"`
+	ExpiresAt   *Time    `json:"expires_at,omitempty"`
+	LastUsedAt  *Time    `json:"last_used_at,omitempty"`
+	RevokedAt   *Time    `json:"revoked_at,omitempty"`
+	CreatedBy   string   `json:"created_by,omitempty"`
+	CreatedAt   Time     `json:"created_at"`
+}
+
+func renderKey(k *auth.APIKey, now time.Time) apiKeyOut {
+	prefix, _, _ := strings.Cut(k.Display, "…")
+	if len(prefix) > 12 {
+		prefix = prefix[:12]
+	}
+	status := "active"
+	switch {
+	case k.RevokedAt != nil && !k.RevokedAt.After(now):
+		status = "revoked"
+	case k.ExpiresAt != nil && !k.ExpiresAt.After(now):
+		status = "expired"
+	case k.RevokedAt != nil:
+		status = "expiring" // rolled: the old key works until revoked_at
+	}
+	out := apiKeyOut{ID: k.ID, Object: "api_key", Name: k.Name, Kind: k.Kind, Environment: k.Environment,
+		Livemode: k.Environment == "live", Status: status, Scopes: k.Scopes, IPAllowlist: k.IPAllowlist, Prefix: prefix,
+		Display: k.Display, Secret: k.Secret, ExpiresAt: tptr(k.ExpiresAt), LastUsedAt: tptr(k.LastUsedAt),
+		RevokedAt: tptr(k.RevokedAt), CreatedBy: k.CreatedBy, CreatedAt: Time(k.CreatedAt)}
+	if out.Scopes == nil {
+		out.Scopes = []string{}
+	}
+	if out.IPAllowlist == nil {
+		out.IPAllowlist = []string{}
+	}
+	return out
+}
+
+// keyManager authorizes key management in env. Dashboard users are checked against their
+// role's scopes in the target environment (developers manage test keys only); API keys may
+// only manage keys of their own environment. Live changes need recent re-authentication.
+func (s *Server) keyManager(r *http.Request, env string, mutating bool) (*auth.Principal, error) {
+	p, err := adminAccess(r, "", false)
+	if err != nil {
+		return nil, err
+	}
+	if env != "test" && env != "live" {
+		return nil, apierr.Invalid("environment", "environment must be test or live")
+	}
+	if p.Kind == auth.KindAPIKey {
+		if env != p.Environment {
+			return nil, apierr.Param("permission_denied", "environment", "a %s key cannot manage %s keys", p.Environment, env)
+		}
+	} else if !slices.Contains(auth.RoleScopes(p.Role, env), auth.ScopeAPIKeysWrite) {
+		return nil, apierr.New("permission_denied", "your role (%s) cannot manage %s API keys", p.Role, env)
+	}
+	if mutating && env == "live" {
+		if err := httpx.RequireReauth(r, s.cfg.Now()); err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// keyEnv returns the environment of the keys a request manages: the PayMesh-Environment
+// context of the caller (keys are listed per environment).
+func keyEnv(r *http.Request) string {
+	if q := r.URL.Query().Get("environment"); q != "" {
+		return q
+	}
+	if p := httpx.Principal(r); p != nil {
+		return p.Environment
+	}
+	return ""
+}
+
+type apiKeyCreateRequest struct {
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	Environment string     `json:"environment"`
+	Scopes      []string   `json:"scopes"`
+	IPAllowlist []string   `json:"ip_allowlist"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+}
+
+func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) error {
+	var req apiKeyCreateRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return err
+	}
+	// Authorize before validating the rest of the body (09 §9.4): against the requested
+	// environment, or the caller's when none is given.
+	authEnv := req.Environment
+	if authEnv != "test" && authEnv != "live" {
+		authEnv = keyEnv(r)
+	}
+	if _, err := s.keyManager(r, authEnv, false); err != nil {
+		return err
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" || len(req.Name) > 100 {
+		return apierr.Invalid("name", "name must be 1–100 characters")
+	}
+	if req.Environment == "" {
+		return apierr.Invalid("environment", "environment is required (test or live)")
+	}
+	p, err := s.keyManager(r, req.Environment, true)
+	if err != nil {
+		return err
+	}
+	if req.Kind == "" {
+		req.Kind = "secret"
+	}
+	switch req.Kind {
+	case "secret", "publishable":
+		if len(req.Scopes) > 0 {
+			return apierr.Invalid("scopes", "scopes apply to restricted keys only")
+		}
+	case "restricted":
+		if len(req.Scopes) == 0 {
+			return apierr.Invalid("scopes", "restricted keys need at least one scope")
+		}
+	default:
+		return apierr.Invalid("kind", "kind must be secret, restricted or publishable")
+	}
+	// Secret keys are as powerful as their creator's tenant access; non-owner creators may only
+	// hand out scopes they hold themselves (no escalation through restricted keys).
+	grantor := *p
+	grantor.Environment = req.Environment
+	seen := map[string]bool{}
+	for _, sc := range req.Scopes {
+		if !auth.ValidScope(sc) {
+			return apierr.Invalid("scopes", "unknown scope %q", sc)
+		}
+		if seen[sc] {
+			return apierr.Invalid("scopes", "duplicate scope %q", sc)
+		}
+		seen[sc] = true
+		ownerGrant := p.Kind == auth.KindUser && p.Role == auth.RoleOwner
+		if !grantor.Can(sc) && !ownerGrant {
+			return apierr.Param("permission_denied", "scopes", "you cannot grant the %s scope", sc)
+		}
+	}
+	if len(req.IPAllowlist) > 100 {
+		return apierr.Invalid("ip_allowlist", "at most 100 entries")
+	}
+	var allow []netip.Prefix
+	for _, v := range req.IPAllowlist {
+		pr, err := parseCIDR(v)
+		if err != nil {
+			return apierr.Invalid("ip_allowlist", "%q is not an IP address or CIDR range", v)
+		}
+		allow = append(allow, pr)
+	}
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(s.cfg.Now()) {
+		return apierr.Invalid("expires_at", "expires_at must be in the future")
+	}
+	var k *auth.APIKey
+	sc := db.Scope{TenantID: p.TenantID, Environment: req.Environment}
+	err = s.cfg.DB.Tenant(r.Context(), sc, func(tx db.Tx) error {
+		var err error
+		k, err = s.cfg.Keys.Create(r.Context(), tx, auth.NewKeySpec{TenantID: p.TenantID, Environment: req.Environment,
+			Kind: req.Kind, Name: req.Name, Scopes: req.Scopes, IPAllowlist: allow, ExpiresAt: req.ExpiresAt, CreatedBy: p.ActorID()})
+		if err != nil {
+			return err
+		}
+		return auditTx(r.Context(), tx, r, "api_key.created", "api_key", k.ID, map[string]any{"name": k.Name, "kind": k.Kind,
+			"environment": k.Environment, "scopes": k.Scopes, "ip_allowlist": k.IPAllowlist})
+	})
+	if err != nil {
+		return err
+	}
+	httpx.Created(w, renderKey(k, s.cfg.Now()))
+	return nil
+}
+
+func parseCIDR(v string) (netip.Prefix, error) {
+	v = strings.TrimSpace(v)
+	if strings.Contains(v, "/") {
+		return netip.ParsePrefix(v)
+	}
+	a, err := netip.ParseAddr(v)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()), nil
+}
+
+func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) error {
+	env := keyEnv(r)
+	p, err := s.keyManager(r, env, false)
+	if err != nil {
+		return err
+	}
+	pg, err := httpx.Pagination(r)
+	if err != nil {
+		return err
+	}
+	var keys []*auth.APIKey
+	err = s.cfg.DB.TenantRead(r.Context(), db.Scope{TenantID: p.TenantID, Environment: env}, func(tx db.Tx) error {
+		var err error
+		keys, err = auth.ListKeys(r.Context(), tx, p.TenantID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	// Keys are few per tenant; paginate in memory over the newest-first list.
+	now := s.cfg.Now()
+	start := 0
+	if pg.StartingAfter != "" {
+		start = len(keys)
+		for i, k := range keys {
+			if k.ID == pg.StartingAfter {
+				start = i + 1
+				break
+			}
+		}
+	}
+	keys = keys[start:]
+	more := len(keys) > pg.Limit
+	if more {
+		keys = keys[:pg.Limit]
+	}
+	out := make([]apiKeyOut, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, renderKey(k, now))
+	}
+	next := ""
+	if len(out) > 0 {
+		next = out[len(out)-1].ID
+	}
+	httpx.List(w, out, more, next)
+	return nil
+}
+
+// loadKey reads a key of the caller's tenant in env.
+func (s *Server) loadKey(r *http.Request, tenantID, env, id string) (*auth.APIKey, error) {
+	var k *auth.APIKey
+	err := s.cfg.DB.TenantRead(r.Context(), db.Scope{TenantID: tenantID, Environment: env}, func(tx db.Tx) error {
+		var err error
+		k, err = auth.GetKey(r.Context(), tx, tenantID, id)
+		return err
+	})
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, apierr.Missing("api_key", id)
+	}
+	return k, err
+}
+
+// keyTarget resolves the key named in the path. Keys of the other environment are found too
+// (a dashboard user manages both from one session), then authorized for that environment.
+func (s *Server) keyTarget(r *http.Request, mutating bool) (*auth.Principal, *auth.APIKey, error) {
+	id, err := httpx.IDParam(r, "id", "key_")
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := adminAccess(r, "", false)
+	if err != nil {
+		return nil, nil, err
+	}
+	envs := []string{p.Environment}
+	if p.Kind == auth.KindUser {
+		envs = append(envs, otherEnv(p.Environment))
+	}
+	for _, env := range envs {
+		k, err := s.loadKey(r, p.TenantID, env, id)
+		if err == nil {
+			if _, err := s.keyManager(r, k.Environment, mutating); err != nil {
+				return nil, nil, err
+			}
+			return p, k, nil
+		}
+		if ae, ok := apierr.As(err); !ok || ae.Code != "resource_missing" {
+			return nil, nil, err
+		}
+	}
+	return nil, nil, apierr.Missing("api_key", id)
+}
+
+func otherEnv(env string) string {
+	if env == "live" {
+		return "test"
+	}
+	return "live"
+}
+
+func (s *Server) getAPIKey(w http.ResponseWriter, r *http.Request) error {
+	_, k, err := s.keyTarget(r, false)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, renderKey(k, s.cfg.Now()))
+	return nil
+}
+
+// apiKeyRollRequest accepts the contract's expires_in_hours and the dashboard's
+// overlap_hours / old_key_expires_in_hours spellings (all: hours the old key keeps working).
+type apiKeyRollRequest struct {
+	ExpiresInHours       *int `json:"expires_in_hours"`
+	OverlapHours         *int `json:"overlap_hours"`
+	OldKeyExpiresInHours *int `json:"old_key_expires_in_hours"`
+}
+
+func (r apiKeyRollRequest) hours() (int, error) {
+	var v *int
+	var name string
+	for _, c := range []struct {
+		name string
+		v    *int
+	}{{"expires_in_hours", r.ExpiresInHours}, {"overlap_hours", r.OverlapHours}, {"old_key_expires_in_hours", r.OldKeyExpiresInHours}} {
+		if c.v == nil {
+			continue
+		}
+		if v != nil && *v != *c.v {
+			return 0, apierr.Invalid(c.name, "%s conflicts with %s", c.name, name)
+		}
+		v, name = c.v, c.name
+	}
+	if v == nil {
+		return 0, nil
+	}
+	if *v < 0 || *v > 168 {
+		return 0, apierr.Invalid(name, "%s must be between 0 and 168", name)
+	}
+	return *v, nil
+}
+
+func (s *Server) rollAPIKey(w http.ResponseWriter, r *http.Request) error {
+	var req apiKeyRollRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return err
+	}
+	hours, err := req.hours()
+	if err != nil {
+		return err
+	}
+	p, old, err := s.keyTarget(r, true)
+	if err != nil {
+		return err
+	}
+	if old.RevokedAt != nil && !old.RevokedAt.After(s.cfg.Now()) {
+		return apierr.Transition("API key %s is revoked and cannot be rolled", old.ID)
+	}
+	var nk *auth.APIKey
+	err = s.cfg.DB.Tenant(r.Context(), db.Scope{TenantID: p.TenantID, Environment: old.Environment}, func(tx db.Tx) error {
+		var err error
+		nk, err = s.cfg.Keys.Roll(r.Context(), tx, p.TenantID, old.ID, time.Duration(hours)*time.Hour, p.ActorID())
+		if errors.Is(err, auth.ErrKeyExpired) {
+			return apierr.Transition("API key %s is revoked and cannot be rolled", old.ID)
+		}
+		if err != nil {
+			return err
+		}
+		return auditTx(r.Context(), tx, r, "api_key.rolled", "api_key", old.ID, map[string]any{"new_key_id": nk.ID,
+			"environment": old.Environment, "old_key_expires_in_hours": hours})
+	})
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, renderKey(nk, s.cfg.Now()))
+	return nil
+}
+
+func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) error {
+	p, k, err := s.keyTarget(r, true)
+	if err != nil {
+		return err
+	}
+	if p.Kind == auth.KindAPIKey && p.KeyID == k.ID {
+		return apierr.Param("invalid_request", "id", "a key cannot revoke itself; use another key or the dashboard")
+	}
+	now := s.cfg.Now()
+	err = s.cfg.DB.Tenant(r.Context(), db.Scope{TenantID: p.TenantID, Environment: k.Environment}, func(tx db.Tx) error {
+		var err error
+		if k, err = auth.Revoke(r.Context(), tx, p.TenantID, k.ID, now); err != nil {
+			return err
+		}
+		return auditTx(r.Context(), tx, r, "api_key.revoked", "api_key", k.ID, map[string]any{"environment": k.Environment, "name": k.Name})
+	})
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, renderKey(k, now))
+	return nil
+}

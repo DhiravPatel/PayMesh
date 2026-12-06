@@ -1,0 +1,203 @@
+{
+  "api_version": "2026-12-01",
+  "events": [
+    {
+      "type": "payment.created",
+      "object": "Payment",
+      "when": "Payment created",
+      "schema": "payment.created.json"
+    },
+    {
+      "type": "payment.requires_review",
+      "object": "Payment",
+      "when": "Risk review required",
+      "schema": "payment.requires_review.json"
+    },
+    {
+      "type": "payment.requires_action",
+      "object": "Payment",
+      "when": "Customer action needed (next_action set)",
+      "schema": "payment.requires_action.json"
+    },
+    {
+      "type": "payment.processing",
+      "object": "Payment",
+      "when": "Provider processing or outcome uncertain",
+      "schema": "payment.processing.json"
+    },
+    {
+      "type": "payment.authorized",
+      "object": "Payment",
+      "when": "Manual-capture authorization held",
+      "schema": "payment.authorized.json"
+    },
+    {
+      "type": "payment.succeeded",
+      "object": "Payment",
+      "when": "Captured (including late_success: true)",
+      "schema": "payment.succeeded.json"
+    },
+    {
+      "type": "payment.failed",
+      "object": "Payment",
+      "when": "Final failure",
+      "schema": "payment.failed.json"
+    },
+    {
+      "type": "payment.attempt_failed",
+      "object": "Payment",
+      "when": "One attempt failed and PayMesh failed over; data.attempt carries the failed attempt",
+      "schema": "payment.attempt_failed.json"
+    },
+    {
+      "type": "payment.cancelled",
+      "object": "Payment",
+      "when": "Cancelled or voided",
+      "schema": "payment.cancelled.json"
+    },
+    {
+      "type": "payment.expired",
+      "object": "Payment",
+      "when": "Expired",
+      "schema": "payment.expired.json"
+    },
+    {
+      "type": "payment.capture_failed",
+      "object": "Payment",
+      "when": "Capture call failed",
+      "schema": "payment.capture_failed.json"
+    },
+    {
+      "type": "payment.duplicate_detected",
+      "object": "Payment",
+      "when": "Two attempts succeeded; data.attempts carries both attempts",
+      "schema": "payment.duplicate_detected.json"
+    },
+    {
+      "type": "refund.created",
+      "object": "Refund",
+      "when": "Refund created",
+      "schema": "refund.created.json"
+    },
+    {
+      "type": "refund.processing",
+      "object": "Refund",
+      "when": "Accepted by provider",
+      "schema": "refund.processing.json"
+    },
+    {
+      "type": "refund.succeeded",
+      "object": "Refund",
+      "when": "Confirmed",
+      "schema": "refund.succeeded.json"
+    },
+    {
+      "type": "refund.failed",
+      "object": "Refund",
+      "when": "Rejected",
+      "schema": "refund.failed.json"
+    },
+    {
+      "type": "refund.reversed",
+      "object": "Refund",
+      "when": "Succeeded refund later reversed by provider",
+      "schema": "refund.reversed.json"
+    },
+    {
+      "type": "mandate.requires_action",
+      "object": "Mandate",
+      "when": "Mandate needs customer approval",
+      "schema": "mandate.requires_action.json"
+    },
+    {
+      "type": "mandate.active",
+      "object": "Mandate",
+      "when": "Mandate active",
+      "schema": "mandate.active.json"
+    },
+    {
+      "type": "mandate.paused",
+      "object": "Mandate",
+      "when": "Mandate paused",
+      "schema": "mandate.paused.json"
+    },
+    {
+      "type": "mandate.revoked",
+      "object": "Mandate",
+      "when": "Mandate revoked",
+      "schema": "mandate.revoked.json"
+    },
+    {
+      "type": "mandate.expired",
+      "object": "Mandate",
+      "when": "Mandate expired",
+      "schema": "mandate.expired.json"
+    },
+    {
+      "type": "mandate.failed",
+      "object": "Mandate",
+      "when": "Mandate setup failed",
+      "schema": "mandate.failed.json"
+    },
+    {
+      "type": "dispute.created",
+      "object": "Dispute",
+      "when": "Dispute opened",
+      "schema": "dispute.created.json"
+    },
+    {
+      "type": "dispute.updated",
+      "object": "Dispute",
+      "when": "Dispute changed",
+      "schema": "dispute.updated.json"
+    },
+    {
+      "type": "dispute.closed",
+      "object": "Dispute",
+      "when": "Dispute closed",
+      "schema": "dispute.closed.json"
+    },
+    {
+      "type": "checkout_session.completed",
+      "object": "CheckoutSession",
+      "when": "Session completed (payment succeeded)",
+      "schema": "checkout_session.completed.json"
+    },
+    {
+      "type": "checkout_session.expired",
+      "object": "CheckoutSession",
+      "when": "Session expired",
+      "schema": "checkout_session.expired.json"
+    },
+    {
+      "type": "connection.health_changed",
+      "object": "Connection",
+      "when": "Breaker opened/closed/degraded (no secrets)",
+      "schema": "connection.health_changed.json"
+    },
+    {
+      "type": "connection.credentials_invalid",
+      "object": "Connection",
+      "when": "Validation or live calls report authentication failure",
+      "schema": "connection.credentials_invalid.json"
+    },
+    {
+      "type": "reconciliation.completed",
+      "object": "ReconciliationRun",
+      "when": "Run finished",
+      "schema": "reconciliation.completed.json"
+    },
+    {
+      "type": "reconciliation.discrepancy_detected",
+      "object": "ReconciliationItem",
+      "when": "Item needs review",
+      "schema": "reconciliation.discrepancy_detected.json"
+    },
+    {
+      "type": "settlement.reported",
+      "object": "Settlement",
+      "when": "Provider settlement ingested",
+      "schema": "settlement.reported.json"
+    }
+  ]
+}

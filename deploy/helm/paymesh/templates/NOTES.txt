@@ -1,0 +1,26 @@
+PayMesh {{ .Chart.AppVersion }} is deployed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+  api:     {{ include "paymesh.fullname" . }}-api ({{ if .Values.api.autoscaling.enabled }}HPA {{ .Values.api.autoscaling.minReplicas }}-{{ .Values.api.autoscaling.maxReplicas }}{{ else }}{{ .Values.api.replicas }} replicas{{ end }})
+  worker:  {{ include "paymesh.fullname" . }}-worker ({{ if .Values.worker.autoscaling.enabled }}HPA {{ .Values.worker.autoscaling.minReplicas }}-{{ .Values.worker.autoscaling.maxReplicas }}{{ else }}{{ .Values.worker.replicas }} replicas{{ end }})
+  service: {{ include "paymesh.fullname" . }}:{{ .Values.service.port }}
+  public:  {{ .Values.config.publicBaseUrl }}
+
+1. Wait for readiness (database reachable, migrations applied, master key loaded):
+     kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "paymesh.fullname" . }}-api
+
+2. Create the first tenant and test API key (prints the keys once):
+     kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "paymesh.fullname" . }}-api -- paymesh init --tenant-name "My Store" --admin-email you@example.com
+
+3. Check the installation:
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "paymesh.fullname" . }}-api -- paymesh doctor
+
+{{- if not .Values.secrets.existingSecret }}
+
+WARNING: the master key and pepper were supplied through Helm values and are stored in the Secret
+"{{ include "paymesh.fullname" . }}" (kept after `helm uninstall`) and in the Helm release history.
+Prefer secrets.existingSecret managed out of band. Back up the master key separately from database backups.
+{{- end }}
+{{- if .Values.config.sandboxEnabled }}
+
+NOTE: the sandbox is enabled (config.sandboxEnabled=true).
+{{- end }}

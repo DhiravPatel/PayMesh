@@ -1,0 +1,13 @@
+# Magic amount ending 22, the provider side: when the payment succeeds the provider captures it
+# twice, so two provider payments exist for one reference. The PayMesh payment succeeds once.
+# (PayMesh's detection of the duplicate is in magic-22-duplicate-capture-detected.yaml.)
+name: magic-22-duplicate-capture
+steps:
+  - create_payment: { amount: 250022, method: { type: upi, upi: { flow: intent } } }
+  - advance_clock: 3s
+  - expect:
+      payment.status: succeeded
+      payment.amount_captured: 250022
+      attempts: 1
+      provider_payments: { sandbox: 2 }
+      events_include: [payment.created, payment.succeeded]

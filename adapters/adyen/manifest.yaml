@@ -1,0 +1,62 @@
+# Adyen adapter manifest (05 §5.5). Facts marked [Unverified] in README.md must be checked
+# against official docs and an Adyen test account before promoting maturity.
+code: adyen
+display_name: Adyen
+version: 0.2.0
+contract: "2.1"
+# No Adyen test account was used to record fixtures: never claim more than experimental.
+maturity: experimental
+provider_api_version: "Checkout v71"
+docs_url: https://docs.adyen.com/api-explorer/Checkout/71/overview
+docs_reviewed_at: 2026-12-04
+maintainer: core-team
+security_contact: security@paymesh.dev
+egress_hosts:
+  # Test: fixed host. Live: https://{live_url_prefix}-checkout-live.adyenpayments.com/checkout/v71
+  # [Verified 2026-12]; the prefix is merchant-specific, hence the wildcard.
+  test: [checkout-test.adyen.com]
+  live: ["*.adyenpayments.com"]
+credentials:
+  - name: api_key
+    label: API key (X-API-Key) of a web service user
+    secret: true
+  - name: client_key
+    label: Client key (public, used by Adyen Web Drop-in/Components)
+    secret: false
+    fingerprint: true
+  - name: hmac_key
+    label: HMAC key of the Standard webhook (hex)
+    secret: true
+    webhook: true
+settings_schema:
+  type: object
+  required: [merchant_account]
+  properties:
+    merchant_account:
+      type: string
+      description: Merchant account code sent as merchantAccount on every request.
+    live_url_prefix:
+      type: string
+      pattern: "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+      description: Live endpoint prefix from Customer Area > Developers > API URLs (required for live).
+    capture_mode:
+      enum: [automatic, manual]
+      default: automatic
+      description: Capture configuration of the merchant account; decides whether AUTHORISATION means authorized or succeeded.
+    client_environment:
+      type: string
+      description: Adyen Web environment passed to the client (test, live, live-us, live-au, live-apse, live-in). Defaults to test/live.
+rate_limits:
+  # Adyen does not publish fixed per-merchant limits [Unverified]; conservative defaults.
+  create_payment: { rps: 20, burst: 40 }
+  create_refund: { rps: 10, burst: 20 }
+  capture: { rps: 10, burst: 20 }
+  void: { rps: 10, burst: 20 }
+deadlines:
+  create_payment: 10s
+  create_refund: 10s
+  capture: 10s
+  void: 10s
+  validate_credentials: 10s
+pii_fields:
+  card: [shopperEmail, telephoneNumber, shopperName, billingAddress, shopperIP]

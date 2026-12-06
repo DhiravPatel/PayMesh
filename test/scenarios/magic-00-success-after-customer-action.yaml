@@ -1,0 +1,37 @@
+# Magic amount ending 00 (12 §12.2.2): the provider asks the customer to act and succeeds once
+# the customer approves. UPI shows an intent (TST-PAY-001 shape), cards a hosted redirect page.
+name: magic-00-success-after-customer-action
+tags: [fast]
+steps:
+  - create_payment: { amount: 250000, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: upi_intent
+      attempts: 1
+      attempts.0.status: requires_action
+      attempts.0.reached_provider: "yes"
+      events: [payment.created, payment.requires_action]
+      merchant_webhooks_delivered: 2
+      provider_calls: { sandbox.create: 1 }
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      payment.amount_captured: 250000
+      payment.failure_code: null
+      payment.outcome_uncertain: false
+      attempts: 1
+      attempts.0.status: succeeded
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_payments: { sandbox: 1 }
+  - create_payment: { amount: 120000, method: { type: card, card: {} } }
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: redirect
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      payment.amount_captured: 120000
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_calls: { sandbox.create: 2 }

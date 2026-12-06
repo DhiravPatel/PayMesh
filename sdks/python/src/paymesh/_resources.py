@@ -1,0 +1,547 @@
+"""Synchronous API resources.
+
+This file is the source of truth: ``_async_resources.py`` is generated from it by
+``scripts/generate_async.py`` (a test fails when the two drift apart).
+
+Every method accepts the request options of :class:`paymesh.RequestOptions` as keyword
+arguments (``idempotency_key``, ``paymesh_version``, ``timeout``, ``tenant``,
+``extra_headers``, ``max_retries``) in addition to the API parameters.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from ._base_client import path_param as _p
+from ._models import (
+    Adapter,
+    AnalyticsSummary,
+    ApiKey,
+    CheckoutSession,
+    Connection,
+    ConnectionHealth,
+    Customer,
+    Dispute,
+    Event,
+    Mandate,
+    Overview,
+    Payment,
+    PaymentLink,
+    PaymentMethodToken,
+    PayMeshObject,
+    ReconciliationItem,
+    ReconciliationRun,
+    Refund,
+    RoutingDecision,
+    RoutingPolicy,
+    RoutingPolicyVersion,
+    Timeline,
+    Timeseries,
+    ValidationResult,
+    WebhookDelivery,
+    WebhookEndpoint,
+)
+from ._pagination import Page
+from ._resource_base import SyncResource
+
+if TYPE_CHECKING:
+    from typing_extensions import Unpack
+
+    from ._params import (
+        AnalyticsParams,
+        ApiKeyCreateParams,
+        ApiKeyRollParams,
+        CheckoutSessionCreateParams,
+        ConnectionCreateParams,
+        ConnectionHealthOverrideParams,
+        ConnectionListParams,
+        ConnectionRotateCredentialsParams,
+        ConnectionUpdateParams,
+        CustomerCreateParams,
+        CustomerListParams,
+        CustomerRetrieveParams,
+        CustomerUpdateParams,
+        DisputeEvidenceParams,
+        DisputeListParams,
+        EventListParams,
+        EventRedeliverParams,
+        FeeAuditParams,
+        ListParams,
+        MandateCreateParams,
+        MandateExecutionCreateParams,
+        MandateListParams,
+        PaymentCancelParams,
+        PaymentCaptureParams,
+        PaymentConfirmParams,
+        PaymentCreateParams,
+        PaymentLinkCreateParams,
+        PaymentListParams,
+        PaymentReviewParams,
+        ReconciliationItemListParams,
+        ReconciliationItemResolveParams,
+        ReconciliationRunCreateParams,
+        ReconciliationRunListParams,
+        RefundCreateParams,
+        RefundListParams,
+        RequestOptions,
+        RetrieveParams,
+        RoutingDecisionListParams,
+        RoutingPolicyCreateParams,
+        RoutingPolicyRollbackParams,
+        RoutingPolicyUpdateParams,
+        RoutingSimulateParams,
+        WebhookDeliveryListParams,
+        WebhookEndpointCreateParams,
+        WebhookEndpointRotateSecretParams,
+        WebhookEndpointTestParams,
+        WebhookEndpointUpdateParams,
+    )
+
+
+# ============================================================================ merchant API
+
+
+class Payments(SyncResource):
+    def create(self, **params: Unpack[PaymentCreateParams]) -> Payment:
+        """``POST /v1/payments``. A decline is a payment ``status``, not an exception."""
+        return self._request("POST", "/v1/payments", params, Payment)
+
+    def retrieve(self, id: str, **params: Unpack[RetrieveParams]) -> Payment:
+        """``GET /v1/payments/{id}``; pass ``expand=["attempts", "refunds"]`` to inline them."""
+        return self._request("GET", "/v1/payments/%s" % _p(id), params, Payment)
+
+    def list(self, **params: Unpack[PaymentListParams]) -> Page[Payment]:
+        """``GET /v1/payments``. Filters: status, order_id, created={"gte": ...}, amount={"lte": ...}..."""
+        return self._list("/v1/payments", params, Payment)
+
+    def confirm(self, id: str, **params: Unpack[PaymentConfirmParams]) -> Payment:
+        return self._request("POST", "/v1/payments/%s/confirm" % _p(id), params, Payment)
+
+    def capture(self, id: str, **params: Unpack[PaymentCaptureParams]) -> Payment:
+        return self._request("POST", "/v1/payments/%s/capture" % _p(id), params, Payment)
+
+    def cancel(self, id: str, **params: Unpack[PaymentCancelParams]) -> Payment:
+        return self._request("POST", "/v1/payments/%s/cancel" % _p(id), params, Payment)
+
+    def sync(self, id: str, **params: Unpack[RequestOptions]) -> Payment:
+        """Force a provider status inquiry (rate limited to 1 per payment per 10 s)."""
+        return self._request("POST", "/v1/payments/%s/sync" % _p(id), params, Payment)
+
+    def review(self, id: str, **params: Unpack[PaymentReviewParams]) -> Payment:
+        """``decision="approve" | "reject"`` for payments in ``requires_review``."""
+        return self._request("POST", "/v1/payments/%s/review" % _p(id), params, Payment)
+
+    def timeline(self, id: str, **params: Unpack[RequestOptions]) -> Timeline:
+        return self._request("GET", "/v1/payments/%s/timeline" % _p(id), params, Timeline)
+
+
+class CheckoutSessions(SyncResource):
+    def create(self, **params: Unpack[CheckoutSessionCreateParams]) -> CheckoutSession:
+        """``POST /v1/checkout/sessions``; ``client_secret`` is only present in this response."""
+        return self._request("POST", "/v1/checkout/sessions", params, CheckoutSession)
+
+    def retrieve(self, id: str, **params: Unpack[RetrieveParams]) -> CheckoutSession:
+        return self._request("GET", "/v1/checkout/sessions/%s" % _p(id), params, CheckoutSession)
+
+    def expire(self, id: str, **params: Unpack[RequestOptions]) -> CheckoutSession:
+        return self._request(
+            "POST", "/v1/checkout/sessions/%s/expire" % _p(id), params, CheckoutSession
+        )
+
+
+class Checkout(SyncResource):
+    def __init__(self, client: Any) -> None:
+        super().__init__(client)
+        self.sessions = CheckoutSessions(client)
+
+
+class Refunds(SyncResource):
+    def create(self, **params: Unpack[RefundCreateParams]) -> Refund:
+        """``POST /v1/refunds``; ``amount`` defaults to the remaining refundable amount."""
+        return self._request("POST", "/v1/refunds", params, Refund)
+
+    def retrieve(self, id: str, **params: Unpack[RetrieveParams]) -> Refund:
+        return self._request("GET", "/v1/refunds/%s" % _p(id), params, Refund)
+
+    def list(self, **params: Unpack[RefundListParams]) -> Page[Refund]:
+        return self._list("/v1/refunds", params, Refund)
+
+    def sync(self, id: str, **params: Unpack[RequestOptions]) -> Refund:
+        return self._request("POST", "/v1/refunds/%s/sync" % _p(id), params, Refund)
+
+    def cancel(self, id: str, **params: Unpack[RequestOptions]) -> Refund:
+        return self._request("POST", "/v1/refunds/%s/cancel" % _p(id), params, Refund)
+
+
+class Customers(SyncResource):
+    def create(self, **params: Unpack[CustomerCreateParams]) -> Customer:
+        return self._request("POST", "/v1/customers", params, Customer)
+
+    def retrieve(self, id: str, **params: Unpack[CustomerRetrieveParams]) -> Customer:
+        """Pass ``expand=["customer_pii"]`` (scope ``customers:read_pii``) for unmasked PII."""
+        return self._request("GET", "/v1/customers/%s" % _p(id), params, Customer)
+
+    def update(self, id: str, **params: Unpack[CustomerUpdateParams]) -> Customer:
+        return self._request("PATCH", "/v1/customers/%s" % _p(id), params, Customer)
+
+    def delete(self, id: str, **params: Unpack[RequestOptions]) -> Customer:
+        """Anonymises the customer; payments are retained."""
+        return self._request("DELETE", "/v1/customers/%s" % _p(id), params, Customer)
+
+    def list(self, **params: Unpack[CustomerListParams]) -> Page[Customer]:
+        return self._list("/v1/customers", params, Customer)
+
+    def list_payment_methods(
+        self, id: str, **params: Unpack[ListParams]
+    ) -> Page[PaymentMethodToken]:
+        return self._list(
+            "/v1/customers/%s/payment_methods" % _p(id), params, PaymentMethodToken
+        )
+
+    def delete_payment_method(
+        self, id: str, payment_method_id: str, **params: Unpack[RequestOptions]
+    ) -> PaymentMethodToken:
+        return self._request(
+            "DELETE",
+            "/v1/customers/%s/payment_methods/%s" % (_p(id), _p(payment_method_id)),
+            params,
+            PaymentMethodToken,
+        )
+
+
+class PaymentLinks(SyncResource):
+    def create(self, **params: Unpack[PaymentLinkCreateParams]) -> PaymentLink:
+        return self._request("POST", "/v1/payment_links", params, PaymentLink)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:
+        return self._request("GET", "/v1/payment_links/%s" % _p(id), params, PaymentLink)
+
+    def list(self, **params: Unpack[ListParams]) -> Page[PaymentLink]:
+        return self._list("/v1/payment_links", params, PaymentLink)
+
+    def deactivate(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:
+        return self._request(
+            "POST", "/v1/payment_links/%s/deactivate" % _p(id), params, PaymentLink
+        )
+
+
+class Mandates(SyncResource):
+    def create(self, **params: Unpack[MandateCreateParams]) -> Mandate:
+        return self._request("POST", "/v1/mandates", params, Mandate)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Mandate:
+        return self._request("GET", "/v1/mandates/%s" % _p(id), params, Mandate)
+
+    def list(self, **params: Unpack[MandateListParams]) -> Page[Mandate]:
+        return self._list("/v1/mandates", params, Mandate)
+
+    def create_execution(
+        self, id: str, **params: Unpack[MandateExecutionCreateParams]
+    ) -> Payment:
+        """``POST /v1/mandates/{id}/executions``: creates a mandate payment."""
+        return self._request("POST", "/v1/mandates/%s/executions" % _p(id), params, Payment)
+
+    def pause(self, id: str, **params: Unpack[RequestOptions]) -> Mandate:
+        return self._request("POST", "/v1/mandates/%s/pause" % _p(id), params, Mandate)
+
+    def resume(self, id: str, **params: Unpack[RequestOptions]) -> Mandate:
+        return self._request("POST", "/v1/mandates/%s/resume" % _p(id), params, Mandate)
+
+    def revoke(self, id: str, **params: Unpack[RequestOptions]) -> Mandate:
+        return self._request("POST", "/v1/mandates/%s/revoke" % _p(id), params, Mandate)
+
+
+class Disputes(SyncResource):
+    def list(self, **params: Unpack[DisputeListParams]) -> Page[Dispute]:
+        return self._list("/v1/disputes", params, Dispute)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Dispute:
+        return self._request("GET", "/v1/disputes/%s" % _p(id), params, Dispute)
+
+    def submit_evidence(self, id: str, **params: Unpack[DisputeEvidenceParams]) -> Dispute:
+        """``POST /v1/disputes/{id}/evidence`` (reference uploaded files by id)."""
+        return self._request("POST", "/v1/disputes/%s/evidence" % _p(id), params, Dispute)
+
+    def accept(self, id: str, **params: Unpack[RequestOptions]) -> Dispute:
+        return self._request("POST", "/v1/disputes/%s/accept" % _p(id), params, Dispute)
+
+
+class Events(SyncResource):
+    def list(self, **params: Unpack[EventListParams]) -> Page[Event]:
+        """``GET /v1/events?type=payment.succeeded&created[gte]=...`` (recover missed webhooks)."""
+        return self._list("/v1/events", params, Event)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Event:
+        return self._request("GET", "/v1/events/%s" % _p(id), params, Event)
+
+
+# ============================================================================ administration API
+
+
+class AdminAdapters(SyncResource):
+    def list(self, **params: Unpack[ListParams]) -> Page[Adapter]:
+        return self._list("/v1/admin/adapters", params, Adapter)
+
+
+class AdminConnections(SyncResource):
+    def create(self, **params: Unpack[ConnectionCreateParams]) -> Connection:
+        return self._request("POST", "/v1/admin/connections", params, Connection)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Connection:
+        return self._request("GET", "/v1/admin/connections/%s" % _p(id), params, Connection)
+
+    def list(self, **params: Unpack[ConnectionListParams]) -> Page[Connection]:
+        return self._list("/v1/admin/connections", params, Connection)
+
+    def update(self, id: str, **params: Unpack[ConnectionUpdateParams]) -> Connection:
+        return self._request("PATCH", "/v1/admin/connections/%s" % _p(id), params, Connection)
+
+    def validate(self, id: str, **params: Unpack[RequestOptions]) -> PayMeshObject:
+        """Calls the adapter's ``ValidateCredentials``."""
+        return self._request(
+            "POST", "/v1/admin/connections/%s/validate" % _p(id), params, PayMeshObject
+        )
+
+    def rotate_credentials(
+        self, id: str, **params: Unpack[ConnectionRotateCredentialsParams]
+    ) -> Connection:
+        return self._request(
+            "POST", "/v1/admin/connections/%s/rotate_credentials" % _p(id), params, Connection
+        )
+
+    def disable(self, id: str, **params: Unpack[RequestOptions]) -> Connection:
+        return self._request(
+            "POST", "/v1/admin/connections/%s/disable" % _p(id), params, Connection
+        )
+
+    def enable(self, id: str, **params: Unpack[RequestOptions]) -> Connection:
+        return self._request(
+            "POST", "/v1/admin/connections/%s/enable" % _p(id), params, Connection
+        )
+
+    def health(self, id: str, **params: Unpack[RequestOptions]) -> ConnectionHealth:
+        return self._request(
+            "GET", "/v1/admin/connections/%s/health" % _p(id), params, ConnectionHealth
+        )
+
+    def override_health(
+        self, id: str, **params: Unpack[ConnectionHealthOverrideParams]
+    ) -> ConnectionHealth:
+        """``state``: ``forced_open`` | ``forced_closed`` | ``auto``."""
+        return self._request(
+            "POST",
+            "/v1/admin/connections/%s/health/override" % _p(id),
+            params,
+            ConnectionHealth,
+        )
+
+    def capabilities(self, id: str, **params: Unpack[RequestOptions]) -> PayMeshObject:
+        return self._request(
+            "GET", "/v1/admin/connections/%s/capabilities" % _p(id), params, PayMeshObject
+        )
+
+
+class AdminRoutingPolicies(SyncResource):
+    def create(self, **params: Unpack[RoutingPolicyCreateParams]) -> RoutingPolicy:
+        return self._request("POST", "/v1/admin/routing_policies", params, RoutingPolicy)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> RoutingPolicy:
+        return self._request(
+            "GET", "/v1/admin/routing_policies/%s" % _p(id), params, RoutingPolicy
+        )
+
+    def list(self, **params: Unpack[ListParams]) -> Page[RoutingPolicy]:
+        return self._list("/v1/admin/routing_policies", params, RoutingPolicy)
+
+    def update(self, id: str, **params: Unpack[RoutingPolicyUpdateParams]) -> RoutingPolicy:
+        """``PUT``: replaces the draft policy document."""
+        return self._request(
+            "PUT", "/v1/admin/routing_policies/%s" % _p(id), params, RoutingPolicy
+        )
+
+    def validate(self, id: str, **params: Unpack[RequestOptions]) -> ValidationResult:
+        return self._request(
+            "POST", "/v1/admin/routing_policies/%s/validate" % _p(id), params, ValidationResult
+        )
+
+    def activate(self, id: str, **params: Unpack[RequestOptions]) -> RoutingPolicy:
+        """Creates an immutable version from the draft."""
+        return self._request(
+            "POST", "/v1/admin/routing_policies/%s/activate" % _p(id), params, RoutingPolicy
+        )
+
+    def rollback(self, id: str, **params: Unpack[RoutingPolicyRollbackParams]) -> RoutingPolicy:
+        return self._request(
+            "POST", "/v1/admin/routing_policies/%s/rollback" % _p(id), params, RoutingPolicy
+        )
+
+    def versions(self, id: str, **params: Unpack[ListParams]) -> Page[RoutingPolicyVersion]:
+        return self._list(
+            "/v1/admin/routing_policies/%s/versions" % _p(id), params, RoutingPolicyVersion
+        )
+
+    def simulate(self, **params: Unpack[RoutingSimulateParams]) -> RoutingDecision:
+        """``POST /v1/admin/routing/simulate``: routing decision without persistence."""
+        return self._request("POST", "/v1/admin/routing/simulate", params, RoutingDecision)
+
+
+class AdminRoutingDecisions(SyncResource):
+    def list(self, **params: Unpack[RoutingDecisionListParams]) -> Page[RoutingDecision]:
+        return self._list("/v1/admin/routing/decisions", params, RoutingDecision)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> RoutingDecision:
+        return self._request(
+            "GET", "/v1/admin/routing/decisions/%s" % _p(id), params, RoutingDecision
+        )
+
+    def replay(self, id: str, **params: Unpack[RequestOptions]) -> RoutingDecision:
+        return self._request(
+            "POST", "/v1/admin/routing/decisions/%s/replay" % _p(id), params, RoutingDecision
+        )
+
+
+class AdminWebhookEndpoints(SyncResource):
+    def create(self, **params: Unpack[WebhookEndpointCreateParams]) -> WebhookEndpoint:
+        """Returns ``secret`` (``whsec_...``) once."""
+        return self._request("POST", "/v1/admin/webhook_endpoints", params, WebhookEndpoint)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> WebhookEndpoint:
+        return self._request(
+            "GET", "/v1/admin/webhook_endpoints/%s" % _p(id), params, WebhookEndpoint
+        )
+
+    def list(self, **params: Unpack[ListParams]) -> Page[WebhookEndpoint]:
+        return self._list("/v1/admin/webhook_endpoints", params, WebhookEndpoint)
+
+    def update(self, id: str, **params: Unpack[WebhookEndpointUpdateParams]) -> WebhookEndpoint:
+        return self._request(
+            "PATCH", "/v1/admin/webhook_endpoints/%s" % _p(id), params, WebhookEndpoint
+        )
+
+    def delete(self, id: str, **params: Unpack[RequestOptions]) -> WebhookEndpoint:
+        return self._request(
+            "DELETE", "/v1/admin/webhook_endpoints/%s" % _p(id), params, WebhookEndpoint
+        )
+
+    def rotate_secret(
+        self, id: str, **params: Unpack[WebhookEndpointRotateSecretParams]
+    ) -> WebhookEndpoint:
+        """The old secret keeps signing (second ``v1=``) for ``overlap_hours``."""
+        return self._request(
+            "POST",
+            "/v1/admin/webhook_endpoints/%s/rotate_secret" % _p(id),
+            params,
+            WebhookEndpoint,
+        )
+
+    def test(self, id: str, **params: Unpack[WebhookEndpointTestParams]) -> PayMeshObject:
+        return self._request(
+            "POST", "/v1/admin/webhook_endpoints/%s/test" % _p(id), params, PayMeshObject
+        )
+
+    def pause(self, id: str, **params: Unpack[RequestOptions]) -> WebhookEndpoint:
+        return self._request(
+            "POST", "/v1/admin/webhook_endpoints/%s/pause" % _p(id), params, WebhookEndpoint
+        )
+
+    def resume(self, id: str, **params: Unpack[RequestOptions]) -> WebhookEndpoint:
+        return self._request(
+            "POST", "/v1/admin/webhook_endpoints/%s/resume" % _p(id), params, WebhookEndpoint
+        )
+
+    def deliveries(
+        self, id: str, **params: Unpack[WebhookDeliveryListParams]
+    ) -> Page[WebhookDelivery]:
+        return self._list(
+            "/v1/admin/webhook_endpoints/%s/deliveries" % _p(id), params, WebhookDelivery
+        )
+
+
+class AdminEvents(SyncResource):
+    def redeliver(self, id: str, **params: Unpack[EventRedeliverParams]) -> PayMeshObject:
+        """Redeliver event ``id`` to ``endpoint_id`` (same event id)."""
+        return self._request(
+            "POST", "/v1/admin/events/%s/redeliver" % _p(id), params, PayMeshObject
+        )
+
+
+class AdminApiKeys(SyncResource):
+    def create(self, **params: Unpack[ApiKeyCreateParams]) -> ApiKey:
+        """Returns ``secret`` once."""
+        return self._request("POST", "/v1/admin/api_keys", params, ApiKey)
+
+    def list(self, **params: Unpack[ListParams]) -> Page[ApiKey]:
+        return self._list("/v1/admin/api_keys", params, ApiKey)
+
+    def roll(self, id: str, **params: Unpack[ApiKeyRollParams]) -> ApiKey:
+        return self._request("POST", "/v1/admin/api_keys/%s/roll" % _p(id), params, ApiKey)
+
+    def delete(self, id: str, **params: Unpack[RequestOptions]) -> ApiKey:
+        return self._request("DELETE", "/v1/admin/api_keys/%s" % _p(id), params, ApiKey)
+
+
+class AdminReconciliation(SyncResource):
+    def create_run(self, **params: Unpack[ReconciliationRunCreateParams]) -> ReconciliationRun:
+        return self._request(
+            "POST", "/v1/admin/reconciliation/runs", params, ReconciliationRun
+        )
+
+    def list_runs(self, **params: Unpack[ReconciliationRunListParams]) -> Page[ReconciliationRun]:
+        return self._list("/v1/admin/reconciliation/runs", params, ReconciliationRun)
+
+    def retrieve_run(self, id: str, **params: Unpack[RequestOptions]) -> ReconciliationRun:
+        return self._request(
+            "GET", "/v1/admin/reconciliation/runs/%s" % _p(id), params, ReconciliationRun
+        )
+
+    def list_items(
+        self, run_id: str, **params: Unpack[ReconciliationItemListParams]
+    ) -> Page[ReconciliationItem]:
+        return self._list(
+            "/v1/admin/reconciliation/runs/%s/items" % _p(run_id), params, ReconciliationItem
+        )
+
+    def resolve_item(
+        self, item_id: str, **params: Unpack[ReconciliationItemResolveParams]
+    ) -> ReconciliationItem:
+        return self._request(
+            "POST",
+            "/v1/admin/reconciliation/items/%s/resolve" % _p(item_id),
+            params,
+            ReconciliationItem,
+        )
+
+    def fee_audit(self, **params: Unpack[FeeAuditParams]) -> PayMeshObject:
+        """``GET /v1/admin/reconciliation/fee_audit?connection_id=&from=&to=`` (pass ``from_=``)."""
+        return self._request(
+            "GET", "/v1/admin/reconciliation/fee_audit", params, PayMeshObject
+        )
+
+
+class AdminAnalytics(SyncResource):
+    def overview(self, **params: Unpack[RequestOptions]) -> Overview:
+        return self._request("GET", "/v1/admin/analytics/overview", params, Overview)
+
+    def summary(self, **params: Unpack[AnalyticsParams]) -> AnalyticsSummary:
+        """``from_=``/``to=``, ``group_by="connection,method"``."""
+        return self._request("GET", "/v1/admin/analytics/summary", params, AnalyticsSummary)
+
+    def timeseries(self, **params: Unpack[AnalyticsParams]) -> Timeseries:
+        """``metric="success_rate"``, ``interval="hour"``, ``connection_id=...``."""
+        return self._request("GET", "/v1/admin/analytics/timeseries", params, Timeseries)
+
+
+class Admin(SyncResource):
+    """Administration API (``/v1/admin``); requires the matching scopes."""
+
+    def __init__(self, client: Any) -> None:
+        super().__init__(client)
+        self.adapters = AdminAdapters(client)
+        self.connections = AdminConnections(client)
+        self.routing_policies = AdminRoutingPolicies(client)
+        self.routing_decisions = AdminRoutingDecisions(client)
+        self.webhook_endpoints = AdminWebhookEndpoints(client)
+        self.events = AdminEvents(client)
+        self.api_keys = AdminApiKeys(client)
+        self.reconciliation = AdminReconciliation(client)
+        self.analytics = AdminAnalytics(client)

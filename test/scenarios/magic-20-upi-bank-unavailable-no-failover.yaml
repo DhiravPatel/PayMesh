@@ -1,0 +1,22 @@
+# Magic amount ending 20: the customer is asked to pay, then the payer's bank is unavailable
+# (definitive). Server-to-server, with no checkout session to show a new intent in, PayMesh
+# does not fail over: the payment fails with upi_bank_unavailable and the merchant must
+# re-initiate with the customer (TST-FOV-006).
+name: magic-20-upi-bank-unavailable-no-failover
+tags: [fast]
+tenant: { connections: [primary: {}, secondary: {sandbox_scenario: success_after_action}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250020, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: upi_intent
+  - advance_clock: 3s
+  - expect:
+      payment.status: failed
+      payment.failure_code: upi_bank_unavailable
+      attempts: 1
+      attempts.0.failure_code: upi_bank_unavailable
+      events: [payment.created, payment.requires_action, payment.failed]
+      merchant_webhooks_delivered: 3
+      provider_calls: { primary.create: 1, secondary.create: 0 }

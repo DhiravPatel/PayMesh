@@ -1,0 +1,246 @@
+{{/* Chart name. */}}
+{{- define "paymesh.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* Fully qualified app name. */}}
+{{- define "paymesh.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "paymesh.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* Common labels. */}}
+{{- define "paymesh.labels" -}}
+helm.sh/chart: {{ include "paymesh.chart" . }}
+app.kubernetes.io/name: {{ include "paymesh.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+app.kubernetes.io/part-of: paymesh
+{{- end -}}
+
+{{/* Selector labels; call with (dict "ctx" . "component" "api"). */}}
+{{- define "paymesh.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "paymesh.name" .ctx }}
+app.kubernetes.io/instance: {{ .ctx.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end -}}
+
+{{- define "paymesh.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "paymesh.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "paymesh.image" -}}
+{{- if .Values.image.digest -}}
+{{- printf "%s@%s" .Values.image.repository .Values.image.digest -}}
+{{- else -}}
+{{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Name of the Secret holding database-url, master-key and secret-pepper. */}}
+{{- define "paymesh.secretName" -}}
+{{- if .Values.secrets.existingSecret -}}
+{{- .Values.secrets.existingSecret -}}
+{{- else -}}
+{{- include "paymesh.fullname" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Fail early on missing required values. */}}
+{{- define "paymesh.validate" -}}
+{{- if not .Values.config.publicBaseUrl -}}
+{{- fail "config.publicBaseUrl is required (PAYMESH_PUBLIC_BASE_URL)" -}}
+{{- end -}}
+{{- if not .Values.secrets.existingSecret -}}
+{{- $_ := required "secrets.databaseUrl is required when secrets.existingSecret is empty" .Values.secrets.databaseUrl -}}
+{{- $_ := required "secrets.masterKey (base64 of 32 bytes) is required when secrets.existingSecret is empty" .Values.secrets.masterKey -}}
+{{- $_ := required "secrets.secretPepper is required when secrets.existingSecret is empty" .Values.secrets.secretPepper -}}
+{{- end -}}
+{{- end -}}
+
+{{/* PAYMESH_* environment shared by api, worker and the migration job; call with (dict "ctx" . "mode" "api"). */}}
+{{- define "paymesh.env" -}}
+{{- $v := .ctx.Values -}}
+- name: PAYMESH_MODE
+  value: {{ .mode | quote }}
+- name: PAYMESH_ENVIRONMENT_MODE
+  value: {{ $v.config.environmentMode | quote }}
+- name: PAYMESH_HTTP_ADDR
+  value: ":8080"
+- name: PAYMESH_PUBLIC_BASE_URL
+  value: {{ $v.config.publicBaseUrl | quote }}
+- name: PAYMESH_DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "paymesh.secretName" .ctx }}
+      key: database-url
+- name: PAYMESH_DATABASE_MAX_CONNS
+  value: {{ $v.config.databaseMaxConns | quote }}
+- name: PAYMESH_KEK_PROVIDER
+  value: {{ $v.config.kekProvider | quote }}
+{{- if eq $v.config.kekProvider "file" }}
+- name: PAYMESH_MASTER_KEY_FILE
+  value: /etc/paymesh/keys/master.key
+{{- end }}
+{{- if $v.config.vault.addr }}
+- name: PAYMESH_VAULT_ADDR
+  value: {{ $v.config.vault.addr | quote }}
+- name: PAYMESH_VAULT_TRANSIT_KEY
+  value: {{ $v.config.vault.transitKey | quote }}
+{{- end }}
+- name: PAYMESH_SECRET_PEPPER
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "paymesh.secretName" .ctx }}
+      key: secret-pepper
+- name: PAYMESH_DATA_DIR
+  value: /var/lib/paymesh
+- name: PAYMESH_LOG_LEVEL
+  value: {{ $v.config.logLevel | quote }}
+- name: PAYMESH_SANDBOX_ENABLED
+  value: {{ $v.config.sandboxEnabled | quote }}
+- name: PAYMESH_WORKER_CONCURRENCY
+  value: {{ $v.config.workerConcurrency | quote }}
+- name: PAYMESH_WEBHOOK_MAX_ATTEMPTS
+  value: {{ $v.config.webhookMaxAttempts | quote }}
+- name: PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS
+  value: {{ $v.config.webhookAllowPrivateNetworks | quote }}
+- name: PAYMESH_IDEMPOTENCY_RETENTION
+  value: {{ $v.config.idempotencyRetention | quote }}
+- name: PAYMESH_INBOUND_PAYLOAD_RETENTION
+  value: {{ $v.config.inboundPayloadRetention | quote }}
+- name: PAYMESH_TRUSTED_PROXIES
+  value: {{ $v.config.trustedProxies | quote }}
+- name: PAYMESH_SESSION_SECURE_COOKIE
+  value: {{ $v.config.sessionSecureCookie | quote }}
+- name: PAYMESH_REDIS_URL
+  value: {{ $v.config.redisUrl | quote }}
+- name: PAYMESH_RABBITMQ_URL
+  value: {{ $v.config.rabbitmqUrl | quote }}
+- name: PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ $v.config.otlpEndpoint | quote }}
+- name: PAYMESH_TELEMETRY
+  value: {{ $v.config.telemetry | quote }}
+{{- if $v.secrets.licenseSecret }}
+- name: PAYMESH_LICENSE_FILE
+  value: /etc/paymesh/license/license
+{{- end }}
+{{- with $v.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{/* Volume mounts shared by all PayMesh containers. */}}
+{{- define "paymesh.volumeMounts" -}}
+- name: tmp
+  mountPath: /tmp
+- name: data
+  mountPath: /var/lib/paymesh
+{{- if eq .Values.config.kekProvider "file" }}
+- name: master-key
+  mountPath: /etc/paymesh/keys
+  readOnly: true
+{{- end }}
+{{- if .Values.secrets.licenseSecret }}
+- name: license
+  mountPath: /etc/paymesh/license
+  readOnly: true
+{{- end }}
+{{- end -}}
+
+{{/* Volumes shared by all PayMesh pods; call with (dict "ctx" . "persistent" true). */}}
+{{- define "paymesh.volumes" -}}
+{{- $v := .ctx.Values -}}
+- name: tmp
+  emptyDir:
+    sizeLimit: 256Mi
+- name: data
+{{- if and .persistent $v.persistence.enabled }}
+  persistentVolumeClaim:
+    claimName: {{ default (printf "%s-data" (include "paymesh.fullname" .ctx)) $v.persistence.existingClaim }}
+{{- else }}
+  emptyDir:
+    sizeLimit: 1Gi
+{{- end }}
+{{- if eq $v.config.kekProvider "file" }}
+# The Secret volume is root:65532 0440 (fsGroup); PayMesh rejects group-readable key files
+# (internal/vault LoadKeyFile, TST-SEC-005), so the key-init container copies it into a memory-backed
+# emptyDir as 65532:65532 0400.
+- name: master-key-src
+  secret:
+    secretName: {{ include "paymesh.secretName" .ctx }}
+    defaultMode: 0440
+    items:
+      - key: master-key
+        path: master.key
+- name: master-key
+  emptyDir:
+    medium: Memory
+    sizeLimit: 1Mi
+{{- end }}
+{{- if $v.secrets.licenseSecret }}
+- name: license
+  secret:
+    secretName: {{ $v.secrets.licenseSecret }}
+    defaultMode: 0440
+{{- end }}
+{{- end -}}
+
+{{/* Init container that installs the master key with mode 0400 (kekProvider=file). */}}
+{{- define "paymesh.initContainers" -}}
+{{- if eq .Values.config.kekProvider "file" }}
+initContainers:
+  - name: key-init
+    image: {{ .Values.keyInit.image | quote }}
+    imagePullPolicy: {{ .Values.keyInit.pullPolicy }}
+    command:
+      - sh
+      - -c
+      - umask 077 && cp /secret/master.key /etc/paymesh/keys/master.key && chmod 0400 /etc/paymesh/keys/master.key
+    securityContext:
+      {{- toYaml .Values.securityContext | nindent 6 }}
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {memory: 32Mi}
+    volumeMounts:
+      - name: master-key-src
+        mountPath: /secret
+        readOnly: true
+      - name: master-key
+        mountPath: /etc/paymesh/keys
+{{- end }}
+{{- end -}}
+
+{{/* Container lifecycle (optional pre-stop sleep). */}}
+{{- define "paymesh.lifecycle" -}}
+{{- if gt (int .Values.preStopSleepSeconds) 0 }}
+lifecycle:
+  preStop:
+    sleep:
+      seconds: {{ int .Values.preStopSleepSeconds }}
+{{- end }}
+{{- end -}}
+
+{{/* Pod annotations that roll pods when chart-managed secrets change. */}}
+{{- define "paymesh.checksums" -}}
+{{- if not .Values.secrets.existingSecret }}
+checksum/secret: {{ printf "%s|%s|%s" .Values.secrets.databaseUrl .Values.secrets.masterKey .Values.secrets.secretPepper | sha256sum }}
+{{- end }}
+{{- end -}}

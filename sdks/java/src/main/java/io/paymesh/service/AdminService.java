@@ -1,0 +1,915 @@
+package io.paymesh.service;
+
+import io.paymesh.PagedList;
+import io.paymesh.RequestOptions;
+import io.paymesh.model.PayMeshObject;
+import io.paymesh.net.ApiRequestor;
+import io.paymesh.net.ApiResponse;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Administration API ({@code /v1/admin}, spec 04 §4.11). Requires a key with the relevant scopes.
+ * Admin objects are returned untyped as {@link PayMeshObject}; request bodies are maps with
+ * snake_case keys, exactly as documented in the API reference.
+ */
+public final class AdminService {
+  private final Adapters adapters;
+  private final Connections connections;
+  private final RoutingPolicies routingPolicies;
+  private final Routing routing;
+  private final Risk risk;
+  private final WebhookEndpoints webhookEndpoints;
+  private final Events events;
+  private final Reconciliation reconciliation;
+  private final Analytics analytics;
+  private final ApiKeys apiKeys;
+  private final Users users;
+  private final Tenants tenants;
+  private final Audit audit;
+  private final Exports exports;
+  private final RequestLogs requestLogs;
+  private final Sandbox sandbox;
+  private final License license;
+  private final Files files;
+
+  public AdminService(ApiRequestor requestor) {
+    this.adapters = new Adapters(requestor);
+    this.connections = new Connections(requestor);
+    this.routingPolicies = new RoutingPolicies(requestor);
+    this.routing = new Routing(requestor);
+    this.risk = new Risk(requestor);
+    this.webhookEndpoints = new WebhookEndpoints(requestor);
+    this.events = new Events(requestor);
+    this.reconciliation = new Reconciliation(requestor);
+    this.analytics = new Analytics(requestor);
+    this.apiKeys = new ApiKeys(requestor);
+    this.users = new Users(requestor);
+    this.tenants = new Tenants(requestor);
+    this.audit = new Audit(requestor);
+    this.exports = new Exports(requestor);
+    this.requestLogs = new RequestLogs(requestor);
+    this.sandbox = new Sandbox(requestor);
+    this.license = new License(requestor);
+    this.files = new Files(requestor);
+  }
+
+  public Adapters adapters() {
+    return adapters;
+  }
+
+  public Connections connections() {
+    return connections;
+  }
+
+  public RoutingPolicies routingPolicies() {
+    return routingPolicies;
+  }
+
+  public Routing routing() {
+    return routing;
+  }
+
+  public Risk risk() {
+    return risk;
+  }
+
+  public WebhookEndpoints webhookEndpoints() {
+    return webhookEndpoints;
+  }
+
+  public Events events() {
+    return events;
+  }
+
+  public Reconciliation reconciliation() {
+    return reconciliation;
+  }
+
+  public Analytics analytics() {
+    return analytics;
+  }
+
+  public ApiKeys apiKeys() {
+    return apiKeys;
+  }
+
+  public Users users() {
+    return users;
+  }
+
+  public Tenants tenants() {
+    return tenants;
+  }
+
+  public Audit audit() {
+    return audit;
+  }
+
+  public Exports exports() {
+    return exports;
+  }
+
+  public RequestLogs requestLogs() {
+    return requestLogs;
+  }
+
+  public Sandbox sandbox() {
+    return sandbox;
+  }
+
+  public License license() {
+    return license;
+  }
+
+  public Files files() {
+    return files;
+  }
+
+  /** File uploads (multipart/form-data) for reconciliation files and dispute evidence. */
+  public static final class Files extends BaseService {
+    Files(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/files}; returns the file object (its id is the file_id). */
+    public PayMeshObject create(byte[] contents, String fileName, String purpose, String contentType) {
+      return create(contents, fileName, purpose, contentType, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(byte[] contents, String fileName, String purpose, String contentType, RequestOptions opts) {
+      Map<String, String> fields = new LinkedHashMap<>();
+      fields.put("purpose", purpose);
+      ApiResponse r = requestor.requestMultipart("/v1/admin/files", fields, "file", fileName, contents,
+          contentType == null ? "application/octet-stream" : contentType, opts);
+      return PayMeshObject.of(r.getBody(), r);
+    }
+  }
+
+  /** Installed adapters and their manifests. */
+  public static final class Adapters extends BaseService {
+    Adapters(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/adapters} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/adapters", params, opts, PayMeshObject.class);
+    }
+  }
+
+  /** Provider connections (04 §4.11.1). Responses never include credential values. */
+  public static final class Connections extends BaseService {
+    Connections(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/connections} */
+    public PayMeshObject create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/connections", params, opts);
+    }
+
+    /** {@code GET /v1/admin/connections} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/connections", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code GET /v1/admin/connections/{id}} */
+    public PayMeshObject retrieve(String id) {
+      return retrieve(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieve(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/connections/%s", id), null, opts);
+    }
+
+    /** {@code PATCH /v1/admin/connections/{id}} */
+    public PayMeshObject update(String id, Map<String, Object> params) {
+      return update(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject update(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("PATCH", path("/v1/admin/connections/%s", id), params, opts);
+    }
+
+    /** {@code POST /v1/admin/connections/{id}/validate} */
+    public PayMeshObject validate(String id) {
+      return validate(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject validate(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/connections/%s/validate", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/connections/{id}/rotate_credentials} */
+    public PayMeshObject rotateCredentials(String id, Map<String, Object> params) {
+      return rotateCredentials(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject rotateCredentials(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/connections/%s/rotate_credentials", id), params, opts);
+    }
+
+    /** {@code POST /v1/admin/connections/{id}/disable} */
+    public PayMeshObject disable(String id) {
+      return disable(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject disable(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/connections/%s/disable", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/connections/{id}/enable} */
+    public PayMeshObject enable(String id) {
+      return enable(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject enable(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/connections/%s/enable", id), null, opts);
+    }
+
+    /** {@code GET /v1/admin/connections/{id}/health} */
+    public PayMeshObject health(String id) {
+      return health(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject health(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/connections/%s/health", id), null, opts);
+    }
+
+    /** {@code GET /v1/admin/connections/{id}/capabilities} */
+    public PayMeshObject capabilities(String id) {
+      return capabilities(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject capabilities(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/connections/%s/capabilities", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/connections/{id}/health/override} {@code {method, state: forced_open|forced_closed|auto}} */
+    public PayMeshObject overrideHealth(String id, Map<String, Object> params) {
+      return overrideHealth(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject overrideHealth(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/connections/%s/health/override", id), params, opts);
+    }
+  }
+
+  /** Routing policies (04 §4.11.2). */
+  public static final class RoutingPolicies extends BaseService {
+    RoutingPolicies(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/routing_policies} */
+    public PayMeshObject create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/routing_policies", params, opts);
+    }
+
+    /** {@code GET /v1/admin/routing_policies} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/routing_policies", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code GET /v1/admin/routing_policies/{id}} */
+    public PayMeshObject retrieve(String id) {
+      return retrieve(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieve(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/routing_policies/%s", id), null, opts);
+    }
+
+    /** {@code PUT /v1/admin/routing_policies/{id}} */
+    public PayMeshObject update(String id, Map<String, Object> params) {
+      return update(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject update(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("PUT", path("/v1/admin/routing_policies/%s", id), params, opts);
+    }
+
+    /** {@code POST /v1/admin/routing_policies/{id}/validate} */
+    public PayMeshObject validate(String id) {
+      return validate(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject validate(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/routing_policies/%s/validate", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/routing_policies/{id}/activate} */
+    public PayMeshObject activate(String id) {
+      return activate(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject activate(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/routing_policies/%s/activate", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/routing_policies/{id}/rollback} {@code {version: 3}} */
+    public PayMeshObject rollback(String id, Map<String, Object> params) {
+      return rollback(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject rollback(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/routing_policies/%s/rollback", id), params, opts);
+    }
+
+    /** {@code GET /v1/admin/routing_policies/{id}/versions} */
+    public PagedList<PayMeshObject> listVersions(String id, Map<String, Object> params) {
+      return listVersions(id, params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listVersions(String id, Map<String, Object> params, RequestOptions opts) {
+      return list(path("/v1/admin/routing_policies/%s/versions", id), params, opts, PayMeshObject.class);
+    }
+  }
+
+  /** Routing simulation and decisions. */
+  public static final class Routing extends BaseService {
+    Routing(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/routing/simulate} */
+    public PayMeshObject simulate(Map<String, Object> params) {
+      return simulate(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject simulate(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/routing/simulate", params, opts);
+    }
+
+    /** {@code GET /v1/admin/routing/decisions} */
+    public PagedList<PayMeshObject> listDecisions(Map<String, Object> params) {
+      return listDecisions(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listDecisions(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/routing/decisions", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code GET /v1/admin/routing/decisions/{id}} */
+    public PayMeshObject retrieveDecision(String id) {
+      return retrieveDecision(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieveDecision(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/routing/decisions/%s", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/routing/decisions/{id}/replay} */
+    public PayMeshObject replayDecision(String id) {
+      return replayDecision(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject replayDecision(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/routing/decisions/%s/replay", id), null, opts);
+    }
+  }
+
+  /** Risk rules and blocklists (04 §4.11.3). */
+  public static final class Risk extends BaseService {
+    Risk(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/risk_rules} */
+    public PayMeshObject retrieveRules() {
+      return retrieveRules(RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieveRules(RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/risk_rules", null, opts);
+    }
+
+    /** {@code PUT /v1/admin/risk_rules} */
+    public PayMeshObject updateRules(Map<String, Object> params) {
+      return updateRules(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject updateRules(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("PUT", "/v1/admin/risk_rules", params, opts);
+    }
+
+    /** {@code POST /v1/admin/risk/simulate} */
+    public PayMeshObject simulate(Map<String, Object> params) {
+      return simulate(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject simulate(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/risk/simulate", params, opts);
+    }
+
+    /** {@code GET /v1/admin/blocklists/{id}/entries} */
+    public PagedList<PayMeshObject> listBlocklistEntries(String id, Map<String, Object> params) {
+      return listBlocklistEntries(id, params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listBlocklistEntries(String id, Map<String, Object> params, RequestOptions opts) {
+      return list(path("/v1/admin/blocklists/%s/entries", id), params, opts, PayMeshObject.class);
+    }
+
+    /** {@code POST /v1/admin/blocklists/{id}/entries} */
+    public PayMeshObject createBlocklistEntry(String id, Map<String, Object> params) {
+      return createBlocklistEntry(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject createBlocklistEntry(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/blocklists/%s/entries", id), params, opts);
+    }
+
+    /** {@code DELETE /v1/admin/blocklists/{id}/entries/{id}} */
+    public PayMeshObject deleteBlocklistEntry(String id, String entryId) {
+      return deleteBlocklistEntry(id, entryId, RequestOptions.NONE);
+    }
+
+    public PayMeshObject deleteBlocklistEntry(String id, String entryId, RequestOptions opts) {
+      return requestObject("DELETE", path("/v1/admin/blocklists/%s/entries/%s", id, entryId), null, opts);
+    }
+  }
+
+  /** Webhook endpoints (04 §4.11.4). The secret is returned only on create/rotate. */
+  public static final class WebhookEndpoints extends BaseService {
+    WebhookEndpoints(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/webhook_endpoints} */
+    public PayMeshObject create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/webhook_endpoints", params, opts);
+    }
+
+    /** {@code GET /v1/admin/webhook_endpoints} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/webhook_endpoints", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code GET /v1/admin/webhook_endpoints/{id}} */
+    public PayMeshObject retrieve(String id) {
+      return retrieve(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieve(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/webhook_endpoints/%s", id), null, opts);
+    }
+
+    /** {@code PATCH /v1/admin/webhook_endpoints/{id}} */
+    public PayMeshObject update(String id, Map<String, Object> params) {
+      return update(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject update(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("PATCH", path("/v1/admin/webhook_endpoints/%s", id), params, opts);
+    }
+
+    /** {@code DELETE /v1/admin/webhook_endpoints/{id}} */
+    public PayMeshObject delete(String id) {
+      return delete(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject delete(String id, RequestOptions opts) {
+      return requestObject("DELETE", path("/v1/admin/webhook_endpoints/%s", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/webhook_endpoints/{id}/rotate_secret} {@code {overlap_hours: 24}} */
+    public PayMeshObject rotateSecret(String id, Map<String, Object> params) {
+      return rotateSecret(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject rotateSecret(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/webhook_endpoints/%s/rotate_secret", id), params, opts);
+    }
+
+    /** {@code POST /v1/admin/webhook_endpoints/{id}/test} {@code {event_type}} */
+    public PayMeshObject test(String id, Map<String, Object> params) {
+      return test(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject test(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/webhook_endpoints/%s/test", id), params, opts);
+    }
+
+    /** {@code POST /v1/admin/webhook_endpoints/{id}/pause} */
+    public PayMeshObject pause(String id) {
+      return pause(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject pause(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/webhook_endpoints/%s/pause", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/webhook_endpoints/{id}/resume} */
+    public PayMeshObject resume(String id) {
+      return resume(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject resume(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/webhook_endpoints/%s/resume", id), null, opts);
+    }
+
+    /** {@code GET /v1/admin/webhook_endpoints/{id}/deliveries} */
+    public PagedList<PayMeshObject> listDeliveries(String id, Map<String, Object> params) {
+      return listDeliveries(id, params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listDeliveries(String id, Map<String, Object> params, RequestOptions opts) {
+      return list(path("/v1/admin/webhook_endpoints/%s/deliveries", id), params, opts, PayMeshObject.class);
+    }
+  }
+
+  /** Event redelivery. */
+  public static final class Events extends BaseService {
+    Events(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/events/{id}/redeliver} {@code {endpoint_id}} */
+    public PayMeshObject redeliver(String id, Map<String, Object> params) {
+      return redeliver(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject redeliver(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/events/%s/redeliver", id), params, opts);
+    }
+  }
+
+  /** Reconciliation (04 §4.11.5). */
+  public static final class Reconciliation extends BaseService {
+    Reconciliation(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/reconciliation/runs} */
+    public PayMeshObject createRun(Map<String, Object> params) {
+      return createRun(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject createRun(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/reconciliation/runs", params, opts);
+    }
+
+    /** {@code GET /v1/admin/reconciliation/runs} */
+    public PagedList<PayMeshObject> listRuns(Map<String, Object> params) {
+      return listRuns(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listRuns(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/reconciliation/runs", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code GET /v1/admin/reconciliation/runs/{id}} */
+    public PayMeshObject retrieveRun(String id) {
+      return retrieveRun(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieveRun(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/reconciliation/runs/%s", id), null, opts);
+    }
+
+    /** {@code GET /v1/admin/reconciliation/runs/{id}/items} */
+    public PagedList<PayMeshObject> listItems(String id, Map<String, Object> params) {
+      return listItems(id, params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listItems(String id, Map<String, Object> params, RequestOptions opts) {
+      return list(path("/v1/admin/reconciliation/runs/%s/items", id), params, opts, PayMeshObject.class);
+    }
+
+    /** {@code POST /v1/admin/reconciliation/items/{id}/resolve} {@code {resolution, note}} */
+    public PayMeshObject resolveItem(String id, Map<String, Object> params) {
+      return resolveItem(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject resolveItem(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/reconciliation/items/%s/resolve", id), params, opts);
+    }
+
+    /** {@code GET /v1/admin/reconciliation/fee_audit} */
+    public PayMeshObject feeAudit(Map<String, Object> params) {
+      return feeAudit(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject feeAudit(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/reconciliation/fee_audit", params, opts);
+    }
+  }
+
+  /** Analytics (04 §4.11.6). */
+  public static final class Analytics extends BaseService {
+    Analytics(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/analytics/overview} */
+    public PayMeshObject overview(Map<String, Object> params) {
+      return overview(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject overview(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/analytics/overview", params, opts);
+    }
+
+    /** {@code GET /v1/admin/analytics/summary} */
+    public PayMeshObject summary(Map<String, Object> params) {
+      return summary(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject summary(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/analytics/summary", params, opts);
+    }
+
+    /** {@code GET /v1/admin/analytics/timeseries} */
+    public PayMeshObject timeseries(Map<String, Object> params) {
+      return timeseries(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject timeseries(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/analytics/timeseries", params, opts);
+    }
+  }
+
+  /** API keys. The secret is returned only on create/roll. */
+  public static final class ApiKeys extends BaseService {
+    ApiKeys(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/api_keys} */
+    public PayMeshObject create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/api_keys", params, opts);
+    }
+
+    /** {@code GET /v1/admin/api_keys} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/api_keys", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code POST /v1/admin/api_keys/{id}/roll} */
+    public PayMeshObject roll(String id, Map<String, Object> params) {
+      return roll(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject roll(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/api_keys/%s/roll", id), params, opts);
+    }
+
+    /** {@code DELETE /v1/admin/api_keys/{id}} */
+    public PayMeshObject delete(String id) {
+      return delete(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject delete(String id, RequestOptions opts) {
+      return requestObject("DELETE", path("/v1/admin/api_keys/%s", id), null, opts);
+    }
+  }
+
+  /** Dashboard users of the current tenant. */
+  public static final class Users extends BaseService {
+    Users(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/users} */
+    public PayMeshObject create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/users", params, opts);
+    }
+
+    /** {@code GET /v1/admin/users} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/users", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code PATCH /v1/admin/users/{id}} */
+    public PayMeshObject update(String id, Map<String, Object> params) {
+      return update(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject update(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("PATCH", path("/v1/admin/users/%s", id), params, opts);
+    }
+
+    /** {@code DELETE /v1/admin/users/{id}} */
+    public PayMeshObject delete(String id) {
+      return delete(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject delete(String id, RequestOptions opts) {
+      return requestObject("DELETE", path("/v1/admin/users/%s", id), null, opts);
+    }
+  }
+
+  /** Current tenant and platform sub-tenants. */
+  public static final class Tenants extends BaseService {
+    Tenants(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/tenant} */
+    public PayMeshObject retrieveCurrent() {
+      return retrieveCurrent(RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieveCurrent(RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/tenant", null, opts);
+    }
+
+    /** {@code PATCH /v1/admin/tenant} */
+    public PayMeshObject updateCurrent(Map<String, Object> params) {
+      return updateCurrent(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject updateCurrent(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("PATCH", "/v1/admin/tenant", params, opts);
+    }
+
+    /** {@code POST /v1/admin/tenants} */
+    public PayMeshObject create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/tenants", params, opts);
+    }
+
+    /** {@code GET /v1/admin/tenants} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/tenants", params, opts, PayMeshObject.class);
+    }
+  }
+
+  /** Append-only audit log. */
+  public static final class Audit extends BaseService {
+    Audit(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/audit_events} */
+    public PagedList<PayMeshObject> listEvents(Map<String, Object> params) {
+      return listEvents(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listEvents(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/audit_events", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code POST /v1/admin/audit/verify} */
+    public PayMeshObject verify(Map<String, Object> params) {
+      return verify(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject verify(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/audit/verify", params, opts);
+    }
+  }
+
+  /** Data exports (04 §4.11.8). */
+  public static final class Exports extends BaseService {
+    Exports(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/exports} */
+    public PayMeshObject create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/exports", params, opts);
+    }
+
+    /** {@code GET /v1/admin/exports} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/exports", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code GET /v1/admin/exports/{id}} */
+    public PayMeshObject retrieve(String id) {
+      return retrieve(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieve(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/exports/%s", id), null, opts);
+    }
+
+    /** {@code GET /v1/admin/exports/{id}/download}: raw file contents (CSV or JSONL). */
+    public byte[] download(String id) {
+      return download(id, RequestOptions.NONE);
+    }
+
+    public byte[] download(String id, RequestOptions opts) {
+      return requestor.request("GET", path("/v1/admin/exports/%s/download", id), null, opts).getRawBody();
+    }
+  }
+
+  /** API request logs. */
+  public static final class RequestLogs extends BaseService {
+    RequestLogs(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/request_logs} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/request_logs", params, opts, PayMeshObject.class);
+    }
+  }
+
+  /** Sandbox clock (test environment only). */
+  public static final class Sandbox extends BaseService {
+    Sandbox(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/sandbox/clock} */
+    public PayMeshObject retrieveClock() {
+      return retrieveClock(RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieveClock(RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/sandbox/clock", null, opts);
+    }
+
+    /** {@code POST /v1/admin/sandbox/clock/advance} {@code {duration: "10m"}} */
+    public PayMeshObject advanceClock(Map<String, Object> params) {
+      return advanceClock(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject advanceClock(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/sandbox/clock/advance", params, opts);
+    }
+  }
+
+  /** Enterprise licence information. */
+  public static final class License extends BaseService {
+    License(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/license} */
+    public PayMeshObject retrieve() {
+      return retrieve(RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieve(RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/license", null, opts);
+    }
+  }
+}

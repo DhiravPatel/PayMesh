@@ -1,0 +1,670 @@
+package paymesh
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Enumerations are plain string types. The API may add new values at any time
+// (04 §4.1): unknown values decode without error and should be handled with a
+// default branch.
+
+// PaymentStatus is the payment state (03 §3.6).
+type PaymentStatus string
+
+// Payment statuses.
+const (
+	PaymentStatusCreated                PaymentStatus = "created"
+	PaymentStatusRequiresReview         PaymentStatus = "requires_review"
+	PaymentStatusRequiresCustomerAction PaymentStatus = "requires_customer_action"
+	PaymentStatusProcessing             PaymentStatus = "processing"
+	PaymentStatusAuthorized             PaymentStatus = "authorized"
+	PaymentStatusSucceeded              PaymentStatus = "succeeded"
+	PaymentStatusFailed                 PaymentStatus = "failed"
+	PaymentStatusCancelled              PaymentStatus = "cancelled"
+	PaymentStatusExpired                PaymentStatus = "expired"
+)
+
+// IsTerminal reports whether the status is terminal (late success may still move
+// failed/expired/cancelled payments to succeeded).
+func (s PaymentStatus) IsTerminal() bool {
+	switch s {
+	case PaymentStatusSucceeded, PaymentStatusFailed, PaymentStatusCancelled, PaymentStatusExpired:
+		return true
+	}
+	return false
+}
+
+// AttemptStatus is a payment attempt state (03 §3.7).
+type AttemptStatus string
+
+// Attempt statuses.
+const (
+	AttemptStatusInitialized    AttemptStatus = "initialized"
+	AttemptStatusRequestSent    AttemptStatus = "request_sent"
+	AttemptStatusRequiresAction AttemptStatus = "requires_action"
+	AttemptStatusProcessing     AttemptStatus = "processing"
+	AttemptStatusAuthorized     AttemptStatus = "authorized"
+	AttemptStatusSucceeded      AttemptStatus = "succeeded"
+	AttemptStatusFailed         AttemptStatus = "failed"
+	AttemptStatusCancelled      AttemptStatus = "cancelled"
+	AttemptStatusExpired        AttemptStatus = "expired"
+	AttemptStatusUnknown        AttemptStatus = "unknown"
+)
+
+// PaymentMethodType is the payment method family.
+type PaymentMethodType string
+
+// Payment method types.
+const (
+	MethodUPI              PaymentMethodType = "upi"
+	MethodCard             PaymentMethodType = "card"
+	MethodNetbanking       PaymentMethodType = "netbanking"
+	MethodWallet           PaymentMethodType = "wallet"
+	MethodEMI              PaymentMethodType = "emi"
+	MethodBNPL             PaymentMethodType = "bnpl"
+	MethodBankTransfer     PaymentMethodType = "bank_transfer"
+	MethodPaylater         PaymentMethodType = "paylater"
+	MethodInternationalAPM PaymentMethodType = "international_apm"
+)
+
+// UPIFlow is the UPI flow.
+type UPIFlow string
+
+// UPI flows.
+const (
+	UPIIntent  UPIFlow = "intent"
+	UPIQR      UPIFlow = "qr"
+	UPICollect UPIFlow = "collect"
+)
+
+// CaptureMethod controls automatic or manual capture.
+type CaptureMethod string
+
+// Capture methods.
+const (
+	CaptureAutomatic CaptureMethod = "automatic"
+	CaptureManual    CaptureMethod = "manual"
+)
+
+// RefundStatusSummary is the payment-level refund_status.
+type RefundStatusSummary string
+
+// Payment refund_status values.
+const (
+	RefundStatusNone    RefundStatusSummary = "none"
+	RefundStatusPartial RefundStatusSummary = "partial"
+	RefundStatusFull    RefundStatusSummary = "full"
+)
+
+// NextActionType is the kind of client action required (03 §3.8).
+type NextActionType string
+
+// Next action types.
+const (
+	NextActionRedirect            NextActionType = "redirect"
+	NextActionUPIIntent           NextActionType = "upi_intent"
+	NextActionUPIQR               NextActionType = "upi_qr"
+	NextActionUPICollectPending   NextActionType = "upi_collect_pending"
+	NextActionSDKHandoff          NextActionType = "sdk_handoff"
+	NextActionDisplayBankTransfer NextActionType = "display_bank_transfer"
+	NextActionAwaitOTP            NextActionType = "await_otp"
+)
+
+// RefundStatus is a refund state (03 §3.11).
+type RefundStatus string
+
+// Refund statuses.
+const (
+	RefundPending    RefundStatus = "pending"
+	RefundProcessing RefundStatus = "processing"
+	RefundSucceeded  RefundStatus = "succeeded"
+	RefundFailed     RefundStatus = "failed"
+	RefundUnknown    RefundStatus = "unknown"
+	RefundCancelled  RefundStatus = "cancelled"
+)
+
+// MandateStatus is a mandate state (03 §3.12).
+type MandateStatus string
+
+// Mandate statuses.
+const (
+	MandateCreated                MandateStatus = "created"
+	MandateRequiresCustomerAction MandateStatus = "requires_customer_action"
+	MandatePendingConfirmation    MandateStatus = "pending_confirmation"
+	MandateActive                 MandateStatus = "active"
+	MandatePaused                 MandateStatus = "paused"
+	MandateRevoked                MandateStatus = "revoked"
+	MandateExpired                MandateStatus = "expired"
+	MandateFailed                 MandateStatus = "failed"
+)
+
+// DisputeStatus is a dispute state (03 §3.13).
+type DisputeStatus string
+
+// Dispute statuses.
+const (
+	DisputeNeedsResponse        DisputeStatus = "needs_response"
+	DisputeUnderReview          DisputeStatus = "under_review"
+	DisputeWon                  DisputeStatus = "won"
+	DisputeLost                 DisputeStatus = "lost"
+	DisputeAccepted             DisputeStatus = "accepted"
+	DisputeWarningNeedsResponse DisputeStatus = "warning_needs_response"
+	DisputeWarningClosed        DisputeStatus = "warning_closed"
+)
+
+// CheckoutSessionStatus is a checkout session state.
+type CheckoutSessionStatus string
+
+// Checkout session statuses.
+const (
+	CheckoutSessionOpen      CheckoutSessionStatus = "open"
+	CheckoutSessionComplete  CheckoutSessionStatus = "complete"
+	CheckoutSessionExpired   CheckoutSessionStatus = "expired"
+	CheckoutSessionCancelled CheckoutSessionStatus = "cancelled"
+)
+
+// ---- payment method ----
+
+// PaymentMethod is the payment method object (04 §4.3.2). In responses it mirrors
+// the request (UPI VPA masked as payer_vpa_masked) and adds Details.
+type PaymentMethod struct {
+	Type         PaymentMethodType    `json:"type"`
+	UPI          *UPIOptions          `json:"upi,omitempty"`
+	Card         *CardOptions         `json:"card,omitempty"`
+	Netbanking   *NetbankingOptions   `json:"netbanking,omitempty"`
+	Wallet       *WalletOptions       `json:"wallet,omitempty"`
+	EMI          *EMIOptions          `json:"emi,omitempty"`
+	BNPL         *BNPLOptions         `json:"bnpl,omitempty"`
+	BankTransfer *BankTransferOptions `json:"bank_transfer,omitempty"`
+	// Details holds provider-reported masked method details (responses only).
+	Details map[string]any `json:"details,omitempty"`
+}
+
+// UnmarshalJSON accepts both the object form and the string shorthand ("upi").
+func (m *PaymentMethod) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*m = PaymentMethod{Type: PaymentMethodType(s)}
+		return nil
+	}
+	type alias PaymentMethod
+	var a alias
+	if err := json.Unmarshal(b, &a); err != nil {
+		return err
+	}
+	*m = PaymentMethod(a)
+	return nil
+}
+
+// UPIOptions are UPI method options.
+type UPIOptions struct {
+	Flow           UPIFlow `json:"flow,omitempty"`
+	VPA            string  `json:"vpa,omitempty"`
+	PayerVPAMasked string  `json:"payer_vpa_masked,omitempty"`
+}
+
+// CardOptions are card method options.
+type CardOptions struct {
+	Token             string `json:"token,omitempty"`
+	NetworkPreference string `json:"network_preference,omitempty"`
+	Installments      *int   `json:"installments,omitempty"`
+	ProviderHosted    bool   `json:"provider_hosted,omitempty"`
+}
+
+// NetbankingOptions are net banking options.
+type NetbankingOptions struct {
+	BankCode string `json:"bank_code,omitempty"`
+}
+
+// WalletOptions are wallet options.
+type WalletOptions struct {
+	Provider string `json:"provider,omitempty"`
+}
+
+// EMIOptions are EMI options.
+type EMIOptions struct {
+	Kind         string `json:"kind,omitempty"`
+	TenureMonths int    `json:"tenure_months,omitempty"`
+	BankCode     string `json:"bank_code,omitempty"`
+}
+
+// BNPLOptions are buy-now-pay-later options.
+type BNPLOptions struct {
+	Provider string `json:"provider,omitempty"`
+}
+
+// BankTransferOptions are bank transfer options.
+type BankTransferOptions struct {
+	Kind string `json:"kind,omitempty"`
+}
+
+// ---- next action ----
+
+// NextAction describes what the client must do (03 §3.8). Exactly one of the
+// type-specific fields is set, matching Type. checkout_url on the payment handles
+// every next action if you prefer a redirect.
+type NextAction struct {
+	Type                NextActionType             `json:"type"`
+	Redirect            *RedirectAction            `json:"redirect,omitempty"`
+	UPIIntent           *UPIIntentAction           `json:"upi_intent,omitempty"`
+	UPIQR               *UPIQRAction               `json:"upi_qr,omitempty"`
+	UPICollectPending   *UPICollectPendingAction   `json:"upi_collect_pending,omitempty"`
+	SDKHandoff          *SDKHandoffAction          `json:"sdk_handoff,omitempty"`
+	DisplayBankTransfer *DisplayBankTransferAction `json:"display_bank_transfer,omitempty"`
+	AwaitOTP            *AwaitOTPAction            `json:"await_otp,omitempty"`
+}
+
+// RedirectAction: redirect the customer.
+type RedirectAction struct {
+	URL        string            `json:"url"`
+	Method     string            `json:"method,omitempty"`
+	FormFields map[string]string `json:"form_fields,omitempty"`
+}
+
+// UPIIntentAction: open the UPI deep link on mobile.
+type UPIIntentAction struct {
+	IntentURL       string            `json:"intent_url"`
+	AppSpecificURLs map[string]string `json:"app_specific_urls,omitempty"`
+}
+
+// UPIQRAction: render a UPI QR code.
+type UPIQRAction struct {
+	QRPayload  string     `json:"qr_payload"`
+	QRImageURL string     `json:"qr_image_url,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+}
+
+// UPICollectPendingAction: customer must approve a collect request.
+type UPICollectPendingAction struct {
+	VPAMasked string     `json:"vpa_masked,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// SDKHandoffAction: a provider client SDK must complete the payment.
+type SDKHandoffAction struct {
+	Provider      string          `json:"provider"`
+	ClientPayload json.RawMessage `json:"client_payload,omitempty"`
+	SDKMinVersion string          `json:"sdk_min_version,omitempty"`
+}
+
+// DisplayBankTransferAction: show bank transfer instructions.
+type DisplayBankTransferAction struct {
+	AccountNumber string     `json:"account_number,omitempty"`
+	IFSC          string     `json:"ifsc,omitempty"`
+	Routing       string     `json:"routing,omitempty"`
+	Reference     string     `json:"reference,omitempty"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+}
+
+// AwaitOTPAction: collect an OTP from the customer.
+type AwaitOTPAction struct {
+	OTPLength   int `json:"otp_length,omitempty"`
+	ResendAfter int `json:"resend_after,omitempty"`
+}
+
+// ---- payment ----
+
+// Payment is a payment object (04 §4.3.1).
+type Payment struct {
+	ID                  string              `json:"id"`
+	Object              string              `json:"object"`
+	OrderID             string              `json:"order_id"`
+	Amount              int64               `json:"amount"`
+	Currency            string              `json:"currency"`
+	Status              PaymentStatus       `json:"status"`
+	OutcomeUncertain    bool                `json:"outcome_uncertain"`
+	PaymentMethod       *PaymentMethod      `json:"payment_method,omitempty"`
+	CaptureMethod       CaptureMethod       `json:"capture_method,omitempty"`
+	Provider            string              `json:"provider,omitempty"`
+	ConnectionID        string              `json:"connection_id,omitempty"`
+	NextAction          *NextAction         `json:"next_action,omitempty"`
+	CheckoutURL         string              `json:"checkout_url,omitempty"`
+	AmountCapturable    int64               `json:"amount_capturable"`
+	AmountCaptured      int64               `json:"amount_captured"`
+	AmountRefunded      int64               `json:"amount_refunded"`
+	AmountRefundPending int64               `json:"amount_refund_pending"`
+	RefundStatus        RefundStatusSummary `json:"refund_status,omitempty"`
+	LateSuccess         bool                `json:"late_success"`
+	FailureCode         string              `json:"failure_code,omitempty"`
+	FailureMessage      string              `json:"failure_message,omitempty"`
+	CustomerID          string              `json:"customer_id,omitempty"`
+	MandateID           string              `json:"mandate_id,omitempty"`
+	CheckoutSessionID   string              `json:"checkout_session_id,omitempty"`
+	Description         string              `json:"description,omitempty"`
+	ReturnURL           string              `json:"return_url,omitempty"`
+	Simulated           bool                `json:"simulated,omitempty"`
+	ExpiresAt           *time.Time          `json:"expires_at,omitempty"`
+	CreatedAt           time.Time           `json:"created_at"`
+	UpdatedAt           time.Time           `json:"updated_at"`
+	Livemode            bool                `json:"livemode"`
+	Metadata            map[string]string   `json:"metadata,omitempty"`
+	// Attempts is populated with expand[]=attempts.
+	Attempts []PaymentAttempt `json:"attempts,omitempty"`
+	// Refunds is populated with expand[]=refunds.
+	Refunds []Refund `json:"refunds,omitempty"`
+}
+
+// PaymentAttempt is one provider attempt of a payment.
+type PaymentAttempt struct {
+	ID              string        `json:"id"`
+	Object          string        `json:"object"`
+	Sequence        int           `json:"sequence"`
+	Provider        string        `json:"provider"`
+	ConnectionID    string        `json:"connection_id"`
+	Status          AttemptStatus `json:"status"`
+	ReachedProvider string        `json:"reached_provider,omitempty"`
+	ReachedCustomer string        `json:"reached_customer,omitempty"`
+	FailureCode     string        `json:"failure_code,omitempty"`
+	FailureCategory string        `json:"failure_category,omitempty"`
+	FailoverReason  string        `json:"failover_reason,omitempty"`
+	// ThreeDSRequested: PayMesh asked the provider to run 3-D Secure on this attempt.
+	ThreeDSRequested bool `json:"three_ds_requested,omitempty"`
+	// ReattemptReason is set on a same-connection re-attempt that is not a failover
+	// (authentication_required: re-attempted with 3-D Secure).
+	ReattemptReason   string     `json:"reattempt_reason,omitempty"`
+	ProviderPaymentID string     `json:"provider_payment_id,omitempty"`
+	ProviderOrderID   string     `json:"provider_order_id,omitempty"`
+	ProviderReference string     `json:"provider_reference,omitempty"`
+	RRN               string     `json:"rrn,omitempty"`
+	UTR               string     `json:"utr,omitempty"`
+	ARN               string     `json:"arn,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	RequestSentAt     *time.Time `json:"request_sent_at,omitempty"`
+	CompletedAt       *time.Time `json:"completed_at,omitempty"`
+}
+
+// Timeline is the payment timeline (14 §14.2).
+type Timeline struct {
+	PaymentID string          `json:"payment_id"`
+	Entries   []TimelineEntry `json:"entries"`
+}
+
+// TimelineEntry is one timeline row. Kind is one of routing, attempt,
+// observation, failover, inquiry, event, webhook_delivery, inbound_webhook, refund.
+type TimelineEntry struct {
+	At        time.Time      `json:"at"`
+	Kind      string         `json:"kind"`
+	AttemptID string         `json:"attempt_id,omitempty"`
+	Message   string         `json:"message"`
+	Details   map[string]any `json:"details,omitempty"`
+}
+
+// ---- refund ----
+
+// Refund is a refund object (04 §4.5.1).
+type Refund struct {
+	ID               string            `json:"id"`
+	Object           string            `json:"object"`
+	PaymentID        string            `json:"payment_id"`
+	Amount           int64             `json:"amount"`
+	Currency         string            `json:"currency"`
+	Status           RefundStatus      `json:"status"`
+	Provider         string            `json:"provider,omitempty"`
+	ProviderRefundID string            `json:"provider_refund_id,omitempty"`
+	SpeedRequested   string            `json:"speed_requested,omitempty"`
+	SpeedProcessed   string            `json:"speed_processed,omitempty"`
+	ARN              string            `json:"arn,omitempty"`
+	UTR              string            `json:"utr,omitempty"`
+	RRN              string            `json:"rrn,omitempty"`
+	Reason           string            `json:"reason,omitempty"`
+	RefundReference  string            `json:"refund_reference,omitempty"`
+	FailureCode      string            `json:"failure_code,omitempty"`
+	Origin           string            `json:"origin,omitempty"`
+	Metadata         map[string]string `json:"metadata,omitempty"`
+	CreatedAt        time.Time         `json:"created_at"`
+	UpdatedAt        time.Time         `json:"updated_at"`
+	Livemode         bool              `json:"livemode"`
+}
+
+// ---- checkout session ----
+
+// CheckoutSessionUI configures the hosted/embedded checkout.
+type CheckoutSessionUI struct {
+	Mode   string            `json:"mode,omitempty"`
+	Locale string            `json:"locale,omitempty"`
+	Theme  map[string]string `json:"theme,omitempty"`
+}
+
+// CheckoutSession is a checkout session (cs_...).
+type CheckoutSession struct {
+	ID             string                `json:"id"`
+	Object         string                `json:"object"`
+	Status         CheckoutSessionStatus `json:"status"`
+	Amount         int64                 `json:"amount"`
+	Currency       string                `json:"currency"`
+	OrderID        string                `json:"order_id"`
+	AllowedMethods []PaymentMethodType   `json:"allowed_methods,omitempty"`
+	MethodOrder    []PaymentMethodType   `json:"method_order,omitempty"`
+	URL            string                `json:"url"`
+	// ClientSecret is returned only by the create call.
+	ClientSecret string             `json:"client_secret,omitempty"`
+	PaymentID    string             `json:"payment_id,omitempty"`
+	ReturnURL    string             `json:"return_url,omitempty"`
+	UI           *CheckoutSessionUI `json:"ui,omitempty"`
+	ExpiresAt    time.Time          `json:"expires_at"`
+	CreatedAt    time.Time          `json:"created_at"`
+	Livemode     bool               `json:"livemode"`
+	Metadata     map[string]string  `json:"metadata,omitempty"`
+}
+
+// ---- customer ----
+
+// Customer is a customer object. PII fields are masked unless expanded with
+// expand[]=customer_pii and scope customers:read_pii.
+type Customer struct {
+	ID         string            `json:"id"`
+	Object     string            `json:"object"`
+	Reference  string            `json:"reference,omitempty"`
+	Name       string            `json:"name,omitempty"`
+	Email      string            `json:"email,omitempty"`
+	Phone      string            `json:"phone,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	Anonymised bool              `json:"anonymised"`
+	CreatedAt  time.Time         `json:"created_at"`
+	Livemode   bool              `json:"livemode"`
+}
+
+// PaymentMethodToken is a saved payment method (pmt_..., 04 §4.6).
+type PaymentMethodToken struct {
+	ID                string            `json:"id"`
+	Object            string            `json:"object,omitempty"`
+	Type              PaymentMethodType `json:"type"`
+	Card              *SavedCard        `json:"card,omitempty"`
+	ConnectionID      string            `json:"connection_id,omitempty"`
+	ProviderTokenKind string            `json:"provider_token_kind,omitempty"`
+	Portable          bool              `json:"portable"`
+	CreatedAt         *time.Time        `json:"created_at,omitempty"`
+}
+
+// SavedCard holds masked card details of a token.
+type SavedCard struct {
+	Brand         string `json:"brand,omitempty"`
+	Last4         string `json:"last4,omitempty"`
+	ExpMonth      int    `json:"exp_month,omitempty"`
+	ExpYear       int    `json:"exp_year,omitempty"`
+	IssuerCountry string `json:"issuer_country,omitempty"`
+}
+
+// ---- payment link ----
+
+// PaymentLink is a payment link (backed by checkout sessions).
+type PaymentLink struct {
+	ID             string            `json:"id"`
+	Object         string            `json:"object"`
+	URL            string            `json:"url"`
+	Amount         int64             `json:"amount"`
+	Currency       string            `json:"currency"`
+	Description    string            `json:"description,omitempty"`
+	Status         string            `json:"status,omitempty"`
+	Active         *bool             `json:"active,omitempty"`
+	MaxUses        int               `json:"max_uses,omitempty"`
+	Uses           int               `json:"uses,omitempty"`
+	CustomerNotify json.RawMessage   `json:"customer_notify,omitempty"`
+	ExpiresAt      *time.Time        `json:"expires_at,omitempty"`
+	CreatedAt      time.Time         `json:"created_at"`
+	Livemode       bool              `json:"livemode"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+}
+
+// ---- mandate ----
+
+// Mandate is a recurring payment mandate.
+type Mandate struct {
+	ID                string         `json:"id"`
+	Object            string         `json:"object"`
+	CustomerID        string         `json:"customer_id"`
+	ConnectionID      string         `json:"connection_id"`
+	Provider          string         `json:"provider"`
+	Method            *PaymentMethod `json:"method,omitempty"`
+	Status            MandateStatus  `json:"status"`
+	AmountRule        string         `json:"amount_rule"`
+	MaxAmount         int64          `json:"max_amount"`
+	Currency          string         `json:"currency"`
+	Frequency         string         `json:"frequency"`
+	StartAt           *time.Time     `json:"start_at,omitempty"`
+	EndAt             *time.Time     `json:"end_at,omitempty"`
+	ProviderMandateID string         `json:"provider_mandate_id,omitempty"`
+	NextAction        *NextAction    `json:"next_action,omitempty"`
+	CreatedAt         time.Time      `json:"created_at"`
+	Livemode          bool           `json:"livemode"`
+}
+
+// ---- dispute ----
+
+// Dispute is a chargeback or pre-dispute inquiry.
+type Dispute struct {
+	ID                string        `json:"id"`
+	Object            string        `json:"object"`
+	PaymentID         string        `json:"payment_id"`
+	AttemptID         string        `json:"attempt_id"`
+	ConnectionID      string        `json:"connection_id"`
+	Provider          string        `json:"provider"`
+	ProviderDisputeID string        `json:"provider_dispute_id"`
+	Amount            int64         `json:"amount"`
+	Currency          string        `json:"currency"`
+	Reason            string        `json:"reason"`
+	NetworkReasonCode string        `json:"network_reason_code,omitempty"`
+	Status            DisputeStatus `json:"status"`
+	EvidenceDueBy     *time.Time    `json:"evidence_due_by,omitempty"`
+	CreatedAt         time.Time     `json:"created_at"`
+	UpdatedAt         time.Time     `json:"updated_at"`
+	Livemode          bool          `json:"livemode"`
+}
+
+// ---- event ----
+
+// Event is the unified event envelope (07 §7.2.1), returned by the events API and
+// delivered to webhooks.
+type Event struct {
+	ID         string    `json:"id"`
+	Object     string    `json:"object"`
+	Type       string    `json:"type"`
+	APIVersion string    `json:"api_version"`
+	CreatedAt  time.Time `json:"created_at"`
+	Livemode   bool      `json:"livemode"`
+	TenantID   string    `json:"tenant_id,omitempty"`
+	Data       EventData `json:"data"`
+	Sequence   int64     `json:"sequence"`
+}
+
+// EventData carries the affected object as raw JSON. Decode it with Decode or the
+// typed helpers.
+type EventData struct {
+	Object             json.RawMessage `json:"object"`
+	PreviousAttributes map[string]any  `json:"previous_attributes,omitempty"`
+	// Attempt is set on payment.attempt_failed.
+	Attempt json.RawMessage `json:"attempt,omitempty"`
+}
+
+// ObjectType returns data.object.object (for example "payment", "refund").
+func (d EventData) ObjectType() string {
+	var o struct {
+		Object string `json:"object"`
+	}
+	_ = json.Unmarshal(d.Object, &o)
+	return o.Object
+}
+
+// Decode unmarshals data.object into v.
+func (d EventData) Decode(v any) error { return json.Unmarshal(d.Object, v) }
+
+// Payment decodes data.object as a Payment.
+func (d EventData) Payment() (*Payment, error) { return decodeAs[Payment](d.Object) }
+
+// Refund decodes data.object as a Refund.
+func (d EventData) Refund() (*Refund, error) { return decodeAs[Refund](d.Object) }
+
+// Mandate decodes data.object as a Mandate.
+func (d EventData) Mandate() (*Mandate, error) { return decodeAs[Mandate](d.Object) }
+
+// Dispute decodes data.object as a Dispute.
+func (d EventData) Dispute() (*Dispute, error) { return decodeAs[Dispute](d.Object) }
+
+// CheckoutSession decodes data.object as a CheckoutSession.
+func (d EventData) CheckoutSession() (*CheckoutSession, error) {
+	return decodeAs[CheckoutSession](d.Object)
+}
+
+func decodeAs[T any](raw json.RawMessage) (*T, error) {
+	v := new(T)
+	if err := json.Unmarshal(raw, v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// ---- shared nested request objects ----
+
+// Address is a postal address.
+type Address struct {
+	Line1      string `json:"line1,omitempty"`
+	Line2      string `json:"line2,omitempty"`
+	City       string `json:"city,omitempty"`
+	State      string `json:"state,omitempty"`
+	PostalCode string `json:"postal_code,omitempty"`
+	Country    string `json:"country,omitempty"`
+}
+
+// CustomerInput identifies an existing customer (ID) or describes a new one.
+type CustomerInput struct {
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Email     string `json:"email,omitempty"`
+	Phone     string `json:"phone,omitempty"`
+	Reference string `json:"reference,omitempty"`
+}
+
+// RoutingOverride forces a connection, selects a policy or excludes connections.
+type RoutingOverride struct {
+	ConnectionID string   `json:"connection_id,omitempty"`
+	PolicyID     string   `json:"policy_id,omitempty"`
+	Exclude      []string `json:"exclude,omitempty"`
+}
+
+// BrowserInfo is passed for 3DS and risk.
+type BrowserInfo struct {
+	IP           string `json:"ip,omitempty"`
+	UserAgent    string `json:"user_agent,omitempty"`
+	AcceptHeader string `json:"accept_header,omitempty"`
+	Language     string `json:"language,omitempty"`
+	ScreenWidth  int    `json:"screen_width,omitempty"`
+	ScreenHeight int    `json:"screen_height,omitempty"`
+	ColorDepth   int    `json:"screen_color_depth,omitempty"`
+}
+
+// TimeRange filters a timestamp field (created[gte]=..., created[lt]=...).
+type TimeRange struct {
+	Gt  *time.Time `query:"gt"`
+	Gte *time.Time `query:"gte"`
+	Lt  *time.Time `query:"lt"`
+	Lte *time.Time `query:"lte"`
+}
+
+// AmountRange filters an amount field (amount[gte]=..., amount[lte]=...).
+type AmountRange struct {
+	Gt  *int64 `query:"gt"`
+	Gte *int64 `query:"gte"`
+	Lt  *int64 `query:"lt"`
+	Lte *int64 `query:"lte"`
+}

@@ -1,0 +1,19 @@
+# Magic refund amount ending 12: the refund succeeds, then the bank reverses it. PayMesh marks
+# the refund reversed and gives the amount back to the payment's refundable balance.
+name: refund-magic-12-succeeds-then-reversed
+steps:
+  - create_payment: { amount: 80000, scenario: instant_success, method: { type: card, card: {} } }
+  - refund: { amount: 30012 }
+  - expect:
+      refund.status: succeeded
+      payment.amount_refunded: 30012
+      payment.refund_status: partial
+  - advance_clock: 61s
+  - expect:
+      refund.status: failed
+      refund.reversed: true
+      payment.amount_refunded: 0
+      payment.amount_refund_pending: 0
+      payment.refund_status: none
+      refund_events: [refund.created, refund.succeeded, refund.reversed]
+      provider_calls: { sandbox.refund: 1 }

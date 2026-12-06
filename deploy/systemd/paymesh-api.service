@@ -1,0 +1,81 @@
+# PayMesh API process (`paymesh serve api`): public API, admin API, provider webhooks, checkout.
+#
+# Install (see docs/guides/self-hosting.md):
+#   sudo useradd --system --home-dir /var/lib/paymesh --shell /usr/sbin/nologin paymesh
+#   sudo install -m 0755 paymesh /usr/local/bin/paymesh
+#   sudo install -d -m 0750 -o root -g paymesh /etc/paymesh
+#   sudo install -m 0640 -o root -g paymesh paymesh.env /etc/paymesh/paymesh.env
+#   sudo sh -c 'umask 077; openssl rand -out /etc/paymesh/master.key 32' && sudo chown paymesh:paymesh /etc/paymesh/master.key
+#   # back up the key separately from database backups; PayMesh refuses a key file readable by group/others
+#   sudo cp paymesh-api.service paymesh-worker.service paymesh-migrate.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl start paymesh-migrate
+#   sudo systemctl enable --now paymesh-api paymesh-worker
+#
+# Migrations are run explicitly, after `paymesh backup create` and `paymesh doctor` (spec 15.5):
+#   sudo systemctl start paymesh-migrate      # oneshot unit, same environment and master key
+#
+# The master key file must be owned by paymesh with mode 0400: PayMesh refuses a key file readable by group or
+# others (TST-SEC-005). systemd LoadCredential= is not used because its ACL makes the group bits read r--.
+# /etc/paymesh must be traversable by paymesh (0750 root:paymesh). EnvironmentFile= values override Environment=.
+
+[Unit]
+Description=PayMesh API
+Documentation=https://github.com/paymesh/paymesh/blob/main/docs/guides/self-hosting.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=paymesh
+Group=paymesh
+EnvironmentFile=/etc/paymesh/paymesh.env
+Environment=PAYMESH_MODE=api
+Environment=PAYMESH_HTTP_ADDR=127.0.0.1:8080
+Environment=PAYMESH_DATA_DIR=/var/lib/paymesh
+Environment=PAYMESH_KEK_PROVIDER=file
+Environment=PAYMESH_MASTER_KEY_FILE=/etc/paymesh/master.key
+ExecStart=/usr/local/bin/paymesh serve api
+Restart=on-failure
+RestartSec=5s
+# Graceful shutdown drains in-flight requests for up to 30 s (TST-OPS-003).
+KillSignal=SIGTERM
+TimeoutStopSec=35s
+LimitNOFILE=65536
+
+# State: /var/lib/paymesh (uploads, exports), created and owned by the service user.
+StateDirectory=paymesh
+StateDirectoryMode=0750
+UMask=0077
+
+# Hardening (systemd-analyze security paymesh-api.service).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+DevicePolicy=closed
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

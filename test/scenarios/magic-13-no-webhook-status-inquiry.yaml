@@ -1,0 +1,18 @@
+# Magic amount ending 13: the provider never sends a webhook. Only PayMesh's status inquiry
+# (the safety-net poll a minute after the last observation) reveals the success.
+name: magic-13-no-webhook-status-inquiry
+steps:
+  - create_payment: { amount: 250013, method: { type: upi, upi: { flow: intent } } }
+  - advance_clock: 30s
+  - expect:
+      payment.status: processing
+      provider_webhooks_sent: 0
+      provider_calls: { sandbox.status: 0 }
+  - advance_clock: 30s
+  - expect:
+      payment.status: succeeded
+      payment.amount_captured: 250013
+      events: [payment.created, payment.processing, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_webhooks_sent: 0
+      provider_calls: { sandbox.create: 1, sandbox.status: 1 }

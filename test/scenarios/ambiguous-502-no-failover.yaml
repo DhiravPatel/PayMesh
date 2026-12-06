@@ -1,0 +1,19 @@
+# A 502 after forwarding may mean the provider processed the payment: no failover, the
+# outcome is resolved by inquiry.
+name: ambiguous-502-no-failover
+tags: [fast]
+tenant: { connections: [primary: {}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 99000, method: { type: upi, upi: { flow: intent } } }
+  - provider: primary
+    on: create
+    do: http_502_ambiguous
+  - expect:
+      attempts: 1
+      provider_calls: { secondary.create: 0 }
+  - customer: approve
+  - sync:
+  - expect:
+      payment.status: succeeded
+      provider_payments: { primary: 1, secondary: 0 }

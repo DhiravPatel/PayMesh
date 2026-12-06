@@ -1,0 +1,17 @@
+# Simulated provider profile: every webhook is sent twice (webhook_duplicate_rate 1.0) and
+# every final webhook is followed by a stale "processing" one (webhook_reorder_rate 1.0), with
+# random delays and latency. The status vocabulary emulation (emulate) does not change the
+# normalized outcome. PayMesh applies each change once and never moves backwards.
+name: profile-webhook-duplicates-and-reordering
+tenant:
+  connections:
+    - sandbox: { profile: { emulate: razorpay-like, webhook_duplicate_rate: 1.0, webhook_reorder_rate: 1.0,
+        webhook_delay: 2s..10s, latency_p50: 20ms, latency_p99: 50ms } }
+steps:
+  - create_payment: { amount: 250000, method: { type: upi, upi: { flow: intent } } }
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      provider_webhooks_sent: 3
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 3

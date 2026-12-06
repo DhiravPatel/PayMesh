@@ -1,0 +1,149 @@
+package db
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// migrationLockID is the advisory lock key held while migrating ("paymesh" in ASCII).
+const migrationLockID int64 = 0x7061796d657368
+
+// Migration is one forward-only SQL file.
+type Migration struct {
+	Version  string // file name without .sql, e.g. 0001_init
+	SQL      string
+	Checksum string
+}
+
+// AppliedMigration is a row of schema_migrations.
+type AppliedMigration struct {
+	Version   string
+	Checksum  string
+	AppliedAt time.Time
+}
+
+// LoadMigrations reads *.sql files from fsys in lexical order.
+func LoadMigrations(fsys fs.FS) ([]Migration, error) {
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	var out []Migration
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		b, err := fs.ReadFile(fsys, e.Name())
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(b)
+		out = append(out, Migration{Version: strings.TrimSuffix(e.Name(), ".sql"), SQL: string(b), Checksum: hex.EncodeToString(sum[:])})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
+	return out, nil
+}
+
+// MigrationStatus reports applied and pending migrations.
+func (d *DB) MigrationStatus(ctx context.Context, fsys fs.FS) (applied []AppliedMigration, pending []Migration, err error) {
+	all, err := LoadMigrations(fsys)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := d.ensureMigrationsTable(ctx); err != nil {
+		return nil, nil, err
+	}
+	rows, err := d.Pool.Query(ctx, `SELECT version, checksum, applied_at FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	done := map[string]AppliedMigration{}
+	for rows.Next() {
+		var a AppliedMigration
+		if err := rows.Scan(&a.Version, &a.Checksum, &a.AppliedAt); err != nil {
+			return nil, nil, err
+		}
+		applied = append(applied, a)
+		done[a.Version] = a
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	for _, m := range all {
+		a, ok := done[m.Version]
+		if !ok {
+			pending = append(pending, m)
+			continue
+		}
+		if a.Checksum != m.Checksum {
+			return nil, nil, fmt.Errorf("migration %s was modified after being applied (checksum %s, file %s)", m.Version, a.Checksum[:12], m.Checksum[:12])
+		}
+	}
+	return applied, pending, nil
+}
+
+func (d *DB) ensureMigrationsTable(ctx context.Context) error {
+	_, err := d.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`)
+	return err
+}
+
+// Migrate applies pending migrations, each in its own transaction, under a session advisory
+// lock so concurrent replicas cannot race. It returns the versions applied.
+func (d *DB) Migrate(ctx context.Context, fsys fs.FS, logf func(format string, args ...any)) ([]string, error) {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	conn, err := d.Pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationLockID); err != nil {
+		return nil, fmt.Errorf("acquire migration lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, migrationLockID)
+	}()
+	_, pending, err := d.MigrationStatus(ctx, fsys)
+	if err != nil {
+		return nil, err
+	}
+	var applied []string
+	for _, m := range pending {
+		start := time.Now()
+		err := pgx.BeginTxFunc(ctx, conn.Conn(), pgx.TxOptions{}, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT set_config('app.bypass_rls', 'on', true)`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, m.SQL); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)`, m.Version, m.Checksum)
+			return err
+		})
+		if err != nil {
+			return applied, fmt.Errorf("migration %s: %w", m.Version, err)
+		}
+		logf("applied migration %s in %s", m.Version, time.Since(start).Round(time.Millisecond))
+		applied = append(applied, m.Version)
+	}
+	return applied, nil
+}
+
+// EnsurePartitions creates monthly partitions ahead for partitioned tables (maintenance job).
+func (d *DB) EnsurePartitions(ctx context.Context, monthsAhead int) error {
+	return d.System(ctx, func(tx Tx) error {
+		_, err := tx.Exec(ctx, `SELECT pm_ensure_partitions('payments', $1)`, monthsAhead)
+		return err
+	})
+}

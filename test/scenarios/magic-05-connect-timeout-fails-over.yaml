@@ -1,0 +1,27 @@
+# Magic amount ending 05: the connection fails before the provider accepts the request
+# (reached_provider no). Nothing can exist at the provider, so PayMesh fails over to the
+# second connection, which here behaves normally (TST-FOV-001).
+name: magic-05-connect-timeout-fails-over
+tags: [fast]
+tenant: { connections: [primary: {}, secondary: {sandbox_scenario: success_after_action}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250005, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: upi_intent
+      attempts: 2
+      attempts.0.status: failed
+      attempts.0.reached_provider: "no"
+      attempts.0.failure_code: provider_unavailable
+      attempts.1.status: requires_action
+      attempts.1.failover_reason: previous_attempt_definitive_failure_before_processing
+      provider_calls: { primary.create: 1, secondary.create: 1 }
+      provider_payments: { primary: 0, secondary: 1 }
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      attempts.1.status: succeeded
+      events: [payment.created, payment.attempt_failed, payment.processing, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 5
+      provider_payments: { primary: 0, secondary: 1 }

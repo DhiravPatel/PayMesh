@@ -1,0 +1,15 @@
+# Magic amount ending 06 (weak idempotency): once the status inquiry finds the provider payment
+# (still processing), the attempt is no longer unknown, so the payment's outcome_uncertain must
+# be false (03 §3.4: "True while any attempt is unknown"); no failover happens either way.
+name: magic-06-outcome-uncertain-cleared-by-inquiry
+tenant: { connections: [primary: {profile: {idempotency: weak}}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250006, method: { type: upi, upi: { flow: intent } } }
+  - expect: { payment.outcome_uncertain: true, attempts.0.status: unknown }
+  - sync:
+  - expect:
+      payment.status: processing
+      attempts.0.status: processing
+      payment.outcome_uncertain: false
+      provider_calls: { secondary.create: 0 }

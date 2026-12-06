@@ -1,0 +1,381 @@
+package paymesh
+
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+// ===================== Checkout sessions =====================
+
+// CheckoutService groups checkout resources.
+type CheckoutService struct {
+	Sessions *CheckoutSessionsService
+}
+
+// CheckoutSessionsService accesses /v1/checkout/sessions.
+type CheckoutSessionsService struct{ c *Client }
+
+// CheckoutSessionCreateParams is the body of POST /v1/checkout/sessions (04 §4.4).
+type CheckoutSessionCreateParams struct {
+	Params         `json:"-"`
+	Amount         int64               `json:"amount"`
+	Currency       string              `json:"currency"`
+	OrderID        string              `json:"order_id"`
+	AllowedMethods []PaymentMethodType `json:"allowed_methods,omitempty"`
+	MethodOrder    []PaymentMethodType `json:"method_order,omitempty"`
+	Customer       *CustomerInput      `json:"customer,omitempty"`
+	ReturnURL      string              `json:"return_url,omitempty"`
+	UI             *CheckoutSessionUI  `json:"ui,omitempty"`
+	ExpiresIn      int                 `json:"expires_in,omitempty"`
+	Metadata       map[string]string   `json:"metadata,omitempty"`
+}
+
+// Create creates a checkout session. Redirect the customer to session.URL, or
+// pass session.ClientSecret to checkout.js.
+func (s *CheckoutSessionsService) Create(ctx context.Context, params *CheckoutSessionCreateParams, opts ...RequestOption) (*CheckoutSession, error) {
+	return doObj[CheckoutSession](ctx, s.c, http.MethodPost, "/v1/checkout/sessions", nil, params, opts)
+}
+
+// Retrieve fetches a checkout session.
+func (s *CheckoutSessionsService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*CheckoutSession, error) {
+	return doObj[CheckoutSession](ctx, s.c, http.MethodGet, pathf("/v1/checkout/sessions/%s", id), nil, nil, opts)
+}
+
+// Expire expires an open checkout session.
+func (s *CheckoutSessionsService) Expire(ctx context.Context, id string, opts ...RequestOption) (*CheckoutSession, error) {
+	return doObj[CheckoutSession](ctx, s.c, http.MethodPost, pathf("/v1/checkout/sessions/%s/expire", id), nil, nil, opts)
+}
+
+// ===================== Refunds =====================
+
+// RefundsService accesses /v1/refunds.
+type RefundsService struct{ c *Client }
+
+// RefundCreateParams is the body of POST /v1/refunds (04 §4.5.1).
+type RefundCreateParams struct {
+	Params    `json:"-"`
+	PaymentID string `json:"payment_id"`
+	// Amount defaults to the remaining refundable amount.
+	Amount *int64 `json:"amount,omitempty"`
+	// Reason: requested_by_customer, duplicate, fraudulent, order_cancelled, other.
+	Reason string `json:"reason,omitempty"`
+	// Speed: normal or instant.
+	Speed           string            `json:"speed,omitempty"`
+	RefundReference string            `json:"refund_reference,omitempty"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+}
+
+// RefundListParams filters GET /v1/refunds.
+type RefundListParams struct {
+	ListParams
+	PaymentID string       `query:"payment_id"`
+	Status    RefundStatus `query:"status"`
+	Created   *TimeRange   `query:"created"`
+}
+
+// Create creates a refund.
+func (s *RefundsService) Create(ctx context.Context, params *RefundCreateParams, opts ...RequestOption) (*Refund, error) {
+	return doObj[Refund](ctx, s.c, http.MethodPost, "/v1/refunds", nil, params, opts)
+}
+
+// Retrieve fetches a refund.
+func (s *RefundsService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*Refund, error) {
+	return doObj[Refund](ctx, s.c, http.MethodGet, pathf("/v1/refunds/%s", id), nil, nil, opts)
+}
+
+// List returns one page of refunds.
+func (s *RefundsService) List(ctx context.Context, params *RefundListParams, opts ...RequestOption) (*List[Refund], error) {
+	return getList[Refund](ctx, s.c, "/v1/refunds", encodeQuery(params), opts)
+}
+
+// Iter iterates over all refunds matching params.
+func (s *RefundsService) Iter(ctx context.Context, params *RefundListParams, opts ...RequestOption) *Iter[Refund] {
+	return iterList[Refund](ctx, s.c, "/v1/refunds", encodeQuery(params), opts)
+}
+
+// Sync forces a provider status inquiry for the refund.
+func (s *RefundsService) Sync(ctx context.Context, id string, opts ...RequestOption) (*Refund, error) {
+	return doObj[Refund](ctx, s.c, http.MethodPost, pathf("/v1/refunds/%s/sync", id), nil, nil, opts)
+}
+
+// Cancel cancels a refund that has not been dispatched yet.
+func (s *RefundsService) Cancel(ctx context.Context, id string, opts ...RequestOption) (*Refund, error) {
+	return doObj[Refund](ctx, s.c, http.MethodPost, pathf("/v1/refunds/%s/cancel", id), nil, nil, opts)
+}
+
+// ===================== Customers =====================
+
+// CustomersService accesses /v1/customers.
+type CustomersService struct{ c *Client }
+
+// CustomerParams is the body of POST and PATCH /v1/customers.
+type CustomerParams struct {
+	Params    `json:"-"`
+	Name      string            `json:"name,omitempty"`
+	Email     string            `json:"email,omitempty"`
+	Phone     string            `json:"phone,omitempty"`
+	Reference string            `json:"reference,omitempty"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+}
+
+// CustomerRetrieveParams are query params for GET /v1/customers/{id}.
+type CustomerRetrieveParams struct {
+	// Expand, e.g. []string{"customer_pii"} (scope customers:read_pii).
+	Expand []string `query:"expand"`
+}
+
+// CustomerListParams filters GET /v1/customers.
+type CustomerListParams struct {
+	ListParams
+	Reference string     `query:"reference"`
+	Email     string     `query:"email"`
+	Created   *TimeRange `query:"created"`
+}
+
+// Create creates a customer.
+func (s *CustomersService) Create(ctx context.Context, params *CustomerParams, opts ...RequestOption) (*Customer, error) {
+	return doObj[Customer](ctx, s.c, http.MethodPost, "/v1/customers", nil, params, opts)
+}
+
+// Retrieve fetches a customer. params may be nil.
+func (s *CustomersService) Retrieve(ctx context.Context, id string, params *CustomerRetrieveParams, opts ...RequestOption) (*Customer, error) {
+	return doObj[Customer](ctx, s.c, http.MethodGet, pathf("/v1/customers/%s", id), encodeQuery(params), nil, opts)
+}
+
+// Update updates a customer (PATCH).
+func (s *CustomersService) Update(ctx context.Context, id string, params *CustomerParams, opts ...RequestOption) (*Customer, error) {
+	return doObj[Customer](ctx, s.c, http.MethodPatch, pathf("/v1/customers/%s", id), nil, params, opts)
+}
+
+// Delete anonymises a customer (payments are retained).
+func (s *CustomersService) Delete(ctx context.Context, id string, opts ...RequestOption) (*Customer, error) {
+	return doObj[Customer](ctx, s.c, http.MethodDelete, pathf("/v1/customers/%s", id), nil, nil, opts)
+}
+
+// List returns one page of customers.
+func (s *CustomersService) List(ctx context.Context, params *CustomerListParams, opts ...RequestOption) (*List[Customer], error) {
+	return getList[Customer](ctx, s.c, "/v1/customers", encodeQuery(params), opts)
+}
+
+// Iter iterates over all customers.
+func (s *CustomersService) Iter(ctx context.Context, params *CustomerListParams, opts ...RequestOption) *Iter[Customer] {
+	return iterList[Customer](ctx, s.c, "/v1/customers", encodeQuery(params), opts)
+}
+
+// ListPaymentMethods returns one page of the customer's saved payment methods.
+func (s *CustomersService) ListPaymentMethods(ctx context.Context, customerID string, params *ListParams, opts ...RequestOption) (*List[PaymentMethodToken], error) {
+	return getList[PaymentMethodToken](ctx, s.c, pathf("/v1/customers/%s/payment_methods", customerID), encodeQuery(params), opts)
+}
+
+// IterPaymentMethods iterates over all saved payment methods of a customer.
+func (s *CustomersService) IterPaymentMethods(ctx context.Context, customerID string, params *ListParams, opts ...RequestOption) *Iter[PaymentMethodToken] {
+	return iterList[PaymentMethodToken](ctx, s.c, pathf("/v1/customers/%s/payment_methods", customerID), encodeQuery(params), opts)
+}
+
+// DeletePaymentMethod deletes a saved payment method (pmt_...).
+func (s *CustomersService) DeletePaymentMethod(ctx context.Context, customerID, paymentMethodID string, opts ...RequestOption) error {
+	return s.c.call(ctx, http.MethodDelete, pathf("/v1/customers/%s/payment_methods/%s", customerID, paymentMethodID), nil, nil, nil, opts)
+}
+
+// ===================== Payment links =====================
+
+// PaymentLinksService accesses /v1/payment_links.
+type PaymentLinksService struct{ c *Client }
+
+// PaymentLinkCreateParams is the body of POST /v1/payment_links (04 §4.7).
+type PaymentLinkCreateParams struct {
+	Params         `json:"-"`
+	Amount         int64             `json:"amount"`
+	Currency       string            `json:"currency"`
+	Description    string            `json:"description,omitempty"`
+	ExpiresAt      *time.Time        `json:"expires_at,omitempty"`
+	MaxUses        int               `json:"max_uses,omitempty"`
+	CustomerNotify any               `json:"customer_notify,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+}
+
+// Create creates a payment link.
+func (s *PaymentLinksService) Create(ctx context.Context, params *PaymentLinkCreateParams, opts ...RequestOption) (*PaymentLink, error) {
+	return doObj[PaymentLink](ctx, s.c, http.MethodPost, "/v1/payment_links", nil, params, opts)
+}
+
+// Retrieve fetches a payment link.
+func (s *PaymentLinksService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*PaymentLink, error) {
+	return doObj[PaymentLink](ctx, s.c, http.MethodGet, pathf("/v1/payment_links/%s", id), nil, nil, opts)
+}
+
+// List returns one page of payment links.
+func (s *PaymentLinksService) List(ctx context.Context, params *ListParams, opts ...RequestOption) (*List[PaymentLink], error) {
+	return getList[PaymentLink](ctx, s.c, "/v1/payment_links", encodeQuery(params), opts)
+}
+
+// Iter iterates over all payment links.
+func (s *PaymentLinksService) Iter(ctx context.Context, params *ListParams, opts ...RequestOption) *Iter[PaymentLink] {
+	return iterList[PaymentLink](ctx, s.c, "/v1/payment_links", encodeQuery(params), opts)
+}
+
+// Deactivate deactivates a payment link.
+func (s *PaymentLinksService) Deactivate(ctx context.Context, id string, opts ...RequestOption) (*PaymentLink, error) {
+	return doObj[PaymentLink](ctx, s.c, http.MethodPost, pathf("/v1/payment_links/%s/deactivate", id), nil, nil, opts)
+}
+
+// ===================== Mandates =====================
+
+// MandatesService accesses /v1/mandates.
+type MandatesService struct{ c *Client }
+
+// MandateCreateParams is the body of POST /v1/mandates (04 §4.8).
+type MandateCreateParams struct {
+	Params     `json:"-"`
+	CustomerID string         `json:"customer_id"`
+	Method     *PaymentMethod `json:"method"`
+	// AmountRule: max or fixed.
+	AmountRule string `json:"amount_rule"`
+	MaxAmount  int64  `json:"max_amount"`
+	Currency   string `json:"currency"`
+	// Frequency: monthly, weekly, daily, yearly, as_presented.
+	Frequency    string               `json:"frequency"`
+	StartAt      *time.Time           `json:"start_at,omitempty"`
+	EndAt        *time.Time           `json:"end_at,omitempty"`
+	FirstPayment *MandateFirstPayment `json:"first_payment,omitempty"`
+	ReturnURL    string               `json:"return_url,omitempty"`
+	Metadata     map[string]string    `json:"metadata,omitempty"`
+}
+
+// MandateFirstPayment charges a first payment with the mandate setup.
+type MandateFirstPayment struct {
+	Amount int64 `json:"amount"`
+}
+
+// MandateListParams filters GET /v1/mandates.
+type MandateListParams struct {
+	ListParams
+	CustomerID string        `query:"customer_id"`
+	Status     MandateStatus `query:"status"`
+}
+
+// MandateExecutionParams is the body of POST /v1/mandates/{id}/executions.
+type MandateExecutionParams struct {
+	Params  `json:"-"`
+	Amount  int64      `json:"amount"`
+	DebitAt *time.Time `json:"debit_at,omitempty"`
+	OrderID string     `json:"order_id"`
+}
+
+// Create creates a mandate.
+func (s *MandatesService) Create(ctx context.Context, params *MandateCreateParams, opts ...RequestOption) (*Mandate, error) {
+	return doObj[Mandate](ctx, s.c, http.MethodPost, "/v1/mandates", nil, params, opts)
+}
+
+// Retrieve fetches a mandate.
+func (s *MandatesService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*Mandate, error) {
+	return doObj[Mandate](ctx, s.c, http.MethodGet, pathf("/v1/mandates/%s", id), nil, nil, opts)
+}
+
+// List returns one page of mandates.
+func (s *MandatesService) List(ctx context.Context, params *MandateListParams, opts ...RequestOption) (*List[Mandate], error) {
+	return getList[Mandate](ctx, s.c, "/v1/mandates", encodeQuery(params), opts)
+}
+
+// Iter iterates over all mandates.
+func (s *MandatesService) Iter(ctx context.Context, params *MandateListParams, opts ...RequestOption) *Iter[Mandate] {
+	return iterList[Mandate](ctx, s.c, "/v1/mandates", encodeQuery(params), opts)
+}
+
+// CreateExecution debits an active mandate; the result is a payment with
+// MandateID set.
+func (s *MandatesService) CreateExecution(ctx context.Context, id string, params *MandateExecutionParams, opts ...RequestOption) (*Payment, error) {
+	return doObj[Payment](ctx, s.c, http.MethodPost, pathf("/v1/mandates/%s/executions", id), nil, params, opts)
+}
+
+// Pause pauses a mandate (where supported).
+func (s *MandatesService) Pause(ctx context.Context, id string, opts ...RequestOption) (*Mandate, error) {
+	return doObj[Mandate](ctx, s.c, http.MethodPost, pathf("/v1/mandates/%s/pause", id), nil, nil, opts)
+}
+
+// Resume resumes a paused mandate.
+func (s *MandatesService) Resume(ctx context.Context, id string, opts ...RequestOption) (*Mandate, error) {
+	return doObj[Mandate](ctx, s.c, http.MethodPost, pathf("/v1/mandates/%s/resume", id), nil, nil, opts)
+}
+
+// Revoke revokes a mandate.
+func (s *MandatesService) Revoke(ctx context.Context, id string, opts ...RequestOption) (*Mandate, error) {
+	return doObj[Mandate](ctx, s.c, http.MethodPost, pathf("/v1/mandates/%s/revoke", id), nil, nil, opts)
+}
+
+// ===================== Disputes =====================
+
+// DisputesService accesses /v1/disputes.
+type DisputesService struct{ c *Client }
+
+// DisputeListParams filters GET /v1/disputes.
+type DisputeListParams struct {
+	ListParams
+	PaymentID string        `query:"payment_id"`
+	Status    DisputeStatus `query:"status"`
+}
+
+// DisputeEvidenceParams is the body of POST /v1/disputes/{id}/evidence. Files are
+// uploaded first through the files API and referenced by ID. The evidence
+// schema is not pinned by the specification; Evidence is passed through.
+type DisputeEvidenceParams struct {
+	Params   `json:"-"`
+	FileIDs  []string       `json:"file_ids,omitempty"`
+	Evidence map[string]any `json:"evidence,omitempty"`
+	// Submit finalises the evidence at the provider (where supported).
+	Submit *bool `json:"submit,omitempty"`
+}
+
+// List returns one page of disputes.
+func (s *DisputesService) List(ctx context.Context, params *DisputeListParams, opts ...RequestOption) (*List[Dispute], error) {
+	return getList[Dispute](ctx, s.c, "/v1/disputes", encodeQuery(params), opts)
+}
+
+// Iter iterates over all disputes.
+func (s *DisputesService) Iter(ctx context.Context, params *DisputeListParams, opts ...RequestOption) *Iter[Dispute] {
+	return iterList[Dispute](ctx, s.c, "/v1/disputes", encodeQuery(params), opts)
+}
+
+// Retrieve fetches a dispute.
+func (s *DisputesService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*Dispute, error) {
+	return doObj[Dispute](ctx, s.c, http.MethodGet, pathf("/v1/disputes/%s", id), nil, nil, opts)
+}
+
+// SubmitEvidence submits dispute evidence (forwarded where the provider supports it).
+func (s *DisputesService) SubmitEvidence(ctx context.Context, id string, params *DisputeEvidenceParams, opts ...RequestOption) (*Dispute, error) {
+	return doObj[Dispute](ctx, s.c, http.MethodPost, pathf("/v1/disputes/%s/evidence", id), nil, params, opts)
+}
+
+// Accept accepts (concedes) a dispute.
+func (s *DisputesService) Accept(ctx context.Context, id string, opts ...RequestOption) (*Dispute, error) {
+	return doObj[Dispute](ctx, s.c, http.MethodPost, pathf("/v1/disputes/%s/accept", id), nil, nil, opts)
+}
+
+// ===================== Events =====================
+
+// EventsService accesses /v1/events.
+type EventsService struct{ c *Client }
+
+// EventListParams filters GET /v1/events.
+type EventListParams struct {
+	ListParams
+	// Type filters by event type, e.g. "payment.succeeded".
+	Type    string     `query:"type"`
+	Created *TimeRange `query:"created"`
+}
+
+// List returns one page of events (retained 30 days by default).
+func (s *EventsService) List(ctx context.Context, params *EventListParams, opts ...RequestOption) (*List[Event], error) {
+	return getList[Event](ctx, s.c, "/v1/events", encodeQuery(params), opts)
+}
+
+// Iter iterates over all events matching params.
+func (s *EventsService) Iter(ctx context.Context, params *EventListParams, opts ...RequestOption) *Iter[Event] {
+	return iterList[Event](ctx, s.c, "/v1/events", encodeQuery(params), opts)
+}
+
+// Retrieve fetches an event.
+func (s *EventsService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*Event, error) {
+	return doObj[Event](ctx, s.c, http.MethodGet, pathf("/v1/events/%s", id), nil, nil, opts)
+}

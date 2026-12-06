@@ -1,0 +1,190 @@
+{{/*
+  Hosted checkout pages (13 §13.4, 14.4). Every value is escaped by html/template; URLs with
+  non-web schemes (upi:) are validated in Go before they are marked safe. The page works without
+  JavaScript: page.js only adds polling, auto-continue and the automatic return.
+*/}}
+{{define "page"}}<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="{{.CSSURL}}" nonce="{{.Nonce}}">
+{{if .PrimaryColor}}<style nonce="{{.Nonce}}">:root{--pm-primary:{{.PrimaryColor}}}</style>{{end}}
+</head>
+<body>
+<a class="pm-skip" href="#pm-main">Skip to payment</a>
+{{if .TestMode}}<div class="pm-test" role="note"><span aria-hidden="true">&#9888;</span> Test mode: no real money will be moved.</div>{{end}}
+<div class="pm-card">
+<header class="pm-header">
+{{if .Merchant}}<p class="pm-merchant">{{.Merchant}}</p>{{end}}
+{{if .Amount}}<p class="pm-amount"><span class="pm-label">Amount</span> <strong>{{.Amount}}</strong></p>{{end}}
+{{if .OrderID}}<p class="pm-meta">Order reference: {{.OrderID}}</p>{{end}}
+{{if .Description}}<p class="pm-meta">{{.Description}}</p>{{end}}
+</header>
+<main id="pm-main" class="pm-main" tabindex="-1">
+<div id="pm-root" data-kind="{{.Root.Kind}}" data-poll="{{.Root.Poll}}" data-poll-src="{{.Root.PollURL}}" data-client-secret="{{.Root.ClientSecret}}" data-session-id="{{.Root.SessionID}}" data-session-status="{{.Root.SessionStatus}}" data-payment-id="{{.Root.PaymentID}}" data-payment-status="{{.Root.PaymentStatus}}" data-action-ref="{{.Root.ActionRef}}" data-reload-href="{{.Root.ReloadURL}}">
+<div id="pm-live" class="pm-sr" role="status" aria-live="polite" aria-atomic="true"></div>
+{{if .Alert}}<div class="pm-alert" role="alert"><span class="pm-alert-icon" aria-hidden="true">!</span><p><span class="pm-sr">Error: </span>{{.Alert}}</p></div>{{end}}
+{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
+</div>
+</main>
+</div>
+<footer class="pm-footer"><p>Payments processed securely by PayMesh</p></footer>
+<script nonce="{{.Nonce}}" src="{{.JSURL}}" defer></script>
+</body>
+</html>
+{{end}}
+
+{{define "methods"}}
+<h1 class="pm-heading" tabindex="-1">Choose how to pay</h1>
+{{if not .Methods}}
+<p>No payment method is available for this payment right now. Please try again in a few minutes or contact {{.MerchantOr}}.</p>
+{{else}}
+<form class="pm-form" method="post" action="{{.FormAction}}" novalidate>
+<input type="hidden" name="client_secret" value="{{.ClientSecret}}">
+<fieldset class="pm-fieldset">
+<legend class="pm-legend">Payment method</legend>
+{{range .Methods}}
+<div class="pm-method">
+<div class="pm-option">
+<input type="radio" name="method" id="pm-m-{{.Type}}" value="{{.Type}}"{{if .Checked}} checked{{end}}>
+<label for="pm-m-{{.Type}}">{{.Label}}</label>
+</div>
+{{if .HasOptions}}
+<div class="pm-sub">
+{{if .UPIFlows}}
+<fieldset class="pm-fieldset pm-nested">
+<legend>How do you want to pay with UPI?</legend>
+{{range .UPIFlows}}<div class="pm-option"><input type="radio" name="upi_flow" id="{{.ID}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><label for="{{.ID}}">{{.Label}}</label></div>
+{{end}}
+</fieldset>
+{{end}}
+{{if .ShowVPA}}
+<div class="pm-field">
+<label for="pm-vpa">UPI ID <span class="pm-help-inline">(only for a request in your UPI app)</span></label>
+<input id="pm-vpa" class="pm-input" name="vpa" type="text" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="256" aria-describedby="pm-vpa-help"{{if .VPAInvalid}} aria-invalid="true"{{end}} value="{{.VPA}}">
+<p id="pm-vpa-help" class="pm-help">For example name@bank. We never show your full UPI ID to the merchant.</p>
+</div>
+{{end}}
+{{if .Banks}}
+<div class="pm-field">
+<label for="pm-bank">Your bank</label>
+<select id="pm-bank" class="pm-select" name="bank" aria-describedby="pm-bank-help"{{if .BankInvalid}} aria-invalid="true"{{end}}>
+<option value="">Select your bank</option>
+{{range .Banks}}<option value="{{.Code}}"{{if not .Available}} disabled{{end}}{{if .Selected}} selected{{end}}>{{.Name}}{{if not .Available}} (temporarily unavailable){{end}}</option>
+{{end}}
+</select>
+<p id="pm-bank-help" class="pm-help">Banks marked temporarily unavailable cannot take payments right now.</p>
+</div>
+{{end}}
+{{if .Providers}}
+<fieldset class="pm-fieldset pm-nested">
+<legend>Choose a provider</legend>
+{{range .Providers}}<div class="pm-option"><input type="radio" name="{{.Name}}" id="{{.ID}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><label for="{{.ID}}">{{.Label}}</label></div>
+{{end}}
+</fieldset>
+{{end}}
+{{if .EMIKinds}}
+<fieldset class="pm-fieldset pm-nested">
+<legend>EMI type</legend>
+{{range .EMIKinds}}<div class="pm-option"><input type="radio" name="emi_kind" id="{{.ID}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><label for="{{.ID}}">{{.Label}}</label></div>
+{{end}}
+</fieldset>
+{{end}}
+</div>
+{{end}}
+</div>
+{{end}}
+</fieldset>
+<button type="submit" class="pm-btn pm-btn-block">Pay {{.Amount}}</button>
+</form>
+{{end}}
+{{if .ReturnURL}}<p class="pm-secondary"><a href="{{.ReturnURL}}">Return to {{.MerchantOr}} without paying</a></p>{{end}}
+{{end}}
+
+{{define "action"}}{{with .Action}}
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+{{if eq .Type "upi_intent"}}
+<p>Approve the payment of {{$.Amount}} in your UPI app with your UPI PIN.</p>
+{{if .IntentURL}}<p><a class="pm-btn pm-btn-block" href="{{.IntentURL}}">Open UPI app</a></p>{{end}}
+{{if .AppLinks}}<ul class="pm-apps" aria-label="Open a specific UPI app">{{range .AppLinks}}<li><a class="pm-btn pm-btn-secondary" href="{{.URL}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
+{{if .QR}}<div class="pm-qr-box"><p>On a computer? Scan this code with any UPI app on your phone instead.</p>{{template "qr" .QR}}</div>{{end}}
+{{else if eq .Type "upi_qr"}}
+<ol class="pm-steps">
+<li>Open any UPI app on your phone.</li>
+<li>Scan the QR code below.</li>
+<li>Check the amount ({{$.Amount}}) and approve with your UPI PIN.</li>
+</ol>
+{{if .QR}}{{template "qr" .QR}}{{else if .Payload}}<p>The QR code could not be displayed. Pay with this UPI link instead:</p><p class="pm-code">{{.Payload}}</p>{{end}}
+{{if .IntentURL}}<p><a class="pm-btn pm-btn-secondary" href="{{.IntentURL}}">Pay with a UPI app on this device</a></p>{{end}}
+{{else if eq .Type "upi_collect_pending"}}
+<p>We sent a payment request{{if .VPAMasked}} to <strong>{{.VPAMasked}}</strong>{{end}}. Open your UPI app, check the amount ({{$.Amount}}) and approve the request with your UPI PIN.</p>
+{{else if eq .Type "redirect"}}
+<p>To complete the payment you will continue to <strong>{{.Host}}</strong>.</p>
+{{if .FormPost}}<form method="post" action="{{.URL}}" data-auto-continue>{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<button class="pm-btn pm-btn-block" type="submit">Continue to {{.Host}}</button></form>
+{{else}}<p><a class="pm-btn pm-btn-block" href="{{.URL}}" data-auto-continue>Continue to {{.Host}}</a></p>{{end}}
+{{else if eq .Type "display_bank_transfer"}}
+<p>Transfer exactly <strong>{{$.Amount}}</strong> to this account:</p>
+<dl class="pm-dl">
+<dt>Account number</dt><dd class="pm-code">{{.Bank.AccountNumber}}</dd>
+{{if .Bank.IFSC}}<dt>IFSC</dt><dd class="pm-code">{{.Bank.IFSC}}</dd>{{end}}
+{{if .Bank.Routing}}<dt>Routing number</dt><dd class="pm-code">{{.Bank.Routing}}</dd>{{end}}
+<dt>Reference</dt><dd class="pm-code">{{.Bank.Reference}}</dd>
+</dl>
+<p>Include the reference so your payment can be matched.</p>
+{{else if eq .Type "sdk_handoff"}}
+<p>This payment method has to be completed in the merchant's own checkout and cannot continue on this page. Please return to {{$.MerchantOr}} and try again, or choose another method if offered.</p>
+{{else if eq .Type "await_otp"}}
+<p>Enter the one-time password sent by your bank or provider as instructed by them.</p>
+{{else}}
+<p>Complete the payment as instructed by your payment provider.</p>
+{{end}}
+{{if .ExpiresText}}<p class="pm-help" id="pm-expiry">This request expires at {{.ExpiresText}}.</p>{{end}}
+{{end}}
+{{template "statuscheck" .}}
+{{end}}
+
+{{define "qr"}}<figure class="pm-qr"><svg class="pm-qr-svg" viewBox="0 0 {{.Size}} {{.Size}}" width="240" height="240" role="img" aria-label="{{.Label}}" focusable="false" shape-rendering="crispEdges"><rect width="{{.Size}}" height="{{.Size}}" fill="#ffffff"/><path d="{{.Path}}" fill="#000000"/></svg><figcaption class="pm-help">{{.Caption}}</figcaption></figure>{{end}}
+
+{{define "waiting"}}
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+{{if .Message}}<p>{{.Message}}</p>{{end}}
+{{template "statuscheck" .}}
+{{end}}
+
+{{define "statuscheck"}}
+<p class="pm-waiting"><span class="pm-spinner" aria-hidden="true"></span> Waiting for confirmation. This page updates automatically.</p>
+<p class="pm-secondary"><a href="{{.ReloadURL}}">Check payment status now</a></p>
+{{end}}
+
+{{define "result"}}
+<div class="pm-result pm-result-{{.State}}">
+<span class="pm-result-icon" aria-hidden="true">{{if eq .State "success"}}&#10003;{{else if eq .State "failure"}}&#10005;{{else}}i{{end}}</span>
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+</div>
+{{if .Message}}<p>{{.Message}}</p>{{end}}
+{{if .AgainSessionID}}<p><a id="pm-again" class="pm-btn pm-btn-block" href="#pm-main" data-session-id="{{.AgainSessionID}}" data-href="{{.AgainURL}}" hidden>Try another payment method</a></p>{{end}}
+{{if .ReturnURL}}
+<p><a class="pm-btn{{if .AgainSessionID}} pm-btn-secondary{{end}} pm-btn-block" href="{{.ReturnURL}}">Return to {{.MerchantOr}}</a></p>
+{{if .AutoReturn}}<p id="pm-return" class="pm-help" data-target="{{.ReturnURL}}" data-delay="5" hidden>Returning to {{.MerchantOr}} in <span id="pm-return-count">5</span> seconds. <button type="button" id="pm-stay" class="pm-link-btn">Stay on this page</button></p>{{end}}
+{{end}}
+{{end}}
+
+{{define "link"}}
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+<p>You will choose a payment method on the next page.</p>
+<form method="post" action="{{.FormAction}}" data-auto-submit>
+<button class="pm-btn pm-btn-block" type="submit">Continue to payment</button>
+</form>
+{{end}}
+
+{{define "error"}}
+<div class="pm-result pm-result-closed">
+<span class="pm-result-icon" aria-hidden="true">i</span>
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+</div>
+{{if .Message}}<p>{{.Message}}</p>{{end}}
+{{end}}

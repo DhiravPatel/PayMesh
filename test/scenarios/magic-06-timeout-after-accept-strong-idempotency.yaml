@@ -1,0 +1,24 @@
+# Magic amount ending 06 on a provider with strong idempotency: after the lost response
+# PayMesh resends the same operation with the same key (06 §6.9.3 step 3, TST-FOV-009); the
+# provider answers with the original payment, so there is still one provider payment and no
+# second attempt. The status inquiry later finds it succeeded.
+name: magic-06-timeout-after-accept-strong-idempotency
+tenant: { connections: [primary: {profile: {idempotency: strong}}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250006, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: processing
+      payment.outcome_uncertain: false
+      attempts: 1
+      attempts.0.status: processing
+      provider_calls: { primary.create: 2, secondary.create: 0 }
+      provider_payments: { primary: 1, secondary: 0 }
+  - advance_clock: 10s
+  - expect:
+      payment.status: succeeded
+      attempts: 1
+      events: [payment.created, payment.processing, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_calls: { primary.create: 2, secondary.create: 0 }
+      provider_payments: { primary: 1, secondary: 0 }

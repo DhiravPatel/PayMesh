@@ -1,0 +1,29 @@
+# Magic amount ending 06 on a provider with weak idempotency: the provider accepts the payment
+# but the response is lost. The attempt is unknown and the payment processing with
+# outcome_uncertain; PayMesh never fails over while the outcome is unknown, and the status
+# inquiry later finds the payment succeeded (TST-FOV-002). Exactly one provider payment.
+name: magic-06-timeout-after-accept-unknown
+tags: [fast]
+tenant: { connections: [primary: {profile: {idempotency: weak}}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250006, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: processing
+      payment.outcome_uncertain: true
+      attempts: 1
+      attempts.0.status: unknown
+      attempts.0.reached_provider: maybe
+      events: [payment.created, payment.processing]
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+  - advance_clock: 10s
+  - expect:
+      payment.status: succeeded
+      payment.outcome_uncertain: false
+      payment.amount_captured: 250006
+      attempts: 1
+      attempts.0.status: succeeded
+      events: [payment.created, payment.processing, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+      provider_payments: { primary: 1, secondary: 0 }

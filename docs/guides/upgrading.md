@@ -1,0 +1,77 @@
+# Upgrading PayMesh
+
+## Compatibility rules
+
+- Migrations are **forward-only** and embedded in the binary. Any breaking schema change is split
+  into **expand → migrate → contract** across at least two releases, so old and new replicas can
+  run side by side during a rolling upgrade.
+- Every release states its **minimum upgrade-from version**. Skipping more than two minor versions
+  requires stepping through intermediate releases.
+- `paymesh migrate up` takes a PostgreSQL advisory lock; concurrent runs (for example two pods
+  starting at once) wait instead of racing.
+- Within API v1, behaviour changes are introduced only with a new dated `PayMesh-Version`; older
+  versions are supported for at least 24 months after a deprecation notice. Upgrading the server
+  does not change the API version your tenant or webhook endpoints are pinned to.
+- `paymesh migrate down-to <version>` exists for development only. Production rollback means
+  restore plus the previous binary.
+
+## Before you upgrade
+
+1. Read the release notes: minimum upgrade-from version, migrations included, and whether any
+   migration is not backward compatible (in which case the notes document the rollback).
+2. Verify the release artifacts (cosign signature, checksums, SBOM).
+3. Take a backup and confirm it: `paymesh backup create`, then `paymesh backup verify`. Make sure
+   the master key backup is current and stored separately.
+4. Run `paymesh doctor` with the current version and fix anything it reports.
+5. Check that there is no large outbox or job backlog (`paymesh_outbox_lag_seconds`,
+   `paymesh_jobs_pending`), and avoid upgrading during a provider incident.
+
+## Upgrade procedure
+
+### Docker Compose
+
+```bash
+cd deploy/compose
+# set the new image tag (e.g. PAYMESH_VERSION in .env)
+docker compose pull
+docker compose up -d     # the migrate service runs `paymesh migrate up` before paymesh starts
+docker compose exec paymesh paymesh doctor
+```
+
+### Kubernetes (Helm)
+
+```bash
+helm upgrade paymesh deploy/helm/paymesh -f my-values.yaml --set image.tag=<version>
+```
+
+The migration Job runs as a `pre-upgrade` hook; Deployments roll only after it succeeds. API and
+worker pods drain for up to 30 s (`terminationGracePeriodSeconds`) so in-flight requests finish.
+
+### systemd
+
+```bash
+install -m 0755 paymesh /usr/local/bin/paymesh.new && mv /usr/local/bin/paymesh.new /usr/local/bin/paymesh
+sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh migrate up'
+systemctl restart paymesh-api paymesh-worker
+sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'
+```
+
+For multi-node installs: run migrations once, then restart api replicas one at a time behind the
+load balancer, then workers.
+
+## After the upgrade
+
+- `/health/ready` returns 200 on every replica (it checks the migration version).
+- `paymesh migrate status` shows the expected version.
+- Error rate, `paymesh_attempts_unknown` and outbox lag are normal.
+- Create a sandbox payment in the test environment, or let your synthetic check run.
+
+## Rollback
+
+1. If the release's migrations are backward compatible (expand phase), roll back the binary or
+   image only.
+2. Otherwise, follow the release notes: stop PayMesh, restore the pre-upgrade backup, deploy the
+   previous version. Then resolve in-flight payments: run sync on unknown attempts and a
+   reconciliation for the affected period, because providers may have processed requests after
+   the backup was taken.
+3. See the [bad migration runbook](../operations/runbooks/bad-migration.md).

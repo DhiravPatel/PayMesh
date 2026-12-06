@@ -1,0 +1,912 @@
+"""Response models.
+
+Every model is a ``dict`` subclass with attribute access:
+
+* ``payment.status`` and ``payment["status"]`` are equivalent;
+* declared optional fields that the API omitted read as ``None``;
+* unknown fields returned by newer API versions are kept and reachable both ways;
+* enum-like fields are plain ``str`` so unknown enum values never raise. The constant classes
+  below (``PaymentStatus`` etc.) list the values known to this SDK version.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, ClassVar, Dict, FrozenSet, List, Mapping, Optional, Set, Type
+
+__all__ = [
+    "PayMeshObject",
+    "NextAction",
+    "RedirectAction",
+    "UpiIntentAction",
+    "UpiQrAction",
+    "UpiCollectPendingAction",
+    "SdkHandoffAction",
+    "DisplayBankTransferAction",
+    "AwaitOtpAction",
+    "PaymentMethodDetails",
+    "PaymentAttempt",
+    "Payment",
+    "Refund",
+    "CheckoutSession",
+    "Customer",
+    "PaymentMethodToken",
+    "PaymentLink",
+    "Mandate",
+    "Dispute",
+    "EventData",
+    "Event",
+    "AdapterRef",
+    "Connection",
+    "HealthWindow",
+    "MethodHealth",
+    "ConnectionHealth",
+    "Adapter",
+    "RoutingPolicyVersion",
+    "RoutingPolicy",
+    "ValidationIssue",
+    "ValidationResult",
+    "RoutingDecision",
+    "WebhookEndpoint",
+    "WebhookDelivery",
+    "ApiKey",
+    "ReconciliationSummary",
+    "ReconciliationRun",
+    "ReconciliationItem",
+    "AnalyticsSummaryRow",
+    "AnalyticsSummary",
+    "TimeseriesPoint",
+    "Timeseries",
+    "Overview",
+    "TimelineEntry",
+    "Timeline",
+    "PaymentStatus",
+    "AttemptStatus",
+    "RefundStatus",
+    "CheckoutSessionStatus",
+    "MandateStatus",
+    "DisputeStatus",
+    "NextActionType",
+    "PaymentMethodType",
+    "CaptureMethod",
+    "ConnectionStatus",
+    "WebhookEndpointStatus",
+    "WebhookDeliveryStatus",
+    "ReconciliationRunStatus",
+    "ApiKeyKind",
+    "EventType",
+    "construct_object",
+]
+
+_OBJECT_REGISTRY: Dict[str, Type["PayMeshObject"]] = {}
+_FIELDS_CACHE: Dict[type, FrozenSet[str]] = {}
+
+
+def _convert(value: Any, hint: Optional[Type["PayMeshObject"]]) -> Any:
+    if isinstance(value, PayMeshObject):
+        return value
+    if isinstance(value, dict):
+        if hint is not None:
+            return hint(value)
+        obj_name = value.get("object")
+        if isinstance(obj_name, str) and obj_name in _OBJECT_REGISTRY:
+            return _OBJECT_REGISTRY[obj_name](value)
+        return PayMeshObject(value)
+    if isinstance(value, list):
+        return [_convert(v, hint) for v in value]
+    return value
+
+
+def construct_object(value: Any, cls: Optional[Type["PayMeshObject"]] = None) -> Any:
+    """Convert decoded JSON into SDK models (resolving ``object`` names when ``cls`` is None)."""
+    return _convert(value, cls)
+
+
+class PayMeshObject(Dict[str, Any]):
+    """A JSON object returned by the API, with attribute access."""
+
+    OBJECT_NAME: ClassVar[Optional[str]] = None
+    _nested: ClassVar[Dict[str, Type["PayMeshObject"]]] = {}
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        name = cls.__dict__.get("OBJECT_NAME")
+        if name:
+            _OBJECT_REGISTRY[name] = cls
+
+    def __init__(self, values: Optional[Mapping[str, Any]] = None, **kwargs: Any) -> None:
+        super().__init__()
+        data: Dict[str, Any] = dict(values or {})
+        data.update(kwargs)
+        nested = type(self)._nested
+        for key, val in data.items():
+            dict.__setitem__(self, key, _convert(val, nested.get(key)))
+
+    @classmethod
+    def _declared_fields(cls) -> FrozenSet[str]:
+        cached = _FIELDS_CACHE.get(cls)
+        if cached is None:
+            names: Set[str] = set()
+            for klass in cls.__mro__:
+                names.update(getattr(klass, "__annotations__", {}).keys())
+            cached = frozenset(n for n in names if not n.startswith("_") and n.upper() != n)
+            _FIELDS_CACHE[cls] = cached
+        return cached
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        try:
+            return self[name]
+        except KeyError:
+            if name in type(self)._declared_fields():
+                return None
+            raise AttributeError(
+                "%r object has no attribute %r" % (type(self).__name__, name)
+            ) from None
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+        else:
+            self[name] = value
+
+    def __delattr__(self, name: str) -> None:
+        try:
+            del self[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a deep copy as plain ``dict``/``list`` values."""
+        return json.loads(json.dumps(self))  # type: ignore[no-any-return]
+
+    def __repr__(self) -> str:
+        ident = self.get("id")
+        head = "<%s%s>" % (type(self).__name__, " id=%s" % ident if ident else "")
+        return "%s %s" % (head, json.dumps(self, indent=2, sort_keys=True, default=str))
+
+
+# --------------------------------------------------------------------------------------------
+# Next actions (03 §3.8)
+
+
+class RedirectAction(PayMeshObject):
+    url: str
+    method: str
+    form_fields: Optional[Dict[str, str]]
+
+
+class UpiIntentAction(PayMeshObject):
+    intent_url: str
+    app_specific_urls: Optional[Dict[str, str]]
+
+
+class UpiQrAction(PayMeshObject):
+    qr_payload: str
+    qr_image_url: Optional[str]
+    expires_at: Optional[str]
+
+
+class UpiCollectPendingAction(PayMeshObject):
+    vpa_masked: str
+    expires_at: Optional[str]
+
+
+class SdkHandoffAction(PayMeshObject):
+    provider: str
+    client_payload: Any
+    sdk_min_version: Optional[str]
+
+
+class DisplayBankTransferAction(PayMeshObject):
+    account_number: str
+    ifsc: Optional[str]
+    routing: Optional[str]
+    reference: Optional[str]
+    expires_at: Optional[str]
+
+
+class AwaitOtpAction(PayMeshObject):
+    otp_length: int
+    resend_after: Optional[int]
+
+
+class NextAction(PayMeshObject):
+    """``type`` says which sibling field is populated, e.g. ``{"type": "upi_intent", "upi_intent": {...}}``."""
+
+    type: str
+    redirect: Optional[RedirectAction]
+    upi_intent: Optional[UpiIntentAction]
+    upi_qr: Optional[UpiQrAction]
+    upi_collect_pending: Optional[UpiCollectPendingAction]
+    sdk_handoff: Optional[SdkHandoffAction]
+    display_bank_transfer: Optional[DisplayBankTransferAction]
+    await_otp: Optional[AwaitOtpAction]
+
+    _nested = {
+        "redirect": RedirectAction,
+        "upi_intent": UpiIntentAction,
+        "upi_qr": UpiQrAction,
+        "upi_collect_pending": UpiCollectPendingAction,
+        "sdk_handoff": SdkHandoffAction,
+        "display_bank_transfer": DisplayBankTransferAction,
+        "await_otp": AwaitOtpAction,
+    }
+
+    @property
+    def details(self) -> Optional[PayMeshObject]:
+        """The type-specific sub-object (``self[self.type]``), if present."""
+        value = self.get(self.get("type") or "")
+        return value if isinstance(value, PayMeshObject) else None
+
+
+# --------------------------------------------------------------------------------------------
+# Payments
+
+
+class PaymentMethodDetails(PayMeshObject):
+    """Payment method as echoed on a payment (VPA masked as ``upi.payer_vpa_masked``)."""
+
+    type: str
+    upi: Optional[PayMeshObject]
+    card: Optional[PayMeshObject]
+    netbanking: Optional[PayMeshObject]
+    wallet: Optional[PayMeshObject]
+    emi: Optional[PayMeshObject]
+    bnpl: Optional[PayMeshObject]
+    bank_transfer: Optional[PayMeshObject]
+    details: Optional[PayMeshObject]
+
+
+class PaymentAttempt(PayMeshObject):
+    OBJECT_NAME = "payment_attempt"
+    id: str
+    object: str
+    sequence: int
+    provider: str
+    connection_id: str
+    status: str
+    reached_provider: str
+    reached_customer: Optional[str]
+    failure_code: Optional[str]
+    failure_category: Optional[str]
+    failover_reason: Optional[str]
+    three_ds_requested: Optional[bool]
+    reattempt_reason: Optional[str]
+    provider_payment_id: Optional[str]
+    provider_order_id: Optional[str]
+    provider_reference: Optional[str]
+    rrn: Optional[str]
+    utr: Optional[str]
+    arn: Optional[str]
+    created_at: str
+    request_sent_at: Optional[str]
+    completed_at: Optional[str]
+
+
+class Refund(PayMeshObject):
+    OBJECT_NAME = "refund"
+    id: str
+    object: str
+    payment_id: str
+    amount: int
+    currency: str
+    status: str
+    provider: Optional[str]
+    provider_refund_id: Optional[str]
+    speed_requested: Optional[str]
+    speed_processed: Optional[str]
+    arn: Optional[str]
+    utr: Optional[str]
+    rrn: Optional[str]
+    reason: Optional[str]
+    refund_reference: Optional[str]
+    failure_code: Optional[str]
+    origin: Optional[str]
+    metadata: Optional[Dict[str, str]]
+    livemode: bool
+    created_at: str
+    updated_at: Optional[str]
+
+
+class Payment(PayMeshObject):
+    OBJECT_NAME = "payment"
+    id: str
+    object: str
+    order_id: str
+    amount: int
+    currency: str
+    status: str
+    outcome_uncertain: bool
+    payment_method: Optional[PaymentMethodDetails]
+    capture_method: str
+    provider: Optional[str]
+    connection_id: Optional[str]
+    next_action: Optional[NextAction]
+    checkout_url: Optional[str]
+    amount_capturable: int
+    amount_captured: int
+    amount_refunded: int
+    amount_refund_pending: int
+    refund_status: str
+    late_success: bool
+    failure_code: Optional[str]
+    failure_message: Optional[str]
+    customer_id: Optional[str]
+    mandate_id: Optional[str]
+    checkout_session_id: Optional[str]
+    description: Optional[str]
+    return_url: Optional[str]
+    expires_at: Optional[str]
+    simulated: Optional[bool]
+    attempts: Optional[List[PaymentAttempt]]
+    refunds: Optional[List[Refund]]
+    metadata: Dict[str, str]
+    livemode: bool
+    created_at: str
+    updated_at: Optional[str]
+
+    _nested = {
+        "payment_method": PaymentMethodDetails,
+        "next_action": NextAction,
+        "attempts": PaymentAttempt,
+        "refunds": Refund,
+    }
+
+
+class TimelineEntry(PayMeshObject):
+    at: str
+    kind: str
+    attempt_id: Optional[str]
+    message: str
+    details: Any
+
+
+class Timeline(PayMeshObject):
+    payment_id: str
+    entries: List[TimelineEntry]
+
+    _nested = {"entries": TimelineEntry}
+
+
+# --------------------------------------------------------------------------------------------
+# Checkout, customers, links, mandates, disputes, events
+
+
+class CheckoutSession(PayMeshObject):
+    OBJECT_NAME = "checkout_session"
+    id: str
+    object: str
+    status: str
+    amount: int
+    currency: str
+    order_id: str
+    allowed_methods: List[str]
+    method_order: List[str]
+    url: str
+    client_secret: Optional[str]
+    payment_id: Optional[str]
+    return_url: Optional[str]
+    ui: Optional[PayMeshObject]
+    expires_at: str
+    created_at: str
+    livemode: bool
+
+
+class Customer(PayMeshObject):
+    OBJECT_NAME = "customer"
+    id: str
+    object: str
+    reference: Optional[str]
+    name: Optional[str]
+    email: Optional[str]
+    phone: Optional[str]
+    metadata: Dict[str, str]
+    anonymised: bool
+    created_at: str
+    livemode: bool
+
+
+class PaymentMethodToken(PayMeshObject):
+    OBJECT_NAME = "payment_method_token"
+    id: str
+    type: str
+    card: Optional[PayMeshObject]
+    connection_id: str
+    provider_token_kind: str
+    portable: bool
+    created_at: Optional[str]
+
+
+class PaymentLink(PayMeshObject):
+    OBJECT_NAME = "payment_link"
+    id: str
+    object: str
+    url: str
+    amount: int
+    currency: str
+    description: Optional[str]
+    expires_at: Optional[str]
+    max_uses: Optional[int]
+    status: Optional[str]
+    created_at: str
+    livemode: bool
+
+
+class Mandate(PayMeshObject):
+    OBJECT_NAME = "mandate"
+    id: str
+    object: str
+    customer_id: str
+    connection_id: str
+    provider: str
+    method: PayMeshObject
+    status: str
+    amount_rule: str
+    max_amount: int
+    currency: str
+    frequency: str
+    start_at: Optional[str]
+    end_at: Optional[str]
+    provider_mandate_id: Optional[str]
+    next_action: Optional[NextAction]
+    created_at: str
+    livemode: bool
+
+    _nested = {"next_action": NextAction}
+
+
+class Dispute(PayMeshObject):
+    OBJECT_NAME = "dispute"
+    id: str
+    object: str
+    payment_id: str
+    attempt_id: str
+    connection_id: str
+    provider: str
+    provider_dispute_id: str
+    amount: int
+    currency: str
+    reason: str
+    network_reason_code: Optional[str]
+    status: str
+    evidence_due_by: Optional[str]
+    created_at: str
+    updated_at: str
+    livemode: bool
+
+
+class EventData(PayMeshObject):
+    """``object`` is resolved to the matching model (``Payment``, ``Refund``...) by its ``object`` field."""
+
+    object: Any
+    previous_attributes: Optional[Dict[str, Any]]
+    attempt: Optional[PaymentAttempt]
+
+    _nested = {"attempt": PaymentAttempt}
+
+
+class Event(PayMeshObject):
+    OBJECT_NAME = "event"
+    id: str
+    object: str
+    type: str
+    api_version: str
+    created_at: str
+    livemode: bool
+    tenant_id: str
+    data: EventData
+    sequence: int
+
+    _nested = {"data": EventData}
+
+
+# --------------------------------------------------------------------------------------------
+# Administration
+
+
+class AdapterRef(PayMeshObject):
+    code: str
+    version: str
+    maturity: str
+
+
+class Connection(PayMeshObject):
+    OBJECT_NAME = "provider_connection"
+    id: str
+    object: str
+    provider: str
+    display_name: str
+    environment: str
+    status: str
+    enabled_methods: List[str]
+    currencies: List[str]
+    limits: Dict[str, Any]
+    fees: List[PayMeshObject]
+    settings: Dict[str, Any]
+    allow_experimental: bool
+    credential_fingerprint: str
+    webhook_url: str
+    adapter: AdapterRef
+    created_at: str
+    updated_at: str
+
+    _nested = {"adapter": AdapterRef}
+
+
+class HealthWindow(PayMeshObject):
+    requests: int
+    provider_failures: int
+    failure_ratio: float
+    p95_ms: int
+
+
+class MethodHealth(PayMeshObject):
+    method: str
+    state: str
+    opened_at: Optional[str]
+    window: HealthWindow
+    updated_at: str
+
+    _nested = {"window": HealthWindow}
+
+
+class ConnectionHealth(PayMeshObject):
+    connection_id: str
+    methods: List[MethodHealth]
+
+    _nested = {"methods": MethodHealth}
+
+
+class Adapter(PayMeshObject):
+    code: str
+    display_name: str
+    version: str
+    maturity: str
+    docs_url: Optional[str]
+    credentials: List[PayMeshObject]
+    settings_schema: Any
+    methods: List[PayMeshObject]
+    currencies: List[str]
+    live_allowed: bool
+
+
+class RoutingPolicyVersion(PayMeshObject):
+    version: int
+    created_by: str
+    created_at: str
+    document_sha256: str
+
+
+class RoutingPolicy(PayMeshObject):
+    OBJECT_NAME = "routing_policy"
+    id: str
+    object: str
+    name: str
+    description: Optional[str]
+    active_version: Optional[int]
+    draft: Dict[str, Any]
+    versions: List[RoutingPolicyVersion]
+    created_at: str
+
+    _nested = {"versions": RoutingPolicyVersion}
+
+
+class ValidationIssue(PayMeshObject):
+    path: str
+    code: str
+    message: str
+
+
+class ValidationResult(PayMeshObject):
+    valid: bool
+    issues: List[ValidationIssue]
+
+    _nested = {"issues": ValidationIssue}
+
+
+class RoutingDecision(PayMeshObject):
+    """Routing decision (spec 06 §6.11). Fields beyond ``id``/``payment_id`` are passed through."""
+
+    OBJECT_NAME = "routing_decision"
+    id: Optional[str]
+    object: str
+    payment_id: Optional[str]
+    created_at: Optional[str]
+
+
+class WebhookEndpoint(PayMeshObject):
+    OBJECT_NAME = "webhook_endpoint"
+    id: str
+    object: str
+    url: str
+    events: List[str]
+    api_version: str
+    description: Optional[str]
+    status: str
+    secret: Optional[str]
+    created_at: str
+
+
+class WebhookDelivery(PayMeshObject):
+    OBJECT_NAME = "webhook_delivery"
+    id: str
+    endpoint_id: str
+    event_id: str
+    event_type: str
+    status: str
+    attempt_count: int
+    next_attempt_at: Optional[str]
+    last_status_code: Optional[int]
+    last_error: Optional[str]
+    last_response_excerpt: Optional[str]
+    delivered_at: Optional[str]
+    created_at: str
+
+
+class ApiKey(PayMeshObject):
+    OBJECT_NAME = "api_key"
+    id: str
+    object: str
+    name: str
+    kind: str
+    environment: str
+    scopes: List[str]
+    ip_allowlist: List[str]
+    prefix: str
+    secret: Optional[str]
+    expires_at: Optional[str]
+    last_used_at: Optional[str]
+    revoked_at: Optional[str]
+    created_at: str
+
+
+class ReconciliationSummary(PayMeshObject):
+    counts: Dict[str, int]
+    amounts: Dict[str, int]
+    fees_actual: int
+    fees_estimated: int
+    net_settled: int
+
+
+class ReconciliationRun(PayMeshObject):
+    OBJECT_NAME = "reconciliation_run"
+    id: str
+    object: str
+    connection_id: str
+    source: str
+    file_id: Optional[str]
+    period_start: str
+    period_end: str
+    status: str
+    summary: Optional[ReconciliationSummary]
+    created_at: str
+    completed_at: Optional[str]
+
+    _nested = {"summary": ReconciliationSummary}
+
+
+class ReconciliationItem(PayMeshObject):
+    OBJECT_NAME = "reconciliation_item"
+    id: str
+    run_id: str
+    outcome: str
+    paymesh_object_type: Optional[str]
+    paymesh_object_id: Optional[str]
+    details: Any
+    resolution: Optional[str]
+    resolved_by: Optional[str]
+    resolved_at: Optional[str]
+    note: Optional[str]
+
+
+class AnalyticsSummaryRow(PayMeshObject):
+    connection_id: Optional[str]
+    provider: Optional[str]
+    method: Optional[str]
+    attempts: int
+    succeeded: int
+    failed: int
+    abandoned: int
+    success_rate: float
+    success_rate_ci: List[float]
+    enough_data: bool
+    latency_p50_ms: int
+    latency_p95_ms: int
+    amount_succeeded: int
+    estimated_fees: int
+
+
+class AnalyticsSummary(PayMeshObject):
+    """``from`` is a Python keyword: read it as ``summary["from"]``."""
+
+    to: str
+    rows: List[AnalyticsSummaryRow]
+
+    _nested = {"rows": AnalyticsSummaryRow}
+
+
+class TimeseriesPoint(PayMeshObject):
+    t: str
+    value: float
+    n: int
+
+
+class Timeseries(PayMeshObject):
+    metric: str
+    interval: str
+    points: List[TimeseriesPoint]
+
+    _nested = {"points": TimeseriesPoint}
+
+
+class Overview(PayMeshObject):
+    today: PayMeshObject
+    by_method: List[PayMeshObject]
+    breakers_open: List[PayMeshObject]
+    unknown_outcomes: int
+    webhook_health: PayMeshObject
+    reconciliation_discrepancies: int
+
+
+# --------------------------------------------------------------------------------------------
+# Known enum values. Fields are typed ``str``: compare against these constants, and always
+# handle values not listed here (the API may add new ones).
+
+
+class PaymentStatus:
+    CREATED = "created"
+    REQUIRES_REVIEW = "requires_review"
+    REQUIRES_CUSTOMER_ACTION = "requires_customer_action"
+    PROCESSING = "processing"
+    AUTHORIZED = "authorized"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+
+
+class AttemptStatus:
+    INITIALIZED = "initialized"
+    REQUEST_SENT = "request_sent"
+    REQUIRES_ACTION = "requires_action"
+    PROCESSING = "processing"
+    AUTHORIZED = "authorized"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    UNKNOWN = "unknown"
+
+
+class RefundStatus:
+    PENDING = "pending"
+    PROCESSING = "processing"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
+    CANCELLED = "cancelled"
+
+
+class CheckoutSessionStatus:
+    OPEN = "open"
+    COMPLETE = "complete"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+class MandateStatus:
+    CREATED = "created"
+    REQUIRES_CUSTOMER_ACTION = "requires_customer_action"
+    PENDING_CONFIRMATION = "pending_confirmation"
+    ACTIVE = "active"
+    PAUSED = "paused"
+    REVOKED = "revoked"
+    EXPIRED = "expired"
+    FAILED = "failed"
+
+
+class DisputeStatus:
+    NEEDS_RESPONSE = "needs_response"
+    UNDER_REVIEW = "under_review"
+    WON = "won"
+    LOST = "lost"
+    ACCEPTED = "accepted"
+    WARNING_NEEDS_RESPONSE = "warning_needs_response"
+    WARNING_CLOSED = "warning_closed"
+
+
+class NextActionType:
+    REDIRECT = "redirect"
+    UPI_INTENT = "upi_intent"
+    UPI_QR = "upi_qr"
+    UPI_COLLECT_PENDING = "upi_collect_pending"
+    SDK_HANDOFF = "sdk_handoff"
+    DISPLAY_BANK_TRANSFER = "display_bank_transfer"
+    AWAIT_OTP = "await_otp"
+
+
+class PaymentMethodType:
+    UPI = "upi"
+    CARD = "card"
+    NETBANKING = "netbanking"
+    WALLET = "wallet"
+    EMI = "emi"
+    BNPL = "bnpl"
+    BANK_TRANSFER = "bank_transfer"
+    PAYLATER = "paylater"
+    INTERNATIONAL_APM = "international_apm"
+
+
+class CaptureMethod:
+    AUTOMATIC = "automatic"
+    MANUAL = "manual"
+
+
+class ConnectionStatus:
+    ACTIVE = "active"
+    DISABLED_FOR_NEW_PAYMENTS = "disabled_for_new_payments"
+    DISABLED = "disabled"
+
+
+class WebhookEndpointStatus:
+    ACTIVE = "active"
+    PAUSED = "paused"
+    DISABLED = "disabled"
+
+
+class WebhookDeliveryStatus:
+    PENDING = "pending"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    DEAD = "dead"
+
+
+class ReconciliationRunStatus:
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class ApiKeyKind:
+    SECRET = "secret"
+    RESTRICTED = "restricted"
+    PUBLISHABLE = "publishable"
+
+
+class EventType:
+    PAYMENT_CREATED = "payment.created"
+    PAYMENT_REQUIRES_REVIEW = "payment.requires_review"
+    PAYMENT_REQUIRES_ACTION = "payment.requires_action"
+    PAYMENT_PROCESSING = "payment.processing"
+    PAYMENT_AUTHORIZED = "payment.authorized"
+    PAYMENT_SUCCEEDED = "payment.succeeded"
+    PAYMENT_FAILED = "payment.failed"
+    PAYMENT_ATTEMPT_FAILED = "payment.attempt_failed"
+    PAYMENT_CANCELLED = "payment.cancelled"
+    PAYMENT_EXPIRED = "payment.expired"
+    PAYMENT_CAPTURE_FAILED = "payment.capture_failed"
+    PAYMENT_DUPLICATE_DETECTED = "payment.duplicate_detected"
+    REFUND_CREATED = "refund.created"
+    REFUND_PROCESSING = "refund.processing"
+    REFUND_SUCCEEDED = "refund.succeeded"
+    REFUND_FAILED = "refund.failed"
+    REFUND_REVERSED = "refund.reversed"
+    MANDATE_REQUIRES_ACTION = "mandate.requires_action"
+    MANDATE_ACTIVE = "mandate.active"
+    MANDATE_PAUSED = "mandate.paused"
+    MANDATE_REVOKED = "mandate.revoked"
+    MANDATE_EXPIRED = "mandate.expired"
+    MANDATE_FAILED = "mandate.failed"
+    DISPUTE_CREATED = "dispute.created"
+    DISPUTE_UPDATED = "dispute.updated"
+    DISPUTE_CLOSED = "dispute.closed"
+    CHECKOUT_SESSION_COMPLETED = "checkout_session.completed"
+    CHECKOUT_SESSION_EXPIRED = "checkout_session.expired"
+    CONNECTION_HEALTH_CHANGED = "connection.health_changed"
+    CONNECTION_CREDENTIALS_INVALID = "connection.credentials_invalid"
+    RECONCILIATION_COMPLETED = "reconciliation.completed"
+    RECONCILIATION_DISCREPANCY_DETECTED = "reconciliation.discrepancy_detected"
+    SETTLEMENT_REPORTED = "settlement.reported"

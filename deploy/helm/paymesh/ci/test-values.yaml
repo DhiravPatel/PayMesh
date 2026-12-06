@@ -1,0 +1,33 @@
+# Values used by `helm lint` / `helm template` in CI (make helm-lint). Not for production.
+config:
+  publicBaseUrl: https://pay.example.com
+secrets:
+  databaseUrl: postgres://paymesh:ci-only@postgres:5432/paymesh?sslmode=disable
+  # base64 of 32 bytes; CI only.
+  masterKey: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+  secretPepper: Y2ktb25seS1wZXBwZXItbm90LWZvci1wcm9kdWN0aW9uIQ==
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: pay.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: paymesh-tls
+      hosts: [pay.example.com]
+api:
+  autoscaling:
+    enabled: true
+worker:
+  autoscaling:
+    enabled: true
+    queueDepth:
+      enabled: true
+serviceMonitor:
+  enabled: true
+prometheusRule:
+  enabled: true
+persistence:
+  enabled: true

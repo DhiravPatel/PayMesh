@@ -1,0 +1,5 @@
+# Trusted Enterprise licence signing keys, one per line: "<key_id> <base64 Ed25519 public key>".
+#
+# Only public keys belong here. The matching private keys are held by the PayMesh vendor and
+# never ship with the product (09 §9.1). A build with no keys runs every Enterprise feature as
+# disabled and reports "this build has no trusted licence keys" from `paymesh license show`.

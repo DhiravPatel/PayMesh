@@ -1,0 +1,26 @@
+# Simulated provider profile (12 §12.2.3) with the weakest semantics: no idempotency and no
+# status inquiry by reference. "A timeout after acceptance must never produce a second provider
+# payment": PayMesh may not resend the create (the provider would make a second payment) and
+# cannot look the payment up, so it waits; the provider's webhook resolves it.
+name: profile-idempotency-none-no-second-provider-payment
+tags: [fast]
+tenant: { connections: [primary: {profile: {idempotency: none, status_by_reference: false}}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250006, method: { type: upi, upi: { flow: intent } } }
+  - sync:
+  - expect:
+      payment.status: processing
+      payment.outcome_uncertain: true
+      attempts: 1
+      attempts.0.status: unknown
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+      provider_payments: { primary: 1, secondary: 0 }
+  - advance_clock: 10s
+  - expect:
+      payment.status: succeeded
+      payment.outcome_uncertain: false
+      attempts: 1
+      events: [payment.created, payment.processing, payment.succeeded]
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+      provider_payments: { primary: 1, secondary: 0 }

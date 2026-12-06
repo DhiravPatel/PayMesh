@@ -1,0 +1,501 @@
+import { describe, expect, it } from 'vitest';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { EMPTY_LIST, SESSION, mockFetch, renderApp } from '../test/utils';
+import type { Payment, Timeline } from '../api/types';
+
+const PAYMENT: Payment = {
+  id: 'pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4',
+  object: 'payment',
+  order_id: 'order_12345',
+  amount: 250000,
+  currency: 'INR',
+  status: 'succeeded',
+  outcome_uncertain: false,
+  payment_method: { type: 'upi', upi: { flow: 'intent', payer_vpa_masked: 'cu****@okbank' } },
+  capture_method: 'automatic',
+  provider: 'cashfree',
+  connection_id: 'conn_cf',
+  amount_captured: 250000,
+  amount_capturable: 0,
+  amount_refunded: 50000,
+  amount_refund_pending: 0,
+  refund_status: 'partial',
+  late_success: false,
+  created_at: '2026-11-29T07:00:00.000Z',
+  updated_at: '2026-11-29T07:00:13.105Z',
+  livemode: false,
+  metadata: {},
+  attempts: [
+    {
+      id: 'att_1',
+      object: 'payment_attempt',
+      sequence: 1,
+      provider: 'cashfree',
+      connection_id: 'conn_cf',
+      status: 'succeeded',
+      reached_provider: 'yes',
+      reached_customer: true,
+      provider_reference: 'pm_ref_1',
+      created_at: '2026-11-29T07:00:00.020Z',
+    },
+  ],
+};
+
+const TIMELINE: Timeline = {
+  payment_id: PAYMENT.id,
+  entries: [
+    { at: '2026-11-29T07:00:00.012Z', kind: 'routing', message: 'policy default-india v7, rule "upi", candidates: Cashfree, Razorpay; PayU excluded (breaker open)', details: {} },
+    { at: '2026-11-29T07:00:00.020Z', kind: 'attempt', attempt_id: 'att_1', message: 'request sent (ref att_1)', details: {} },
+    { at: '2026-11-29T07:00:08.020Z', kind: 'attempt', attempt_id: 'att_1', message: 'TIMEOUT after request written → outcome unknown', details: {} },
+    {
+      at: '2026-11-29T07:00:08.021Z',
+      kind: 'failover',
+      message: 'not allowed: attempt 1 outcome unknown',
+      details: { decision: 'WAIT_AND_RESOLVE', reason: 'outcome_unknown' },
+    },
+    { at: '2026-11-29T07:00:13.100Z', kind: 'inquiry', attempt_id: 'att_1', message: 'Cashfree order status: PAID', details: { raw_status: 'PAID' } },
+  ],
+};
+
+const CONNECTIONS = {
+  ...EMPTY_LIST,
+  data: [
+    {
+      id: 'conn_cf',
+      object: 'provider_connection',
+      provider: 'cashfree',
+      display_name: 'Cashfree primary',
+      environment: 'test',
+      status: 'active',
+      enabled_methods: ['upi'],
+      currencies: ['INR'],
+      limits: {},
+      fees: [],
+      settings: {},
+      allow_experimental: false,
+      credential_fingerprint: 'abcd1234',
+      webhook_url: 'https://pm.example/hooks/cashfree/conn_cf',
+      adapter: { code: 'cashfree', version: '1.0.0', maturity: 'sandbox_verified' },
+      created_at: '2026-11-01T00:00:00.000Z',
+      updated_at: '2026-11-01T00:00:00.000Z',
+    },
+  ],
+};
+
+const TENANT = {
+  id: 'ten_A',
+  object: 'tenant',
+  name: 'Acme India',
+  country: 'IN',
+  default_currency: 'INR',
+  timezone: 'Asia/Kolkata',
+  api_version: '2026-12-01',
+  settings: {},
+  status: 'active',
+  created_at: '2026-01-01T00:00:00.000Z',
+};
+
+const base = {
+  'GET /v1/auth/session': { body: SESSION },
+  'GET /v1/admin/connections': { body: CONNECTIONS },
+  'GET /v1/admin/tenant': { body: TENANT },
+};
+
+describe('Login', () => {
+  it('asks for TOTP on mfa_required, then signs in and lands on the requested page', async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    const { calls } = mockFetch({
+      'GET /v1/auth/session': { status: 401, body: { error: { type: 'authentication_error', code: 'authentication_failed', message: 'no session' } } },
+      'POST /v1/auth/login': (req) => {
+        attempts++;
+        const b = req.body as { totp_code?: string };
+        if (!b.totp_code) return { status: 401, body: { error: { type: 'authentication_error', code: 'mfa_required', message: 'MFA required' } } };
+        return { body: SESSION };
+      },
+      'GET /v1/payments': { body: EMPTY_LIST },
+      'GET /v1/admin/connections': { body: CONNECTIONS },
+      'GET /v1/admin/tenant': { body: TENANT },
+    });
+    renderApp('/payments');
+
+    await user.type(await screen.findByLabelText(/Email/), 'ops@merchant.example');
+    await user.type(screen.getByLabelText(/Password/), 'correct horse battery');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    const totp = await screen.findByLabelText(/Authenticator code/);
+    await user.type(totp, '123456');
+    await user.click(screen.getByRole('button', { name: 'Verify and sign in' }));
+
+    expect(await screen.findByRole('heading', { name: 'Payments', level: 1 })).toBeInTheDocument();
+    expect(attempts).toBe(2);
+    const login = calls.filter((c) => c.url.pathname === '/v1/auth/login');
+    expect(login[1]!.body).toEqual({ email: 'ops@merchant.example', password: 'correct horse battery', totp_code: '123456' });
+    // Login is a non-GET request: it must carry an idempotency key, no secrets are persisted.
+    expect(window.sessionStorage.length).toBe(0);
+  });
+});
+
+describe('Shell', () => {
+  it('always shows the tenant switcher and env toggle; live mode shows a text label', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({ ...base, 'GET /v1/admin/analytics/overview': { body: OVERVIEW } });
+    renderApp('/');
+    expect(await screen.findByLabelText('Account')).toHaveValue('ten_A');
+    expect(screen.getByText('TEST MODE')).toBeInTheDocument();
+    expect(screen.queryByText('LIVE MODE')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Live' }));
+    expect(await screen.findByText('LIVE MODE')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Live' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(calls.some((c) => c.headers.get('PayMesh-Environment') === 'live')).toBe(true));
+
+    await user.selectOptions(screen.getByLabelText('Account'), 'ten_B');
+    await waitFor(() => expect(calls.some((c) => c.headers.get('PayMesh-Tenant') === 'ten_B')).toBe(true));
+  });
+});
+
+const OVERVIEW = {
+  today: { payments: 1234, amount_succeeded: 98765400, success_rate: 0.9731 },
+  by_method: [
+    { method: 'upi', success_rate: 0.95, n: 900 },
+    { method: 'card', success_rate: 0.9, n: 300 },
+  ],
+  breakers_open: [{ connection_id: 'conn_cf', method: 'upi', since: '2026-12-04T06:58:00.000Z' }],
+  unknown_outcomes: 3,
+  webhook_health: { pending: 2, failed_24h: 1, dlq: 0 },
+  reconciliation_discrepancies: 5,
+};
+
+describe('Home', () => {
+  it('renders overview metrics', async () => {
+    mockFetch({ ...base, 'GET /v1/admin/analytics/overview': { body: OVERVIEW } });
+    renderApp('/');
+    expect(await screen.findByText('1,234')).toBeInTheDocument();
+    expect(screen.getByText('97.3%')).toBeInTheDocument();
+    expect(screen.getByText(/9,87,654.00|987,654.00/)).toBeInTheDocument();
+    const breakers = screen.getByRole('region', { name: 'Connections with an open circuit breaker' });
+    expect(within(breakers).getByText('Cashfree primary')).toBeInTheDocument();
+    expect(within(breakers).getByText('Breaker open')).toBeInTheDocument();
+    expect(screen.queryByText(/disabled automatically/)).not.toBeInTheDocument();
+  });
+
+  it('warns when PayMesh disabled webhook endpoints automatically (07 §7.2.3)', async () => {
+    mockFetch({
+      ...base,
+      'GET /v1/admin/analytics/overview': { body: { ...OVERVIEW, webhook_health: { ...OVERVIEW.webhook_health, disabled_endpoints: 2 } } },
+    });
+    renderApp('/');
+    expect(await screen.findByText('2 webhook endpoints were disabled automatically.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review webhook endpoints' })).toHaveAttribute('href', '/webhooks');
+    expect(screen.getByText('Re-enable needed')).toBeInTheDocument();
+  });
+
+  it('shows an error state with the request ID when the API fails', async () => {
+    mockFetch({
+      ...base,
+      'GET /v1/admin/analytics/overview': {
+        status: 500,
+        body: { error: { type: 'api_error', code: 'internal_error', message: 'Boom', request_id: 'req_500' } },
+      },
+    });
+    renderApp('/');
+    expect(await screen.findByText('Boom')).toBeInTheDocument();
+    expect(screen.getByText('req_500')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+});
+
+describe('Payments explorer', () => {
+  it('lists payments and sends filters as API query parameters', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({ ...base, 'GET /v1/payments': { body: { ...EMPTY_LIST, data: [PAYMENT] } } });
+    renderApp('/payments');
+    expect(await screen.findByRole('link', { name: PAYMENT.id })).toHaveAttribute('href', `/payments/${PAYMENT.id}`);
+    const table = screen.getByRole('region', { name: 'Payments' });
+    expect(within(table).getByText('₹2,500.00')).toBeInTheDocument();
+    expect(within(table).getByText('Succeeded')).toBeInTheDocument();
+
+    await user.click(screen.getByText('Filters'));
+    await user.selectOptions(screen.getByLabelText('Status'), 'failed');
+    await user.type(screen.getByLabelText('Amount from'), '10.50');
+    await user.click(screen.getByLabelText('Only outcome uncertain'));
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+
+    await waitFor(() => {
+      const last = calls.filter((c) => c.url.pathname === '/v1/payments').at(-1)!;
+      expect(last.url.searchParams.get('status')).toBe('failed');
+      expect(last.url.searchParams.get('amount[gte]')).toBe('1050');
+      expect(last.url.searchParams.get('outcome_uncertain')).toBe('true');
+    });
+  });
+
+  it('shows the empty state', async () => {
+    mockFetch({ ...base, 'GET /v1/payments': { body: EMPTY_LIST } });
+    renderApp('/payments');
+    expect(await screen.findByText('No payments yet')).toBeInTheDocument();
+  });
+});
+
+describe('Payment detail', () => {
+  it('renders the attempt timeline with plain-language failover explanations', async () => {
+    mockFetch({
+      ...base,
+      [`GET /v1/payments/${PAYMENT.id}`]: { body: PAYMENT },
+      [`GET /v1/payments/${PAYMENT.id}/timeline`]: { body: TIMELINE },
+    });
+    renderApp(`/payments/${PAYMENT.id}`);
+    const timeline = await screen.findByRole('list', { name: 'Attempt timeline' });
+    const items = within(timeline).getAllByRole('listitem');
+    expect(items).toHaveLength(5);
+    expect(items[0]).toHaveTextContent('07:00:00.012');
+    expect(items[0]).toHaveTextContent('Routing');
+    expect(items[1]).toHaveTextContent('Attempt 1 · cashfree');
+    expect(items[3]).toHaveTextContent('Failover');
+    expect(items[3]).toHaveTextContent(/never fails over while money might have moved/);
+    expect(items[4]).toHaveTextContent('Inquiry 1 · cashfree');
+  });
+
+  it('marks a 3-D Secure re-attempt as not a failover', async () => {
+    const first = PAYMENT.attempts![0]!;
+    const card: Payment = {
+      ...PAYMENT,
+      payment_method: { type: 'card' },
+      attempts: [
+        { ...first, status: 'failed', failure_code: 'authentication_required', failure_category: 'authentication_failed' },
+        { ...first, id: 'att_2', sequence: 2, three_ds_requested: true, reattempt_reason: 'authentication_required' },
+      ],
+    };
+    mockFetch({
+      ...base,
+      [`GET /v1/payments/${PAYMENT.id}`]: { body: card },
+      [`GET /v1/payments/${PAYMENT.id}/timeline`]: { body: { payment_id: PAYMENT.id, entries: [] } },
+    });
+    renderApp(`/payments/${PAYMENT.id}`);
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Attempts (2)' }));
+    expect(await screen.findByText('Re-attempted on the same connection with 3-D Secure (not a failover).')).toBeInTheDocument();
+    expect(screen.queryByText(/Failed over because/)).not.toBeInTheDocument();
+  });
+
+  it('refund asks for confirmation stating the exact effect, then re-authenticates and retries with the same key', async () => {
+    const user = userEvent.setup();
+    let refundCalls = 0;
+    const { calls } = mockFetch({
+      ...base,
+      [`GET /v1/payments/${PAYMENT.id}`]: { body: PAYMENT },
+      [`GET /v1/payments/${PAYMENT.id}/timeline`]: { body: TIMELINE },
+      [`POST /v1/payments/${PAYMENT.id}/refunds`]: () => {
+        refundCalls++;
+        if (refundCalls === 1) {
+          return { status: 403, body: { error: { type: 'permission_error', code: 'reauthentication_required', message: 'Re-authenticate' } } };
+        }
+        return { status: 201, body: { id: 'rfd_1', object: 'refund', status: 'processing' } };
+      },
+      'POST /v1/auth/reauth': { body: { reauthenticated_at: '2026-12-04T07:00:00.000Z' } },
+    });
+    renderApp(`/payments/${PAYMENT.id}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Refund' }));
+    const amount = await screen.findByLabelText(/Refund amount/);
+    expect(amount).toHaveValue('2000.00'); // captured 2500 - refunded 500
+    await user.clear(amount);
+    await user.type(amount, '500');
+    await user.click(screen.getByRole('button', { name: 'Review refund' }));
+
+    expect(screen.getByText(/remains refundable/)).toHaveTextContent('₹1,500.00 remains refundable');
+    await user.click(screen.getByRole('button', { name: 'Refund ₹500.00' }));
+
+    // Re-auth dialog appears; enter the password.
+    const pw = await screen.findByLabelText(/^Password/);
+    await user.type(pw, 'hunter22');
+    await user.click(screen.getByRole('button', { name: 'Confirm and continue' }));
+
+    await waitFor(() => expect(refundCalls).toBe(2));
+    const refundReqs = calls.filter((c) => c.url.pathname.endsWith('/refunds') && c.method === 'POST');
+    expect(refundReqs[0]!.body).toEqual({ amount: 50000, reason: 'requested_by_customer', speed: 'normal' });
+    expect(refundReqs[1]!.headers.get('Idempotency-Key')).toBe(refundReqs[0]!.headers.get('Idempotency-Key'));
+    expect(refundReqs[0]!.headers.get('X-CSRF-Token')).toBe('csrf-123');
+    const reauth = calls.find((c) => c.url.pathname === '/v1/auth/reauth')!;
+    expect(reauth.body).toEqual({ password: 'hunter22' });
+    expect(await screen.findByText(/Refund rfd_1 created/)).toBeInTheDocument();
+  });
+});
+
+describe('Analytics', () => {
+  it('shows Wilson intervals, "not enough data", estimated fee labels and a chart with a data table', async () => {
+    const user = userEvent.setup();
+    mockFetch({
+      ...base,
+      'GET /v1/admin/analytics/summary': {
+        body: {
+          from: '2026-11-27T00:00:00.000Z',
+          to: '2026-12-04T23:59:59.999Z',
+          rows: [
+            {
+              connection_id: 'conn_cf', provider: 'cashfree', method: 'upi', attempts: 5000, succeeded: 4700, failed: 250, abandoned: 50,
+              success_rate: 0.94, success_rate_ci: [0.9332, 0.9463], enough_data: true, latency_p50_ms: 820, latency_p95_ms: 2400,
+              amount_succeeded: 1234500, estimated_fees: 0,
+            },
+            {
+              connection_id: 'conn_cf', provider: 'cashfree', method: 'card', attempts: 40, succeeded: 36, failed: 4, abandoned: 0,
+              success_rate: 0.9, success_rate_ci: [0.77, 0.96], enough_data: false, latency_p50_ms: 900, latency_p95_ms: 3000,
+              amount_succeeded: 50000, estimated_fees: 1000,
+            },
+          ],
+        },
+      },
+      'GET /v1/admin/analytics/timeseries': {
+        body: { metric: 'success_rate', interval: 'day', points: [{ t: '2026-12-01T00:00:00.000Z', value: 0.93, n: 700 }, { t: '2026-12-02T00:00:00.000Z', value: 0.95, n: 720 }] },
+      },
+    });
+    renderApp('/analytics');
+    expect(await screen.findByText('94.0% (93.3–94.6%)')).toBeInTheDocument();
+    expect(screen.getByText('Not enough data')).toBeInTheDocument();
+    expect(screen.getByText('estimated from your configured fee schedules')).toBeInTheDocument();
+    expect(screen.getAllByText(/PayMesh records/).length).toBeGreaterThan(0);
+
+    const chart = await screen.findByRole('img', { name: /Attempt success rate/ });
+    expect(chart).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show data table' }));
+    expect(screen.getByRole('columnheader', { name: 'Sample size' })).toBeInTheDocument();
+    expect(screen.getByText('720')).toBeInTheDocument();
+  });
+});
+
+describe('Disputes', () => {
+  it('shows deadline badges at the 7/3/1 day thresholds', async () => {
+    const now = Date.now();
+    const mk = (id: string, days: number) => ({
+      id, object: 'dispute', payment_id: 'pay_1', attempt_id: 'att_1', connection_id: 'conn_cf', provider: 'cashfree',
+      provider_dispute_id: 'd', amount: 1000, currency: 'INR', reason: 'fraudulent', status: 'needs_response',
+      evidence_due_by: new Date(now + days * 86_400_000 + 3_600_000).toISOString(), created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z',
+    });
+    mockFetch({ ...base, 'GET /v1/disputes': { body: { ...EMPTY_LIST, data: [mk('dsp_a', 10), mk('dsp_b', 5), mk('dsp_c', 2), mk('dsp_d', 0)] } } });
+    renderApp('/disputes');
+    expect(await screen.findByText('Due in 10 days')).toBeInTheDocument();
+    expect(screen.getByText('Due in 5 days')).toBeInTheDocument();
+    expect(screen.getByText('Due in 2 days')).toBeInTheDocument();
+    expect(screen.getByText('Due within 1 day')).toBeInTheDocument();
+  });
+});
+
+describe('Webhooks', () => {
+  it('creating an endpoint shows the whsec_ secret exactly once', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/admin/webhook_endpoints': { body: EMPTY_LIST },
+      'POST /v1/admin/webhook_endpoints': {
+        status: 201,
+        body: { id: 'we_1', object: 'webhook_endpoint', url: 'https://m.example/hooks', events: ['payment.*'], api_version: '2026-12-01', status: 'active', secret: 'whsec_supersecret', created_at: '2026-12-04T00:00:00.000Z' },
+      },
+    });
+    renderApp('/webhooks');
+    await user.click(await screen.findByRole('button', { name: 'Add endpoint' }));
+    await user.type(screen.getByLabelText(/Endpoint URL/), 'https://m.example/hooks');
+    await user.click(screen.getByRole('button', { name: 'Create endpoint' }));
+    expect(await screen.findByTestId('secret-value')).toHaveTextContent('whsec_supersecret');
+    const post = calls.find((c) => c.method === 'POST' && c.url.pathname === '/v1/admin/webhook_endpoints')!;
+    expect(post.body).toEqual({ url: 'https://m.example/hooks', events: ['payment.*', 'refund.*'] });
+    // "Done" is only enabled after acknowledging.
+    const done = screen.getByRole('button', { name: 'Done' });
+    expect(done).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('I have stored this secret somewhere safe'));
+    expect(done).toBeEnabled();
+  });
+});
+
+describe('Webhook endpoint disabled by PayMesh', () => {
+  it('explains why and re-enables it through resume', async () => {
+    const user = userEvent.setup();
+    const endpoint = {
+      id: 'we_dis',
+      object: 'webhook_endpoint',
+      url: 'https://m.example/hooks',
+      events: ['payment.*'],
+      api_version: '2026-12-01',
+      status: 'disabled',
+      disabled_reason: 'no successful delivery for 3 days',
+      failing_since: '2026-12-01T09:00:00.000Z',
+      created_at: '2026-11-20T00:00:00.000Z',
+    };
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/admin/webhook_endpoints/we_dis': { body: endpoint },
+      'GET /v1/admin/webhook_endpoints/we_dis/deliveries': { body: EMPTY_LIST },
+      'POST /v1/admin/webhook_endpoints/we_dis/resume': { body: { ...endpoint, status: 'active', disabled_reason: undefined, failing_since: undefined } },
+    });
+    renderApp('/webhooks/we_dis');
+    expect(await screen.findByText('PayMesh disabled this endpoint automatically')).toBeInTheDocument();
+    expect(screen.getByText(/no successful delivery for 3 days/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Re-enable' }));
+    expect(screen.getByText(/not resent automatically/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Re-enable deliveries' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url.pathname === '/v1/admin/webhook_endpoints/we_dis/resume')).toBe(true),
+    );
+    expect(calls.some((c) => c.url.pathname.endsWith('/pause'))).toBe(false);
+  });
+});
+
+describe('Users & roles', () => {
+  it('shows a missing support refund limit and sets one in minor units', async () => {
+    const user = userEvent.setup();
+    const support = {
+      id: 'usr_sup',
+      object: 'user',
+      email: 'help@merchant.example',
+      role: 'support',
+      mfa_enabled: true,
+      status: 'active',
+      created_at: '2026-11-01T00:00:00.000Z',
+      refund_limit: null,
+    };
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/admin/users': { body: { ...EMPTY_LIST, data: [support] } },
+      'PATCH /v1/admin/users/usr_sup': { body: { ...support, refund_limit: 500000 } },
+    });
+    renderApp('/settings/users');
+    expect(await screen.findByText('Not set (cannot refund)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Set limit for help@merchant.example' }));
+    const input = await screen.findByLabelText(/^Limit \(INR\)/);
+    await user.type(input, '5,000x');
+    await user.click(screen.getByRole('button', { name: 'Save limit' }));
+    expect(await screen.findByText(/Enter an amount in INR/)).toBeInTheDocument();
+    await user.clear(input);
+    await user.type(input, '5000');
+    await user.click(screen.getByRole('button', { name: 'Save limit' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    const patch = calls.find((c) => c.method === 'PATCH')!;
+    expect(patch.url.pathname).toBe('/v1/admin/users/usr_sup');
+    expect(patch.body).toEqual({ refund_limit: 500000 });
+    expect(await screen.findByText('Refund limit saved.')).toBeInTheDocument();
+  });
+});
+
+describe('Routing policy activation', () => {
+  it('warns that parallel attempts while unknown may charge customers twice', async () => {
+    const user = userEvent.setup();
+    const draft = {
+      name: 'Parallel',
+      defaults: { failover: { allow_parallel_on_unknown: true } },
+      rules: [],
+      fallback: { type: 'priority', connections: ['conn_cf'] },
+    };
+    mockFetch({
+      ...base,
+      'GET /v1/admin/routing_policies/rp_1': {
+        body: { id: 'rp_1', object: 'routing_policy', name: 'Parallel', active_version: 1, draft, versions: [], created_at: '2026-11-01T00:00:00.000Z' },
+      },
+    });
+    renderApp('/routing/rp_1');
+    await user.click(await screen.findByRole('button', { name: 'Activate' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Customers may be charged twice and refunded/)).toBeInTheDocument();
+    // The session's role in ten_A is owner: the owner sees that the change is audited.
+    expect(within(dialog).getByText(/recorded in the audit log/)).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,159 @@
+package api
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"mime"
+	"net/http"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/paymesh/paymesh/internal/httpx"
+)
+
+// Static browser builds: the dashboard SPA under /dashboard/ and checkout.js.
+func (s *Server) staticRoutes(m httpx.Mux) {
+	dash := &staticFS{fsys: s.cfg.Dashboard}
+	m.Handle("GET /dashboard/{path...}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveDashboard(w, r, dash)
+	}))
+	m.Handle("GET /dashboard", http.RedirectHandler("/dashboard/", http.StatusMovedPermanently))
+	m.Handle("GET /{$}", http.RedirectHandler("/dashboard/", http.StatusFound))
+	co := &staticFS{fsys: s.cfg.Checkout}
+	m.Handle("GET /checkout/v1/checkout.js", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveCheckoutJS(w, r, co)
+	}))
+}
+
+// staticFS serves files of an fs.FS with strong ETags computed once per file (embedded files
+// have no modification time).
+type staticFS struct {
+	fsys fs.FS
+	mu   sync.Mutex
+	tags map[string]staticFile
+}
+
+type staticFile struct {
+	body []byte
+	etag string
+}
+
+var errStaticMissing = errors.New("not found")
+
+func (f *staticFS) file(name string) (staticFile, error) {
+	if f.fsys == nil {
+		return staticFile{}, errStaticMissing
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if sf, ok := f.tags[name]; ok {
+		return sf, nil
+	}
+	st, err := fs.Stat(f.fsys, name)
+	if err != nil || st.IsDir() {
+		return staticFile{}, errStaticMissing
+	}
+	b, err := fs.ReadFile(f.fsys, name)
+	if err != nil {
+		return staticFile{}, errStaticMissing
+	}
+	sum := sha256.Sum256(b)
+	sf := staticFile{body: b, etag: `"` + hex.EncodeToString(sum[:12]) + `"`}
+	if f.tags == nil {
+		f.tags = map[string]staticFile{}
+	}
+	f.tags[name] = sf
+	return sf, nil
+}
+
+func contentType(name string) string {
+	switch path.Ext(name) {
+	case ".js", ".mjs":
+		return "text/javascript; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".json", ".map":
+		return "application/json"
+	case ".woff2":
+		return "font/woff2"
+	case ".sri", ".txt":
+		return "text/plain; charset=utf-8"
+	}
+	if t := mime.TypeByExtension(path.Ext(name)); t != "" {
+		return t
+	}
+	return "application/octet-stream"
+}
+
+func serveStatic(w http.ResponseWriter, r *http.Request, name string, sf staticFile, cache string) {
+	h := w.Header()
+	h.Set("Content-Type", contentType(name))
+	h.Set("Cache-Control", cache)
+	h.Set("ETag", sf.etag)
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(sf.body))
+}
+
+func notBuilt(w http.ResponseWriter, what string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(what + " is not built into this binary; run `make web` and rebuild.\n"))
+}
+
+// serveDashboard serves the SPA: existing files directly (content-hashed assets/ cached for a
+// year, other files for an hour), and index.html (never cached, so deploys take effect) for
+// every client-side route. A missing file with an extension is a 404, not index.html, so a
+// stale asset reference fails loudly instead of parsing HTML as JavaScript.
+func (s *Server) serveDashboard(w http.ResponseWriter, r *http.Request, dash *staticFS) {
+	name := strings.TrimPrefix(path.Clean("/"+r.PathValue("path")), "/")
+	if name != "" && name != "index.html" {
+		if sf, err := dash.file(name); err == nil {
+			cache := "public, max-age=3600"
+			if strings.HasPrefix(name, "assets/") {
+				cache = "public, max-age=31536000, immutable"
+			}
+			serveStatic(w, r, name, sf, cache)
+			return
+		}
+		if path.Ext(name) != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+	}
+	sf, err := dash.file("index.html")
+	if err != nil {
+		notBuilt(w, "The dashboard")
+		return
+	}
+	serveStatic(w, r, "index.html", sf, "no-cache")
+}
+
+// serveCheckoutJS serves checkout.js for merchant pages on any origin: CORS-readable (needed
+// for Subresource Integrity checks), embeddable cross-origin (CORP), and cached briefly so a
+// release propagates within minutes (merchants pin it with the published SRI hash).
+func serveCheckoutJS(w http.ResponseWriter, r *http.Request, co *staticFS) {
+	sf, err := co.file("checkout.js")
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+	if err != nil {
+		notBuilt(w, "checkout.js")
+		return
+	}
+	if sri, err := co.file("checkout.js.sri"); err == nil {
+		if v := strings.TrimSpace(string(sri.body)); v != "" && len(v) < 200 && !strings.ContainsAny(v, "\r\n") {
+			h.Set("PayMesh-Integrity", v)
+		}
+	}
+	serveStatic(w, r, "checkout.js", sf, "public, max-age=300")
+}

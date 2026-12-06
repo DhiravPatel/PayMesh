@@ -1,0 +1,23 @@
+# Magic refund amount ending 01: the provider rejects the refund. The refund fails, the
+# reservation is released and the full amount can still be refunded.
+name: refund-magic-01-fails
+tags: [fast]
+steps:
+  - create_payment: { amount: 80000, scenario: instant_success, method: { type: card, card: {} } }
+  - expect: { payment.status: succeeded, events: [payment.created, payment.succeeded] }
+  - refund: { amount: 30001 }
+  - expect:
+      refund.status: failed
+      refund.failure_code: processing_error
+      payment.amount_refunded: 0
+      payment.amount_refund_pending: 0
+      payment.refund_status: none
+      refund_events: [refund.created, refund.failed]
+      provider_calls: { sandbox.refund: 1 }
+  - refund: { amount: 80000 }
+  - advance_clock: 10s
+  - expect:
+      refund.status: succeeded
+      payment.amount_refunded: 80000
+      payment.refund_status: full
+      refunds: 2

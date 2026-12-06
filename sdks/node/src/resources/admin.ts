@@ -1,0 +1,307 @@
+import type { ApiClient, RequestOptions, WithResponse } from "../core.js";
+import type { ListParams, PagePromise } from "../pagination.js";
+import type {
+  Adapter,
+  AnalyticsOverview,
+  AnalyticsSummary,
+  AnalyticsSummaryParams,
+  AnalyticsTimeseries,
+  AnalyticsTimeseriesParams,
+  ApiKey,
+  ApiKeyCreateParams,
+  ApiKeyRollParams,
+  Connection,
+  ConnectionCreateParams,
+  ConnectionHealth,
+  ConnectionHealthOverrideParams,
+  ConnectionRotateCredentialsParams,
+  ConnectionUpdateParams,
+  DeletedObject,
+  FeeAuditParams,
+  ReconciliationItem,
+  ReconciliationItemResolveParams,
+  ReconciliationRun,
+  ReconciliationRunCreateParams,
+  RoutingDecision,
+  RoutingPolicy,
+  RoutingPolicyParams,
+  RoutingPolicyVersion,
+  RoutingSimulateParams,
+  ValidationResult,
+  WebhookDelivery,
+  WebhookEndpoint,
+  WebhookEndpointCreateParams,
+  WebhookEndpointUpdateParams,
+} from "../types.js";
+import { APIResource, seg } from "./base.js";
+
+/** `GET /v1/admin/adapters`: installed adapter manifests. */
+export class Adapters extends APIResource {
+  /** Returns the manifests as an array (accepts either a bare array or a list envelope). */
+  async list(options?: RequestOptions): Promise<Adapter[]> {
+    const res = await this._get<Adapter[] | { data: Adapter[] }>("/v1/admin/adapters", undefined, options);
+    return Array.isArray(res) ? res : (res.data ?? []);
+  }
+}
+
+/** `/v1/admin/connections` (04 §4.11.1). Responses never contain credential values. */
+export class Connections extends APIResource {
+  create(params: ConnectionCreateParams, options?: RequestOptions): Promise<WithResponse<Connection>> {
+    return this._post<Connection>("/v1/admin/connections", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<Connection>> {
+    return this._get<Connection>(`/v1/admin/connections/${seg(id)}`, undefined, options);
+  }
+
+  list(params?: ListParams & { provider?: string; status?: string }, options?: RequestOptions): PagePromise<Connection> {
+    return this._list<Connection>("/v1/admin/connections", params, options);
+  }
+
+  update(id: string, params: ConnectionUpdateParams, options?: RequestOptions): Promise<WithResponse<Connection>> {
+    return this._send<Connection>("PATCH", `/v1/admin/connections/${seg(id)}`, params, options);
+  }
+
+  /** Calls the adapter's `ValidateCredentials` against the provider. */
+  validate(id: string, options?: RequestOptions): Promise<WithResponse<ValidationResult>> {
+    return this._post<ValidationResult>(`/v1/admin/connections/${seg(id)}/validate`, undefined, options);
+  }
+
+  rotateCredentials(
+    id: string,
+    params: ConnectionRotateCredentialsParams,
+    options?: RequestOptions,
+  ): Promise<WithResponse<Connection>> {
+    return this._post<Connection>(`/v1/admin/connections/${seg(id)}/rotate_credentials`, params, options);
+  }
+
+  disable(id: string, options?: RequestOptions): Promise<WithResponse<Connection>> {
+    return this._post<Connection>(`/v1/admin/connections/${seg(id)}/disable`, undefined, options);
+  }
+
+  enable(id: string, options?: RequestOptions): Promise<WithResponse<Connection>> {
+    return this._post<Connection>(`/v1/admin/connections/${seg(id)}/enable`, undefined, options);
+  }
+
+  health(id: string, options?: RequestOptions): Promise<WithResponse<ConnectionHealth>> {
+    return this._get<ConnectionHealth>(`/v1/admin/connections/${seg(id)}/health`, undefined, options);
+  }
+
+  /** Force a circuit breaker open/closed per method, or return it to `auto`. */
+  overrideHealth(
+    id: string,
+    params: ConnectionHealthOverrideParams,
+    options?: RequestOptions,
+  ): Promise<WithResponse<ConnectionHealth>> {
+    return this._post<ConnectionHealth>(`/v1/admin/connections/${seg(id)}/health/override`, params, options);
+  }
+
+  capabilities(id: string, options?: RequestOptions): Promise<WithResponse<Record<string, unknown>>> {
+    return this._get<Record<string, unknown>>(`/v1/admin/connections/${seg(id)}/capabilities`, undefined, options);
+  }
+}
+
+/** `/v1/admin/routing_policies` and `/v1/admin/routing/simulate` (04 §4.11.2). */
+export class RoutingPolicies extends APIResource {
+  create(params: RoutingPolicyParams, options?: RequestOptions): Promise<WithResponse<RoutingPolicy>> {
+    return this._post<RoutingPolicy>("/v1/admin/routing_policies", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<RoutingPolicy>> {
+    return this._get<RoutingPolicy>(`/v1/admin/routing_policies/${seg(id)}`, undefined, options);
+  }
+
+  list(params?: ListParams, options?: RequestOptions): PagePromise<RoutingPolicy> {
+    return this._list<RoutingPolicy>("/v1/admin/routing_policies", params, options);
+  }
+
+  /** Replace the draft (`PUT`). */
+  update(id: string, params: RoutingPolicyParams, options?: RequestOptions): Promise<WithResponse<RoutingPolicy>> {
+    return this._send<RoutingPolicy>("PUT", `/v1/admin/routing_policies/${seg(id)}`, params, options);
+  }
+
+  validate(id: string, options?: RequestOptions): Promise<WithResponse<ValidationResult>> {
+    return this._post<ValidationResult>(`/v1/admin/routing_policies/${seg(id)}/validate`, undefined, options);
+  }
+
+  /** Activate the draft as a new immutable version. */
+  activate(id: string, options?: RequestOptions): Promise<WithResponse<RoutingPolicy>> {
+    return this._post<RoutingPolicy>(`/v1/admin/routing_policies/${seg(id)}/activate`, undefined, options);
+  }
+
+  rollback(id: string, params: { version: number }, options?: RequestOptions): Promise<WithResponse<RoutingPolicy>> {
+    return this._post<RoutingPolicy>(`/v1/admin/routing_policies/${seg(id)}/rollback`, params, options);
+  }
+
+  versions(id: string, params?: ListParams, options?: RequestOptions): PagePromise<RoutingPolicyVersion> {
+    return this._list<RoutingPolicyVersion>(`/v1/admin/routing_policies/${seg(id)}/versions`, params, options);
+  }
+
+  /** Dry-run routing for a sample payment; nothing is persisted. */
+  simulate(params: RoutingSimulateParams, options?: RequestOptions): Promise<WithResponse<RoutingDecision>> {
+    return this._post<RoutingDecision>("/v1/admin/routing/simulate", params, options);
+  }
+}
+
+/** `/v1/admin/routing/decisions`. */
+export class RoutingDecisions extends APIResource {
+  list(params?: ListParams & { payment_id?: string }, options?: RequestOptions): PagePromise<RoutingDecision> {
+    return this._list<RoutingDecision>("/v1/admin/routing/decisions", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<RoutingDecision>> {
+    return this._get<RoutingDecision>(`/v1/admin/routing/decisions/${seg(id)}`, undefined, options);
+  }
+
+  /** Re-run a stored decision against the current policy (no side effects). */
+  replay(id: string, options?: RequestOptions): Promise<WithResponse<RoutingDecision>> {
+    return this._post<RoutingDecision>(`/v1/admin/routing/decisions/${seg(id)}/replay`, undefined, options);
+  }
+}
+
+/** `/v1/admin/webhook_endpoints` (04 §4.11.4). */
+export class WebhookEndpoints extends APIResource {
+  /** The response contains `secret` (`whsec_...`) exactly once. */
+  create(params: WebhookEndpointCreateParams, options?: RequestOptions): Promise<WithResponse<WebhookEndpoint>> {
+    return this._post<WebhookEndpoint>("/v1/admin/webhook_endpoints", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<WebhookEndpoint>> {
+    return this._get<WebhookEndpoint>(`/v1/admin/webhook_endpoints/${seg(id)}`, undefined, options);
+  }
+
+  list(params?: ListParams, options?: RequestOptions): PagePromise<WebhookEndpoint> {
+    return this._list<WebhookEndpoint>("/v1/admin/webhook_endpoints", params, options);
+  }
+
+  update(id: string, params: WebhookEndpointUpdateParams, options?: RequestOptions): Promise<WithResponse<WebhookEndpoint>> {
+    return this._send<WebhookEndpoint>("PATCH", `/v1/admin/webhook_endpoints/${seg(id)}`, params, options);
+  }
+
+  delete(id: string, options?: RequestOptions): Promise<WithResponse<DeletedObject>> {
+    return this._send<DeletedObject>("DELETE", `/v1/admin/webhook_endpoints/${seg(id)}`, undefined, options);
+  }
+
+  /** New secret is active immediately; the old one keeps signing for `overlap_hours` (default 24). */
+  rotateSecret(id: string, params?: { overlap_hours?: number }, options?: RequestOptions): Promise<WithResponse<WebhookEndpoint>> {
+    return this._post<WebhookEndpoint>(`/v1/admin/webhook_endpoints/${seg(id)}/rotate_secret`, params, options);
+  }
+
+  /** Send a test event of `event_type` to the endpoint. */
+  test(id: string, params?: { event_type?: string }, options?: RequestOptions): Promise<WithResponse<WebhookDelivery>> {
+    return this._post<WebhookDelivery>(`/v1/admin/webhook_endpoints/${seg(id)}/test`, params, options);
+  }
+
+  pause(id: string, options?: RequestOptions): Promise<WithResponse<WebhookEndpoint>> {
+    return this._post<WebhookEndpoint>(`/v1/admin/webhook_endpoints/${seg(id)}/pause`, undefined, options);
+  }
+
+  resume(id: string, options?: RequestOptions): Promise<WithResponse<WebhookEndpoint>> {
+    return this._post<WebhookEndpoint>(`/v1/admin/webhook_endpoints/${seg(id)}/resume`, undefined, options);
+  }
+
+  deliveries(id: string, params?: ListParams & { status?: string }, options?: RequestOptions): PagePromise<WebhookDelivery> {
+    return this._list<WebhookDelivery>(`/v1/admin/webhook_endpoints/${seg(id)}/deliveries`, params, options);
+  }
+}
+
+/** `/v1/admin/events/{id}/redeliver`. */
+export class AdminEvents extends APIResource {
+  /** Manually redeliver an event to an endpoint (same event ID; audited). */
+  redeliver(id: string, params: { endpoint_id: string }, options?: RequestOptions): Promise<WithResponse<WebhookDelivery>> {
+    return this._post<WebhookDelivery>(`/v1/admin/events/${seg(id)}/redeliver`, params, options);
+  }
+}
+
+/** `/v1/admin/api_keys` (04 §4.11.7). */
+export class ApiKeys extends APIResource {
+  /** The response contains `secret` exactly once. */
+  create(params: ApiKeyCreateParams, options?: RequestOptions): Promise<WithResponse<ApiKey>> {
+    return this._post<ApiKey>("/v1/admin/api_keys", params, options);
+  }
+
+  list(params?: ListParams, options?: RequestOptions): PagePromise<ApiKey> {
+    return this._list<ApiKey>("/v1/admin/api_keys", params, options);
+  }
+
+  /** Roll a key; the response contains the new `secret`. */
+  roll(id: string, params?: ApiKeyRollParams, options?: RequestOptions): Promise<WithResponse<ApiKey>> {
+    return this._post<ApiKey>(`/v1/admin/api_keys/${seg(id)}/roll`, params, options);
+  }
+
+  /** Revoke a key. */
+  delete(id: string, options?: RequestOptions): Promise<WithResponse<ApiKey>> {
+    return this._send<ApiKey>("DELETE", `/v1/admin/api_keys/${seg(id)}`, undefined, options);
+  }
+}
+
+/** `/v1/admin/reconciliation` (04 §4.11.5). */
+export class Reconciliation extends APIResource {
+  createRun(params: ReconciliationRunCreateParams, options?: RequestOptions): Promise<WithResponse<ReconciliationRun>> {
+    return this._post<ReconciliationRun>("/v1/admin/reconciliation/runs", params, options);
+  }
+
+  listRuns(params?: ListParams & { connection_id?: string; status?: string }, options?: RequestOptions): PagePromise<ReconciliationRun> {
+    return this._list<ReconciliationRun>("/v1/admin/reconciliation/runs", params, options);
+  }
+
+  retrieveRun(id: string, options?: RequestOptions): Promise<WithResponse<ReconciliationRun>> {
+    return this._get<ReconciliationRun>(`/v1/admin/reconciliation/runs/${seg(id)}`, undefined, options);
+  }
+
+  listItems(runId: string, params?: ListParams & { outcome?: string }, options?: RequestOptions): PagePromise<ReconciliationItem> {
+    return this._list<ReconciliationItem>(`/v1/admin/reconciliation/runs/${seg(runId)}/items`, params, options);
+  }
+
+  resolveItem(
+    itemId: string,
+    params: ReconciliationItemResolveParams,
+    options?: RequestOptions,
+  ): Promise<WithResponse<ReconciliationItem>> {
+    return this._post<ReconciliationItem>(`/v1/admin/reconciliation/items/${seg(itemId)}/resolve`, params, options);
+  }
+
+  feeAudit(params?: FeeAuditParams, options?: RequestOptions): Promise<WithResponse<Record<string, unknown>>> {
+    return this._get<Record<string, unknown>>("/v1/admin/reconciliation/fee_audit", params, options);
+  }
+}
+
+/** `/v1/admin/analytics` (04 §4.11.6). */
+export class Analytics extends APIResource {
+  overview(options?: RequestOptions): Promise<WithResponse<AnalyticsOverview>> {
+    return this._get<AnalyticsOverview>("/v1/admin/analytics/overview", undefined, options);
+  }
+
+  summary(params?: AnalyticsSummaryParams, options?: RequestOptions): Promise<WithResponse<AnalyticsSummary>> {
+    return this._get<AnalyticsSummary>("/v1/admin/analytics/summary", params, options);
+  }
+
+  timeseries(params: AnalyticsTimeseriesParams, options?: RequestOptions): Promise<WithResponse<AnalyticsTimeseries>> {
+    return this._get<AnalyticsTimeseries>("/v1/admin/analytics/timeseries", params, options);
+  }
+}
+
+/** `paymesh.admin.*`: administration API (`/v1/admin`). */
+export class Admin {
+  readonly adapters: Adapters;
+  readonly connections: Connections;
+  readonly routingPolicies: RoutingPolicies;
+  readonly routingDecisions: RoutingDecisions;
+  readonly webhookEndpoints: WebhookEndpoints;
+  readonly events: AdminEvents;
+  readonly apiKeys: ApiKeys;
+  readonly reconciliation: Reconciliation;
+  readonly analytics: Analytics;
+
+  constructor(client: ApiClient) {
+    this.adapters = new Adapters(client);
+    this.connections = new Connections(client);
+    this.routingPolicies = new RoutingPolicies(client);
+    this.routingDecisions = new RoutingDecisions(client);
+    this.webhookEndpoints = new WebhookEndpoints(client);
+    this.events = new AdminEvents(client);
+    this.apiKeys = new ApiKeys(client);
+    this.reconciliation = new Reconciliation(client);
+    this.analytics = new Analytics(client);
+  }
+}

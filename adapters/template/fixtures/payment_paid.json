@@ -1,0 +1,10 @@
+{
+  "id": "pay_8Hq2xW",
+  "reference": "att_01JD6Z8Q7M4X2NABCDEFGHJKMN",
+  "status": "paid",
+  "amount": "2500.00",
+  "currency": "INR",
+  "method": "upi",
+  "rrn": "433812345678",
+  "updated_at": "2026-12-04T10:01:30Z"
+}

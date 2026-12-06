@@ -1,0 +1,32 @@
+# The example of 12 §12.3: the first provider accepts the payment but the response is lost.
+# PayMesh must not fail over (the payment may exist at the provider), and the later webhook
+# settles it without a second provider payment.
+#
+# Deviation from the 12.3 text: during advance_clock the status inquiry finds the intent
+# waiting for the customer, so the payment passes through requires_customer_action (03 P16,
+# Appendix A DT-CRT-000650: requires_customer_action->succeeded). That adds the
+# payment.requires_action event, hence four merchant deliveries instead of three.
+name: upi-timeout-after-accept-then-webhook-success
+tags: [fast]
+tenant: { connections: [cashfree_sbx: {profile: {idempotency: weak}}, razorpay_sbx: {}] }
+routing: { strategy: priority, connections: [cashfree_sbx, razorpay_sbx] }
+steps:
+  - create_payment: { amount: 250000, currency: INR, method: { type: upi, upi: { flow: intent } } }
+  - provider: cashfree_sbx
+    on: create
+    do: accept_then_drop_response
+  - expect:
+      payment.status: processing
+      payment.outcome_uncertain: true
+      attempts: 1
+      provider_calls: { cashfree_sbx.create: 1, razorpay_sbx.create: 0 }
+  - advance_clock: 20s
+  - provider: cashfree_sbx
+    do: send_webhook
+    with: { status: SUCCESS }
+  - expect:
+      payment.status: succeeded
+      events: [payment.created, payment.processing, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 4
+      provider_calls: { razorpay_sbx.create: 0 }
+      provider_payments: { cashfree_sbx: 1, razorpay_sbx: 0 }

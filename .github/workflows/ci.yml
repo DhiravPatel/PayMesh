@@ -1,0 +1,427 @@
+# Continuous integration for every push to main and every pull request.
+# Required checks (branch protection): go, integration, lint, security, community-build, web, sdk-*, docker, helm, api-contract.
+# Third-party actions are referenced by major version for readability; pin them to commit SHAs (Dependabot or
+# `pinact`) before relying on this workflow for releases.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOTOOLCHAIN: local
+  GOLANGCI_LINT_VERSION: v2.14.0
+  GOVULNCHECK_VERSION: v1.1.4
+  GOSEC_VERSION: v2.22.4
+  GITLEAKS_VERSION: v8.24.3
+
+jobs:
+  # ---------------------------------------------------------------------------------------------------------
+  go:
+    name: Go build, vet, unit tests (race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go mod verify
+        run: go mod verify
+      - name: go mod tidy is clean
+        run: |
+          go mod tidy -diff
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests (race)
+        # Integration tests skip themselves without PAYMESH_TEST_DATABASE_URL (internal/testdb).
+        # Includes the Appendix A oracle (TestAppendixAOracle, TST-RTE-008), which reads docs/PayMesh_Specification.md.
+        run: go test -race -count=1 -shuffle=on ./...
+      - name: Appendix A oracle (verbose, for the log)
+        run: go test ./internal/failover/ -run TestAppendixAOracle -count=1 -v
+
+  # ---------------------------------------------------------------------------------------------------------
+  integration:
+    name: Integration tests (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: paymesh_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Administrative DSN: internal/testdb creates a fresh database per test owned by a non-superuser role
+      # (row-level security applies as in production) and drops it afterwards.
+      PAYMESH_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/paymesh_test?sslmode=disable
+      # TST-TEN-003: every statement on a tenant table inside a tenant transaction must bind tenant_id
+      # (internal/testdb TenantGuard); a violating statement fails its test.
+      PAYMESH_TEST_TENANT_GUARD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Integration tests (race)
+        # -p 1: test packages share the paymesh_test_app role, whose password testdb resets per database.
+        run: |
+          set -o pipefail
+          # test/chaos (real binaries, kill -9, database cuts) runs nightly with the evidence bundle (12 §12.4).
+          go test -race -count=1 -p 1 -timeout 30m -json $(go list ./... | grep -v '/test/chaos') | tee integration.json | jq -j 'select(.Action == "output") | .Output'
+      - name: Test-plan traceability (spec test IDs → results of this run)
+        if: always()
+        run: go run ./tools/evidence -out dist/evidence -results integration.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: traceability
+          path: |
+            dist/evidence/traceability.md
+            dist/evidence/traceability.json
+            integration.json
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------------------
+  lint:
+    name: golangci-lint (govet, staticcheck, errcheck, gosec, revive, depguard)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          args: --timeout=10m
+
+  # ---------------------------------------------------------------------------------------------------------
+  security:
+    name: govulncheck, gosec, gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks scans the full history
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} ./...
+      - name: gosec (SARIF)
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}
+          gosec -no-fail -fmt sarif -out gosec.sarif -exclude-dir=web -exclude-dir=sdks ./...
+          gosec -severity medium -confidence medium -exclude-dir=web -exclude-dir=sdks -exclude=G115 ./...
+      - name: Upload gosec SARIF
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: gosec.sarif
+          category: gosec
+        continue-on-error: true
+      - name: gitleaks
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@${GITLEAKS_VERSION}
+          gitleaks git --config .gitleaks.toml --redact --verbose --exit-code 1 .
+
+  # ---------------------------------------------------------------------------------------------------------
+  community-build:
+    name: Community build with ee/ deleted (REQ-ED-001)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Delete ee/
+        run: rm -rf ee
+      - name: Build, vet and test without ee/
+        run: |
+          go build ./...
+          go vet ./...
+          go test -count=1 ./...
+      - name: No package outside cmd/ imports ee/
+        run: |
+          if go list -deps -f '{{.ImportPath}}' ./... | grep -q '^github.com/paymesh/paymesh/ee'; then
+            echo "community build depends on ee/"; exit 1
+          fi
+
+  enterprise-build:
+    name: Enterprise build (-tags enterprise)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build and vet with -tags enterprise
+        run: |
+          if [ -z "$(find ee -name '*.go' 2>/dev/null | head -1)" ]; then
+            echo "ee/ has no Go code yet; the enterprise build equals the community build"
+          fi
+          go build -tags enterprise ./... && go vet -tags enterprise ./...
+
+  # ---------------------------------------------------------------------------------------------------------
+  web:
+    name: Web (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [dashboard, checkout]
+    defaults:
+      run:
+        working-directory: web/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect package
+        id: detect
+        working-directory: .
+        run: |
+          if [ -f "web/${{ matrix.app }}/package.json" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.detect.outputs.present == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/${{ matrix.app }}/package-lock.json
+      - if: steps.detect.outputs.present == 'true'
+        run: npm ci --no-audit --no-fund
+      - name: Lint
+        if: steps.detect.outputs.present == 'true'
+        run: npm run lint --if-present
+      - name: Typecheck
+        if: steps.detect.outputs.present == 'true'
+        run: npm run typecheck --if-present
+      - name: Test
+        if: steps.detect.outputs.present == 'true'
+        run: npm test
+      - name: Build
+        if: steps.detect.outputs.present == 'true'
+        run: npm run build
+      - name: Bundle size budget
+        if: steps.detect.outputs.present == 'true'
+        run: npm run size --if-present
+      - uses: actions/upload-artifact@v4
+        if: steps.detect.outputs.present == 'true'
+        with:
+          name: web-${{ matrix.app }}-dist
+          path: web/${{ matrix.app }}/dist
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------------------------------------
+  sdk-node:
+    name: SDK Node.js (${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    defaults:
+      run:
+        working-directory: sdks/node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: sdks/node/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck --if-present
+      - run: npm test
+      - run: npm run build
+
+  sdk-python:
+    name: SDK Python (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.13"]
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+      - run: python -m pytest -q
+      - name: mypy (strict, configured in pyproject.toml)
+        if: matrix.python == '3.13'
+        run: python -m mypy
+
+  sdk-go:
+    name: SDK Go (sdks/go, separate module)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: sdks/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sdks/go/go.mod
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  sdk-php:
+    name: SDK PHP
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: sdks/php
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          tools: composer:v2
+      - run: composer install --no-interaction --no-progress
+      - run: vendor/bin/phpunit
+
+  sdk-java:
+    name: SDK Java
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: sdks/java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - run: mvn -B -ntp verify
+
+  # ---------------------------------------------------------------------------------------------------------
+  api-contract:
+    name: OpenAPI and event schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "openapi-spec-validator>=0.7" "check-jsonschema>=0.29"
+      - name: Validate api/openapi.yaml (OpenAPI 3.1)
+        run: openapi-spec-validator api/openapi.yaml
+      - name: Validate event schemas against the JSON Schema 2020-12 metaschema
+        run: check-jsonschema --check-metaschema api/events/*/*.json
+
+  # ---------------------------------------------------------------------------------------------------------
+  docker:
+    name: Docker image build and Trivy scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          load: true
+          push: false
+          tags: paymesh:ci
+          build-args: |
+            VERSION=ci-${{ github.sha }}
+            COMMIT=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Image contract (non-root user, health check, entrypoint)
+        run: |
+          test "$(docker image inspect -f '{{.Config.User}}' paymesh:ci)" = "65532:65532"
+          docker image inspect -f '{{json .Config.Healthcheck.Test}}' paymesh:ci | grep -q '/paymesh'
+          test "$(docker image inspect -f '{{json .Config.Entrypoint}}' paymesh:ci)" = '["/usr/local/bin/paymesh"]'
+      - name: Trivy (fail on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: paymesh:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - name: Trivy SARIF
+        if: always()
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: paymesh:ci
+          format: sarif
+          output: trivy.sarif
+          skip-setup-trivy: true
+      - name: Upload Trivy SARIF
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy.sarif
+          category: trivy
+        continue-on-error: true
+
+  # ---------------------------------------------------------------------------------------------------------
+  helm:
+    name: Helm chart lint and template
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: helm lint
+        run: helm lint deploy/helm/paymesh -f deploy/helm/paymesh/ci/test-values.yaml --strict
+      - name: helm template (CI values and existingSecret-only values)
+        run: |
+          helm template paymesh deploy/helm/paymesh -f deploy/helm/paymesh/ci/test-values.yaml > /tmp/rendered-ci.yaml
+          helm template paymesh deploy/helm/paymesh --set config.publicBaseUrl=https://pay.example.com \
+            --set secrets.existingSecret=paymesh > /tmp/rendered-min.yaml
+      - name: Defaults fail closed (publicBaseUrl and secrets are required)
+        run: |
+          if helm template paymesh deploy/helm/paymesh > /dev/null 2>&1; then
+            echo "expected rendering with default values to fail"; exit 1
+          fi
+      - name: kubeconform
+        run: |
+          go_arch=amd64
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-${go_arch}.tar.gz" | tar xz kubeconform
+          ./kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 /tmp/rendered-ci.yaml /tmp/rendered-min.yaml

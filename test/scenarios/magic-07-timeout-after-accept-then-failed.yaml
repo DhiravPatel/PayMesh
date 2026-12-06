@@ -1,0 +1,25 @@
+# Magic amount ending 07: like 06, but the provider-side payment fails. No second attempt
+# while the outcome is unknown; once the definitive failure is known, PayMesh fails over only
+# if the code is failover-eligible. processing_error is not (TST-FOV-003), so the payment fails.
+name: magic-07-timeout-after-accept-then-failed
+tenant: { connections: [primary: {profile: {idempotency: weak}}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250007, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: processing
+      payment.outcome_uncertain: true
+      attempts: 1
+      attempts.0.status: unknown
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+  - advance_clock: 10s
+  - expect:
+      payment.status: failed
+      payment.failure_code: processing_error
+      payment.outcome_uncertain: false
+      attempts: 1
+      attempts.0.status: failed
+      events: [payment.created, payment.processing, payment.failed]
+      merchant_webhooks_delivered: 3
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+      provider_payments: { primary: 1, secondary: 0 }

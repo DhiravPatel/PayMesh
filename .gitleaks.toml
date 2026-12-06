@@ -1,0 +1,52 @@
+# gitleaks configuration (CI job "security"; local: gitleaks git --config .gitleaks.toml).
+# Extends the default rule set with PayMesh credential formats and allowlists documented placeholders.
+
+title = "PayMesh"
+
+[extend]
+useDefault = true
+
+# PayMesh API keys: <sk|rk|pk>_<test|live>_<14-char lookup id><32-char secret>, alphanumeric (internal/auth/keys.go).
+# Live secret and restricted keys are always findings; test keys too, except for documented example values.
+[[rules]]
+id = "paymesh-secret-key"
+description = "PayMesh secret or restricted API key"
+regex = '''\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{46}\b'''
+keywords = ["sk_live_", "sk_test_", "rk_live_", "rk_test_"]
+
+# Outbound webhook signing secrets (whsec_...).
+[[rules]]
+id = "paymesh-webhook-secret"
+description = "PayMesh webhook endpoint signing secret"
+regex = '''\bwhsec_[0-9A-Za-z+/=_-]{24,}'''
+keywords = ["whsec_"]
+
+[allowlist]
+description = "Documented placeholders, CI-only fixtures and generated test data"
+paths = [
+  # Public development placeholders (dev pepper, local Postgres password) - documented as such.
+  '''^deploy/compose/\.env\.example$''',
+  # CI-only Helm values (fake master key / pepper used by `helm template`).
+  '''^deploy/helm/paymesh/ci/test-values\.yaml$''',
+  # API reference examples.
+  '''^api/openapi\.yaml$''',
+  '''^api/events/''',
+  # Lock files and vendored dependencies.
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)node_modules/''',
+  '''^go\.sum$''',
+  # Fuzz corpora and golden fixtures.
+  '''/testdata/''',
+]
+regexes = [
+  # Obvious documentation placeholders: sk_test_..., sk_test_xxx, whsec_... and the example keys used in docs/SDK READMEs.
+  '''(?:sk|rk|pk)_(?:test|live)_(?:\.\.\.|x{3,}|X{3,}|<[^>]*>|\$\{?[A-Z_]+\}?)''',
+  '''whsec_(?:\.\.\.|x{3,}|X{3,}|<[^>]*>)''',
+  '''(?:sk|rk|pk)_test_(?:example|EXAMPLE|0{8,}|1234)[0-9A-Za-z]*''',
+]
+stopwords = [
+  "example",
+  "placeholder",
+  "changeme",
+  "change-me",
+]

@@ -1,0 +1,28 @@
+# Magic amount ending 17: the card is soft-declined with authentication_required. PayMesh must
+# re-attempt on the same provider with 3-D Secure (10 §10.3 "Soft declines"; 06 §6.9.5 "Retry
+# on same provider with 3DS, not a failover"; DT-CRT-007489): the payment shows the 3DS
+# challenge and succeeds once the customer completes it; the second connection is never called.
+name: magic-17-authentication-required-soft-decline
+tenant: { connections: [primary: {}, secondary: {sandbox_scenario: success_after_action}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250017, method: { type: card, card: {} } }
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: redirect
+      attempts: 2
+      attempts.0.status: failed
+      attempts.0.failure_code: authentication_required
+      attempts.0.three_ds_requested: null
+      attempts.1.status: requires_action
+      attempts.1.three_ds_requested: true
+      attempts.1.reattempt_reason: authentication_required
+      attempts.1.failover_reason: null
+      provider_calls: { primary.create: 2, secondary.create: 0 }
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      attempts.1.status: succeeded
+      # Not a failover: no payment.attempt_failed (06 §6.9.5; Appendix A failovers 0).
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      provider_calls: { primary.create: 2, secondary.create: 0 }

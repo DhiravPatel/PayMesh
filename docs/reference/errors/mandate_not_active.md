@@ -1,0 +1,47 @@
+# `mandate_not_active`
+
+| Property | Value |
+|---|---|
+| HTTP status | `409` |
+| `error.type` | `invalid_request_error` |
+| Retryable | no |
+| Source | Spec 04 §4.12 |
+
+The mandate is not `active`, so it cannot be executed (or the requested lifecycle action is not possible).
+
+## Example response
+
+```http
+HTTP/1.1 409 Conflict
+Content-Type: application/json
+PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
+```
+
+```json
+{
+  "error": {
+    "type": "invalid_request_error",
+    "code": "mandate_not_active",
+    "message": "mandate mdt_01JD... is not active (status paused)",
+    "param": "mandate_id",
+    "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
+    "retryable": false,
+    "doc_url": "https://docs.paymesh.example/errors#mandate_not_active"
+  }
+}
+```
+
+## Common causes
+
+- Mandate is `created`, `requires_customer_action`, `pending_confirmation` (eNACH confirmation can take days), `paused`, `revoked`, `expired` or `failed`.
+
+## How to fix
+
+- Check `GET /v1/mandates/{id}`; resume a paused mandate (`POST /v1/mandates/{id}/resume`) or ask the customer to set up a new mandate.
+- Listen for `mandate.active` before scheduling executions.
+
+## Related codes
+
+[`mandate_amount_exceeds_limit`](mandate_amount_exceeds_limit.md), [`state_transition_invalid`](state_transition_invalid.md)
+
+See also: [error format](README.md#error-format), [all error codes](README.md).

@@ -1,0 +1,1000 @@
+/**
+ * Typed models for PayMesh API objects (04, 07 §7.2.1 and docs/dev/IMPLEMENTATION_NOTES.md §6).
+ *
+ * - Field names are the wire names (`snake_case`).
+ * - Enums are open: `Loose<"a" | "b">` accepts any string so new server values never break
+ *   compilation or runtime code (04 §4.1 "Clients MUST handle unknown enum values").
+ * - Unknown response fields are preserved at runtime (objects are the parsed JSON).
+ */
+
+/** An open string enum: known literals for autocompletion, any other string tolerated. */
+export type Loose<T extends string> = T | (string & {});
+
+/** Metadata: ≤ 50 keys, string values ≤ 500 chars. */
+export type Metadata = Record<string, string>;
+
+/** RFC 3339 timestamp string (UTC, millisecond precision). */
+export type Timestamp = string;
+
+/** Range filter for list endpoints, encoded as `field[gte]=...`. */
+export interface RangeFilter<T = string | number> {
+  gt?: T;
+  gte?: T;
+  lt?: T;
+  lte?: T;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------------------------
+
+export type PaymentStatus = Loose<
+  | "created"
+  | "requires_review"
+  | "requires_customer_action"
+  | "processing"
+  | "authorized"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "expired"
+>;
+export type AttemptStatus = Loose<
+  | "initialized"
+  | "request_sent"
+  | "requires_action"
+  | "processing"
+  | "authorized"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "expired"
+  | "unknown"
+>;
+export type PaymentMethodType = Loose<
+  "upi" | "card" | "netbanking" | "wallet" | "emi" | "bnpl" | "bank_transfer" | "paylater" | "international_apm"
+>;
+export type CaptureMethod = Loose<"automatic" | "manual">;
+export type RefundStatusSummary = Loose<"none" | "partial" | "full">;
+export type ReachedProvider = Loose<"no" | "yes" | "maybe">;
+export type FailureCategory = Loose<
+  | "declined"
+  | "customer_abandoned"
+  | "authentication_failed"
+  | "provider_error"
+  | "configuration_error"
+  | "risk_rejected"
+  | "expired"
+  | "not_found_at_provider"
+>;
+export type UPIFlow = Loose<"intent" | "qr" | "collect">;
+export type NextActionType = Loose<
+  "redirect" | "upi_intent" | "upi_qr" | "upi_collect_pending" | "sdk_handoff" | "display_bank_transfer" | "await_otp"
+>;
+export type CancellationReason = Loose<"requested_by_customer" | "duplicate" | "fraudulent" | "abandoned">;
+export type RefundStatus = Loose<"pending" | "processing" | "succeeded" | "failed" | "unknown" | "cancelled">;
+export type RefundReason = Loose<"requested_by_customer" | "duplicate" | "fraudulent" | "order_cancelled" | "other">;
+export type RefundSpeed = Loose<"normal" | "instant">;
+export type RefundOrigin = Loose<"merchant" | "provider_auto" | "duplicate_auto">;
+export type CheckoutSessionStatus = Loose<"open" | "complete" | "expired" | "cancelled">;
+export type MandateStatus = Loose<
+  "created" | "requires_customer_action" | "pending_confirmation" | "active" | "paused" | "revoked" | "expired" | "failed"
+>;
+export type MandateFrequency = Loose<"monthly" | "weekly" | "daily" | "yearly" | "as_presented">;
+export type MandateAmountRule = Loose<"max" | "fixed">;
+export type DisputeStatus = Loose<
+  "needs_response" | "under_review" | "won" | "lost" | "accepted" | "warning_needs_response" | "warning_closed"
+>;
+export type Environment = Loose<"test" | "live">;
+export type ConnectionStatus = Loose<"active" | "disabled_for_new_payments" | "disabled">;
+export type BreakerState = Loose<"closed" | "half_open" | "open" | "forced_open" | "forced_closed" | "degraded">;
+export type HealthOverrideState = Loose<"forced_open" | "forced_closed" | "auto">;
+export type AdapterMaturity = Loose<"experimental" | "beta" | "stable" | "deprecated">;
+export type WebhookEndpointStatus = Loose<"active" | "paused" | "disabled">;
+export type WebhookDeliveryStatus = Loose<"pending" | "succeeded" | "failed" | "dead">;
+export type ApiKeyKind = Loose<"secret" | "restricted" | "publishable">;
+export type ReconciliationSource = Loose<"provider_api" | "file">;
+export type JobStatus = Loose<"queued" | "running" | "completed" | "failed">;
+export type TimelineEntryKind = Loose<
+  | "routing"
+  | "attempt"
+  | "observation"
+  | "failover"
+  | "inquiry"
+  | "event"
+  | "webhook_delivery"
+  | "inbound_webhook"
+  | "refund"
+>;
+export type EventType = Loose<
+  | "payment.created"
+  | "payment.requires_review"
+  | "payment.requires_action"
+  | "payment.processing"
+  | "payment.authorized"
+  | "payment.succeeded"
+  | "payment.failed"
+  | "payment.attempt_failed"
+  | "payment.cancelled"
+  | "payment.expired"
+  | "payment.capture_failed"
+  | "payment.duplicate_detected"
+  | "refund.created"
+  | "refund.processing"
+  | "refund.succeeded"
+  | "refund.failed"
+  | "refund.reversed"
+  | "mandate.requires_action"
+  | "mandate.active"
+  | "mandate.paused"
+  | "mandate.revoked"
+  | "mandate.expired"
+  | "mandate.failed"
+  | "dispute.created"
+  | "dispute.updated"
+  | "dispute.closed"
+  | "checkout_session.completed"
+  | "checkout_session.expired"
+  | "connection.health_changed"
+  | "connection.credentials_invalid"
+  | "reconciliation.completed"
+  | "reconciliation.discrepancy_detected"
+  | "settlement.reported"
+>;
+
+// ---------------------------------------------------------------------------------------------
+// Shared value objects
+// ---------------------------------------------------------------------------------------------
+
+export interface Address {
+  line1?: string;
+  line2?: string;
+  city?: string;
+  state?: string;
+  postal_code?: string;
+  country?: string;
+}
+
+/** Payment method object (04 §4.3.2). Exactly one sub-object matching `type` is expected. */
+export interface PaymentMethod {
+  type: PaymentMethodType;
+  upi?: { flow?: UPIFlow; vpa?: string; payer_vpa_masked?: string; [k: string]: unknown };
+  card?: {
+    token?: string;
+    network_preference?: string;
+    installments?: number | null;
+    provider_hosted?: boolean;
+    [k: string]: unknown;
+  };
+  netbanking?: { bank_code?: string; [k: string]: unknown };
+  wallet?: { provider?: Loose<"paytm" | "phonepe" | "amazonpay" | "mobikwik" | "apple_pay" | "google_pay" | "paypal">; [k: string]: unknown };
+  emi?: { kind?: Loose<"card" | "cardless">; tenure_months?: number; bank_code?: string; [k: string]: unknown };
+  bnpl?: { provider?: Loose<"simpl" | "lazypay" | "klarna" | "afterpay">; [k: string]: unknown };
+  bank_transfer?: { kind?: Loose<"virtual_account" | "sepa" | "ach">; [k: string]: unknown };
+  /** Provider-reported masked method details (responses only). */
+  details?: Record<string, unknown>;
+  [k: string]: unknown;
+}
+
+/** What the client must do next (03 §3.8). The member named after `type` holds the fields. */
+export interface NextAction {
+  type: NextActionType;
+  redirect?: { url: string; method?: Loose<"GET" | "POST">; form_fields?: Record<string, string> };
+  upi_intent?: { intent_url: string; app_specific_urls?: Record<string, string> };
+  upi_qr?: { qr_payload: string; qr_image_url?: string; expires_at?: Timestamp };
+  upi_collect_pending?: { vpa_masked?: string; expires_at?: Timestamp };
+  sdk_handoff?: { provider: string; client_payload?: unknown; sdk_min_version?: string };
+  display_bank_transfer?: {
+    account_number?: string;
+    ifsc?: string;
+    routing?: string;
+    reference?: string;
+    expires_at?: Timestamp;
+    [k: string]: unknown;
+  };
+  await_otp?: { otp_length?: number; resend_after?: number };
+  [k: string]: unknown;
+}
+
+export interface CustomerInput {
+  id?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  reference?: string;
+}
+
+export interface BrowserInfo {
+  ip?: string;
+  user_agent?: string;
+  accept_header?: string;
+  language?: string;
+  screen_width?: number;
+  screen_height?: number;
+  screen_color_depth?: number;
+  [k: string]: unknown;
+}
+
+export interface RoutingOverride {
+  connection_id?: string;
+  policy_id?: string;
+  exclude?: string[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Payments
+// ---------------------------------------------------------------------------------------------
+
+export interface PaymentAttempt {
+  id: string;
+  object: "payment_attempt";
+  sequence: number;
+  provider: string;
+  connection_id: string;
+  status: AttemptStatus;
+  reached_provider: ReachedProvider;
+  reached_customer?: boolean | string;
+  failure_code?: string;
+  failure_category?: FailureCategory;
+  failover_reason?: string;
+  /** PayMesh asked the provider to run 3-D Secure on this attempt. */
+  three_ds_requested?: boolean;
+  /** Set on a same-connection re-attempt that is not a failover (`authentication_required`). */
+  reattempt_reason?: string;
+  provider_payment_id?: string;
+  provider_order_id?: string;
+  provider_reference?: string;
+  rrn?: string;
+  utr?: string;
+  arn?: string;
+  created_at: Timestamp;
+  request_sent_at?: Timestamp;
+  completed_at?: Timestamp;
+}
+
+export interface Payment {
+  id: string;
+  object: "payment";
+  order_id: string;
+  amount: number;
+  currency: string;
+  status: PaymentStatus;
+  outcome_uncertain: boolean;
+  payment_method?: PaymentMethod;
+  capture_method: CaptureMethod;
+  /** Informational only; do not branch business logic on it. */
+  provider?: string;
+  connection_id?: string;
+  next_action?: NextAction;
+  /** PayMesh-hosted page that handles any `next_action` (13 §13.4). */
+  checkout_url?: string;
+  amount_capturable: number;
+  amount_captured: number;
+  amount_refunded: number;
+  amount_refund_pending: number;
+  refund_status: RefundStatusSummary;
+  late_success: boolean;
+  failure_code?: string;
+  failure_message?: string;
+  customer_id?: string;
+  mandate_id?: string;
+  checkout_session_id?: string;
+  description?: string;
+  return_url?: string;
+  expires_at?: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  livemode: boolean;
+  metadata: Metadata;
+  simulated?: boolean;
+  /** Present with `expand: ["attempts"]`. */
+  attempts?: PaymentAttempt[];
+  /** Present with `expand: ["refunds"]`. */
+  refunds?: Refund[];
+}
+
+export interface PaymentCreateParams {
+  amount: number;
+  currency: string;
+  order_id: string;
+  /** Shorthand (`"upi"`) or full object. Omit for a checkout-session flow. */
+  payment_method?: PaymentMethodType | PaymentMethod;
+  capture_method?: CaptureMethod;
+  customer?: CustomerInput;
+  description?: string;
+  return_url?: string;
+  cancel_url?: string;
+  confirm?: boolean;
+  routing?: RoutingOverride;
+  expires_in?: number;
+  statement_descriptor?: string;
+  billing_address?: Address;
+  shipping_address?: Address;
+  browser_info?: BrowserInfo;
+  mandate?: Record<string, unknown>;
+  setup_future_usage?: Loose<"on_session" | "off_session">;
+  metadata?: Metadata;
+}
+
+export interface ExpandParams {
+  expand?: string[];
+}
+
+export interface PaymentListParams {
+  limit?: number;
+  starting_after?: string;
+  status?: PaymentStatus;
+  order_id?: string;
+  customer_id?: string;
+  provider?: string;
+  connection_id?: string;
+  payment_method_type?: PaymentMethodType;
+  currency?: string;
+  created?: RangeFilter<string>;
+  amount?: RangeFilter<number>;
+  outcome_uncertain?: boolean;
+  expand?: string[];
+}
+
+export interface PaymentConfirmParams {
+  payment_method?: PaymentMethodType | PaymentMethod;
+  return_url?: string;
+  browser_info?: BrowserInfo;
+}
+
+export interface PaymentCaptureParams {
+  /** Defaults to the full authorised amount. */
+  amount?: number;
+}
+
+export interface PaymentCancelParams {
+  reason?: CancellationReason;
+}
+
+export interface PaymentReviewParams {
+  decision: Loose<"approve" | "reject">;
+}
+
+export interface TimelineEntry {
+  at: Timestamp;
+  kind: TimelineEntryKind;
+  attempt_id?: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface PaymentTimeline {
+  payment_id: string;
+  entries: TimelineEntry[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Checkout sessions
+// ---------------------------------------------------------------------------------------------
+
+export interface CheckoutUI {
+  mode?: Loose<"hosted" | "embedded">;
+  locale?: string;
+  theme?: { primary_color?: string; [k: string]: unknown };
+}
+
+export interface CheckoutSession {
+  id: string;
+  object: "checkout_session";
+  status: CheckoutSessionStatus;
+  amount: number;
+  currency: string;
+  order_id: string;
+  allowed_methods: PaymentMethodType[];
+  method_order: PaymentMethodType[];
+  /** Hosted checkout page. */
+  url: string;
+  /** Only in the create response; pass to checkout.js for embedded mode. */
+  client_secret?: string;
+  payment_id?: string;
+  return_url: string;
+  ui: CheckoutUI;
+  expires_at: Timestamp;
+  created_at: Timestamp;
+  livemode: boolean;
+  metadata?: Metadata;
+}
+
+export interface CheckoutSessionCreateParams {
+  amount: number;
+  currency: string;
+  order_id: string;
+  allowed_methods?: PaymentMethodType[];
+  method_order?: PaymentMethodType[];
+  customer?: CustomerInput;
+  return_url: string;
+  ui?: CheckoutUI;
+  expires_in?: number;
+  metadata?: Metadata;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Refunds
+// ---------------------------------------------------------------------------------------------
+
+export interface Refund {
+  id: string;
+  object: "refund";
+  payment_id: string;
+  amount: number;
+  currency: string;
+  status: RefundStatus;
+  provider?: string;
+  provider_refund_id?: string;
+  speed_requested?: RefundSpeed;
+  speed_processed?: RefundSpeed;
+  arn?: string | null;
+  rrn?: string;
+  utr?: string;
+  reason?: RefundReason;
+  refund_reference?: string;
+  failure_code?: string;
+  origin: RefundOrigin;
+  metadata: Metadata;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  livemode?: boolean;
+}
+
+export interface RefundCreateParams {
+  payment_id: string;
+  /** Default: remaining refundable amount. */
+  amount?: number;
+  reason?: RefundReason;
+  speed?: RefundSpeed;
+  refund_reference?: string;
+  metadata?: Metadata;
+}
+
+export interface RefundListParams {
+  limit?: number;
+  starting_after?: string;
+  payment_id?: string;
+  status?: RefundStatus;
+  created?: RangeFilter<string>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Customers and saved payment methods
+// ---------------------------------------------------------------------------------------------
+
+export interface Customer {
+  id: string;
+  object: "customer";
+  reference?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  metadata: Metadata;
+  anonymised: boolean;
+  created_at: Timestamp;
+  livemode?: boolean;
+}
+
+export interface CustomerCreateParams {
+  name?: string;
+  email?: string;
+  phone?: string;
+  reference?: string;
+  metadata?: Metadata;
+}
+
+export type CustomerUpdateParams = CustomerCreateParams;
+
+export interface CustomerListParams {
+  limit?: number;
+  starting_after?: string;
+  email?: string;
+  reference?: string;
+  created?: RangeFilter<string>;
+  expand?: string[];
+}
+
+export interface PaymentMethodToken {
+  id: string;
+  object?: string;
+  type: PaymentMethodType;
+  card?: { brand?: string; last4?: string; exp_month?: number; exp_year?: number; issuer_country?: string };
+  [method: string]: unknown;
+  connection_id: string;
+  provider_token_kind: Loose<"provider_token" | "network_token">;
+  portable: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Payment links
+// ---------------------------------------------------------------------------------------------
+
+export interface PaymentLink {
+  id: string;
+  object: "payment_link";
+  url: string;
+  amount: number;
+  currency: string;
+  description?: string;
+  status?: Loose<"active" | "inactive" | "expired">;
+  active?: boolean;
+  max_uses?: number;
+  uses?: number;
+  customer_notify?: unknown;
+  expires_at?: Timestamp;
+  created_at: Timestamp;
+  livemode?: boolean;
+  metadata?: Metadata;
+}
+
+export interface PaymentLinkCreateParams {
+  amount: number;
+  currency: string;
+  description?: string;
+  expires_at?: Timestamp;
+  max_uses?: number;
+  customer_notify?: unknown;
+  metadata?: Metadata;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mandates
+// ---------------------------------------------------------------------------------------------
+
+export interface Mandate {
+  id: string;
+  object: "mandate";
+  customer_id: string;
+  connection_id: string;
+  provider: string;
+  method: PaymentMethod;
+  status: MandateStatus;
+  amount_rule: MandateAmountRule;
+  max_amount: number;
+  currency: string;
+  frequency: MandateFrequency;
+  start_at?: Timestamp;
+  end_at?: Timestamp;
+  provider_mandate_id?: string;
+  next_action?: NextAction;
+  created_at: Timestamp;
+  livemode: boolean;
+}
+
+export interface MandateCreateParams {
+  customer_id: string;
+  method: PaymentMethod;
+  amount_rule: MandateAmountRule;
+  max_amount: number;
+  currency: string;
+  frequency: MandateFrequency;
+  start_at?: Timestamp;
+  end_at?: Timestamp;
+  first_payment?: { amount: number };
+  return_url?: string;
+  metadata?: Metadata;
+}
+
+export interface MandateListParams {
+  limit?: number;
+  starting_after?: string;
+  customer_id?: string;
+  status?: MandateStatus;
+}
+
+export interface MandateExecutionParams {
+  amount: number;
+  debit_at?: Timestamp;
+  order_id: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Disputes
+// ---------------------------------------------------------------------------------------------
+
+export interface Dispute {
+  id: string;
+  object: "dispute";
+  payment_id: string;
+  attempt_id: string;
+  connection_id: string;
+  provider: string;
+  provider_dispute_id: string;
+  amount: number;
+  currency: string;
+  reason: string;
+  network_reason_code?: string;
+  status: DisputeStatus;
+  evidence_due_by?: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  livemode?: boolean;
+}
+
+export interface DisputeListParams {
+  limit?: number;
+  starting_after?: string;
+  payment_id?: string;
+  status?: DisputeStatus;
+}
+
+/** Evidence submission. Field names beyond `file_ids` are not fixed by the spec; extra keys are passed through. */
+export interface DisputeEvidenceParams {
+  file_ids?: string[];
+  evidence?: Record<string, unknown>;
+  submit?: boolean;
+  [k: string]: unknown;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------------------------
+
+export interface EventData<T = Record<string, unknown>> {
+  object: T;
+  previous_attributes?: Record<string, unknown>;
+  /** `payment.attempt_failed` carries the failed attempt here. */
+  attempt?: PaymentAttempt;
+  [k: string]: unknown;
+}
+
+/** Event envelope (07 §7.2.1). Dedupe on `id`; order per object with `sequence`. */
+export interface Event<T = any> {
+  id: string;
+  object: "event";
+  type: EventType;
+  api_version: string;
+  created_at: Timestamp;
+  livemode: boolean;
+  tenant_id: string;
+  data: EventData<T>;
+  sequence: number;
+}
+
+export interface EventListParams {
+  limit?: number;
+  starting_after?: string;
+  type?: EventType;
+  created?: RangeFilter<string>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Administration
+// ---------------------------------------------------------------------------------------------
+
+export interface Adapter {
+  code: string;
+  display_name: string;
+  version: string;
+  maturity: AdapterMaturity;
+  docs_url?: string;
+  credentials: { name: string; label: string; secret: boolean; optional: boolean }[];
+  settings_schema: Record<string, unknown>;
+  methods: { type: PaymentMethodType; flows: string[]; verified: boolean }[];
+  currencies: string[];
+  live_allowed: boolean;
+}
+
+export interface ConnectionFee {
+  method: PaymentMethodType;
+  network?: string;
+  percent_bps?: number;
+  fixed?: number;
+  tax_bps?: number;
+  currency?: string;
+  [k: string]: unknown;
+}
+
+export interface Connection {
+  id: string;
+  object: "provider_connection";
+  provider: string;
+  display_name: string;
+  environment: Environment;
+  status: ConnectionStatus;
+  enabled_methods: PaymentMethodType[];
+  currencies: string[];
+  limits: Record<string, unknown>;
+  fees: ConnectionFee[];
+  settings: Record<string, unknown>;
+  allow_experimental: boolean;
+  credential_fingerprint: string;
+  webhook_url: string;
+  adapter: { code: string; version: string; maturity: AdapterMaturity };
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface ConnectionCreateParams {
+  provider: string;
+  display_name: string;
+  environment: Environment;
+  credentials: Record<string, string>;
+  enabled_methods?: PaymentMethodType[];
+  currencies?: string[];
+  limits?: Record<string, unknown>;
+  fees?: ConnectionFee[];
+  settings?: Record<string, unknown>;
+  allow_experimental?: boolean;
+}
+
+export interface ConnectionUpdateParams {
+  display_name?: string;
+  enabled_methods?: PaymentMethodType[];
+  currencies?: string[];
+  limits?: Record<string, unknown>;
+  fees?: ConnectionFee[];
+  settings?: Record<string, unknown>;
+  allow_experimental?: boolean;
+}
+
+export interface ConnectionRotateCredentialsParams {
+  credentials: Record<string, string>;
+  overlap_hours?: number;
+}
+
+export interface ConnectionHealth {
+  connection_id: string;
+  methods: {
+    method: string;
+    state: BreakerState;
+    opened_at?: Timestamp;
+    window: { requests: number; provider_failures: number; failure_ratio: number; p95_ms: number };
+    updated_at: Timestamp;
+  }[];
+}
+
+export interface ConnectionHealthOverrideParams {
+  method: string;
+  state: HealthOverrideState;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  issues?: { path: string; code: string; message: string }[];
+  [k: string]: unknown;
+}
+
+export interface RoutingPolicyVersion {
+  version: number;
+  created_by: string;
+  created_at: Timestamp;
+  document_sha256: string;
+}
+
+export interface RoutingPolicy {
+  id: string;
+  object: "routing_policy";
+  name: string;
+  description?: string;
+  active_version?: number;
+  /** Policy document (06 §6.3). */
+  draft: Record<string, unknown>;
+  versions: RoutingPolicyVersion[];
+  created_at: Timestamp;
+}
+
+export interface RoutingPolicyParams {
+  name?: string;
+  description?: string;
+  /** Policy document (06 §6.3). */
+  draft?: Record<string, unknown>;
+  [k: string]: unknown;
+}
+
+export interface RoutingSimulateParams {
+  payment: {
+    amount: number;
+    currency: string;
+    payment_method: PaymentMethodType | PaymentMethod;
+    customer?: CustomerInput;
+    metadata?: Metadata;
+    channel?: string;
+  };
+  policy_id?: string;
+  document?: Record<string, unknown>;
+}
+
+/** Routing decision (06 §6.11). Shape is policy-engine defined; known members typed loosely. */
+export interface RoutingDecision {
+  id?: string;
+  object?: string;
+  payment_id?: string;
+  candidates?: Record<string, unknown>[];
+  exclusions?: Record<string, unknown>[];
+  explanation?: unknown;
+  [k: string]: unknown;
+}
+
+export interface WebhookEndpoint {
+  id: string;
+  object: "webhook_endpoint";
+  url: string;
+  events: string[];
+  api_version: string;
+  description?: string;
+  status: WebhookEndpointStatus;
+  /** Only in create / rotate_secret responses (`whsec_...`). */
+  secret?: string;
+  created_at: Timestamp;
+}
+
+export interface WebhookEndpointCreateParams {
+  url: string;
+  /** Supports wildcards, e.g. `payment.*`. */
+  events: string[];
+  api_version?: string;
+  description?: string;
+}
+
+export interface WebhookEndpointUpdateParams {
+  url?: string;
+  events?: string[];
+  api_version?: string;
+  description?: string;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  object?: string;
+  endpoint_id: string;
+  event_id: string;
+  event_type: EventType;
+  status: WebhookDeliveryStatus;
+  attempt_count: number;
+  next_attempt_at?: Timestamp;
+  last_status_code?: number;
+  last_error?: string;
+  last_response_excerpt?: string;
+  delivered_at?: Timestamp;
+  created_at: Timestamp;
+}
+
+export interface ApiKey {
+  id: string;
+  object: "api_key";
+  name: string;
+  kind: ApiKeyKind;
+  environment: Environment;
+  scopes: string[];
+  ip_allowlist: string[];
+  /** First 12 characters. */
+  prefix: string;
+  /** Only in create / roll responses. */
+  secret?: string;
+  expires_at?: Timestamp;
+  last_used_at?: Timestamp;
+  revoked_at?: Timestamp;
+  created_at: Timestamp;
+}
+
+export interface ApiKeyCreateParams {
+  name: string;
+  environment: Environment;
+  kind?: ApiKeyKind;
+  scopes?: string[];
+  ip_allowlist?: string[];
+  expires_at?: Timestamp;
+}
+
+/** Roll parameters. The spec allows an old-key expiry of 0–7 days but does not name the field. */
+export interface ApiKeyRollParams {
+  /** Hours (0–168) the old key keeps working. Field name assumed; extra keys are passed through. */
+  old_key_expires_in_hours?: number;
+  [k: string]: unknown;
+}
+
+export interface ReconciliationRun {
+  id: string;
+  object: "reconciliation_run";
+  connection_id: string;
+  source: ReconciliationSource;
+  file_id?: string;
+  period_start: Timestamp;
+  period_end: Timestamp;
+  status: JobStatus;
+  summary?: {
+    counts: Record<string, number>;
+    amounts: Record<string, number>;
+    fees_actual: number;
+    fees_estimated: number;
+    net_settled: number;
+  };
+  created_at: Timestamp;
+  completed_at?: Timestamp;
+}
+
+export interface ReconciliationRunCreateParams {
+  connection_id: string;
+  source: ReconciliationSource;
+  period_start: Timestamp;
+  period_end: Timestamp;
+  file_id?: string;
+}
+
+export interface ReconciliationItem {
+  id: string;
+  object?: string;
+  run_id: string;
+  outcome: string;
+  paymesh_object_type?: string;
+  paymesh_object_id?: string;
+  details: Record<string, unknown>;
+  resolution?: string;
+  resolved_by?: string;
+  resolved_at?: Timestamp;
+  note?: string;
+}
+
+export interface ReconciliationItemResolveParams {
+  resolution: string;
+  note?: string;
+}
+
+export interface FeeAuditParams {
+  connection_id?: string;
+  from?: Timestamp;
+  to?: Timestamp;
+}
+
+export interface AnalyticsSummaryParams {
+  from?: Timestamp;
+  to?: Timestamp;
+  /** e.g. `"connection,method"`. */
+  group_by?: string;
+  [k: string]: unknown;
+}
+
+export interface AnalyticsSummary {
+  from: Timestamp;
+  to: Timestamp;
+  rows: {
+    connection_id?: string;
+    provider?: string;
+    method?: string;
+    attempts: number;
+    succeeded: number;
+    failed: number;
+    abandoned: number;
+    success_rate: number;
+    success_rate_ci: [number, number];
+    enough_data: boolean;
+    latency_p50_ms: number;
+    latency_p95_ms: number;
+    amount_succeeded: number;
+    estimated_fees: number;
+  }[];
+}
+
+export interface AnalyticsTimeseriesParams {
+  metric: string;
+  interval?: Loose<"minute" | "hour" | "day">;
+  connection_id?: string;
+  from?: Timestamp;
+  to?: Timestamp;
+  [k: string]: unknown;
+}
+
+export interface AnalyticsTimeseries {
+  metric: string;
+  interval: string;
+  points: { t: Timestamp; value: number; n: number }[];
+}
+
+export interface AnalyticsOverview {
+  today: { payments: number; amount_succeeded: number; success_rate: number };
+  by_method: { method: string; success_rate: number; n: number }[];
+  breakers_open: { connection_id: string; method: string; since: Timestamp }[];
+  unknown_outcomes: number;
+  webhook_health: { pending: number; failed_24h: number; dlq: number };
+  reconciliation_discrepancies: number;
+}
+
+/** Response of DELETE endpoints that return no object. */
+export interface DeletedObject {
+  id?: string;
+  object?: string;
+  deleted?: boolean;
+  [k: string]: unknown;
+}

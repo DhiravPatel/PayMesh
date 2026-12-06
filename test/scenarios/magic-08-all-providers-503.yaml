@@ -1,0 +1,18 @@
+# Magic amount ending 08 on every connection: each provider answers 503 (not processed). PayMesh
+# tries each eligible connection once, then the payment fails (TST-FOV-008 shape).
+name: magic-08-all-providers-503
+tenant: { connections: [primary: {}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250008, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: provider_unavailable
+      attempts: 2
+      attempts.0.status: failed
+      attempts.1.status: failed
+      attempts.1.reached_provider: "yes"
+      events: [payment.created, payment.attempt_failed, payment.processing, payment.failed]
+      merchant_webhooks_delivered: 4
+      provider_calls: { primary.create: 1, secondary.create: 1 }
+      provider_payments: { primary: 0, secondary: 0 }

@@ -1,0 +1,19 @@
+# Magic amount ending 04: the provider reports processing and fails 30 s later.
+name: magic-04-delayed-failure
+steps:
+  - create_payment: { amount: 250004, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: processing
+      events: [payment.created, payment.processing]
+  - advance_clock: 29s
+  - expect: { payment.status: processing }
+  - advance_clock: 1s
+  - expect:
+      payment.status: failed
+      payment.failure_code: processing_error
+      payment.amount_captured: 0
+      attempts: 1
+      attempts.0.status: failed
+      events: [payment.created, payment.processing, payment.failed]
+      merchant_webhooks_delivered: 3
+      provider_calls: { sandbox.create: 1 }

@@ -1,0 +1,17 @@
+apiVersion: v2
+name: paymesh
+description: PayMesh payment orchestration platform (api and worker Deployments, migrations hook, PostgreSQL required externally)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/paymesh/paymesh
+sources:
+  - https://github.com/paymesh/paymesh
+keywords:
+  - payments
+  - orchestration
+  - upi
+license: Apache-2.0
+annotations:
+  artifacthub.io/license: Apache-2.0

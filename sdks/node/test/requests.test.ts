@@ -1,0 +1,220 @@
+import { describe, expect, it } from "vitest";
+import PayMesh, { DEFAULT_API_VERSION, VERSION } from "../src/index.js";
+import { UUID_V4, client, payment } from "./helpers.js";
+
+describe("request building", () => {
+  it("creates a payment like spec 13.3.1 with all standard headers", async () => {
+    const { paymesh, calls } = client([{ status: 201, body: payment, headers: { "PayMesh-Request-Id": "req_1" } }]);
+    const p = await paymesh.payments.create({
+      amount: 250000,
+      currency: "INR",
+      order_id: "order_12345",
+      payment_method: { type: "upi", upi: { flow: "intent" } },
+      customer: { name: "Customer", email: "customer@example.com" },
+      return_url: "https://merchant.example/payment-result",
+    });
+    expect(p.status).toBe("requires_customer_action");
+    expect(p.next_action?.upi_intent?.intent_url).toBe("upi://pay?pa=x");
+    expect(p.lastResponse.requestId).toBe("req_1");
+    expect(p.lastResponse.attempts).toBe(1);
+    expect(Object.keys(p)).not.toContain("lastResponse");
+
+    const c = calls[0]!;
+    expect(c.method).toBe("POST");
+    expect(c.url.toString()).toBe("http://paymesh.test/v1/payments");
+    expect(c.headers["authorization"]).toBe("Bearer sk_test_123");
+    expect(c.headers["user-agent"]).toBe(`paymesh-node/${VERSION}`);
+    expect(c.headers["paymesh-client"]).toBe(`node/${VERSION}`);
+    expect(c.headers["paymesh-version"]).toBe(DEFAULT_API_VERSION);
+    expect(DEFAULT_API_VERSION).toBe("2026-12-01");
+    expect(c.headers["content-type"]).toBe("application/json");
+    expect(c.headers["idempotency-key"]).toMatch(UUID_V4);
+    expect(p.lastResponse.idempotencyKey).toBe(c.headers["idempotency-key"]);
+    expect(JSON.parse(c.body!)).toMatchObject({ amount: 250000, order_id: "order_12345" });
+  });
+
+  it("strips a trailing /v1 and slash from baseUrl and defaults to localhost:8080", () => {
+    expect(new PayMesh("sk_test_x", { baseUrl: "https://api.example/v1/" }).baseUrl).toBe("https://api.example");
+    expect(new PayMesh("sk_test_x").baseUrl).toBe("http://localhost:8080");
+  });
+
+  it("requires an API key", () => {
+    expect(() => new PayMesh("")).toThrow(/API key/);
+  });
+
+  it("GET requests carry no Idempotency-Key and no body", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: payment }]);
+    await paymesh.payments.retrieve("pay_01", { expand: ["attempts", "refunds"] });
+    const c = calls[0]!;
+    expect(c.method).toBe("GET");
+    expect(c.headers["idempotency-key"]).toBeUndefined();
+    expect(c.headers["content-type"]).toBeUndefined();
+    expect(c.body).toBeUndefined();
+    expect(c.url.pathname).toBe("/v1/payments/pay_01");
+    expect(c.url.searchParams.getAll("expand[]")).toEqual(["attempts", "refunds"]);
+  });
+
+  it("honours a caller-supplied idempotency key and per-request options", async () => {
+    const { paymesh, calls } = client([{ status: 201, body: payment }], { tenant: "ten_default" });
+    await paymesh.payments.create(
+      { amount: 1, currency: "INR", order_id: "o" },
+      {
+        idempotencyKey: "order_12345-attempt-1",
+        apiVersion: "2027-01-01",
+        tenant: "ten_sub",
+        headers: { "X-Request-Id": "abc" },
+      },
+    );
+    const h = calls[0]!.headers;
+    expect(h["idempotency-key"]).toBe("order_12345-attempt-1");
+    expect(h["paymesh-version"]).toBe("2027-01-01");
+    expect(h["paymesh-tenant"]).toBe("ten_sub");
+    expect(h["x-request-id"]).toBe("abc");
+  });
+
+  it("client-level apiVersion, tenant and headers apply to every call", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: payment }], {
+      apiVersion: "2026-06-01",
+      tenant: "ten_a",
+      headers: { "X-Extra": "1" },
+    });
+    await paymesh.payments.retrieve("pay_01");
+    const h = calls[0]!.headers;
+    expect(h["paymesh-version"]).toBe("2026-06-01");
+    expect(h["paymesh-tenant"]).toBe("ten_a");
+    expect(h["x-extra"]).toBe("1");
+  });
+
+  it("each mutating call gets a fresh idempotency key", async () => {
+    const { paymesh, calls } = client([{ status: 201, body: payment }]);
+    await paymesh.payments.capture("pay_01");
+    await paymesh.payments.capture("pay_01");
+    const [a, b] = calls.map((c) => c.headers["idempotency-key"]);
+    expect(a).toMatch(UUID_V4);
+    expect(b).toMatch(UUID_V4);
+    expect(a).not.toBe(b);
+  });
+
+  it("POST without params sends {}; DELETE sends no body; PATCH/DELETE carry Idempotency-Key", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: { id: "x" } }]);
+    await paymesh.payments.sync("pay_01");
+    await paymesh.customers.update("cus_1", { name: "N" });
+    await paymesh.customers.delete("cus_1");
+    expect(calls[0]!.body).toBe("{}");
+    expect(calls[1]!.method).toBe("PATCH");
+    expect(calls[1]!.headers["idempotency-key"]).toMatch(UUID_V4);
+    expect(calls[2]!.method).toBe("DELETE");
+    expect(calls[2]!.body).toBeUndefined();
+    expect(calls[2]!.headers["idempotency-key"]).toMatch(UUID_V4);
+  });
+
+  it("encodes nested filters and booleans in list queries", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: { object: "list", data: [], has_more: false, next_cursor: null } }]);
+    await paymesh.payments.list({
+      limit: 50,
+      status: "succeeded",
+      created: { gte: "2026-12-01T00:00:00Z", lt: "2026-12-02T00:00:00Z" },
+      outcome_uncertain: false,
+    });
+    const q = calls[0]!.url.searchParams;
+    expect(q.get("limit")).toBe("50");
+    expect(q.get("status")).toBe("succeeded");
+    expect(q.get("created[gte]")).toBe("2026-12-01T00:00:00Z");
+    expect(q.get("created[lt]")).toBe("2026-12-02T00:00:00Z");
+    expect(q.get("outcome_uncertain")).toBe("false");
+  });
+
+  it("escapes IDs in paths and rejects empty IDs", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: payment }]);
+    await paymesh.payments.retrieve("pay/../x");
+    expect(calls[0]!.url.pathname).toBe("/v1/payments/pay%2F..%2Fx");
+    expect(() => paymesh.payments.retrieve("")).toThrow(TypeError);
+  });
+
+  it("uses 10 s timeouts for reads and 30 s for writes by default", () => {
+    const p = new PayMesh("sk_test_x");
+    expect(p.readTimeout).toBe(10_000);
+    expect(p.writeTimeout).toBe(30_000);
+    expect(p.maxRetries).toBe(2);
+  });
+
+  it("tolerates unknown enum values and unknown fields", async () => {
+    const { paymesh } = client([{ status: 200, body: { ...payment, status: "brand_new_status", new_field: 1 } }]);
+    const p = await paymesh.payments.retrieve("pay_01");
+    expect(p.status).toBe("brand_new_status");
+    expect((p as unknown as Record<string, unknown>).new_field).toBe(1);
+  });
+
+  it("exposes the idempotent-replay flag", async () => {
+    const { paymesh } = client([{ status: 201, body: payment, headers: { "PayMesh-Idempotent-Replayed": "true" } }]);
+    const p = await paymesh.payments.create({ amount: 1, currency: "INR", order_id: "o" });
+    expect(p.lastResponse.idempotentReplayed).toBe(true);
+  });
+});
+
+describe("resource routes", () => {
+  const cases: [string, (p: PayMesh) => Promise<unknown>, string, string, unknown?][] = [
+    ["payments.confirm", (p) => p.payments.confirm("pay_1", { payment_method: "upi" }), "POST", "/v1/payments/pay_1/confirm", { payment_method: "upi" }],
+    ["payments.capture", (p) => p.payments.capture("pay_1", { amount: 100000 }), "POST", "/v1/payments/pay_1/capture", { amount: 100000 }],
+    ["payments.cancel", (p) => p.payments.cancel("pay_1", { reason: "duplicate" }), "POST", "/v1/payments/pay_1/cancel", { reason: "duplicate" }],
+    ["payments.review", (p) => p.payments.review("pay_1", { decision: "approve" }), "POST", "/v1/payments/pay_1/review", { decision: "approve" }],
+    ["payments.timeline", (p) => p.payments.timeline("pay_1"), "GET", "/v1/payments/pay_1/timeline"],
+    ["checkout.sessions.create", (p) => p.checkout.sessions.create({ amount: 1, currency: "INR", order_id: "o", return_url: "https://m/r" }), "POST", "/v1/checkout/sessions"],
+    ["checkout.sessions.retrieve", (p) => p.checkout.sessions.retrieve("cs_1"), "GET", "/v1/checkout/sessions/cs_1"],
+    ["checkout.sessions.expire", (p) => p.checkout.sessions.expire("cs_1"), "POST", "/v1/checkout/sessions/cs_1/expire"],
+    ["refunds.create", (p) => p.refunds.create({ payment_id: "pay_1", amount: 50000 }), "POST", "/v1/refunds", { payment_id: "pay_1", amount: 50000 }],
+    ["refunds.retrieve", (p) => p.refunds.retrieve("rfd_1"), "GET", "/v1/refunds/rfd_1"],
+    ["refunds.sync", (p) => p.refunds.sync("rfd_1"), "POST", "/v1/refunds/rfd_1/sync"],
+    ["refunds.cancel", (p) => p.refunds.cancel("rfd_1"), "POST", "/v1/refunds/rfd_1/cancel"],
+    ["customers.create", (p) => p.customers.create({ email: "a@b.c" }), "POST", "/v1/customers"],
+    ["customers.deletePaymentMethod", (p) => p.customers.deletePaymentMethod("cus_1", "pmt_1"), "DELETE", "/v1/customers/cus_1/payment_methods/pmt_1"],
+    ["paymentLinks.create", (p) => p.paymentLinks.create({ amount: 1, currency: "INR" }), "POST", "/v1/payment_links"],
+    ["paymentLinks.deactivate", (p) => p.paymentLinks.deactivate("plink_1"), "POST", "/v1/payment_links/plink_1/deactivate"],
+    ["mandates.createExecution", (p) => p.mandates.createExecution("mdt_1", { amount: 49900, order_id: "o" }), "POST", "/v1/mandates/mdt_1/executions"],
+    ["mandates.pause", (p) => p.mandates.pause("mdt_1"), "POST", "/v1/mandates/mdt_1/pause"],
+    ["mandates.resume", (p) => p.mandates.resume("mdt_1"), "POST", "/v1/mandates/mdt_1/resume"],
+    ["mandates.revoke", (p) => p.mandates.revoke("mdt_1"), "POST", "/v1/mandates/mdt_1/revoke"],
+    ["disputes.submitEvidence", (p) => p.disputes.submitEvidence("dp_1", { file_ids: ["file_1"] }), "POST", "/v1/disputes/dp_1/evidence"],
+    ["disputes.accept", (p) => p.disputes.accept("dp_1"), "POST", "/v1/disputes/dp_1/accept"],
+    ["events.retrieve", (p) => p.events.retrieve("evt_1"), "GET", "/v1/events/evt_1"],
+    ["admin.connections.rotateCredentials", (p) => p.admin.connections.rotateCredentials("conn_1", { credentials: { key_id: "k" }, overlap_hours: 24 }), "POST", "/v1/admin/connections/conn_1/rotate_credentials"],
+    ["admin.connections.overrideHealth", (p) => p.admin.connections.overrideHealth("conn_1", { method: "upi", state: "forced_open" }), "POST", "/v1/admin/connections/conn_1/health/override"],
+    ["admin.connections.health", (p) => p.admin.connections.health("conn_1"), "GET", "/v1/admin/connections/conn_1/health"],
+    ["admin.routingPolicies.update", (p) => p.admin.routingPolicies.update("rtp_1", { draft: {} }), "PUT", "/v1/admin/routing_policies/rtp_1"],
+    ["admin.routingPolicies.rollback", (p) => p.admin.routingPolicies.rollback("rtp_1", { version: 3 }), "POST", "/v1/admin/routing_policies/rtp_1/rollback", { version: 3 }],
+    ["admin.routingPolicies.simulate", (p) => p.admin.routingPolicies.simulate({ payment: { amount: 1, currency: "INR", payment_method: "upi" } }), "POST", "/v1/admin/routing/simulate"],
+    ["admin.routingDecisions.replay", (p) => p.admin.routingDecisions.replay("rd_1"), "POST", "/v1/admin/routing/decisions/rd_1/replay"],
+    ["admin.webhookEndpoints.rotateSecret", (p) => p.admin.webhookEndpoints.rotateSecret("we_1", { overlap_hours: 24 }), "POST", "/v1/admin/webhook_endpoints/we_1/rotate_secret"],
+    ["admin.webhookEndpoints.delete", (p) => p.admin.webhookEndpoints.delete("we_1"), "DELETE", "/v1/admin/webhook_endpoints/we_1"],
+    ["admin.events.redeliver", (p) => p.admin.events.redeliver("evt_1", { endpoint_id: "we_1" }), "POST", "/v1/admin/events/evt_1/redeliver", { endpoint_id: "we_1" }],
+    ["admin.apiKeys.roll", (p) => p.admin.apiKeys.roll("key_1"), "POST", "/v1/admin/api_keys/key_1/roll"],
+    ["admin.apiKeys.delete", (p) => p.admin.apiKeys.delete("key_1"), "DELETE", "/v1/admin/api_keys/key_1"],
+    ["admin.reconciliation.createRun", (p) => p.admin.reconciliation.createRun({ connection_id: "conn_1", source: "provider_api", period_start: "a", period_end: "b" }), "POST", "/v1/admin/reconciliation/runs"],
+    ["admin.reconciliation.resolveItem", (p) => p.admin.reconciliation.resolveItem("ri_1", { resolution: "accepted", note: "n" }), "POST", "/v1/admin/reconciliation/items/ri_1/resolve"],
+    ["admin.reconciliation.feeAudit", (p) => p.admin.reconciliation.feeAudit({ connection_id: "conn_1" }), "GET", "/v1/admin/reconciliation/fee_audit"],
+    ["admin.analytics.overview", (p) => p.admin.analytics.overview(), "GET", "/v1/admin/analytics/overview"],
+    ["admin.analytics.summary", (p) => p.admin.analytics.summary({ group_by: "connection,method" }), "GET", "/v1/admin/analytics/summary"],
+    ["admin.analytics.timeseries", (p) => p.admin.analytics.timeseries({ metric: "success_rate", interval: "hour" }), "GET", "/v1/admin/analytics/timeseries"],
+  ];
+
+  it.each(cases)("%s", async (_name, call, method, path, body) => {
+    const { paymesh, calls } = client([{ status: 200, body: { id: "x" } }]);
+    await call(paymesh);
+    expect(calls[0]!.method).toBe(method);
+    expect(calls[0]!.url.pathname).toBe(path);
+    if (body !== undefined) expect(JSON.parse(calls[0]!.body!)).toEqual(body);
+  });
+
+  it("admin.adapters.list accepts a bare array or a list envelope", async () => {
+    const a = { code: "razorpay" };
+    const one = client([{ status: 200, body: [a] }]);
+    expect(await one.paymesh.admin.adapters.list()).toEqual([a]);
+    const two = client([{ status: 200, body: { object: "list", data: [a], has_more: false, next_cursor: null } }]);
+    expect(await two.paymesh.admin.adapters.list()).toEqual([a]);
+  });
+
+  it("exposes webhooks on the instance and statically", () => {
+    expect(typeof new PayMesh("sk_test_x").webhooks.constructEvent).toBe("function");
+    expect(typeof PayMesh.webhooks.constructEvent).toBe("function");
+  });
+});

@@ -1,0 +1,690 @@
+package paymesh
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+type recorded struct {
+	Method string
+	Path   string
+	Query  string
+	Header http.Header
+	Body   string
+}
+
+type fakeServer struct {
+	*httptest.Server
+	mu       sync.Mutex
+	requests []recorded
+	// responses are served in order; the last one repeats.
+	responses []fakeResponse
+}
+
+type fakeResponse struct {
+	status int
+	body   string
+	header map[string]string
+	hang   time.Duration
+}
+
+func newFake(t *testing.T, responses ...fakeResponse) *fakeServer {
+	t.Helper()
+	f := &fakeServer{responses: responses}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.requests = append(f.requests, recorded{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone(), string(b)})
+		i := len(f.requests) - 1
+		if i >= len(f.responses) {
+			i = len(f.responses) - 1
+		}
+		resp := f.responses[i]
+		f.mu.Unlock()
+		if resp.hang > 0 {
+			select {
+			case <-time.After(resp.hang):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		for k, v := range resp.header {
+			w.Header().Set(k, v)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.status)
+		_, _ = io.WriteString(w, resp.body)
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeServer) reqs() []recorded {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]recorded(nil), f.requests...)
+}
+
+// testClient returns a client whose sleeps are recorded instead of performed.
+func testClient(url string, opts ...ClientOption) (*Client, *[]time.Duration) {
+	c := NewClient("sk_test_123", append([]ClientOption{WithBaseURL(url)}, opts...)...)
+	var sleeps []time.Duration
+	c.sleep = func(ctx context.Context, d time.Duration) error {
+		sleeps = append(sleeps, d)
+		return ctx.Err()
+	}
+	c.jitter = func() float64 { return 1 }
+	return c, &sleeps
+}
+
+const paymentJSON = `{"id":"pay_1","object":"payment","order_id":"order_12345","amount":250000,"currency":"INR",
+"status":"requires_customer_action","outcome_uncertain":false,
+"payment_method":{"type":"upi","upi":{"flow":"intent"}},
+"next_action":{"type":"upi_intent","upi_intent":{"intent_url":"upi://pay?pa=x"}},
+"checkout_url":"https://checkout.example/cs_1","created_at":"2026-11-29T07:00:00.000Z","updated_at":"2026-11-29T07:00:00.000Z",
+"livemode":false,"metadata":{},"brand_new_field":{"x":1}}`
+
+func errBody(typ, code string) string {
+	return fmt.Sprintf(`{"error":{"type":%q,"code":%q,"message":"msg for %s","param":"amount","request_id":"req_body"}}`, typ, code, code)
+}
+
+func createParams() *PaymentCreateParams {
+	return &PaymentCreateParams{
+		Amount:   250000,
+		Currency: "INR",
+		OrderID:  "order_12345",
+		PaymentMethod: &PaymentMethod{
+			Type: MethodUPI,
+			UPI:  &UPIOptions{Flow: UPIIntent},
+		},
+		ReturnURL: "https://merchant.example/payment-result",
+	}
+}
+
+func TestCreatePaymentHeadersAndBody(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 201, body: paymentJSON})
+	c, _ := testClient(f.URL + "/v1/")
+	p, err := c.Payments.Create(context.Background(), createParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != PaymentStatusRequiresCustomerAction || p.NextAction == nil || p.NextAction.UPIIntent.IntentURL != "upi://pay?pa=x" {
+		t.Fatalf("unexpected payment %+v", p)
+	}
+	if p.CheckoutURL == "" || p.PaymentMethod.UPI.Flow != UPIIntent {
+		t.Fatalf("missing fields %+v", p)
+	}
+	r := f.reqs()[0]
+	if r.Method != "POST" || r.Path != "/v1/payments" {
+		t.Fatalf("got %s %s", r.Method, r.Path)
+	}
+	checks := map[string]string{
+		"Authorization":   "Bearer sk_test_123",
+		"User-Agent":      "paymesh-go/0.1.0",
+		"PayMesh-Client":  "go/0.1.0",
+		"PayMesh-Version": "2026-12-01",
+		"Content-Type":    "application/json",
+	}
+	for k, want := range checks {
+		if got := r.Header.Get(k); got != want {
+			t.Errorf("header %s = %q, want %q", k, got, want)
+		}
+	}
+	if !uuidV4.MatchString(r.Header.Get("Idempotency-Key")) {
+		t.Errorf("Idempotency-Key %q is not a UUID v4", r.Header.Get("Idempotency-Key"))
+	}
+	if r.Header.Get("PayMesh-Tenant") != "" {
+		t.Errorf("unexpected tenant header")
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(r.Body), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"amount":250000,"currency":"INR","order_id":"order_12345","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/payment-result"}`
+	if r.Body != want {
+		t.Errorf("body\n got %s\nwant %s", r.Body, want)
+	}
+}
+
+func TestDistinctKeysPerCall(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 201, body: paymentJSON})
+	c, _ := testClient(f.URL)
+	for i := 0; i < 2; i++ {
+		if _, err := c.Payments.Create(context.Background(), createParams()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := f.reqs()
+	if r[0].Header.Get("Idempotency-Key") == r[1].Header.Get("Idempotency-Key") {
+		t.Fatal("two logical calls shared an idempotency key")
+	}
+}
+
+func TestRequestOptionsOverride(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 201, body: paymentJSON})
+	c, _ := testClient(f.URL, WithTenant("ten_default"), WithHeader("X-Client", "a"))
+	_, err := c.Payments.Create(context.Background(), createParams(),
+		WithIdempotencyKey("order_12345-attempt-1"),
+		WithAPIVersion("2027-01-01"),
+		WithTenant("ten_sub"),
+		WithHeader("X-Request-Id", "abc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := f.reqs()[0].Header
+	for k, want := range map[string]string{
+		"Idempotency-Key": "order_12345-attempt-1",
+		"PayMesh-Version": "2027-01-01",
+		"PayMesh-Tenant":  "ten_sub",
+		"X-Request-Id":    "abc",
+		"X-Client":        "a",
+	} {
+		if h.Get(k) != want {
+			t.Errorf("%s = %q, want %q", k, h.Get(k), want)
+		}
+	}
+}
+
+func TestClientLevelVersionAndTenant(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: paymentJSON})
+	c, _ := testClient(f.URL, WithAPIVersion("2026-06-01"), WithTenant("ten_1"))
+	if _, err := c.Payments.Retrieve(context.Background(), "pay_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	h := f.reqs()[0].Header
+	if h.Get("PayMesh-Version") != "2026-06-01" || h.Get("PayMesh-Tenant") != "ten_1" {
+		t.Fatalf("headers %v", h)
+	}
+}
+
+func TestGetHasNoIdempotencyKeyAndExpand(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: paymentJSON})
+	c, _ := testClient(f.URL)
+	if _, err := c.Payments.Retrieve(context.Background(), "pay_1", &PaymentRetrieveParams{Expand: []string{"attempts", "refunds"}}); err != nil {
+		t.Fatal(err)
+	}
+	r := f.reqs()[0]
+	if r.Header.Get("Idempotency-Key") != "" {
+		t.Error("GET must not send Idempotency-Key")
+	}
+	if r.Header.Get("Content-Type") != "" || r.Body != "" {
+		t.Error("GET must not send a body")
+	}
+	if r.Query != "expand%5B%5D=attempts&expand%5B%5D=refunds" {
+		t.Errorf("query %q", r.Query)
+	}
+}
+
+func TestListQueryEncoding(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: `{"object":"list","data":[],"has_more":false,"next_cursor":null}`})
+	c, _ := testClient(f.URL)
+	gte := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	_, err := c.Payments.List(context.Background(), &PaymentListParams{
+		ListParams:       ListParams{Limit: 50},
+		Status:           PaymentStatusSucceeded,
+		Created:          &TimeRange{Gte: &gte},
+		Amount:           &AmountRange{Gte: Int64(0)},
+		OutcomeUncertain: Bool(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := f.reqs()[0].Query
+	for _, want := range []string{
+		"limit=50", "status=succeeded", "created%5Bgte%5D=2026-11-01T00%3A00%3A00.000Z",
+		"amount%5Bgte%5D=0", "outcome_uncertain=false",
+	} {
+		if !strings.Contains(q, want) {
+			t.Errorf("query %q missing %q", q, want)
+		}
+	}
+}
+
+func TestRetryReusesIdempotencyKey(t *testing.T) {
+	f := newFake(t,
+		fakeResponse{status: 503, body: errBody("api_error", "service_unavailable")},
+		fakeResponse{status: 409, body: errBody("invalid_request_error", "idempotency_request_in_progress"), header: map[string]string{"Retry-After": "1"}},
+		fakeResponse{status: 201, body: paymentJSON},
+	)
+	c, sleeps := testClient(f.URL)
+	if _, err := c.Payments.Create(context.Background(), createParams()); err != nil {
+		t.Fatal(err)
+	}
+	r := f.reqs()
+	if len(r) != 3 {
+		t.Fatalf("attempts = %d, want 3", len(r))
+	}
+	k := r[0].Header.Get("Idempotency-Key")
+	for i, x := range r {
+		if x.Header.Get("Idempotency-Key") != k {
+			t.Fatalf("attempt %d used key %q, want %q", i, x.Header.Get("Idempotency-Key"), k)
+		}
+		if x.Body != r[0].Body {
+			t.Fatalf("attempt %d body differs", i)
+		}
+	}
+	// first: backoff 0.5s * 2^0 * jitter(1); second: Retry-After 1s
+	if len(*sleeps) != 2 || (*sleeps)[0] != 500*time.Millisecond || (*sleeps)[1] != time.Second {
+		t.Fatalf("sleeps = %v", *sleeps)
+	}
+}
+
+func TestCallerKeyReusedOnRetry(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 500, body: errBody("api_error", "internal_error")}, fakeResponse{status: 201, body: paymentJSON})
+	c, _ := testClient(f.URL)
+	if _, err := c.Payments.Create(context.Background(), createParams(), WithIdempotencyKey("k1")); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range f.reqs() {
+		if r.Header.Get("Idempotency-Key") != "k1" {
+			t.Fatalf("key %q", r.Header.Get("Idempotency-Key"))
+		}
+	}
+}
+
+func TestRetryMatrix(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		attempts int
+		kind     ErrorKind
+	}{
+		{"500 retried", 500, errBody("api_error", "internal_error"), 3, KindAPI},
+		{"502 retried", 502, errBody("provider_error", "provider_unavailable"), 3, KindAPI},
+		{"503 retried", 503, errBody("api_error", "service_unavailable"), 3, KindAPI},
+		{"429 retried", 429, errBody("rate_limit_error", "rate_limited"), 3, KindRateLimit},
+		{"409 in progress retried", 409, errBody("invalid_request_error", "idempotency_request_in_progress"), 3, KindIdempotency},
+		{"409 state not retried", 409, errBody("invalid_request_error", "state_transition_invalid"), 1, KindInvalidRequest},
+		{"400 not retried", 400, errBody("invalid_request_error", "amount_invalid"), 1, KindInvalidRequest},
+		{"422 not retried", 422, errBody("invalid_request_error", "idempotency_key_reused"), 1, KindIdempotency},
+		{"401 not retried", 401, errBody("authentication_error", "authentication_failed"), 1, KindAuthentication},
+		{"403 not retried", 403, errBody("permission_error", "permission_denied"), 1, KindPermission},
+		{"404 not retried", 404, errBody("invalid_request_error", "resource_missing"), 1, KindInvalidRequest},
+		{"402 not retried", 402, errBody("payment_error", "risk_blocked"), 1, KindPayment},
+		{"500 html", 500, "<html>oops</html>", 3, KindAPI},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t, fakeResponse{status: tc.status, body: tc.body})
+			c, _ := testClient(f.URL)
+			_, err := c.Payments.Create(context.Background(), createParams())
+			if got := len(f.reqs()); got != tc.attempts {
+				t.Fatalf("attempts = %d, want %d", got, tc.attempts)
+			}
+			var e *Error
+			if !errors.As(err, &e) {
+				t.Fatalf("err %T %v", err, err)
+			}
+			if e.Kind != tc.kind || e.HTTPStatus != tc.status {
+				t.Fatalf("kind %s status %d", e.Kind, e.HTTPStatus)
+			}
+			if !errors.Is(err, map[ErrorKind]error{
+				KindAPI: ErrAPI, KindRateLimit: ErrRateLimit, KindIdempotency: ErrIdempotency,
+				KindInvalidRequest: ErrInvalidRequest, KindAuthentication: ErrAuthentication,
+				KindPermission: ErrPermission, KindPayment: ErrPayment,
+			}[tc.kind]) {
+				t.Fatal("errors.Is sentinel mismatch")
+			}
+		})
+	}
+}
+
+func TestMaxRetriesOption(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 503, body: errBody("api_error", "service_unavailable")})
+	c, _ := testClient(f.URL, WithMaxRetries(0))
+	_, _ = c.Payments.Create(context.Background(), createParams())
+	if len(f.reqs()) != 1 {
+		t.Fatalf("attempts %d", len(f.reqs()))
+	}
+	_, _ = c.Payments.Create(context.Background(), createParams(), WithMaxRetries(1))
+	if len(f.reqs()) != 3 {
+		t.Fatalf("attempts %d", len(f.reqs()))
+	}
+}
+
+func TestRetryAfterHandling(t *testing.T) {
+	f := newFake(t,
+		fakeResponse{status: 429, body: errBody("rate_limit_error", "rate_limited"), header: map[string]string{"Retry-After": "3"}},
+		fakeResponse{status: 429, body: errBody("rate_limit_error", "rate_limited"), header: map[string]string{"Retry-After": "3600"}},
+		fakeResponse{status: 200, body: paymentJSON},
+	)
+	c, sleeps := testClient(f.URL)
+	if _, err := c.Payments.Retrieve(context.Background(), "pay_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	// 3s honoured; 3600s out of range -> backoff 0.5*2^1 = 1s
+	if len(*sleeps) != 2 || (*sleeps)[0] != 3*time.Second || (*sleeps)[1] != time.Second {
+		t.Fatalf("sleeps %v", *sleeps)
+	}
+}
+
+func TestBackoffFullJitterCapped(t *testing.T) {
+	c := NewClient("k")
+	c.jitter = func() float64 { return 1 }
+	if d := c.backoff(10); d != 8*time.Second {
+		t.Fatalf("cap: %v", d)
+	}
+	c.jitter = func() float64 { return 0.25 }
+	if d := c.backoff(1); d != 250*time.Millisecond {
+		t.Fatalf("jitter: %v", d)
+	}
+}
+
+func TestConnectionErrorRetriedWithSameKey(t *testing.T) {
+	// A listener that accepts and immediately closes connections.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	conns := 0
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns++
+			mu.Unlock()
+			buf := make([]byte, 4096)
+			_, _ = conn.Read(buf)
+			conn.Close()
+		}
+	}()
+	defer ln.Close()
+	c, sleeps := testClient("http://" + ln.Addr().String())
+	_, err = c.Payments.Create(context.Background(), createParams())
+	var ce *ConnectionError
+	if !errors.As(err, &ce) || !errors.Is(err, ErrConnection) {
+		t.Fatalf("err %T %v", err, err)
+	}
+	if ce.Attempts != 3 || len(*sleeps) != 2 {
+		t.Fatalf("attempts %d sleeps %v", ce.Attempts, *sleeps)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if conns != 3 {
+		t.Fatalf("server saw %d connections", conns)
+	}
+}
+
+func TestConnectionRefused(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := ln.Addr().String()
+	ln.Close()
+	c, sleeps := testClient("http://" + addr)
+	_, err := c.Payments.Retrieve(context.Background(), "pay_1", nil)
+	if !errors.Is(err, ErrConnection) || len(*sleeps) != 2 {
+		t.Fatalf("err %v sleeps %v", err, *sleeps)
+	}
+}
+
+func TestTimeoutIsConnectionErrorAndRetried(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: paymentJSON, hang: 2 * time.Second})
+	c, _ := testClient(f.URL, WithReadTimeout(50*time.Millisecond), WithMaxRetries(1))
+	start := time.Now()
+	_, err := c.Payments.Retrieve(context.Background(), "pay_1", nil)
+	var ce *ConnectionError
+	if !errors.As(err, &ce) || !ce.Timeout {
+		t.Fatalf("err %T %v", err, err)
+	}
+	if len(f.reqs()) != 2 {
+		t.Fatalf("attempts %d", len(f.reqs()))
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("timeout not applied")
+	}
+	// Per-request override wins over the client default.
+	f2 := newFake(t, fakeResponse{status: 200, body: paymentJSON, hang: 100 * time.Millisecond})
+	c2, _ := testClient(f2.URL, WithReadTimeout(20*time.Millisecond))
+	if _, err := c2.Payments.Retrieve(context.Background(), "pay_1", nil, WithTimeout(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaultTimeouts(t *testing.T) {
+	c := NewClient("k")
+	if c.cfg.readTimeout != 10*time.Second || c.cfg.writeTimeout != 30*time.Second || c.cfg.maxRetries != 2 {
+		t.Fatalf("defaults %+v", c.cfg)
+	}
+	if c.cfg.baseURL != DefaultBaseURL {
+		t.Fatal(c.cfg.baseURL)
+	}
+}
+
+func TestErrorFields(t *testing.T) {
+	body := `{"error":{"type":"invalid_request_error","code":"routing_no_eligible_provider","message":"no provider","param":"payment_method","retryable":false,"doc_url":"https://docs/x","provider":{"code":"x","connection_id":"conn_1","provider_code":"razorpay","raw_code":"BAD"},"details":{"exclusions":[{"connection_id":"conn_1"}]}}}`
+	f := newFake(t, fakeResponse{status: 422, body: body, header: map[string]string{"PayMesh-Request-Id": "req_hdr"}})
+	c, _ := testClient(f.URL)
+	_, err := c.Payments.Create(context.Background(), createParams())
+	var e *Error
+	if !errors.As(err, &e) {
+		t.Fatal(err)
+	}
+	if e.Code != "routing_no_eligible_provider" || e.Param != "payment_method" || e.RequestID != "req_hdr" ||
+		e.Retryable || e.HTTPStatus != 422 || e.DocURL != "https://docs/x" || e.Provider.ProviderCode != "razorpay" ||
+		e.Details["exclusions"] == nil || string(e.Raw) != body || e.Type != ErrorTypeInvalidRequest {
+		t.Fatalf("fields %+v", e)
+	}
+	if !strings.Contains(e.Error(), "routing_no_eligible_provider") || !strings.Contains(e.Error(), "req_hdr") {
+		t.Fatalf("message %q", e.Error())
+	}
+}
+
+func TestErrorRequestIDFromBodyAndRetryableDerived(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 429, body: errBody("rate_limit_error", "rate_limited")})
+	c, _ := testClient(f.URL, WithMaxRetries(0))
+	_, err := c.Payments.Retrieve(context.Background(), "pay_1", nil)
+	var e *Error
+	if !errors.As(err, &e) || e.RequestID != "req_body" || !e.Retryable || e.Kind != KindRateLimit {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestPaginationIterator(t *testing.T) {
+	var mu sync.Mutex
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		queries = append(queries, r.URL.RawQuery)
+		mu.Unlock()
+		switch r.URL.Query().Get("starting_after") {
+		case "":
+			io.WriteString(w, `{"object":"list","data":[{"id":"pay_1"},{"id":"pay_2"}],"has_more":true,"next_cursor":"cur_a"}`)
+		case "cur_a":
+			// no next_cursor: SDK falls back to the last item ID
+			io.WriteString(w, `{"object":"list","data":[{"id":"pay_3"}],"has_more":true,"next_cursor":null}`)
+		case "pay_3":
+			io.WriteString(w, `{"object":"list","data":[{"id":"pay_4"}],"has_more":false,"next_cursor":null}`)
+		default:
+			w.WriteHeader(500)
+		}
+	}))
+	defer srv.Close()
+	c, _ := testClient(srv.URL)
+	it := c.Payments.Iter(context.Background(), &PaymentListParams{ListParams: ListParams{Limit: 2}, Status: PaymentStatusSucceeded})
+	var ids []string
+	for it.Next() {
+		ids = append(ids, it.Current().ID)
+	}
+	if it.Err() != nil {
+		t.Fatal(it.Err())
+	}
+	if strings.Join(ids, ",") != "pay_1,pay_2,pay_3,pay_4" {
+		t.Fatalf("ids %v", ids)
+	}
+	if len(queries) != 3 {
+		t.Fatalf("queries %v", queries)
+	}
+	for _, q := range queries {
+		if !strings.Contains(q, "limit=2") || !strings.Contains(q, "status=succeeded") {
+			t.Fatalf("filters not kept: %q", q)
+		}
+	}
+	page, err := c.Payments.List(context.Background(), nil)
+	if err != nil || len(page.Data) != 2 || !page.HasMore || page.NextCursor != "cur_a" {
+		t.Fatalf("page %+v err %v", page, err)
+	}
+}
+
+func TestIteratorStopsOnError(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 401, body: errBody("authentication_error", "authentication_failed")})
+	c, _ := testClient(f.URL)
+	it := c.Refunds.Iter(context.Background(), nil)
+	if it.Next() {
+		t.Fatal("expected no items")
+	}
+	if !errors.Is(it.Err(), ErrAuthentication) {
+		t.Fatal(it.Err())
+	}
+}
+
+func TestUnknownEnumAndShorthandMethod(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: `{"id":"pay_9","object":"payment","status":"teleported","payment_method":"upi","created_at":"2026-11-29T07:00:00.000Z","updated_at":"2026-11-29T07:00:00.000Z"}`})
+	c, _ := testClient(f.URL)
+	p, err := c.Payments.Retrieve(context.Background(), "pay_9", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != PaymentStatus("teleported") || p.PaymentMethod.Type != MethodUPI {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestRoutesAndBodies(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: `{"id":"x","object":"x","has_more":false}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	calls := []struct {
+		fn     func() error
+		method string
+		path   string
+		body   string
+	}{
+		{func() error {
+			_, e := c.Payments.Capture(ctx, "pay_1", &PaymentCaptureParams{Amount: Int64(100)})
+			return e
+		}, "POST", "/v1/payments/pay_1/capture", `{"amount":100}`},
+		{func() error { _, e := c.Payments.Sync(ctx, "pay_1"); return e }, "POST", "/v1/payments/pay_1/sync", `{}`},
+		{func() error {
+			_, e := c.Payments.Review(ctx, "pay_1", &PaymentReviewParams{Decision: ReviewApprove})
+			return e
+		}, "POST", "/v1/payments/pay_1/review", `{"decision":"approve"}`},
+		{func() error { _, e := c.Payments.Timeline(ctx, "pay_1"); return e }, "GET", "/v1/payments/pay_1/timeline", ``},
+		{func() error { _, e := c.Checkout.Sessions.Expire(ctx, "cs_1"); return e }, "POST", "/v1/checkout/sessions/cs_1/expire", `{}`},
+		{func() error {
+			_, e := c.Refunds.Create(ctx, &RefundCreateParams{PaymentID: "pay_1", Amount: Int64(50000), Params: Params{Extra: map[string]any{"future": true}}})
+			return e
+		}, "POST", "/v1/refunds", `{"amount":50000,"future":true,"payment_id":"pay_1"}`},
+		{func() error { _, e := c.Customers.Update(ctx, "cus_1", &CustomerParams{Name: "A"}); return e }, "PATCH", "/v1/customers/cus_1", `{"name":"A"}`},
+		{func() error { _, e := c.Customers.Delete(ctx, "cus_1"); return e }, "DELETE", "/v1/customers/cus_1", ``},
+		{func() error { return c.Customers.DeletePaymentMethod(ctx, "cus_1", "pmt_1") }, "DELETE", "/v1/customers/cus_1/payment_methods/pmt_1", ``},
+		{func() error { _, e := c.PaymentLinks.Deactivate(ctx, "pl_1"); return e }, "POST", "/v1/payment_links/pl_1/deactivate", `{}`},
+		{func() error {
+			_, e := c.Mandates.CreateExecution(ctx, "mdt_1", &MandateExecutionParams{Amount: 100, OrderID: "o1"})
+			return e
+		}, "POST", "/v1/mandates/mdt_1/executions", `{"amount":100,"order_id":"o1"}`},
+		{func() error { _, e := c.Mandates.Revoke(ctx, "mdt_1"); return e }, "POST", "/v1/mandates/mdt_1/revoke", `{}`},
+		{func() error { _, e := c.Disputes.Accept(ctx, "dp_1"); return e }, "POST", "/v1/disputes/dp_1/accept", `{}`},
+		{func() error { _, e := c.Events.Retrieve(ctx, "evt_1"); return e }, "GET", "/v1/events/evt_1", ``},
+		{func() error {
+			_, e := c.Admin.RoutingPolicies.Simulate(ctx, &RoutingSimulateParams{Payment: RoutingSimulatePayment{Amount: 1, Currency: "INR"}})
+			return e
+		}, "POST", "/v1/admin/routing/simulate", `{"payment":{"amount":1,"currency":"INR"}}`},
+		{func() error {
+			_, e := c.Admin.RoutingPolicies.Rollback(ctx, "rtp_1", &RoutingRollbackParams{Version: 3})
+			return e
+		}, "POST", "/v1/admin/routing_policies/rtp_1/rollback", `{"version":3}`},
+		{func() error {
+			_, e := c.Admin.Connections.OverrideHealth(ctx, "conn_1", &HealthOverrideParams{Method: "upi", State: "forced_open"})
+			return e
+		}, "POST", "/v1/admin/connections/conn_1/health/override", `{"method":"upi","state":"forced_open"}`},
+		{func() error { return c.Admin.WebhookEndpoints.Delete(ctx, "we_1") }, "DELETE", "/v1/admin/webhook_endpoints/we_1", ``},
+		{func() error {
+			_, e := c.Admin.Events.Redeliver(ctx, "evt_1", &EventRedeliverParams{EndpointID: "we_1"})
+			return e
+		}, "POST", "/v1/admin/events/evt_1/redeliver", `{"endpoint_id":"we_1"}`},
+		{func() error { _, e := c.Admin.APIKeys.Roll(ctx, "key_1", nil); return e }, "POST", "/v1/admin/api_keys/key_1/roll", `{}`},
+		{func() error {
+			_, e := c.Admin.Reconciliation.ListItems(ctx, "rr_1", &ReconciliationItemListParams{Outcome: "amount_mismatch"})
+			return e
+		}, "GET", "/v1/admin/reconciliation/runs/rr_1/items", ``},
+		{func() error { _, e := c.Admin.Analytics.Overview(ctx); return e }, "GET", "/v1/admin/analytics/overview", ``},
+		{func() error { _, e := c.Payments.Retrieve(ctx, "pay/../x", nil); return e }, "GET", "/v1/payments/pay%2F..%2Fx", ``},
+	}
+	for i, tc := range calls {
+		if err := tc.fn(); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+		r := f.reqs()[i]
+		path := r.Path
+		if strings.Contains(tc.path, "%2F") {
+			path = strings.ReplaceAll(tc.path, "%2F", "/") // server decodes
+			if r.Path != path {
+				t.Fatalf("call %d path %s", i, r.Path)
+			}
+		} else if r.Method != tc.method || r.Path != tc.path {
+			t.Fatalf("call %d: got %s %s want %s %s", i, r.Method, r.Path, tc.method, tc.path)
+		}
+		if r.Body != tc.body {
+			t.Fatalf("call %d body %q want %q", i, r.Body, tc.body)
+		}
+		mutating := tc.method != "GET"
+		if mutating != (r.Header.Get("Idempotency-Key") != "") {
+			t.Fatalf("call %d idempotency header presence wrong", i)
+		}
+	}
+}
+
+func TestBaseURLNormalisation(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://h:8080":       "http://h:8080",
+		"http://h:8080/":      "http://h:8080",
+		"http://h:8080/v1":    "http://h:8080",
+		"http://h:8080/v1/":   "http://h:8080",
+		"https://x.com/pm/":   "https://x.com/pm",
+		"https://x.com/pm/v1": "https://x.com/pm",
+	} {
+		if got := normalizeBaseURL(in); got != want {
+			t.Errorf("%s -> %s want %s", in, got, want)
+		}
+	}
+}
+
+func TestUUID(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 1000; i++ {
+		u := newUUID()
+		if !uuidV4.MatchString(u) || seen[u] {
+			t.Fatalf("bad uuid %s", u)
+		}
+		seen[u] = true
+	}
+}
+
+func TestContextCancelStopsRetries(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 503, body: errBody("api_error", "service_unavailable")})
+	c := NewClient("k", WithBaseURL(f.URL), WithRetryBackoff(time.Hour, time.Hour))
+	c.jitter = func() float64 { return 1 }
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := c.Payments.Create(ctx, createParams())
+	if !errors.Is(err, ErrAPI) || len(f.reqs()) != 1 {
+		t.Fatalf("err %v attempts %d", err, len(f.reqs()))
+	}
+}

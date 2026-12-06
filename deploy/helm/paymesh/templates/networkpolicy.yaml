@@ -1,0 +1,100 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+# Egress allowlist for PayMesh pods (spec 15.4): DNS, PostgreSQL, optional Redis/RabbitMQ/OTLP, and HTTPS to
+# providers / merchant webhook endpoints. Ingress: HTTP port from configured peers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "paymesh.fullname" . }}
+  labels:
+    {{- include "paymesh.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/instance
+        operator: In
+        values: [{{ .Release.Name | quote }}]
+      - key: app.kubernetes.io/component
+        operator: In
+        values: ["api", "worker", "migrate"]
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+      {{- $from := concat $np.ingress.from $np.ingress.metricsFrom }}
+      {{- if $from }}
+      from:
+        {{- toYaml $from | nindent 8 }}
+      {{- end }}
+  egress:
+    {{- if $np.egress.dns }}
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- end }}
+    # PostgreSQL (the only required dependency).
+    - ports:
+        - port: {{ $np.egress.database.port }}
+          protocol: TCP
+      {{- with $np.egress.database.to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- range $name := list "redis" "rabbitmq" }}
+    {{- $dep := index $np.egress $name }}
+    {{- if $dep.enabled }}
+    - ports:
+        - port: {{ $dep.port }}
+          protocol: TCP
+      {{- with $dep.to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if $np.egress.otlp.enabled }}
+    - ports:
+        {{- range $np.egress.otlp.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      {{- with $np.egress.otlp.to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if or $np.egress.providers.cidrs $np.egress.providers.publicInternet }}
+    # HTTPS to payment providers and merchant webhook endpoints.
+    - ports:
+        {{- range $np.egress.providers.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      to:
+        {{- range $np.egress.providers.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+        {{- if $np.egress.providers.publicInternet }}
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $np.egress.providers.exceptCIDRs | nindent 14 }}
+        - ipBlock:
+            cidr: ::/0
+            except:
+              {{- toYaml $np.egress.providers.exceptCIDRsV6 | nindent 14 }}
+        {{- end }}
+    {{- end }}
+    {{- with $np.egress.extra }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

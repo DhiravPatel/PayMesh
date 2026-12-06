@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/reconciliation.discrepancy_detected.json",
+  "title": "reconciliation.discrepancy_detected",
+  "description": "Item needs review. Envelope per spec 07 §7.2.1; `data.object` is a ReconciliationItem rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "reconciliation.discrepancy_detected"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/ReconciliationItem"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "ReconciliationItem": {
+      "type": "object",
+      "required": [
+        "id",
+        "run_id",
+        "outcome",
+        "details"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^rci_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "reconciliation_item"
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^rcn_[0-9A-Za-z]+$"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "matched",
+            "missing_in_paymesh",
+            "missing_at_provider",
+            "status_mismatch",
+            "amount_mismatch",
+            "currency_mismatch",
+            "duplicate",
+            "refund_mismatch",
+            "fee_mismatch",
+            "unsettled_overdue",
+            "settlement_mismatch",
+            "bank_missing"
+          ]
+        },
+        "paymesh_object_type": {
+          "type": "string",
+          "enum": [
+            "payment",
+            "attempt",
+            "refund",
+            "dispute"
+          ]
+        },
+        "paymesh_object_id": {
+          "type": "string"
+        },
+        "details": {
+          "type": "object"
+        },
+        "resolution": {
+          "type": "string",
+          "enum": [
+            "accept_provider",
+            "accept_paymesh",
+            "link_to_attempt",
+            "write_off",
+            "ignore"
+          ]
+        },
+        "resolved_by": {
+          "type": "string"
+        },
+        "resolved_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

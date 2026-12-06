@@ -1,0 +1,374 @@
+package io.paymesh;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.paymesh.exception.ApiException;
+import io.paymesh.exception.AuthenticationException;
+import io.paymesh.exception.ConnectionException;
+import io.paymesh.exception.IdempotencyException;
+import io.paymesh.exception.InvalidRequestException;
+import io.paymesh.exception.PayMeshException;
+import io.paymesh.exception.PermissionException;
+import io.paymesh.exception.RateLimitException;
+import io.paymesh.model.NextAction;
+import io.paymesh.model.NextActionType;
+import io.paymesh.model.PayMeshObject;
+import io.paymesh.model.Payment;
+import io.paymesh.model.PaymentMethod;
+import io.paymesh.model.PaymentStatus;
+import io.paymesh.model.Refund;
+import io.paymesh.model.UpiFlow;
+import io.paymesh.net.Json;
+import io.paymesh.param.PaymentCreateParams;
+import io.paymesh.param.RefundCreateParams;
+import java.net.ServerSocket;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+class PayMeshClientTest {
+  private static final Pattern UUID_V4 =
+      Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$");
+  private static final String PAYMENT = "{\"id\":\"pay_01\",\"object\":\"payment\",\"order_id\":\"order_12345\",\"amount\":250000,"
+      + "\"currency\":\"INR\",\"status\":\"requires_customer_action\",\"outcome_uncertain\":false,"
+      + "\"payment_method\":{\"type\":\"upi\",\"upi\":{\"flow\":\"intent\"}},\"provider\":\"cashfree\","
+      + "\"next_action\":{\"type\":\"upi_intent\",\"upi_intent\":{\"intent_url\":\"upi://pay?pa=x&am=2500.00\","
+      + "\"app_specific_urls\":{\"phonepe\":\"phonepe://pay?pa=x\"}}},\"checkout_url\":\"https://pm.example/checkout/cs_1\","
+      + "\"metadata\":{\"k\":\"v\"},\"created_at\":\"2026-11-29T07:00:00.000Z\",\"livemode\":false}";
+
+  private TestServer server;
+  private final List<Duration> sleeps = new CopyOnWriteArrayList<>();
+  private PayMeshClient client;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    server = new TestServer();
+    client = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url() + "/").sleeper(sleeps::add).build();
+  }
+
+  @AfterEach
+  void tearDown() {
+    server.close();
+  }
+
+  private static PaymentCreateParams upiParams() {
+    return PaymentCreateParams.builder()
+        .amount(250000L)
+        .currency("INR")
+        .orderId("order_12345")
+        .paymentMethod(PaymentMethod.upi(UpiFlow.INTENT))
+        .returnUrl("https://merchant.example/payment-result")
+        .build();
+  }
+
+  @Test
+  void createPaymentSendsHeadersBodyAndParsesResponse() throws Exception {
+    server.json(201, PAYMENT, "PayMesh-Idempotent-Replayed", "true");
+    Payment p = client.payments().create(upiParams());
+
+    assertEquals("pay_01", p.getId());
+    assertEquals(PaymentStatus.REQUIRES_CUSTOMER_ACTION, p.getStatus());
+    assertEquals(250000L, p.getAmount());
+    assertEquals(UpiFlow.INTENT, p.getPaymentMethod().getUpi().getFlow());
+    assertEquals(NextActionType.UPI_INTENT, p.getNextAction().getType());
+    assertEquals("upi://pay?pa=x&am=2500.00", p.getNextAction().getUpiIntent().getIntentUrl());
+    assertEquals("phonepe://pay?pa=x", p.getNextAction().getUpiIntent().getAppSpecificUrls().get("phonepe"));
+    assertEquals("v", p.getMetadata().get("k"));
+    assertTrue(p.getLastResponse().isIdempotentReplayed());
+    assertEquals("req_hdr", p.getLastResponse().getRequestId());
+
+    TestServer.Recorded r = server.request(0);
+    assertEquals("POST", r.method);
+    assertEquals("/v1/payments", r.path);
+    assertEquals("Bearer sk_test_123", r.header("Authorization"));
+    assertEquals("2026-12-01", r.header("PayMesh-Version"));
+    assertEquals("paymesh-java/" + PayMeshClient.VERSION, r.header("PayMesh-Client"));
+    assertTrue(r.header("User-Agent").startsWith("paymesh-java/" + PayMeshClient.VERSION + " Java/"));
+    assertEquals("application/json", r.header("Content-Type"));
+    assertTrue(UUID_V4.matcher(r.header("Idempotency-Key")).matches(), r.header("Idempotency-Key"));
+    JsonNode body = Json.MAPPER.readTree(r.body);
+    assertEquals(250000, body.get("amount").asInt());
+    assertEquals("order_12345", body.get("order_id").asText());
+    assertEquals("upi", body.at("/payment_method/type").asText());
+    assertEquals("intent", body.at("/payment_method/upi/flow").asText());
+    assertFalse(body.get("payment_method").has("card"), "nulls are omitted");
+  }
+
+  @Test
+  void callerSuppliedIdempotencyKeyAndVersion() {
+    server.json(201, PAYMENT);
+    client.payments().create(upiParams(),
+        RequestOptions.builder().idempotencyKey("order_12345-attempt-1").apiVersion("2027-01-01").build());
+    assertEquals("order_12345-attempt-1", server.request(0).header("Idempotency-Key"));
+    assertEquals("2027-01-01", server.request(0).header("PayMesh-Version"));
+  }
+
+  @Test
+  void eachCallGetsItsOwnKey() {
+    server.json(201, PAYMENT).json(201, PAYMENT);
+    client.payments().create(upiParams());
+    client.payments().create(upiParams());
+    assertNotEquals(server.request(0).header("Idempotency-Key"), server.request(1).header("Idempotency-Key"));
+  }
+
+  @Test
+  void getHasNoIdempotencyKeyAndEncodesQuery() {
+    server.json(200, PAYMENT).json(200, "{\"object\":\"list\",\"data\":[],\"has_more\":false,\"next_cursor\":null}");
+    client.payments().retrieve("pay_01/x", RequestOptions.builder().expand("attempts", "refunds").build());
+    Map<String, Object> filters = new LinkedHashMap<>();
+    filters.put("status", "succeeded");
+    Map<String, Object> created = new LinkedHashMap<>();
+    created.put("gte", "2026-12-01T00:00:00Z");
+    filters.put("created", created);
+    filters.put("outcome_uncertain", false);
+    filters.put("order_id", "order 1");
+    client.payments().list(filters);
+
+    TestServer.Recorded r0 = server.request(0);
+    assertEquals("GET", r0.method);
+    assertNull(r0.header("Idempotency-Key"));
+    assertEquals("/v1/payments/pay_01%2Fx", r0.path);
+    assertEquals("expand%5B%5D=attempts&expand%5B%5D=refunds", r0.rawQuery);
+    assertEquals("status=succeeded&created%5Bgte%5D=2026-12-01T00%3A00%3A00Z&outcome_uncertain=false&order_id=order%201",
+        server.request(1).rawQuery);
+  }
+
+  @Test
+  void retriesOn503WithSameIdempotencyKey() {
+    server.error(503, "api_error", "service_unavailable").json(201, PAYMENT);
+    client.payments().create(upiParams());
+    assertEquals(2, server.requests.size());
+    String key = server.request(0).header("Idempotency-Key");
+    assertEquals(key, server.request(1).header("Idempotency-Key"));
+    assertEquals(1, sleeps.size());
+    assertTrue(sleeps.get(0).toMillis() >= 250 && sleeps.get(0).toMillis() <= 500, sleeps.toString());
+  }
+
+  @Test
+  void retriesAfterConnectionDropWithSameIdempotencyKey() {
+    server.drop().json(201, PAYMENT);
+    Payment p = client.payments().create(upiParams());
+    assertEquals("pay_01", p.getId());
+    assertTrue(server.requests.size() >= 2);
+    String key = server.request(0).header("Idempotency-Key");
+    for (TestServer.Recorded r : server.requests) {
+      assertEquals(key, r.header("Idempotency-Key"));
+    }
+  }
+
+  @Test
+  void givesUpAfterTwoRetriesWhenUnreachable() throws Exception {
+    int port;
+    try (ServerSocket s = new ServerSocket(0)) {
+      port = s.getLocalPort();
+    }
+    PayMeshClient dead = PayMeshClient.builder().apiKey("sk_test_123").baseUrl("http://127.0.0.1:" + port)
+        .sleeper(sleeps::add).build();
+    ConnectionException e = assertThrows(ConnectionException.class, () -> dead.payments().create(upiParams()));
+    assertTrue(e.isRetryable());
+    assertEquals("connection_error", e.getCode());
+    assertEquals(2, sleeps.size());
+  }
+
+  @Test
+  void fiveHundredsExhaustRetries() {
+    for (int i = 0; i < 3; i++) {
+      server.json(500, "{\"error\":{\"type\":\"api_error\",\"code\":\"internal_error\",\"message\":\"boom\","
+          + "\"request_id\":\"req_body\",\"retryable\":true}}");
+    }
+    ApiException e = assertThrows(ApiException.class, () -> client.payments().capture("pay_01"));
+    assertEquals("internal_error", e.getCode());
+    assertEquals("req_body", e.getRequestId());
+    assertEquals(500, e.getStatusCode());
+    assertTrue(e.isRetryable());
+    assertEquals(3, server.requests.size());
+  }
+
+  @Test
+  void doesNotRetryValidationErrors() {
+    server.json(400, "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"amount_invalid\",\"message\":\"amount must be positive\","
+        + "\"param\":\"amount\",\"request_id\":\"req_01\",\"retryable\":false,\"doc_url\":\"https://docs.paymesh.example/errors#amount_invalid\"}}");
+    InvalidRequestException e = assertThrows(InvalidRequestException.class, () -> client.payments().create(upiParams()));
+    assertEquals("amount_invalid", e.getCode());
+    assertEquals("amount", e.getParam());
+    assertEquals("req_01", e.getRequestId());
+    assertFalse(e.isRetryable());
+    assertEquals("invalid_request_error", e.getType());
+    assertEquals("https://docs.paymesh.example/errors#amount_invalid", e.getDocUrl());
+    assertEquals("amount must be positive", e.getMessage());
+    assertEquals(1, server.requests.size());
+    assertTrue(sleeps.isEmpty());
+  }
+
+  @Test
+  void honoursRetryAfterOn429() {
+    server.error(429, "rate_limit_error", "rate_limited", "Retry-After", "2").json(200, PAYMENT);
+    client.payments().retrieve("pay_01");
+    assertEquals(Arrays.asList(Duration.ofSeconds(2)), sleeps);
+  }
+
+  @Test
+  void rateLimitedAfterRetries() {
+    server.error(429, "rate_limit_error", "rate_limited").error(429, "rate_limit_error", "rate_limited")
+        .error(429, "rate_limit_error", "rate_limited");
+    assertThrows(RateLimitException.class, () -> client.events().list(null));
+    assertEquals(3, server.requests.size());
+  }
+
+  @Test
+  void retriesIdempotencyInProgressConflict() {
+    server.error(409, "invalid_request_error", "idempotency_request_in_progress", "Retry-After", "1").json(201, PAYMENT);
+    client.payments().create(upiParams(), RequestOptions.builder().idempotencyKey("k1").build());
+    assertEquals(Arrays.asList(Duration.ofSeconds(1)), sleeps);
+    assertEquals("k1", server.request(1).header("Idempotency-Key"));
+  }
+
+  @Test
+  void doesNotRetryOtherConflicts() {
+    server.error(409, "invalid_request_error", "state_transition_invalid");
+    assertThrows(InvalidRequestException.class, () -> client.payments().capture("pay_01"));
+    assertEquals(1, server.requests.size());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "401, authentication_error, authentication_failed, AuthenticationException",
+    "403, permission_error, permission_denied, PermissionException",
+    "404, invalid_request_error, resource_missing, InvalidRequestException",
+    "422, invalid_request_error, idempotency_key_reused, IdempotencyException",
+    "400, invalid_request_error, idempotency_key_required, IdempotencyException",
+    "422, invalid_request_error, routing_no_eligible_provider, InvalidRequestException",
+    "402, payment_error, risk_blocked, ApiException",
+  })
+  void mapsErrorsToTypedExceptions(int status, String type, String code, String expected) {
+    PayMeshClient noRetry = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url()).maxRetries(0).build();
+    server.error(status, type, code);
+    PayMeshException e = assertThrows(PayMeshException.class, () -> noRetry.payments().create(upiParams()));
+    assertEquals(expected, e.getClass().getSimpleName());
+    assertEquals(code, e.getCode());
+    assertEquals(status, e.getStatusCode());
+    assertEquals("req_hdr", e.getRequestId(), "falls back to the PayMesh-Request-Id header");
+  }
+
+  @Test
+  void typedExceptionHierarchy() {
+    assertInstanceOf(PayMeshException.class, new AuthenticationException("x", new PayMeshException.Builder(), null));
+    assertInstanceOf(PayMeshException.class, new PermissionException("x", new PayMeshException.Builder(), null));
+    assertInstanceOf(PayMeshException.class, new IdempotencyException("x", new PayMeshException.Builder(), null));
+  }
+
+  @Test
+  void toleratesUnknownEnumValuesAndFields() {
+    server.json(200, "{\"id\":\"pay_02\",\"object\":\"payment\",\"status\":\"some_future_status\",\"amount\":1,"
+        + "\"brand_new_field\":{\"a\":1},\"next_action\":{\"type\":\"future_action\",\"future_action\":{}},"
+        + "\"payment_method\":{\"type\":\"upi\",\"upi\":{\"flow\":\"teleport\"}}}");
+    Payment p = client.payments().retrieve("pay_02");
+    assertEquals(PaymentStatus.UNKNOWN, p.getStatus());
+    assertEquals("some_future_status", p.getRawString("status"));
+    assertEquals(NextActionType.UNKNOWN, p.getNextAction().getType());
+    assertEquals("future_action", p.getNextAction().getTypeRaw());
+    assertEquals(UpiFlow.UNKNOWN, p.getPaymentMethod().getUpi().getFlow());
+    assertEquals(1, p.getRawJson().at("/brand_new_field/a").asInt());
+  }
+
+  @Test
+  void parsesEveryNextActionType() throws Exception {
+    String[] actions = {
+      "{\"type\":\"redirect\",\"redirect\":{\"url\":\"https://acs.example\",\"method\":\"POST\",\"form_fields\":{\"PaReq\":\"abc\"}}}",
+      "{\"type\":\"upi_qr\",\"upi_qr\":{\"qr_payload\":\"upi://pay?pa=x\",\"expires_at\":\"2026-12-04T10:10:00.000Z\"}}",
+      "{\"type\":\"upi_collect_pending\",\"upi_collect_pending\":{\"vpa_masked\":\"cu****@ok\",\"expires_at\":\"2026-12-04T10:10:00.000Z\"}}",
+      "{\"type\":\"sdk_handoff\",\"sdk_handoff\":{\"provider\":\"stripe\",\"client_payload\":{\"client_secret\":\"pi_1_secret_2\"},\"sdk_min_version\":\"3\"}}",
+      "{\"type\":\"display_bank_transfer\",\"display_bank_transfer\":{\"account_number\":\"2223330001\",\"ifsc\":\"UTIB0CCH274\",\"reference\":\"R1\"}}",
+      "{\"type\":\"await_otp\",\"await_otp\":{\"otp_length\":6,\"resend_after\":30}}",
+    };
+    List<NextAction> parsed = new ArrayList<>();
+    for (String a : actions) {
+      parsed.add(Json.MAPPER.readValue(a, NextAction.class));
+    }
+    assertEquals("PaReq", parsed.get(0).getRedirect().getFormFields().keySet().iterator().next());
+    assertEquals("POST", parsed.get(0).getRedirect().getMethod());
+    assertEquals("upi://pay?pa=x", parsed.get(1).getUpiQr().getQrPayload());
+    assertEquals("cu****@ok", parsed.get(2).getUpiCollectPending().getVpaMasked());
+    assertEquals("pi_1_secret_2", parsed.get(3).getSdkHandoff().getClientPayload().get("client_secret").asText());
+    assertEquals("UTIB0CCH274", parsed.get(4).getDisplayBankTransfer().getIfsc());
+    assertEquals(Integer.valueOf(6), parsed.get(5).getAwaitOtp().getOtpLength());
+    assertEquals(NextActionType.AWAIT_OTP, parsed.get(5).getType());
+  }
+
+  @Test
+  void autoPaginationFollowsNextCursor() {
+    server.json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"pay_3\",\"status\":\"succeeded\"},{\"id\":\"pay_2\",\"status\":\"succeeded\"}],"
+        + "\"has_more\":true,\"next_cursor\":\"pay_2\"}");
+    server.json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"pay_1\",\"status\":\"failed\"}],\"has_more\":false,\"next_cursor\":null}");
+    Map<String, Object> params = new LinkedHashMap<>();
+    params.put("limit", 2);
+    PagedList<Payment> page = client.payments().list(params);
+    assertEquals(2, page.getData().size());
+    assertTrue(page.hasMore());
+    List<String> ids = new ArrayList<>();
+    for (Payment p : page.autoPagingIterable()) {
+      ids.add(p.getId());
+    }
+    assertEquals(Arrays.asList("pay_3", "pay_2", "pay_1"), ids);
+    assertEquals("limit=2&starting_after=pay_2", server.request(1).rawQuery);
+  }
+
+  @Test
+  void subresourceAndAdminPaths() throws Exception {
+    for (int i = 0; i < 6; i++) {
+      server.json(200, "{\"id\":\"x\"}");
+    }
+    Refund r = client.payments().createRefund("pay_01", RefundCreateParams.builder().amount(100L).build());
+    assertEquals("x", r.getId());
+    client.customers().deletePaymentMethod("cus_1", "pmt_1");
+    Map<String, Object> override = new LinkedHashMap<>();
+    override.put("method", "upi");
+    override.put("state", "forced_open");
+    client.admin().connections().overrideHealth("conn_1", override);
+    PayMeshObject clock = client.admin().sandbox().advanceClock(java.util.Collections.singletonMap("duration", "10m"));
+    assertEquals("x", clock.getId());
+    client.checkoutSessions().expire("cs_1");
+    client.admin().files().create("a,b\n1,2\n".getBytes(java.nio.charset.StandardCharsets.UTF_8), "settlement.csv", "reconciliation", "text/csv");
+
+    List<String> seen = new ArrayList<>();
+    for (TestServer.Recorded rec : server.requests) {
+      seen.add(rec.method + " " + rec.path);
+    }
+    assertEquals(Arrays.asList(
+        "POST /v1/payments/pay_01/refunds",
+        "DELETE /v1/customers/cus_1/payment_methods/pmt_1",
+        "POST /v1/admin/connections/conn_1/health/override",
+        "POST /v1/admin/sandbox/clock/advance",
+        "POST /v1/checkout/sessions/cs_1/expire",
+        "POST /v1/admin/files"), seen);
+    assertEquals("{}", server.request(4).body);
+    assertTrue(server.request(1).header("Idempotency-Key") != null);
+    assertTrue(server.request(5).header("Content-Type").startsWith("multipart/form-data; boundary="));
+    assertTrue(server.request(5).body.contains("filename=\"settlement.csv\""));
+    assertTrue(server.request(5).body.contains("a,b\n1,2\n"));
+  }
+
+  @Test
+  void validatesBuilderAndParams() {
+    assertThrows(IllegalArgumentException.class, () -> PayMeshClient.builder().apiKey("pk_test_1").build());
+    assertThrows(IllegalArgumentException.class, () -> PayMeshClient.builder().build());
+    assertThrows(IllegalArgumentException.class, () -> PaymentCreateParams.builder().currency("INR").orderId("o").build());
+  }
+}

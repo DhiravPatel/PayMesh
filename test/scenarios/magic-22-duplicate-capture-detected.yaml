@@ -1,0 +1,13 @@
+# Magic amount ending 22: the provider reports a second provider payment for the same
+# reference. PayMesh must flag it: duplicate_detected on the payment and a
+# payment.duplicate_detected event (03 REQ-SM-003, 06 "suspected double charge"; the failover
+# guide's sandbox table).
+name: magic-22-duplicate-capture-detected
+steps:
+  - create_payment: { amount: 250022, method: { type: upi, upi: { flow: intent } } }
+  - advance_clock: 3s
+  - expect:
+      payment.status: succeeded
+      payment.duplicate_detected: true
+      provider_payments: { sandbox: 2 }
+      events_include: [payment.succeeded, payment.duplicate_detected]

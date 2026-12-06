@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/checkout_session.completed.json",
+  "title": "checkout_session.completed",
+  "description": "Session completed (payment succeeded). Envelope per spec 07 §7.2.1; `data.object` is a CheckoutSession rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "checkout_session.completed"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/CheckoutSession"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Amount": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
+      "minimum": 1,
+      "maximum": 1000000000000000,
+      "examples": [
+        250000
+      ]
+    },
+    "CheckoutSession": {
+      "type": "object",
+      "required": [
+        "id",
+        "object",
+        "status",
+        "amount",
+        "currency",
+        "order_id",
+        "allowed_methods",
+        "method_order",
+        "url",
+        "return_url",
+        "ui",
+        "expires_at",
+        "created_at",
+        "livemode"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cs_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "checkout_session"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "complete",
+            "expired",
+            "cancelled"
+          ]
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "order_id": {
+          "type": "string"
+        },
+        "allowed_methods": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PaymentMethodType"
+          }
+        },
+        "method_order": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PaymentMethodType"
+          }
+        },
+        "url": {
+          "type": "string",
+          "description": "Hosted checkout page.",
+          "format": "uri"
+        },
+        "client_secret": {
+          "type": "string",
+          "description": "Returned only in the create response. Give it to the browser; scoped to this session.",
+          "pattern": "^cs_[0-9A-Za-z]+_secret_[0-9A-Za-z]+$"
+        },
+        "payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$"
+        },
+        "return_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "ui": {
+          "$ref": "#/$defs/CheckoutUi"
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        }
+      }
+    },
+    "CheckoutUi": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "hosted",
+            "embedded"
+          ]
+        },
+        "locale": {
+          "type": "string",
+          "examples": [
+            "en-IN"
+          ]
+        },
+        "theme": {
+          "type": "object",
+          "properties": {
+            "primary_color": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "Metadata": {
+      "type": "object",
+      "description": "Merchant key/value data. ≤ 50 keys, string values ≤ 500 characters, ≤ 8 KiB total. Values that look like card numbers (Luhn-valid 13–19 digits) are rejected (REQ-PCI-001).",
+      "maxProperties": 50,
+      "propertyNames": {
+        "maxLength": 40
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "PaymentMethodType": {
+      "type": "string",
+      "enum": [
+        "upi",
+        "card",
+        "netbanking",
+        "wallet",
+        "emi",
+        "bnpl",
+        "bank_transfer",
+        "paylater",
+        "international_apm"
+      ],
+      "description": "Normalized payment method type."
+    }
+  }
+}

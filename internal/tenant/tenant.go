@@ -1,0 +1,245 @@
+// Package tenant loads tenant records and their typed settings. Settings live in
+// tenants.settings (jsonb); unknown keys are rejected on update so typos do not silently
+// disable a safety setting.
+package tenant
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/internal/db"
+)
+
+// Settings are the per-tenant knobs used by the engines. Zero values mean "default".
+type Settings struct {
+	// OrderIDUnique enforces unique order_id per tenant+environment (03 §3.4, default on).
+	OrderIDUnique *bool `json:"order_id_unique,omitempty"`
+	// AutoRefundDuplicates refunds the second successful attempt of a payment (REQ-SM-003,
+	// default off; owner only, audited).
+	AutoRefundDuplicates bool `json:"auto_refund_duplicates,omitempty"`
+	// DeclineAsError returns 402 for declined payments created with confirm=true.
+	DeclineAsError bool `json:"decline_as_error,omitempty"`
+	// ExposeProviderCodes shows raw provider codes in errors (default on in test, off in live).
+	ExposeProviderCodes *bool `json:"expose_provider_codes,omitempty"`
+	// ExpirySeconds per payment method type overrides the default payment expiry.
+	ExpirySeconds map[string]int `json:"expiry_seconds,omitempty"`
+	// ExpiryGraceSeconds per method type: wait after expiry when status inquiry is unsupported.
+	ExpiryGraceSeconds map[string]int `json:"expiry_grace_seconds,omitempty"`
+	// ReviewWindowHours bounds how long a payment may stay in requires_review (default 24).
+	ReviewWindowHours int `json:"review_window_hours,omitempty"`
+	// MetadataForwardKeys are metadata keys forwarded to providers (default none).
+	MetadataForwardKeys []string `json:"metadata_forward_keys,omitempty"`
+	// AutoVoidOnExpiry voids authorizations past capture_before (08 §8.2).
+	AutoVoidOnExpiry bool `json:"auto_void_on_expiry,omitempty"`
+	// RefundApprovalThreshold (Enterprise four-eyes): refunds above it need a second approver.
+	RefundApprovalThreshold int64 `json:"refund_approval_threshold,omitempty"`
+	// AllowedCurrencies restricts currencies accepted by the API (empty = any ISO 4217).
+	AllowedCurrencies []string `json:"allowed_currencies,omitempty"`
+	// RequestLogBodies stores redacted request/response bodies in request logs (default off).
+	RequestLogBodies bool `json:"request_log_bodies,omitempty"`
+	// RiskFailMode applies when risk evaluation times out or fails and the rule set does not
+	// name its own fail_mode (02 §2.3.1): open (default) or closed.
+	RiskFailMode string `json:"risk_fail_mode,omitempty"`
+	// StorePayerVPA keeps the full payer VPA (encrypted) after a payment is final (10 §10.2.8);
+	// otherwise only the masked form is kept once it is no longer needed for sending.
+	StorePayerVPA bool `json:"store_payer_vpa,omitempty"`
+	// UPICollectEnabled offers the UPI collect flow on hosted checkout (default off: collect
+	// requests are being phased out in favour of intent and QR).
+	UPICollectEnabled bool `json:"upi_collect_enabled,omitempty"`
+	// ReconciliationLocalTime is when scheduled reconciliation runs, tenant-local "HH:MM"
+	// (default 06:00).
+	ReconciliationLocalTime string `json:"reconciliation_local_time,omitempty"`
+}
+
+// Tenant is a tenant record.
+type Tenant struct {
+	ID              string    `json:"id"`
+	OrganizationID  string    `json:"organization_id,omitempty"`
+	ParentTenantID  string    `json:"parent_tenant_id,omitempty"`
+	Name            string    `json:"name"`
+	Status          string    `json:"status"`
+	Country         string    `json:"country"`
+	DefaultCurrency string    `json:"default_currency"`
+	Timezone        string    `json:"timezone"`
+	APIVersion      string    `json:"api_version"`
+	Settings        Settings  `json:"settings"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+// OrderIDUniqueOn reports the effective order_id uniqueness.
+func (s Settings) OrderIDUniqueOn() bool { return s.OrderIDUnique == nil || *s.OrderIDUnique }
+
+// ExposeCodes reports whether raw provider codes are shown in env.
+func (s Settings) ExposeCodes(env sdk.Environment) bool {
+	if s.ExposeProviderCodes != nil {
+		return *s.ExposeProviderCodes
+	}
+	return env == sdk.EnvTest
+}
+
+// DefaultExpiry is the default payment lifetime (03 §3.4): 15 min for UPI, 30 min for redirect
+// methods and everything else.
+func (s Settings) DefaultExpiry(m sdk.MethodType) time.Duration {
+	if v, ok := s.ExpirySeconds[string(m)]; ok && v >= 60 {
+		return time.Duration(v) * time.Second
+	}
+	if m == sdk.MethodUPI {
+		return 15 * time.Minute
+	}
+	return 30 * time.Minute
+}
+
+// ExpiryGrace is how long to wait after expiry when status inquiry is unsupported (03 §3.10).
+func (s Settings) ExpiryGrace(m sdk.MethodType) time.Duration {
+	if v, ok := s.ExpiryGraceSeconds[string(m)]; ok && v >= 0 {
+		return time.Duration(v) * time.Second
+	}
+	switch m {
+	case sdk.MethodUPI:
+		return 30 * time.Minute
+	case sdk.MethodNetbanking:
+		return 2 * time.Hour
+	}
+	return time.Hour
+}
+
+// ReviewWindow bounds requires_review.
+func (s Settings) ReviewWindow() time.Duration {
+	if s.ReviewWindowHours > 0 {
+		return time.Duration(s.ReviewWindowHours) * time.Hour
+	}
+	return 24 * time.Hour
+}
+
+// ParseSettings decodes settings strictly (unknown keys rejected).
+func ParseSettings(b []byte) (Settings, error) {
+	var s Settings
+	if len(bytes.TrimSpace(b)) == 0 {
+		return s, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
+		return s, fmt.Errorf("tenant settings: %w", err)
+	}
+	if s.RiskFailMode != "" && s.RiskFailMode != "open" && s.RiskFailMode != "closed" {
+		return s, errors.New("tenant settings: risk_fail_mode must be open or closed")
+	}
+	if t := s.ReconciliationLocalTime; t != "" {
+		if _, err := time.Parse("15:04", t); err != nil || len(t) != 5 {
+			return s, errors.New("tenant settings: reconciliation_local_time must be HH:MM")
+		}
+	}
+	return s, nil
+}
+
+// ErrNotFound is returned for unknown tenants.
+var ErrNotFound = errors.New("tenant not found")
+
+const cols = `id, coalesce(organization_id,''), coalesce(parent_tenant_id,''), name, status, country, default_currency, timezone, api_version, settings, created_at`
+
+func scan(row interface{ Scan(...any) error }) (*Tenant, error) {
+	var t Tenant
+	var raw []byte
+	if err := row.Scan(&t.ID, &t.OrganizationID, &t.ParentTenantID, &t.Name, &t.Status, &t.Country, &t.DefaultCurrency,
+		&t.Timezone, &t.APIVersion, &raw, &t.CreatedAt); err != nil {
+		return nil, err
+	}
+	// Stored settings were validated on write; tolerate keys from newer versions on read.
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &t.Settings); err != nil {
+			return nil, fmt.Errorf("tenant %s settings: %w", t.ID, err)
+		}
+	}
+	return &t, nil
+}
+
+// Get reads a tenant inside a transaction.
+func Get(ctx context.Context, tx db.Tx, id string) (*Tenant, error) {
+	t, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM tenants WHERE id = $1`, id))
+	if err != nil {
+		if errors.Is(db.NotFound(err), db.ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return t, nil
+}
+
+// List lists tenants visible to the caller (children included when parent is given).
+func List(ctx context.Context, tx db.Tx, ids []string) ([]*Tenant, error) {
+	rows, err := tx.Query(ctx, `SELECT `+cols+` FROM tenants WHERE id = ANY($1) OR parent_tenant_id = ANY($1) ORDER BY created_at`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Tenant
+	for rows.Next() {
+		t, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Cache memoises tenants for a short time (settings changes propagate within TTL; writers
+// call Invalidate on this replica).
+type Cache struct {
+	// DB serves cache misses. Get is called while callers hold transactions, so production
+	// passes the small lookup pool, not the main one (see registry.Registry.Lookup).
+	DB  *db.DB
+	TTL time.Duration
+
+	mu sync.Mutex
+	m  map[string]cacheEntry
+}
+
+type cacheEntry struct {
+	t   *Tenant
+	exp time.Time
+}
+
+// Get returns a cached tenant.
+func (c *Cache) Get(ctx context.Context, id string) (*Tenant, error) {
+	ttl := c.TTL
+	if ttl == 0 {
+		ttl = 10 * time.Second
+	}
+	c.mu.Lock()
+	if e, ok := c.m[id]; ok && time.Now().Before(e.exp) {
+		c.mu.Unlock()
+		return e.t, nil
+	}
+	c.mu.Unlock()
+	var t *Tenant
+	err := c.DB.System(ctx, func(tx db.Tx) error {
+		var err error
+		t, err = Get(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	if c.m == nil {
+		c.m = map[string]cacheEntry{}
+	}
+	c.m[id] = cacheEntry{t: t, exp: time.Now().Add(ttl)}
+	c.mu.Unlock()
+	return t, nil
+}
+
+// Invalidate drops a cached tenant.
+func (c *Cache) Invalidate(id string) {
+	c.mu.Lock()
+	delete(c.m, id)
+	c.mu.Unlock()
+}

@@ -1,0 +1,21 @@
+# Magic amount ending 18 with manual capture: the provider authorizes at once (no customer
+# step), the payment is authorized with the full amount capturable, and a capture succeeds.
+name: magic-18-manual-capture
+steps:
+  - create_payment: { amount: 250018, capture_method: manual, method: { type: card, card: {} } }
+  - expect:
+      payment.status: authorized
+      payment.amount_capturable: 250018
+      payment.amount_captured: 0
+      attempts.0.status: authorized
+      events: [payment.created, payment.authorized]
+      provider_calls: { sandbox.create: 1, sandbox.capture: 0 }
+  - capture: {}
+  - expect:
+      payment.status: succeeded
+      payment.amount_captured: 250018
+      payment.amount_capturable: 0
+      attempts.0.status: succeeded
+      events: [payment.created, payment.authorized, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_calls: { sandbox.capture: 1 }

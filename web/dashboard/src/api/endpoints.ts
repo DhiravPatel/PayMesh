@@ -1,0 +1,308 @@
+import { api } from './client';
+import type { Query, RequestOptions } from './client';
+import type * as T from './types';
+
+/**
+ * Typed wrappers for every route in IMPLEMENTATION_NOTES.md §2 that the dashboard uses.
+ * Every mutating wrapper takes an optional idempotency key so a UI action can reuse its key
+ * when the same action is retried.
+ */
+
+const enc = encodeURIComponent;
+const k = (idempotencyKey?: string): RequestOptions => (idempotencyKey ? { idempotencyKey } : {});
+
+export interface PageParams {
+  limit?: number;
+  starting_after?: string;
+}
+
+type ListQuery = PageParams & Query;
+
+function list<R>(path: string, query?: ListQuery, signal?: AbortSignal) {
+  return api.get<T.ListResponse<R>>(path, { query, signal });
+}
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+export const auth = {
+  session: () => api.get<T.SessionResponse>('/v1/auth/session', { skipAuthRedirect: true }),
+  login: (body: T.LoginRequest) =>
+    api.post<T.SessionResponse>('/v1/auth/login', body, { skipAuthRedirect: true, skipReauth: true }),
+  logout: () => api.post<void>('/v1/auth/logout', undefined, { skipAuthRedirect: true, skipReauth: true }),
+  reauth: (body: T.ReauthRequest) =>
+    api.post<T.ReauthResponse>('/v1/auth/reauth', body, { skipAuthRedirect: true, skipReauth: true }),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    api.post<void>('/v1/auth/password', body),
+  mfaSetup: () => api.post<T.MfaSetupResponse>('/v1/auth/mfa/setup'),
+  mfaEnable: (totp_code: string) => api.post<void>('/v1/auth/mfa/enable', { totp_code }),
+  acceptInvitation: (body: { token: string; password: string }) =>
+    api.post<void>('/v1/auth/invitations/accept', body, { skipAuthRedirect: true, skipReauth: true }),
+};
+
+// ---------------------------------------------------------------------------
+// Payments & refunds
+// ---------------------------------------------------------------------------
+export const payments = {
+  list: (q: T.PaymentListFilters & ListQuery, signal?: AbortSignal) => list<T.Payment>('/v1/payments', q, signal),
+  get: (id: string) =>
+    api.get<T.Payment>(`/v1/payments/${enc(id)}`, { query: { 'expand[]': ['attempts', 'refunds'] } }),
+  timeline: (id: string) => api.get<T.Timeline>(`/v1/payments/${enc(id)}/timeline`),
+  capture: (id: string, amount?: number, key?: string) =>
+    api.post<T.Payment>(`/v1/payments/${enc(id)}/capture`, amount === undefined ? {} : { amount }, k(key)),
+  cancel: (id: string, reason: string, key?: string) =>
+    api.post<T.Payment>(`/v1/payments/${enc(id)}/cancel`, { reason }, k(key)),
+  sync: (id: string, key?: string) => api.post<T.Payment>(`/v1/payments/${enc(id)}/sync`, {}, k(key)),
+  review: (id: string, decision: 'approve' | 'reject', key?: string) =>
+    api.post<T.Payment>(`/v1/payments/${enc(id)}/review`, { decision }, k(key)),
+  refund: (id: string, body: T.CreateRefundRequest, key?: string) =>
+    api.post<T.Refund>(`/v1/payments/${enc(id)}/refunds`, body, k(key)),
+};
+
+export const refunds = {
+  list: (q: ListQuery & { payment_id?: string; status?: string }) => list<T.Refund>('/v1/refunds', q),
+  get: (id: string) => api.get<T.Refund>(`/v1/refunds/${enc(id)}`),
+  sync: (id: string, key?: string) => api.post<T.Refund>(`/v1/refunds/${enc(id)}/sync`, {}, k(key)),
+  cancel: (id: string, key?: string) => api.post<T.Refund>(`/v1/refunds/${enc(id)}/cancel`, {}, k(key)),
+};
+
+// ---------------------------------------------------------------------------
+// Customers, mandates, disputes, events
+// ---------------------------------------------------------------------------
+export const customers = {
+  list: (q: ListQuery & { email?: string; reference?: string }) => list<T.Customer>('/v1/customers', q),
+  get: (id: string) => api.get<T.Customer>(`/v1/customers/${enc(id)}`),
+  paymentMethods: (id: string) => list<T.PaymentMethodToken>(`/v1/customers/${enc(id)}/payment_methods`),
+  deletePaymentMethod: (id: string, pmtId: string, key?: string) =>
+    api.delete<void>(`/v1/customers/${enc(id)}/payment_methods/${enc(pmtId)}`, k(key)),
+};
+
+export const mandates = {
+  list: (q: ListQuery & { customer_id?: string; status?: string }) => list<T.Mandate>('/v1/mandates', q),
+  get: (id: string) => api.get<T.Mandate>(`/v1/mandates/${enc(id)}`),
+  action: (id: string, action: 'pause' | 'resume' | 'revoke', key?: string) =>
+    api.post<T.Mandate>(`/v1/mandates/${enc(id)}/${action}`, {}, k(key)),
+};
+
+export const disputes = {
+  list: (q: ListQuery & { status?: string; payment_id?: string }) => list<T.Dispute>('/v1/disputes', q),
+  get: (id: string) => api.get<T.Dispute>(`/v1/disputes/${enc(id)}`),
+  submitEvidence: (id: string, body: T.DisputeEvidenceRequest, key?: string) =>
+    api.post<T.Dispute>(`/v1/disputes/${enc(id)}/evidence`, body, k(key)),
+  accept: (id: string, key?: string) => api.post<T.Dispute>(`/v1/disputes/${enc(id)}/accept`, {}, k(key)),
+};
+
+export const events = {
+  list: (q: ListQuery & { type?: string; 'created[gte]'?: string; 'created[lt]'?: string }) =>
+    list<T.PayMeshEvent>('/v1/events', q),
+  get: (id: string) => api.get<T.PayMeshEvent>(`/v1/events/${enc(id)}`),
+  redeliver: (id: string, endpointId: string, key?: string) =>
+    api.post<T.WebhookDelivery>(`/v1/admin/events/${enc(id)}/redeliver`, { endpoint_id: endpointId }, k(key)),
+};
+
+// ---------------------------------------------------------------------------
+// Providers
+// ---------------------------------------------------------------------------
+export const adapters = {
+  list: () => api.get<T.ListResponse<T.AdapterManifest>>('/v1/admin/adapters'),
+};
+
+export const connections = {
+  list: (q: ListQuery = {}) => list<T.Connection>('/v1/admin/connections', { limit: 100, ...q }),
+  get: (id: string) => api.get<T.Connection>(`/v1/admin/connections/${enc(id)}`),
+  create: (body: T.CreateConnectionRequest, key?: string) =>
+    api.post<T.Connection>('/v1/admin/connections', body, k(key)),
+  update: (id: string, body: Partial<T.CreateConnectionRequest>, key?: string) =>
+    api.patch<T.Connection>(`/v1/admin/connections/${enc(id)}`, body, k(key)),
+  validate: (id: string, key?: string) =>
+    api.post<T.ValidationResult>(`/v1/admin/connections/${enc(id)}/validate`, {}, k(key)),
+  rotateCredentials: (id: string, credentials: Record<string, string>, overlapHours: number, key?: string) =>
+    api.post<T.Connection>(
+      `/v1/admin/connections/${enc(id)}/rotate_credentials`,
+      { credentials, overlap_hours: overlapHours },
+      k(key),
+    ),
+  setEnabled: (id: string, enabled: boolean, key?: string) =>
+    api.post<T.Connection>(`/v1/admin/connections/${enc(id)}/${enabled ? 'enable' : 'disable'}`, {}, k(key)),
+  health: (id: string) => api.get<T.ConnectionHealth>(`/v1/admin/connections/${enc(id)}/health`),
+  capabilities: (id: string) => api.get<T.ConnectionCapabilities>(`/v1/admin/connections/${enc(id)}/capabilities`),
+  overrideHealth: (
+    id: string,
+    method: string,
+    state: 'forced_open' | 'forced_closed' | 'auto',
+    key?: string,
+  ) => api.post<T.ConnectionHealth>(`/v1/admin/connections/${enc(id)}/health/override`, { method, state }, k(key)),
+};
+
+// ---------------------------------------------------------------------------
+// Routing & risk
+// ---------------------------------------------------------------------------
+export const routing = {
+  list: (q: ListQuery = {}) => list<T.RoutingPolicy>('/v1/admin/routing_policies', q),
+  get: (id: string) => api.get<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}`),
+  create: (doc: T.PolicyDocument, key?: string) =>
+    api.post<T.RoutingPolicy>('/v1/admin/routing_policies', doc, k(key)),
+  saveDraft: (id: string, doc: T.PolicyDocument, key?: string) =>
+    api.put<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}`, doc, k(key)),
+  validate: (id: string, doc?: T.PolicyDocument, key?: string) =>
+    api.post<T.ValidationResult>(`/v1/admin/routing_policies/${enc(id)}/validate`, doc ?? {}, k(key)),
+  activate: (id: string, key?: string) =>
+    api.post<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}/activate`, {}, k(key)),
+  rollback: (id: string, version: number, key?: string) =>
+    api.post<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}/rollback`, { version }, k(key)),
+  versions: (id: string) =>
+    api.get<T.ListResponse<T.PolicyVersion>>(`/v1/admin/routing_policies/${enc(id)}/versions`),
+  simulate: (body: T.SimulationRequest, key?: string) =>
+    api.post<T.RoutingDecision>('/v1/admin/routing/simulate', body, k(key)),
+  decisions: (paymentId: string) =>
+    api.get<T.ListResponse<T.RoutingDecision>>('/v1/admin/routing/decisions', { query: { payment_id: paymentId } }),
+  decision: (id: string) => api.get<T.RoutingDecision>(`/v1/admin/routing/decisions/${enc(id)}`),
+  replay: (id: string, key?: string) =>
+    api.post<T.RoutingDecision>(`/v1/admin/routing/decisions/${enc(id)}/replay`, {}, k(key)),
+};
+
+export const risk = {
+  getRules: () => api.get<T.RiskRules>('/v1/admin/risk_rules'),
+  putRules: (rules: T.RiskRules, key?: string) => api.put<T.RiskRules>('/v1/admin/risk_rules', rules, k(key)),
+  simulate: (body: { payment: T.SimulationPayment; rules?: T.RiskRules }, key?: string) =>
+    api.post<T.RiskSimulationResult>('/v1/admin/risk/simulate', body, k(key)),
+  listEntries: (list: T.BlocklistName, q: ListQuery = {}) =>
+    api.get<T.ListResponse<T.BlocklistEntry>>(`/v1/admin/blocklists/${enc(list)}/entries`, { query: q }),
+  addEntry: (list: T.BlocklistName, body: { value: string; note?: string }, key?: string) =>
+    api.post<T.BlocklistEntry>(`/v1/admin/blocklists/${enc(list)}/entries`, body, k(key)),
+  deleteEntry: (list: T.BlocklistName, entryId: string, key?: string) =>
+    api.delete<void>(`/v1/admin/blocklists/${enc(list)}/entries/${enc(entryId)}`, k(key)),
+};
+
+// ---------------------------------------------------------------------------
+// Webhooks
+// ---------------------------------------------------------------------------
+export interface WebhookEndpointInput {
+  url: string;
+  events: string[];
+  api_version?: string;
+  description?: string;
+}
+
+export const webhooks = {
+  list: (q: ListQuery = {}) => list<T.WebhookEndpoint>('/v1/admin/webhook_endpoints', q),
+  get: (id: string) => api.get<T.WebhookEndpoint>(`/v1/admin/webhook_endpoints/${enc(id)}`),
+  create: (body: WebhookEndpointInput, key?: string) =>
+    api.post<T.WebhookEndpoint>('/v1/admin/webhook_endpoints', body, k(key)),
+  update: (id: string, body: Partial<WebhookEndpointInput>, key?: string) =>
+    api.patch<T.WebhookEndpoint>(`/v1/admin/webhook_endpoints/${enc(id)}`, body, k(key)),
+  remove: (id: string, key?: string) => api.delete<void>(`/v1/admin/webhook_endpoints/${enc(id)}`, k(key)),
+  rotateSecret: (id: string, overlapHours: number, key?: string) =>
+    api.post<T.WebhookEndpoint>(
+      `/v1/admin/webhook_endpoints/${enc(id)}/rotate_secret`,
+      { overlap_hours: overlapHours },
+      k(key),
+    ),
+  test: (id: string, eventType: string, key?: string) =>
+    api.post<T.WebhookDelivery>(`/v1/admin/webhook_endpoints/${enc(id)}/test`, { event_type: eventType }, k(key)),
+  setPaused: (id: string, paused: boolean, key?: string) =>
+    api.post<T.WebhookEndpoint>(`/v1/admin/webhook_endpoints/${enc(id)}/${paused ? 'pause' : 'resume'}`, {}, k(key)),
+  deliveries: (id: string, q: ListQuery & { status?: string } = {}) =>
+    list<T.WebhookDelivery>(`/v1/admin/webhook_endpoints/${enc(id)}/deliveries`, q),
+};
+
+// ---------------------------------------------------------------------------
+// Files, reconciliation
+// ---------------------------------------------------------------------------
+export const files = {
+  upload: (file: File, purpose: string, key?: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('purpose', purpose);
+    return api.post<T.FileObject>('/v1/admin/files', undefined, { formData: fd, ...k(key) });
+  },
+};
+
+export interface CreateReconRunInput {
+  connection_id: string;
+  source: 'provider_api' | 'file';
+  period_start: string;
+  period_end: string;
+  file_id?: string;
+}
+
+export const reconciliation = {
+  runs: (q: ListQuery & { connection_id?: string; status?: string } = {}) =>
+    list<T.ReconciliationRun>('/v1/admin/reconciliation/runs', q),
+  run: (id: string) => api.get<T.ReconciliationRun>(`/v1/admin/reconciliation/runs/${enc(id)}`),
+  createRun: (body: CreateReconRunInput, key?: string) =>
+    api.post<T.ReconciliationRun>('/v1/admin/reconciliation/runs', body, k(key)),
+  items: (runId: string, q: ListQuery & { outcome?: string } = {}) =>
+    list<T.ReconciliationItem>(`/v1/admin/reconciliation/runs/${enc(runId)}/items`, q),
+  resolve: (itemId: string, body: { resolution: T.ReconResolution; note: string; attempt_id?: string }, key?: string) =>
+    api.post<T.ReconciliationItem>(`/v1/admin/reconciliation/items/${enc(itemId)}/resolve`, body, k(key)),
+  feeAudit: (q: { connection_id?: string; from?: string; to?: string }) =>
+    api.get<T.FeeAuditReport>('/v1/admin/reconciliation/fee_audit', { query: q }),
+};
+
+// ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
+export const analytics = {
+  overview: () => api.get<T.Overview>('/v1/admin/analytics/overview'),
+  summary: (q: { from?: string; to?: string; group_by?: string }) =>
+    api.get<T.AnalyticsSummary>('/v1/admin/analytics/summary', { query: q }),
+  timeseries: (q: { metric: string; interval: string; connection_id?: string; from?: string; to?: string }) =>
+    api.get<T.Timeseries>('/v1/admin/analytics/timeseries', { query: q }),
+};
+
+// ---------------------------------------------------------------------------
+// Developers & settings
+// ---------------------------------------------------------------------------
+export const apiKeys = {
+  list: (q: ListQuery = {}) => list<T.ApiKey>('/v1/admin/api_keys', q),
+  create: (body: T.CreateApiKeyRequest, key?: string) => api.post<T.ApiKey>('/v1/admin/api_keys', body, k(key)),
+  roll: (id: string, overlapHours: number, key?: string) =>
+    api.post<T.ApiKey>(`/v1/admin/api_keys/${enc(id)}/roll`, { overlap_hours: overlapHours }, k(key)),
+  revoke: (id: string, key?: string) => api.delete<T.ApiKey>(`/v1/admin/api_keys/${enc(id)}`, k(key)),
+};
+
+export const requestLogs = {
+  list: (q: ListQuery & { status?: string; method?: string; path?: string; request_id?: string }) =>
+    list<T.RequestLog>('/v1/admin/request_logs', q),
+};
+
+export const sandbox = {
+  clock: () => api.get<T.SandboxClock>('/v1/admin/sandbox/clock'),
+  advance: (duration: string, key?: string) =>
+    api.post<T.SandboxClock>('/v1/admin/sandbox/clock/advance', { duration }, k(key)),
+};
+
+export const users = {
+  list: (q: ListQuery = {}) => list<T.User>('/v1/admin/users', q),
+  invite: (body: { email: string; role: string }, key?: string) => api.post<T.User>('/v1/admin/users', body, k(key)),
+  changeRole: (id: string, role: string, key?: string) =>
+    api.patch<T.User>(`/v1/admin/users/${enc(id)}`, { role }, k(key)),
+  setRefundLimit: (id: string, refundLimit: number, key?: string) =>
+    api.patch<T.User>(`/v1/admin/users/${enc(id)}`, { refund_limit: refundLimit }, k(key)),
+  remove: (id: string, key?: string) => api.delete<void>(`/v1/admin/users/${enc(id)}`, k(key)),
+};
+
+export const tenant = {
+  get: () => api.get<T.Tenant>('/v1/admin/tenant'),
+  update: (body: Partial<Pick<T.Tenant, 'name' | 'country' | 'default_currency' | 'timezone' | 'api_version' | 'settings'>>, key?: string) =>
+    api.patch<T.Tenant>('/v1/admin/tenant', body, k(key)),
+};
+
+export const audit = {
+  list: (q: ListQuery & { actor?: string; action?: string; from?: string; to?: string }) =>
+    list<T.AuditEvent>('/v1/admin/audit_events', q),
+  verify: (key?: string) => api.post<T.AuditVerifyResult>('/v1/admin/audit/verify', {}, k(key)),
+};
+
+export const exportsApi = {
+  list: (q: ListQuery = {}) => list<T.DataExport>('/v1/admin/exports', q),
+  create: (body: { objects: string[]; from: string; to: string; format: 'csv' | 'jsonl' }, key?: string) =>
+    api.post<T.DataExport>('/v1/admin/exports', body, k(key)),
+  downloadUrl: (id: string) => `/v1/admin/exports/${enc(id)}/download`,
+  download: (id: string) => api.get<Response>(`/v1/admin/exports/${enc(id)}/download`, { raw: true }),
+};
+
+export const license = {
+  get: () => api.get<T.License>('/v1/admin/license'),
+};

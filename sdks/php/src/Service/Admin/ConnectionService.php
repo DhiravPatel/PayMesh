@@ -1,0 +1,79 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PayMesh\Service\Admin;
+
+use PayMesh\Collection;
+use PayMesh\PayMeshObject;
+use PayMesh\Service\AbstractService;
+
+/** Provider connections (04 §4.11.1). Responses never include credential values. */
+final class ConnectionService extends AbstractService
+{
+    /** POST /v1/admin/connections */
+    public function create(array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', '/v1/admin/connections', $params, $opts);
+    }
+
+    /** GET /v1/admin/connections */
+    public function list(array $params = [], array $opts = []): Collection
+    {
+        return $this->requestCollection('/v1/admin/connections', $params, $opts);
+    }
+
+    /** GET /v1/admin/connections/{id} */
+    public function retrieve(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('GET', self::path('/v1/admin/connections/%s', $id), null, $opts);
+    }
+
+    /** PATCH /v1/admin/connections/{id} */
+    public function update(string $id, array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('PATCH', self::path('/v1/admin/connections/%s', $id), $params, $opts);
+    }
+
+    /** POST /v1/admin/connections/{id}/validate */
+    public function validate(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/admin/connections/%s/validate', $id), [], $opts);
+    }
+
+    /** POST /v1/admin/connections/{id}/rotate_credentials */
+    public function rotateCredentials(string $id, array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/admin/connections/%s/rotate_credentials', $id), $params, $opts);
+    }
+
+    /** POST /v1/admin/connections/{id}/disable */
+    public function disable(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/admin/connections/%s/disable', $id), [], $opts);
+    }
+
+    /** POST /v1/admin/connections/{id}/enable */
+    public function enable(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/admin/connections/%s/enable', $id), [], $opts);
+    }
+
+    /** GET /v1/admin/connections/{id}/health */
+    public function health(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('GET', self::path('/v1/admin/connections/%s/health', $id), null, $opts);
+    }
+
+    /** GET /v1/admin/connections/{id}/capabilities */
+    public function capabilities(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('GET', self::path('/v1/admin/connections/%s/capabilities', $id), null, $opts);
+    }
+
+    /** POST /v1/admin/connections/{id}/health/override — ['method' => 'upi', 'state' => 'forced_open'|'forced_closed'|'auto'] */
+    public function overrideHealth(string $id, array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/admin/connections/%s/health/override', $id), $params, $opts);
+    }
+}

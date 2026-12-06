@@ -1,0 +1,12 @@
+# The PayMesh-Sandbox-Scenario header (create_payment scenario) overrides the magic amount: a
+# name or a two-digit code selects the behaviour whatever the amount ends with.
+name: sandbox-scenario-header-overrides-magic-amount
+steps:
+  - create_payment: { amount: 250001, scenario: delayed_success, method: { type: card, card: {} } }
+  - expect: { payment.status: processing }
+  - advance_clock: 30s
+  - expect: { payment.status: succeeded, events: [payment.created, payment.processing, payment.succeeded] }
+  - create_payment: { amount: 250000, scenario: "01", method: { type: card, card: {} } }
+  - expect: { payment.status: failed, payment.failure_code: card_declined }
+  - create_payment: { amount: 250002, scenario: instant_success, method: { type: card, card: {} } }
+  - expect: { payment.status: succeeded, payment.next_action: null, events: [payment.created, payment.succeeded] }

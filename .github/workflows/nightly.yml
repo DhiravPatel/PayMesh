@@ -1,0 +1,214 @@
+# Nightly: native Go fuzzing (30 minutes per target), the full scenario suite and the evidence bundle (incl.
+# the chaos tests) against PostgreSQL, the dashboard Playwright suite, and a fresh govulncheck against main
+# (new advisories appear without code changes).
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 01:17 UTC daily
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Fuzz time per target (go test -fuzztime)"
+        default: "30m"
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOVULNCHECK_VERSION: v1.1.4
+
+jobs:
+  # ---------------------------------------------------------------------------------------------------------
+  discover-fuzz:
+    name: Discover fuzz targets
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+      count: ${{ steps.find.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        name: grep for func Fuzz* in *_test.go (root module only; sdks/ and web/ are separate)
+        run: |
+          set -euo pipefail
+          entries=()
+          for f in $(grep -rl 'func Fuzz' --include='*_test.go' . | grep -v -E '^\./(sdks|web)/|/node_modules/|/testdata/' | sort); do
+            pkg="./$(dirname "${f#./}")"
+            for t in $(grep -oE '^func (Fuzz[A-Za-z0-9_]+)\(' "$f" | sed -E 's/^func (Fuzz[A-Za-z0-9_]+)\(/\1/'); do
+              entries+=("{\"pkg\":\"$pkg\",\"target\":\"$t\"}")
+            done
+          done
+          json="[$(IFS=,; echo "${entries[*]-}")]"
+          echo "matrix={\"include\":$json}" >> "$GITHUB_OUTPUT"
+          echo "count=${#entries[@]}" >> "$GITHUB_OUTPUT"
+          echo "Found ${#entries[@]} fuzz targets:"; echo "$json" | tr ',' '\n'
+
+  fuzz:
+    name: Fuzz ${{ matrix.target }} (${{ matrix.pkg }})
+    needs: discover-fuzz
+    if: needs.discover-fuzz.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.discover-fuzz.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Restore fuzz cache (generated corpus)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: fuzz-${{ matrix.pkg }}-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.pkg }}-${{ matrix.target }}-
+      - name: go test -fuzz
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '30m' }}
+        run: go test "${{ matrix.pkg }}" -run '^$' -fuzz "^${{ matrix.target }}\$" -fuzztime "$FUZZTIME" -parallel 4
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashers-${{ matrix.target }}-${{ strategy.job-index }}
+          path: ${{ matrix.pkg }}/testdata/fuzz/${{ matrix.target }}
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # ---------------------------------------------------------------------------------------------------------
+  scenarios:
+    name: Full scenario suite (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: paymesh_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PAYMESH_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/paymesh_test?sslmode=disable
+      PAYMESH_TEST_TENANT_GUARD: "1" # TST-TEN-003, see ci.yml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: All tests including integration (race, shuffled, repeated twice to shake out flakes)
+        run: go test -race -count=2 -shuffle=on -p 1 -timeout 60m $(go list ./... | grep -v '/test/chaos') # chaos: evidence step below
+      - name: Full scenario suite (test/scenarios, run by internal/scenario)
+        env:
+          PAYMESH_TEST_FULL: "1" # full set nightly; pull requests run the fast set (12 §12.4)
+        run: go test -race -count=1 -timeout 90m -v -run 'TestScenarios|TestMagicValueCoverage' ./internal/scenario/ 2>&1 | tee scenarios.log
+      - name: Appendix A oracle
+        run: go test ./internal/failover/ -run TestAppendixAOracle -count=1 -v
+      - name: Evidence bundle (full-size tests, not strict)
+        if: always()
+        env:
+          PAYMESH_TEST_FULL: "1"
+        run: go run ./tools/evidence -out dist/evidence -run unit,oracle,scenario,conformance,chaos,static
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-evidence
+          path: |
+            scenarios.log
+            dist/evidence/
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------------------
+  e2e:
+    # Phase 8 exit (17.1): Playwright suite with the WCAG 2.2 AA (axe) checks and the RBAC route sweep, against
+    # the real binary on a scratch database (web/dashboard/e2e/support/global-setup.ts).
+    name: Dashboard E2E (Playwright, axe, RBAC sweep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: paymesh_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PAYMESH_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/paymesh_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            web/dashboard/package-lock.json
+            web/checkout/package-lock.json
+      - name: Install web dependencies
+        run: |
+          (cd web/checkout && npm ci --no-audit --no-fund)
+          (cd web/dashboard && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
+      - name: Playwright suite (builds the dashboard, checkout.js and paymesh)
+        working-directory: web/dashboard
+        run: npm run e2e:local
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-results
+          path: web/dashboard/test-results/
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------------------
+  first-payment:
+    # TST-OPS-001: `docker compose up` on a clean runner to a succeeded sandbox payment within the budget
+    # (spec 12 §12.5.7). Builds the image from this checkout.
+    name: First payment from Docker Compose (TST-OPS-001)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose up -> first sandbox payment
+        run: scripts/first-payment.sh 2>&1 | tee first-payment.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-payment
+          path: first-payment.log
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------------------
+  govulncheck:
+    name: govulncheck (main)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - run: go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} ./...
+      - name: SDK Go module
+        working-directory: sdks/go
+        run: |
+          if [ -f go.mod ]; then go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} ./...; fi

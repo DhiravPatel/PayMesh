@@ -1,0 +1,275 @@
+# Quick start: first sandbox payment in under 10 minutes
+
+This walkthrough runs PayMesh locally with Docker Compose, creates a test tenant, takes a UPI
+payment through the sandbox adapter, and receives the resulting webhook on your machine. Nothing
+in it needs a provider account or network access to a provider.
+
+Requirements: Docker with Compose v2, `openssl`, `curl`, and `uuidgen` (or any UUID generator).
+
+## 1. Start PayMesh
+
+```bash
+git clone https://github.com/paymesh/paymesh.git && cd paymesh/deploy/compose
+cp .env.example .env
+mkdir -p secrets && openssl rand -out secrets/master.key 32 && chmod 0400 secrets/master.key
+sudo chown 65532:65532 secrets/master.key   # Linux hosts only (container runs as UID 65532)
+docker compose up -d                        # postgres -> migrate (paymesh migrate up) -> paymesh :8080
+```
+
+What happens:
+
+1. `postgres` starts and becomes healthy.
+2. `migrate` runs `paymesh migrate up` once (forward-only migrations embedded in the binary,
+   guarded by a PostgreSQL advisory lock) and exits.
+3. `paymesh` starts in `all` mode (API + worker) on <http://localhost:8080> with
+   `PAYMESH_ENVIRONMENT_MODE=development`, which enables the sandbox adapter.
+
+`secrets/master.key` is the key-encryption key for the credential vault. Keep it out of version
+control, and back it up separately from database backups: a database backup without this key
+cannot decrypt stored provider credentials.
+
+Check that it is up:
+
+```bash
+curl -fsS http://localhost:8080/health/live    # 200 while the process runs
+curl -fsS http://localhost:8080/health/ready   # 200 once DB, migrations and master key are OK
+```
+
+From the repository root, `make compose-up` creates `secrets/master.key` if it is missing and runs
+`docker compose up -d`.
+
+## 2. Create a tenant and a test API key
+
+```bash
+docker compose exec paymesh paymesh init --tenant-name "Demo Store" --admin-email admin@example.com
+```
+
+`paymesh init` prints the tenant ID (`ten_...`), a test secret key (`sk_test_...`), a test
+publishable key (`pk_test_...`), the dashboard URL (<http://localhost:8080/dashboard/>) and a
+one-time admin password. The secret key is shown once; store it now. Run
+`paymesh init --help` for all options.
+
+```bash
+export PAYMESH_SECRET_KEY=sk_test_...
+```
+
+The test tenant comes with a sandbox provider connection, so payments route without any provider
+credentials.
+
+## 3. Create a payment
+
+```bash
+curl -X POST http://localhost:8080/v1/payments -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"amount":250000,"currency":"INR","order_id":"order_12345","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/payment-result"}'
+```
+
+`amount` is in minor units: `250000` INR is ₹2,500.00. Every mutating `POST` needs an
+`Idempotency-Key`; sending the same key and body again replays the stored response with
+`PayMesh-Idempotent-Replayed: true` instead of creating a second payment.
+
+The response (`201 Created`) looks like:
+
+```json
+{
+  "id": "pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4",
+  "object": "payment",
+  "order_id": "order_12345",
+  "amount": 250000,
+  "currency": "INR",
+  "status": "requires_customer_action",
+  "outcome_uncertain": false,
+  "late_success": false,
+  "payment_method": { "type": "upi", "upi": { "flow": "intent" } },
+  "next_action": { "type": "upi_intent", "upi_intent": { "intent_url": "upi://pay?pa=...&am=2500.00&cu=INR&tr=..." } },
+  "checkout_url": "http://localhost:8080/checkout/cs_01JD...?client_secret=...",
+  "provider": "sandbox",
+  "livemode": false,
+  "simulated": true
+}
+```
+
+## 4. Complete it in the sandbox
+
+Open `checkout_url` in a browser. The hosted checkout page shows the sandbox UPI simulator; click
+**Approve in app**. Then:
+
+```bash
+curl -s http://localhost:8080/v1/payments/pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4 \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY"
+```
+
+`status` is now `succeeded`. The amount `250000` ends in `00`, which the sandbox treats as
+"success after customer action". Other endings trigger declines, timeouts after acceptance,
+duplicate webhooks, late success and more; see [the sandbox guide](guides/sandbox.md).
+
+To see why PayMesh did what it did, fetch the timeline:
+
+```bash
+curl -s http://localhost:8080/v1/payments/pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4/timeline \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY"
+```
+
+The browser redirect to `return_url` is never proof of payment. Confirm the result from your
+server with the API or a webhook.
+
+## 5. The same call from an SDK
+
+All server SDKs generate an `Idempotency-Key` automatically for mutating calls (and reuse it for
+their own network retries) unless you pass one.
+
+### Node.js / TypeScript (`@paymesh/node`)
+
+```ts
+import PayMesh from "@paymesh/node";
+
+const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY!, {
+  baseUrl: "http://localhost:8080",
+});
+
+const payment = await paymesh.payments.create({
+  amount: 250000,
+  currency: "INR",
+  order_id: "order_12345",
+  payment_method: { type: "upi", upi: { flow: "intent" } },
+  customer: { name: "Customer", email: "customer@example.com" },
+  return_url: "https://merchant.example/payment-result",
+});
+
+if (payment.status === "requires_customer_action") {
+  // send payment.checkout_url (or payment.next_action) to the frontend
+}
+```
+
+### Go (`github.com/paymesh/paymesh-go`)
+
+```go
+client := paymesh.NewClient(os.Getenv("PAYMESH_SECRET_KEY"),
+    paymesh.WithBaseURL("http://localhost:8080"))
+
+p, err := client.Payments.Create(ctx, &paymesh.PaymentCreateParams{
+    Amount:   250000,
+    Currency: "INR",
+    OrderID:  "order_12345",
+    PaymentMethod: &paymesh.PaymentMethod{
+        Type: paymesh.MethodUPI,
+        UPI:  &paymesh.UPIOptions{Flow: paymesh.UPIIntent},
+    },
+    ReturnURL: "https://merchant.example/payment-result",
+}, paymesh.WithIdempotencyKey("order_12345-attempt-1"))
+if err != nil {
+    var apiErr *paymesh.Error
+    if errors.As(err, &apiErr) && apiErr.Code == "routing_no_eligible_provider" {
+        // no connection can take this payment; see apiErr details
+    }
+    return err
+}
+fmt.Println(p.ID, p.Status)
+```
+
+### Python (`paymesh`)
+
+```python
+import os
+import paymesh
+
+client = paymesh.Client(api_key=os.environ["PAYMESH_SECRET_KEY"], base_url="http://localhost:8080")
+
+payment = client.payments.create(
+    amount=250000,
+    currency="INR",
+    order_id="order_12345",
+    payment_method={"type": "upi", "upi": {"flow": "intent"}},
+    return_url="https://merchant.example/payment-result",
+)
+print(payment.id, payment.status)
+```
+
+### PHP (`paymesh/paymesh-php`)
+
+```php
+$paymesh = new \PayMesh\Client(getenv('PAYMESH_SECRET_KEY'), ['base_url' => 'http://localhost:8080']);
+
+$payment = $paymesh->payments->create([
+    'amount' => 250000,
+    'currency' => 'INR',
+    'order_id' => 'order_12345',
+    'payment_method' => ['type' => 'upi', 'upi' => ['flow' => 'intent']],
+    'return_url' => 'https://merchant.example/payment-result',
+]);
+```
+
+### Java (`io.paymesh:paymesh-java`)
+
+```java
+PayMeshClient client = PayMeshClient.builder()
+    .apiKey(System.getenv("PAYMESH_SECRET_KEY"))
+    .baseUrl("http://localhost:8080")
+    .build();
+
+Payment payment = client.payments().create(PaymentCreateParams.builder()
+    .amount(250000L)
+    .currency("INR")
+    .orderId("order_12345")
+    .paymentMethod(PaymentMethod.upi(UpiFlow.INTENT))
+    .returnUrl("https://merchant.example/payment-result")
+    .build());
+```
+
+SDK availability follows the roadmap: Node and Go first, Python next, PHP and Java later. Every SDK
+call maps 1:1 to an HTTP endpoint in [api/openapi.yaml](../api/openapi.yaml).
+
+## 6. Receive webhooks on localhost
+
+PayMesh delivers signed events to registered webhook endpoints. For local development you do not
+need a public tunnel: `paymesh listen` opens an authenticated Server-Sent Events stream
+(`GET /v1/events/stream`) to your PayMesh instance and forwards each event to a local URL,
+signed the same way as a real delivery.
+
+```bash
+paymesh listen --forward-to http://localhost:3000/webhooks/paymesh
+```
+
+The CLI authenticates with your test secret key and prints the signing secret (`whsec_...`) it
+uses for forwarded events; set it as `PAYMESH_WEBHOOK_SECRET` in your app. Run
+`paymesh listen --help` for the flags that select the PayMesh URL and API key. Trigger a test event
+without creating a payment:
+
+```bash
+paymesh trigger payment.succeeded
+```
+
+Your handler must verify the signature over the **raw** body before parsing it:
+
+```ts
+// Express
+app.post("/webhooks/paymesh", express.raw({ type: "application/json" }), (req, res) => {
+  let event;
+  try {
+    event = paymesh.webhooks.constructEvent(
+      req.body,                                // raw Buffer, not parsed JSON
+      req.header("PayMesh-Signature")!,
+      req.header("PayMesh-Timestamp")!,
+      process.env.PAYMESH_WEBHOOK_SECRET!,
+    );
+  } catch {
+    return res.sendStatus(400);
+  }
+  if (alreadyProcessed(event.id)) return res.sendStatus(200);  // events are at-least-once
+  if (event.type === "payment.succeeded") fulfil(event.data.object.order_id);
+  res.sendStatus(200);
+});
+```
+
+Provider-to-PayMesh webhooks are a separate path: with the sandbox adapter they are generated
+inside PayMesh; with a real provider's test mode they need a public URL
+(`/hooks/{provider_code}/{connection_id}`).
+
+## Next steps
+
+- [Webhooks guide](guides/webhooks.md): verification in every SDK, retries, ordering.
+- [Accepting UPI](guides/accepting-upi.md) and [cards with 3DS](guides/cards-3ds.md).
+- [Sandbox](guides/sandbox.md): magic amounts and scenarios for failure testing.
+- [Failover behaviour](guides/failover-behaviour.md): what happens when a provider fails, and why
+  you must handle `late_success`.
+- [Going-live checklist](guides/going-live-checklist.md).

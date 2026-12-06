@@ -1,0 +1,23 @@
+# Magic amount ending 19: an authorization that is never captured expires after 7 simulated
+# days; nothing is capturable any more.
+name: magic-19-authorization-expires
+steps:
+  - create_payment: { amount: 250019, capture_method: manual, method: { type: card, card: {} } }
+  - expect:
+      payment.status: authorized
+      payment.amount_capturable: 250019
+      events: [payment.created, payment.authorized]
+  - advance_clock: 167h
+  - expect: { payment.status: authorized }
+  - advance_clock: 2h
+  - expect:
+      payment.status: expired
+      payment.failure_code: expired
+      payment.amount_capturable: 0
+      payment.amount_captured: 0
+      attempts.0.status: expired
+      events: [payment.created, payment.authorized, payment.expired]
+      merchant_webhooks_delivered: 3
+  - capture: {}
+    expect_error: state_transition_invalid
+  - expect: { provider_calls: { sandbox.capture: 0 } }

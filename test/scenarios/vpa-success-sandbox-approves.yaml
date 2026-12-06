@@ -1,0 +1,15 @@
+# Magic VPA success@sandbox: the collect request is approved in the (simulated) UPI app.
+name: vpa-success-sandbox-approves
+tags: [fast]
+steps:
+  - create_payment: { amount: 150000, method: { type: upi, upi: { flow: collect, vpa: success@sandbox } } }
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: upi_collect_pending
+      events: [payment.created, payment.requires_action]
+  - advance_clock: 3s
+  - expect:
+      payment.status: succeeded
+      payment.amount_captured: 150000
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 3

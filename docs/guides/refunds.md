@@ -1,0 +1,126 @@
+# Refunds
+
+One refund API for every provider, with over-refund protection that holds even under concurrent
+requests.
+
+## Create a refund
+
+```http
+POST /v1/refunds
+Authorization: Bearer sk_test_...
+Idempotency-Key: 5b0e...
+{
+  "payment_id": "pay_01JD...",
+  "amount": 50000,
+  "reason": "requested_by_customer",
+  "speed": "normal",
+  "refund_reference": "rma_2231",
+  "metadata": { "ticket": "CS-8812" }
+}
+```
+
+`POST /v1/payments/{id}/refunds` is equivalent (the payment ID comes from the path).
+
+| Field | Required | Notes |
+|---|---|---|
+| `payment_id` | yes | |
+| `amount` | no | Default: remaining refundable amount |
+| `reason` | no | `requested_by_customer`, `duplicate`, `fraudulent`, `order_cancelled`, `other` |
+| `speed` | no | `normal` or `instant` (only if the connection declares `refund.instant`; providers may charge) **[Unverified per provider]** |
+| `refund_reference` | no | Your reference, unique per tenant |
+| `metadata` | no | |
+
+Response `201`:
+
+```json
+{
+  "id": "rfd_01JD...",
+  "object": "refund",
+  "payment_id": "pay_01JD...",
+  "amount": 50000,
+  "currency": "INR",
+  "status": "processing",
+  "origin": "merchant",
+  "provider": "cashfree",
+  "provider_refund_id": "cf_rfd_...",
+  "speed_requested": "normal",
+  "speed_processed": "normal",
+  "created_at": "2026-11-29T07:10:00.000Z"
+}
+```
+
+`arn` (cards) or `utr`/`rrn` (UPI/IMPS) appear when the provider exposes them; give them to
+customers asking where their money is. `speed_processed` can differ from `speed_requested`.
+
+## Rules
+
+- **Same connection, always.** A refund runs on the connection and provider payment that captured
+  the funds. Refunds never fail over to another provider. Disabled connections
+  (`disabled_for_new_payments`) keep processing refunds and status inquiries.
+- **Refundable amount** = `amount_captured − amount_refunded − amount_refund_pending`, checked and
+  reserved in one database transaction with a row lock. Invariant:
+  `amount_refunded + amount_refund_pending ≤ amount_captured`.
+- Partial refunds need `RefundCaps.Partial`; several partial refunds need `RefundCaps.Multiple`.
+  Otherwise [`capability_not_supported`](../reference/errors/capability_not_supported.md).
+- Currency always equals the payment currency.
+- Only `succeeded` payments are refundable. A refund on a disputed payment is allowed only if the
+  provider permits it.
+- In the dashboard, refunds require a role with refund permission; large refunds require recent
+  re-authentication (and a second approver in Enterprise).
+- The support role may refund only up to a per-user limit, and cannot refund at all until an owner or
+  admin sets one: **Settings → Users & roles → Refund limit**, or
+  `PATCH /v1/admin/users/{id}` with `{"refund_limit": <minor units>}`. Changing the limit requires
+  recent re-authentication and is audited as `user.refund_limit_changed`. The limit is compared with
+  each refund's amount in minor units, whatever the payment's currency.
+
+## Lifecycle
+
+| Status | Meaning |
+|---|---|
+| `pending` | Created and reserved, not yet sent |
+| `processing` | Provider accepted it, not complete |
+| `succeeded` | Provider confirmed it |
+| `failed` | Provider rejected it; the reservation is released |
+| `unknown` | Outcome uncertain (for example a timeout after sending); the reservation is kept |
+| `cancelled` | Cancelled before sending (`POST /v1/refunds/{id}/cancel`, scheduled refunds only) |
+
+A `succeeded` refund can later be reversed by the provider (for example a refund to a closed
+account): the refund moves to `failed`, `refund.reversed` is emitted, and `amount_refunded`
+decreases.
+
+Unknown refunds are never blindly resent (unless the provider's refund idempotency is `strong`).
+PayMesh resolves them by status inquiry on the same schedule as payments (+5 s, +15 s, +30 s, +1 m,
+... up to 7 days). `POST /v1/refunds/{id}/sync` forces an inquiry.
+
+The payment's `refund_status` is `none`, `partial` or `full`. A refunded payment stays `succeeded`:
+refunds are separate objects.
+
+## Events
+
+`refund.created`, `refund.processing`, `refund.succeeded`, `refund.failed`, `refund.reversed`.
+
+## Errors
+
+| Code | HTTP | Fix |
+|---|---|---|
+| [`refund_amount_exceeds_refundable`](../reference/errors/refund_amount_exceeds_refundable.md) | 422 | Lower the amount; check pending refunds |
+| [`payment_not_refundable`](../reference/errors/payment_not_refundable.md) | 409 | Payment not succeeded, or disputed and the provider forbids refunds |
+| [`refund_window_expired`](../reference/errors/refund_window_expired.md) | 422 | Provider window passed (for example 180 days; per adapter configuration **[Unverified per provider]**); pay the customer back off-platform |
+| [`capability_not_supported`](../reference/errors/capability_not_supported.md) | 422 | Partial or multiple partial refunds not supported by the provider |
+
+## Automatic refunds
+
+- Duplicate captures (two attempts succeeded) are refunded automatically only if the tenant
+  setting `auto_refund_duplicates` is on (default off); such refunds have
+  `origin: "duplicate_auto"`.
+- Provider auto-refunds (for example of late UPI successes, where offered) are ingested with
+  `origin: "provider_auto"`. **[Unverified per provider]**
+
+## Listing
+
+`GET /v1/refunds?payment_id=pay_...&status=processing`, `GET /v1/refunds/{id}`.
+
+## Testing
+
+Sandbox refund amounts: ending `01` fails, `06` times out after acceptance (unknown, then
+succeeded), `12` succeeds and is later reversed. See [sandbox.md](sandbox.md).

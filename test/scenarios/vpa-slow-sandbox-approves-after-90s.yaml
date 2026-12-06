@@ -1,0 +1,14 @@
+# Magic VPA slow@sandbox: the customer approves the collect request after 90 s.
+name: vpa-slow-sandbox-approves-after-90s
+steps:
+  - create_payment: { amount: 150000, method: { type: upi, upi: { flow: collect, vpa: slow@sandbox } } }
+  - advance_clock: 89s
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: upi_collect_pending
+      events: [payment.created, payment.requires_action]
+  - advance_clock: 2s
+  - expect:
+      payment.status: succeeded
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 3

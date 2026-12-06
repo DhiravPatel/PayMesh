@@ -1,0 +1,22 @@
+# Magic amount ending 16: the card needs a 3-D Secure challenge. PayMesh relays the challenge
+# page as next_action.redirect; approving it succeeds (TST-PAY-018), failing it ends in
+# authentication_failed.
+name: magic-16-3ds-challenge
+steps:
+  - create_payment: { amount: 250016, method: { type: card, card: {} } }
+  - expect:
+      payment.status: requires_customer_action
+      payment.next_action.type: redirect
+      payment.next_action.redirect.method: GET
+      events: [payment.created, payment.requires_action]
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 3
+  - create_payment: { amount: 250016, method: { type: card, card: {} } }
+  - customer: decline
+  - expect:
+      payment.status: failed
+      payment.failure_code: authentication_failed
+      events: [payment.created, payment.requires_action, payment.failed]

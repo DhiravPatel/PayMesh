@@ -1,0 +1,15 @@
+PayMesh
+Copyright 2026 The PayMesh Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE), except for the
+contents of the ee/ directory, which are covered by the PayMesh Enterprise Edition Licence
+(see ee/LICENSE) and are not included in the default (Community Edition) build.
+
+This product includes software developed by third parties. Go module dependencies are listed in
+go.mod and go.sum; JavaScript dependencies of the dashboard (web/dashboard) and checkout.js
+(web/checkout) are listed in their package-lock.json files. Each release ships a CycloneDX SBOM
+that records every third-party component and its licence.
+
+"PayMesh" and the PayMesh logo are trademarks of The PayMesh Authors. Provider names (for example
+Razorpay, Cashfree, PhonePe, PayU, Stripe and Adyen) are trademarks of their respective owners and
+are used only to identify the services PayMesh connects to; no endorsement is implied.

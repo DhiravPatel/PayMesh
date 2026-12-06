@@ -1,0 +1,60 @@
+# Caddy reverse proxy for PayMesh (TLS termination, HSTS, body limits, SSE without buffering).
+#
+# Standalone (systemd install):   PAYMESH_DOMAIN=pay.example.com caddy run --config /etc/caddy/Caddyfile
+# Docker Compose (--profile caddy): PAYMESH_DOMAIN from .env, upstream paymesh:8080.
+#
+# Caddy obtains and renews certificates automatically (ACME) for public domains; `localhost` uses
+# Caddy's internal CA. Set PAYMESH_PUBLIC_BASE_URL=https://<PAYMESH_DOMAIN>,
+# PAYMESH_SESSION_SECURE_COOKIE=true and PAYMESH_TRUSTED_PROXIES=<Caddy's address/CIDR> on PayMesh.
+# To register an ACME account email, add a global options block: { email you@example.com }
+
+{$PAYMESH_DOMAIN:localhost} {
+	# Spec 09 REQ-SEC-002: TLS 1.2+ (Caddy default) and HSTS on dashboard and hosted checkout.
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Body limits (spec 04 §4.1 and 07 §7.1.2): 1 MiB for provider webhooks, 256 KiB everywhere else.
+	# PayMesh enforces the same limits itself (413 payload_too_large); the proxy rejects earlier.
+	@hooks path /hooks/*
+	request_body @hooks {
+		max_size 1MiB
+	}
+	@not_hooks not path /hooks/*
+	request_body @not_hooks {
+		max_size 256KiB
+	}
+
+	# Metrics and component details are for operators only: scrape PayMesh directly on the private network.
+	@internal path /metrics /health/details
+	handle @internal {
+		respond 404
+	}
+
+	# Server-Sent Events for `paymesh listen` (ADR 0004): flush immediately, no compression, no timeout.
+	handle /v1/events/stream {
+		reverse_proxy {$PAYMESH_UPSTREAM:127.0.0.1:8080} {
+			flush_interval -1
+			transport http {
+				read_timeout 0
+			}
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy {$PAYMESH_UPSTREAM:127.0.0.1:8080} {
+			# X-Forwarded-For / -Proto / -Host are set by Caddy. Health-check the upstream.
+			health_uri /health/ready
+			health_interval 10s
+		}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

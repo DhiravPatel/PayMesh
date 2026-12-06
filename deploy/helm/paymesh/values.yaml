@@ -1,0 +1,298 @@
+# Default values for the PayMesh chart.
+#
+# Minimum to install (PostgreSQL 15+ must already exist):
+#   kubectl create secret generic paymesh \
+#     --from-literal=database-url='postgres://paymesh:...@db:5432/paymesh?sslmode=require' \
+#     --from-file=master-key=./master.key \            # 32 random bytes: openssl rand -out master.key 32
+#     --from-literal=secret-pepper="$(openssl rand -base64 32)"
+#   helm install paymesh deploy/helm/paymesh \
+#     --set config.publicBaseUrl=https://pay.example.com --set secrets.existingSecret=paymesh
+#
+# Back up the master key and the pepper OUTSIDE the cluster and separately from database backups.
+# Losing the master key makes every stored provider credential and webhook secret unrecoverable.
+
+image:
+  # -- Container image repository.
+  repository: ghcr.io/paymesh/paymesh
+  # -- Image tag. Defaults to the chart appVersion.
+  tag: ""
+  # -- Pin by digest (recommended for production), e.g. sha256:... Overrides tag when set.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  # -- Create a dedicated ServiceAccount. PayMesh does not call the Kubernetes API.
+  create: true
+  name: ""
+  annotations: {}
+
+# -- Non-secret PayMesh configuration, rendered as PAYMESH_* environment variables
+# (docs/reference/configuration.md). Startup fails closed on invalid configuration.
+config:
+  # -- PAYMESH_ENVIRONMENT_MODE: production | development.
+  environmentMode: production
+  # -- PAYMESH_PUBLIC_BASE_URL (required): external URL used for webhook, checkout and return URLs.
+  publicBaseUrl: ""
+  # -- PAYMESH_DATABASE_MAX_CONNS: pool size per pod. Size PostgreSQL max_connections for
+  # (api replicas + worker replicas + migration job) x this value, or use PgBouncer in transaction mode.
+  databaseMaxConns: 20
+  # -- PAYMESH_KEK_PROVIDER: file (master key Secret, default) | vault_transit | env.
+  kekProvider: file
+  vault:
+    # -- PAYMESH_VAULT_ADDR (kekProvider=vault_transit).
+    addr: ""
+    # -- PAYMESH_VAULT_TRANSIT_KEY (kekProvider=vault_transit).
+    transitKey: ""
+  # -- PAYMESH_LOG_LEVEL: debug | info | warn | error.
+  logLevel: info
+  # -- PAYMESH_SANDBOX_ENABLED. Never enable on an installation that serves live traffic only.
+  sandboxEnabled: false
+  # -- PAYMESH_WORKER_CONCURRENCY (worker pods).
+  workerConcurrency: 32
+  # -- PAYMESH_WEBHOOK_MAX_ATTEMPTS.
+  webhookMaxAttempts: 9
+  # -- PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS (SSRF protection off for private ranges; avoid).
+  webhookAllowPrivateNetworks: false
+  # -- PAYMESH_IDEMPOTENCY_RETENTION (minimum 168h).
+  idempotencyRetention: 720h
+  # -- PAYMESH_INBOUND_PAYLOAD_RETENTION.
+  inboundPayloadRetention: 720h
+  # -- PAYMESH_TRUSTED_PROXIES: CIDRs of the ingress controller / load balancer allowed to set X-Forwarded-For.
+  trustedProxies: ""
+  # -- PAYMESH_SESSION_SECURE_COOKIE.
+  sessionSecureCookie: true
+  # -- PAYMESH_REDIS_URL (optional accelerator; never required for correctness).
+  redisUrl: ""
+  # -- PAYMESH_RABBITMQ_URL (optional fan-out).
+  rabbitmqUrl: ""
+  # -- PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT, e.g. http://otel-collector.observability:4318.
+  otlpEndpoint: ""
+  # -- PAYMESH_TELEMETRY: off (default) | on. Opt-in only (REQ-ED-004).
+  telemetry: "off"
+
+# -- Extra environment variables for all PayMesh containers (list of EnvVar).
+extraEnv: []
+# -- Extra envFrom sources (e.g. a Secret with PAYMESH_VAULT credentials).
+extraEnvFrom: []
+
+secrets:
+  # -- Existing Secret with keys `database-url`, `master-key` (32 raw bytes) and `secret-pepper`.
+  # Recommended: create it out of band (External Secrets, Sealed Secrets, Vault) so the master key never
+  # lives in Helm values or release history.
+  existingSecret: ""
+  # -- Used only when existingSecret is empty: the chart then creates a Secret (as a pre-install/pre-upgrade
+  # hook so the migration Job can use it; it is NOT deleted by `helm uninstall`).
+  databaseUrl: ""
+  # -- Base64 of exactly 32 random bytes (`openssl rand -base64 32`). Stored decoded (raw bytes) in the Secret.
+  masterKey: ""
+  # -- Base64 of >= 32 random bytes (`openssl rand -base64 32`). Changing it invalidates every API key.
+  secretPepper: ""
+  # -- Enterprise: name of a Secret with key `license` mounted as PAYMESH_LICENSE_FILE.
+  licenseSecret: ""
+
+# -- Init container that copies the master key from the Secret into a memory-backed emptyDir with
+# mode 0400 owned by 65532 (PayMesh refuses group-readable key files; Secret volumes with fsGroup are 0440).
+# Any image with `sh`, `cp` and `chmod` works; pin by digest in production.
+keyInit:
+  image: busybox:1.37.0
+  pullPolicy: IfNotPresent
+
+# Common pod settings.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  # fsGroup makes the Secret volume (mode 0440, root:65532) readable by the key-init container.
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: [ALL]
+
+# -- Seconds Kubernetes waits after SIGTERM. PayMesh drains in-flight work within 30 s (TST-OPS-003).
+terminationGracePeriodSeconds: 30
+# -- Optional pre-stop pause (Kubernetes >= 1.30 `sleep` action) so load balancers stop sending traffic
+# before shutdown begins. Counts against terminationGracePeriodSeconds.
+preStopSleepSeconds: 0
+
+probes:
+  startup:
+    httpGet: {path: /health/live, port: http}
+    periodSeconds: 2
+    failureThreshold: 30
+  liveness:
+    httpGet: {path: /health/live, port: http}
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    httpGet: {path: /health/ready, port: http}
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# -- Writable data directory (PAYMESH_DATA_DIR=/var/lib/paymesh): uploads and export files.
+# Without persistence an emptyDir is used (files are lost on restart). With several replicas use a
+# ReadWriteMany volume or object storage support in the core.
+persistence:
+  enabled: false
+  existingClaim: ""
+  storageClass: ""
+  accessModes: [ReadWriteMany]
+  size: 10Gi
+
+api:
+  # -- api replicas (stateless). Keep >= 2 for availability.
+  replicas: 2
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  podAnnotations: {}
+  podLabels: {}
+
+worker:
+  # -- worker replicas. Jobs are claimed with FOR UPDATE SKIP LOCKED, so several workers are safe.
+  replicas: 2
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    # -- Scale on queue depth too. Placeholder: requires prometheus-adapter (or KEDA) to expose the
+    # gauge paymesh_jobs_pending as an External metric.
+    queueDepth:
+      enabled: false
+      metricName: paymesh_jobs_pending
+      # -- Target pending jobs per worker pod.
+      targetAverageValue: "100"
+  pdb:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  podAnnotations: {}
+  podLabels: {}
+
+migrations:
+  # -- Run `paymesh migrate up` as a pre-install/pre-upgrade hook Job (advisory-locked, forward-only).
+  # Take a backup first (`paymesh backup create`, spec 15.5).
+  enabled: true
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  # Suggested for ingress-nginx:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: "1m"          # /hooks needs 1 MiB; PayMesh limits the API to 256 KiB itself
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"     # /v1/events/stream (SSE)
+  #   nginx.ingress.kubernetes.io/proxy-buffering: "off"         # SSE; PayMesh also sends X-Accel-Buffering: no
+  #   nginx.ingress.kubernetes.io/server-snippet: |
+  #     location = /metrics { return 404; }
+  annotations: {}
+  hosts:
+    - host: pay.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+serviceMonitor:
+  # -- Create a Prometheus Operator ServiceMonitor for api and worker /metrics.
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+
+prometheusRule:
+  # -- Create a PrometheusRule with the PayMesh alerts (files/alerts.yml).
+  enabled: false
+  labels: {}
+
+networkPolicy:
+  # -- Restrict ingress and egress of PayMesh pods (requires a CNI that enforces NetworkPolicy).
+  enabled: true
+  ingress:
+    # -- Peers allowed to reach the HTTP port (e.g. the ingress controller namespace). Empty = any source.
+    from: []
+    # -- Additional peers allowed to scrape /metrics (e.g. the monitoring namespace).
+    metricsFrom: []
+  egress:
+    # -- Allow DNS to kube-dns.
+    dns: true
+    database:
+      port: 5432
+      # -- NetworkPolicyPeer list for PostgreSQL (ipBlock / podSelector / namespaceSelector).
+      # Empty = any destination on the port. Tighten this in production.
+      to: []
+    redis:
+      enabled: false
+      port: 6379
+      to: []
+    rabbitmq:
+      enabled: false
+      port: 5672
+      to: []
+    otlp:
+      enabled: false
+      ports: [4317, 4318]
+      to: []
+    providers:
+      # Provider APIs (api and worker) and merchant webhook endpoints (worker) are reached over HTTPS.
+      # NetworkPolicy cannot match host names. For a strict allowlist put provider CIDRs in `cidrs` and set
+      # publicInternet=false; host-name allowlists (adapter manifest egress_hosts) need an egress proxy or a CNI
+      # with FQDN policies (e.g. Cilium toFQDNs). Merchant webhook endpoints are arbitrary public hosts, so the
+      # worker normally needs publicInternet=true; PayMesh additionally blocks private/metadata targets (REQ-WHO-003).
+      ports: [443]
+      cidrs: []
+      publicInternet: true
+      exceptCIDRs:
+        - 0.0.0.0/8
+        - 10.0.0.0/8
+        - 100.64.0.0/10
+        - 127.0.0.0/8
+        - 169.254.0.0/16
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 224.0.0.0/4
+      exceptCIDRsV6:
+        - ::1/128
+        - fc00::/7
+        - fe80::/10
+        - ff00::/8
+    # -- Extra egress rules (list of NetworkPolicyEgressRule).
+    extra: []

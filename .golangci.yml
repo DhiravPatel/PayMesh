@@ -1,0 +1,145 @@
+# golangci-lint v2 configuration (https://golangci-lint.run). Run: `make lint`.
+# Nested modules (sdks/go) are not linted from here; they have their own CI job.
+version: "2"
+
+run:
+  timeout: 10m
+  tests: true
+  # Lint the enterprise code too when it is present.
+  build-tags:
+    - enterprise
+
+linters:
+  default: none
+  enable:
+    # Required by CI policy.
+    - govet
+    - staticcheck
+    - errcheck
+    - gosec
+    - revive
+    - depguard
+    # Cheap, low-noise correctness linters. (misspell is deliberately off: provider vocabularies mix UK and
+    # US spellings, e.g. Adyen "Authorised"/"Cancelled".)
+    - ineffassign
+    - unused
+    - bodyclose
+    - errorlint
+    - rowserrcheck
+    - sqlclosecheck
+    - copyloopvar
+    - nolintlint
+
+  settings:
+    depguard:
+      # Module boundaries (spec REQ-ARC-003 / REQ-ARC-004, docs/dev/IMPLEMENTATION_NOTES.md section 1).
+      # Lax mode: everything not denied is allowed. When an import matches both lists, the longer
+      # (more specific) match wins, so adapters/sdk and adapters/all stay importable from internal/.
+      rules:
+        internal-must-not-import-adapters:
+          list-mode: lax
+          files:
+            - "**/internal/**/*.go"
+          allow:
+            - github.com/paymesh/paymesh/adapters/sdk
+            - github.com/paymesh/paymesh/adapters/all
+          deny:
+            - pkg: github.com/paymesh/paymesh/adapters
+              desc: "internal/ may use adapters only through adapters/sdk (contract) and adapters/all (registration) - REQ-ARC-003"
+        adapters-must-not-import-internal:
+          list-mode: lax
+          files:
+            - "**/adapters/**/*.go"
+          deny:
+            - pkg: github.com/paymesh/paymesh/internal
+              desc: "adapters depend only on adapters/sdk; core internals are not part of the adapter contract - REQ-ARC-004"
+        only-cmd-imports-ee:
+          list-mode: lax
+          files:
+            - $all
+            # cmd/ wires the Enterprise edition in behind `-tags enterprise`.
+            - "!**/cmd/**"
+            # ee/ packages may import each other.
+            - "!**/ee/**"
+          deny:
+            - pkg: github.com/paymesh/paymesh/ee
+              desc: "only cmd/ may import ee/ (separately licensed; the community build must compile with ee/ deleted - REQ-ED-001)"
+
+    errcheck:
+      check-type-assertions: true
+
+    gosec:
+      excludes:
+        # G115 (integer overflow on conversion) is noisy for minor-unit int64 <-> int32 pool sizes;
+        # amounts are validated at the API boundary.
+        - G115
+
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: exported
+          disabled: true
+        - name: increment-decrement
+        - name: var-naming
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+        - name: indent-error-flow
+        - name: errorf
+        - name: empty-block
+        - name: superfluous-else
+        - name: unreachable-code
+        - name: redefines-builtin-id
+
+  exclusions:
+    generated: lax
+    # node_modules may contain stray Go packages; nested modules are linted separately.
+    paths:
+      - web/
+      - sdks/
+      - node_modules/
+    presets:
+      - comments
+      - common-false-positives
+      - std-error-handling
+    rules:
+      # Tests may use weak randomness, fixed test secrets and unchecked helpers.
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
+          - bodyclose
+      # tools/ are maintainer-run release tools: they read the checkout and write publishable
+      # (world-readable) reports into it, and run go/npm/linters named by the tool itself.
+      - path: tools/
+        linters:
+          - gosec
+        text: "G301|G306|G122|G702|G703"
+      # The adapter template is a scaffold copied by `paymesh adapter new`.
+      - path: adapters/template/
+        linters:
+          - unused
+          - revive
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/paymesh/paymesh
+  exclusions:
+    generated: lax
+    paths:
+      - web/
+      - sdks/
+      - node_modules/

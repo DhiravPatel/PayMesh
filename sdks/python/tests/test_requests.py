@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime, timezone
+
+import pytest
+
+import paymesh
+
+from .conftest import PAYMENT, json_response, make_client
+
+UUID4 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+
+def test_create_payment_spec_example() -> None:
+    client, server, _ = make_client([json_response(201, PAYMENT)])
+    payment = client.payments.create(
+        amount=250000,
+        currency="INR",
+        order_id="order_12345",
+        payment_method={"type": "upi", "upi": {"flow": "intent"}},
+        customer={"name": "Customer", "email": "customer@example.com"},
+        return_url="https://merchant.example/payment-result",
+    )
+    req = server.requests[0]
+    assert req.method == "POST"
+    assert str(req.url) == "http://paymesh.test/v1/payments"
+    assert server.body() == {
+        "amount": 250000,
+        "currency": "INR",
+        "order_id": "order_12345",
+        "payment_method": {"type": "upi", "upi": {"flow": "intent"}},
+        "customer": {"name": "Customer", "email": "customer@example.com"},
+        "return_url": "https://merchant.example/payment-result",
+    }
+    assert req.headers["Content-Type"] == "application/json"
+    assert isinstance(payment, paymesh.Payment)
+    assert payment.status == paymesh.PaymentStatus.REQUIRES_CUSTOMER_ACTION
+    assert payment.next_action.type == "upi_intent"
+    assert payment.next_action.upi_intent.intent_url == "upi://pay?pa=x"
+    assert payment.checkout_url == "https://checkout.example/cs_1"
+
+
+def test_standard_headers() -> None:
+    client, server, _ = make_client([json_response(200, PAYMENT)])
+    client.payments.retrieve("pay_1")
+    h = server.requests[0].headers
+    assert h["Authorization"] == "Bearer sk_test_123"
+    assert h["User-Agent"] == "paymesh-python/0.1.0"
+    assert h["PayMesh-Client"] == "python/0.1.0"
+    assert h["PayMesh-Version"] == "2026-12-01"
+    assert h["Accept"] == "application/json"
+    assert "PayMesh-Tenant" not in h
+    assert "Idempotency-Key" not in h  # reads never carry a key
+
+
+def test_api_version_override_client_and_request() -> None:
+    client, server, _ = make_client(
+        [json_response(200, PAYMENT), json_response(200, PAYMENT)], api_version="2027-01-01"
+    )
+    client.payments.retrieve("pay_1")
+    client.payments.retrieve("pay_1", paymesh_version="2027-06-01")
+    assert server.requests[0].headers["PayMesh-Version"] == "2027-01-01"
+    assert server.requests[1].headers["PayMesh-Version"] == "2027-06-01"
+
+
+def test_tenant_and_extra_headers() -> None:
+    client, server, _ = make_client(
+        [json_response(200, PAYMENT), json_response(200, PAYMENT)],
+        tenant="ten_default",
+        default_headers={"X-Default": "1"},
+    )
+    client.payments.retrieve("pay_1")
+    client.payments.retrieve(
+        "pay_1", tenant="ten_other", extra_headers={"X-Request-Id": "abc"}
+    )
+    assert server.requests[0].headers["PayMesh-Tenant"] == "ten_default"
+    assert server.requests[0].headers["X-Default"] == "1"
+    assert server.requests[1].headers["PayMesh-Tenant"] == "ten_other"
+    assert server.requests[1].headers["X-Request-Id"] == "abc"
+
+
+def test_options_are_not_sent_as_params() -> None:
+    client, server, _ = make_client([json_response(201, {"id": "rfd_1", "object": "refund"})])
+    client.refunds.create(
+        payment_id="pay_1",
+        amount=100,
+        idempotency_key="k1",
+        timeout=5,
+        tenant="ten_1",
+        extra_headers={"X-A": "b"},
+        max_retries=0,
+        paymesh_version="2026-12-01",
+    )
+    assert server.body() == {"payment_id": "pay_1", "amount": 100}
+
+
+def test_idempotency_key_generated_uuid4_for_mutations() -> None:
+    client, server, _ = make_client([json_response(201, PAYMENT), json_response(201, PAYMENT)])
+    client.payments.create(amount=1, currency="INR", order_id="o1")
+    client.payments.create(amount=1, currency="INR", order_id="o2")
+    k1 = server.requests[0].headers["Idempotency-Key"]
+    k2 = server.requests[1].headers["Idempotency-Key"]
+    assert UUID4.match(k1) and UUID4.match(k2)
+    assert uuid.UUID(k1).version == 4
+    assert k1 != k2
+
+
+def test_caller_idempotency_key_honoured() -> None:
+    client, server, _ = make_client([json_response(201, PAYMENT)])
+    client.payments.create(
+        amount=1, currency="INR", order_id="o1", idempotency_key="order_12345-attempt-1"
+    )
+    assert server.requests[0].headers["Idempotency-Key"] == "order_12345-attempt-1"
+
+
+@pytest.mark.parametrize(
+    "call,method",
+    [
+        (lambda c: c.customers.update("cus_1", name="A"), "PATCH"),
+        (lambda c: c.customers.delete("cus_1"), "DELETE"),
+        (lambda c: c.admin.routing_policies.update("rtp_1", name="x"), "PUT"),
+        (lambda c: c.payments.sync("pay_1"), "POST"),
+    ],
+)
+def test_idempotency_key_on_all_mutating_methods(call, method) -> None:  # type: ignore[no-untyped-def]
+    client, server, _ = make_client([json_response(200, {"id": "x"})])
+    call(client)
+    assert server.requests[0].method == method
+    assert UUID4.match(server.requests[0].headers["Idempotency-Key"])
+
+
+def test_post_without_params_sends_empty_object_and_delete_sends_no_body() -> None:
+    client, server, _ = make_client([json_response(200, PAYMENT), json_response(200, {})])
+    client.payments.sync("pay_1")
+    client.customers.delete("cus_1")
+    assert server.requests[0].content == b"{}"
+    assert server.requests[1].content == b""
+
+
+def test_default_timeouts_read_10_write_30() -> None:
+    client, server, _ = make_client([json_response(200, PAYMENT), json_response(201, PAYMENT)])
+    client.payments.retrieve("pay_1")
+    client.payments.create(amount=1, currency="INR", order_id="o")
+    assert server.requests[0].extensions["timeout"]["read"] == 10.0
+    assert server.requests[0].extensions["timeout"]["connect"] == 10.0
+    assert server.requests[1].extensions["timeout"]["read"] == 30.0
+
+
+def test_timeouts_configurable() -> None:
+    client, server, _ = make_client(
+        [json_response(200, PAYMENT), json_response(201, PAYMENT), json_response(200, PAYMENT)],
+        read_timeout=2.0,
+        write_timeout=4.0,
+    )
+    client.payments.retrieve("pay_1")
+    client.payments.capture("pay_1")
+    client.payments.retrieve("pay_1", timeout=1.5)
+    assert server.requests[0].extensions["timeout"]["read"] == 2.0
+    assert server.requests[1].extensions["timeout"]["read"] == 4.0
+    assert server.requests[2].extensions["timeout"]["read"] == 1.5
+
+
+def test_query_encoding() -> None:
+    client, server, _ = make_client(
+        [json_response(200, PAYMENT), json_response(200, {"object": "list", "data": []})]
+    )
+    client.payments.retrieve("pay_1", expand=["attempts", "refunds"])
+    client.payments.list(
+        limit=50,
+        status="succeeded",
+        created={"gte": "2026-12-01T00:00:00Z", "lt": datetime(2026, 12, 2, tzinfo=timezone.utc)},
+        outcome_uncertain=False,
+    )
+    q0 = server.requests[0].url.params
+    assert q0.get_list("expand[]") == ["attempts", "refunds"]
+    q1 = server.requests[1].url.params
+    assert q1["limit"] == "50"
+    assert q1["status"] == "succeeded"
+    assert q1["created[gte]"] == "2026-12-01T00:00:00Z"
+    assert q1["created[lt]"] == "2026-12-02T00:00:00.000Z"
+    assert q1["outcome_uncertain"] == "false"
+
+
+def test_keyword_param_from_underscore() -> None:
+    client, server, _ = make_client([json_response(200, {"to": "x", "rows": []})])
+    summary = client.admin.analytics.summary(from_="2026-11-01", to="2026-12-01", group_by="connection,method")
+    q = server.requests[0].url.params
+    assert q["from"] == "2026-11-01"
+    assert q["to"] == "2026-12-01"
+    assert str(server.requests[0].url.path) == "/v1/admin/analytics/summary"
+    assert isinstance(summary, paymesh.AnalyticsSummary)
+
+
+def test_base_url_normalisation_and_path_escaping() -> None:
+    client, server, _ = make_client([json_response(200, PAYMENT)])
+    client.base_url = client._normalise_base_url("http://paymesh.test/v1/")
+    client.payments.retrieve("pay/../x")
+    assert server.requests[0].url.raw_path == b"/v1/payments/pay%2F..%2Fx"
+
+
+def test_empty_path_param_rejected() -> None:
+    client, _, _ = make_client([])
+    with pytest.raises(ValueError):
+        client.payments.retrieve("")
+
+
+def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PAYMESH_SECRET_KEY", "sk_test_env")
+    client = paymesh.Client()
+    assert client.api_key == "sk_test_env"
+    assert client.base_url == "http://localhost:8080"
+    monkeypatch.delenv("PAYMESH_SECRET_KEY")
+    with pytest.raises(ValueError):
+        paymesh.Client()
+
+
+@pytest.mark.parametrize(
+    "call,method,path",
+    [
+        (lambda c: c.checkout.sessions.create(amount=1, currency="INR", order_id="o"), "POST", "/v1/checkout/sessions"),
+        (lambda c: c.checkout.sessions.expire("cs_1"), "POST", "/v1/checkout/sessions/cs_1/expire"),
+        (lambda c: c.payments.confirm("pay_1"), "POST", "/v1/payments/pay_1/confirm"),
+        (lambda c: c.payments.cancel("pay_1", reason="duplicate"), "POST", "/v1/payments/pay_1/cancel"),
+        (lambda c: c.payments.review("pay_1", decision="approve"), "POST", "/v1/payments/pay_1/review"),
+        (lambda c: c.payments.timeline("pay_1"), "GET", "/v1/payments/pay_1/timeline"),
+        (lambda c: c.refunds.cancel("rfd_1"), "POST", "/v1/refunds/rfd_1/cancel"),
+        (lambda c: c.customers.delete_payment_method("cus_1", "pmt_1"), "DELETE", "/v1/customers/cus_1/payment_methods/pmt_1"),
+        (lambda c: c.payment_links.deactivate("plink_1"), "POST", "/v1/payment_links/plink_1/deactivate"),
+        (lambda c: c.mandates.create_execution("mdt_1", amount=100), "POST", "/v1/mandates/mdt_1/executions"),
+        (lambda c: c.mandates.revoke("mdt_1"), "POST", "/v1/mandates/mdt_1/revoke"),
+        (lambda c: c.disputes.submit_evidence("dp_1", text="x"), "POST", "/v1/disputes/dp_1/evidence"),
+        (lambda c: c.disputes.accept("dp_1"), "POST", "/v1/disputes/dp_1/accept"),
+        (lambda c: c.events.retrieve("evt_1"), "GET", "/v1/events/evt_1"),
+        (lambda c: c.admin.connections.override_health("conn_1", method="upi", state="forced_open"), "POST", "/v1/admin/connections/conn_1/health/override"),
+        (lambda c: c.admin.connections.rotate_credentials("conn_1"), "POST", "/v1/admin/connections/conn_1/rotate_credentials"),
+        (lambda c: c.admin.routing_policies.simulate(payment={"amount": 1}), "POST", "/v1/admin/routing/simulate"),
+        (lambda c: c.admin.routing_policies.rollback("rtp_1", version=3), "POST", "/v1/admin/routing_policies/rtp_1/rollback"),
+        (lambda c: c.admin.routing_decisions.replay("rd_1"), "POST", "/v1/admin/routing/decisions/rd_1/replay"),
+        (lambda c: c.admin.webhook_endpoints.rotate_secret("we_1", overlap_hours=24), "POST", "/v1/admin/webhook_endpoints/we_1/rotate_secret"),
+        (lambda c: c.admin.events.redeliver("evt_1", endpoint_id="we_1"), "POST", "/v1/admin/events/evt_1/redeliver"),
+        (lambda c: c.admin.api_keys.roll("key_1"), "POST", "/v1/admin/api_keys/key_1/roll"),
+        (lambda c: c.admin.reconciliation.resolve_item("ri_1", resolution="accepted"), "POST", "/v1/admin/reconciliation/items/ri_1/resolve"),
+        (lambda c: c.admin.reconciliation.fee_audit(connection_id="conn_1"), "GET", "/v1/admin/reconciliation/fee_audit"),
+        (lambda c: c.admin.analytics.overview(), "GET", "/v1/admin/analytics/overview"),
+        (lambda c: c.admin.analytics.timeseries(metric="success_rate", interval="hour"), "GET", "/v1/admin/analytics/timeseries"),
+    ],
+)
+def test_routes(call, method, path) -> None:  # type: ignore[no-untyped-def]
+    client, server, _ = make_client([json_response(200, {"id": "x"})])
+    call(client)
+    assert server.requests[0].method == method
+    assert server.requests[0].url.path == path

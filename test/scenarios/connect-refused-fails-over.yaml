@@ -1,0 +1,15 @@
+# Nothing reached the first provider, so failing over to the second is safe (05 §5.3.2).
+name: connect-refused-fails-over
+tags: [fast]
+tenant: { connections: [primary: {}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 120000, method: { type: card, card: {} } }
+  - provider: primary
+    on: create
+    do: connect_refused
+  - expect:
+      attempts: 2
+      attempts.0.status: failed
+      provider_calls: { primary.create: 1, secondary.create: 1 }
+      provider_payments: { primary: 0, secondary: 1 }

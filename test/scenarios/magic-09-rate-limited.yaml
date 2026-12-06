@@ -1,0 +1,19 @@
+# Magic amount ending 09: the provider answers 429 with Retry-After: 2 (not processed). PayMesh
+# records provider_rate_limited and, the request not having been processed, fails over.
+name: magic-09-rate-limited
+tenant: { connections: [primary: {}, secondary: {sandbox_scenario: success_after_action}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250009, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: requires_customer_action
+      attempts: 2
+      attempts.0.status: failed
+      attempts.0.reached_provider: "yes"
+      attempts.0.failure_code: provider_rate_limited
+      provider_calls: { primary.create: 1, secondary.create: 1 }
+      provider_payments: { primary: 0, secondary: 1 }
+  - customer: approve
+  - expect:
+      payment.status: succeeded
+      events: [payment.created, payment.attempt_failed, payment.processing, payment.requires_action, payment.succeeded]

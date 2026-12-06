@@ -1,0 +1,24 @@
+# Magic amount ending 03: the provider reports processing and succeeds 30 s later
+# (processing -> succeeded), delivered by its webhook.
+name: magic-03-delayed-success
+steps:
+  - create_payment: { amount: 250003, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: processing
+      payment.outcome_uncertain: false
+      payment.next_action: null
+      attempts.0.status: processing
+      events: [payment.created, payment.processing]
+      merchant_webhooks_delivered: 2
+  - advance_clock: 29s
+  - expect: { payment.status: processing }
+  - advance_clock: 1s
+  - expect:
+      payment.status: succeeded
+      payment.amount_captured: 250003
+      attempts: 1
+      attempts.0.status: succeeded
+      events: [payment.created, payment.processing, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_webhooks_sent: 1
+      provider_calls: { sandbox.create: 1 }

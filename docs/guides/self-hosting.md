@@ -1,0 +1,152 @@
+# Self-hosting PayMesh
+
+PayMesh is one binary, `paymesh`, with PostgreSQL as its only required dependency. Redis and
+RabbitMQ are optional accelerators and are never needed for payment correctness.
+
+## Process modes
+
+| Mode | Command | Responsibility |
+|---|---|---|
+| api | `paymesh serve api` | Merchant and admin API, inbound provider webhooks (`/hooks/...`), checkout, dashboard |
+| worker | `paymesh serve worker` | Outbox dispatch, webhook delivery, status polling, reconciliation, scheduled jobs |
+| all | `paymesh serve all` | api + worker in one process (default, `PAYMESH_MODE=all`) |
+| migrate | `paymesh migrate up` | Database migrations (advisory lock; concurrent runs wait) |
+
+All durable work is scheduled in PostgreSQL and claimed with `FOR UPDATE SKIP LOCKED`, so any
+number of worker replicas is safe.
+
+## Topologies
+
+### Single node (Community default)
+
+```text
+Caddy/Nginx (TLS) ─► paymesh serve all ─► PostgreSQL 15+
+                               └─ optional Redis
+```
+
+Sizing is a placeholder until load-test results are published: start with 2 vCPU, 4 GB RAM,
+40 GB SSD for an estimated 50k payments/day; a 4 vCPU / 8 GB node with PostgreSQL on the same host
+is expected to handle tens of payments per second. These numbers are explicitly unbenchmarked;
+published figures will come from the load profiles in `test/load/k6/` with hardware details.
+
+### High availability
+
+```text
+Load balancer
+   ├─ api replicas (N ≥ 2, stateless)
+   └─ worker replicas (N ≥ 2)
+PostgreSQL primary + synchronous standby (Patroni or a managed service)
+Optional Redis (Sentinel), optional RabbitMQ (quorum queues)
+```
+
+Use the same image and configuration for every replica; only `PAYMESH_MODE` differs.
+
+## Deployment options
+
+| Option | Location | Notes |
+|---|---|---|
+| Docker Compose | [`deploy/compose/`](../../deploy/compose/README.md) | `paymesh` (all mode), `postgres`, init `migrate` service; profiles `redis`, `rabbitmq`, `observability`, `caddy` |
+| Kubernetes (Helm) | [`deploy/helm/paymesh/`](../../deploy/helm/paymesh) | Separate api/worker Deployments, HPA, PDBs, NetworkPolicies, migration Job as pre-install/pre-upgrade hook, optional ServiceMonitor |
+| systemd | [`deploy/systemd/`](../../deploy/systemd) | `paymesh-api.service`, `paymesh-worker.service`, hardened units, `EnvironmentFile=/etc/paymesh/paymesh.env` |
+| Container image | `ghcr.io/paymesh/paymesh:<version>` | Distroless static, non-root UID 65532, read-only root filesystem friendly |
+| Binaries | Release page | linux/amd64, linux/arm64, darwin/arm64 (development); signed, with checksums and SBOM |
+
+### Helm
+
+```bash
+helm install paymesh deploy/helm/paymesh -f my-values.yaml
+```
+
+The chart expects a Secret with keys `database-url`, `master-key` and `secret-pepper` (or creates
+one from values; `existingSecret` is supported). The master key is mounted read-only at
+`/etc/paymesh/keys/master.key`. Probes use `/health/live` and `/health/ready`; termination grace
+is 30 s so in-flight requests finish during rolling updates.
+
+### systemd
+
+Install the binary at `/usr/local/bin/paymesh`, create a `paymesh` system user, data directory
+`/var/lib/paymesh`, configuration `/etc/paymesh/paymesh.env`, and the master key
+`/etc/paymesh/master.key` (owner `paymesh`, mode `0400`). Run `paymesh migrate up` before starting
+`paymesh-api` and `paymesh-worker`.
+
+## Reverse proxy and TLS
+
+PayMesh speaks plain HTTP on `PAYMESH_HTTP_ADDR` (default `:8080`); terminate TLS 1.2+ in front of
+it. Ready-made configurations: [`deploy/caddy/Caddyfile`](../../deploy/caddy/Caddyfile) (automatic
+certificates) and [`deploy/nginx/paymesh.conf`](../../deploy/nginx/paymesh.conf).
+
+Requirements for any proxy:
+
+- HSTS on the dashboard and hosted checkout.
+- Body size limits: 256 KiB for the API, 1 MiB for `/hooks/` (PayMesh enforces the same limits and
+  returns `413`).
+- No response buffering for `/v1/events/stream` (Server-Sent Events used by `paymesh listen`).
+- Pass `X-Forwarded-For` / `X-Forwarded-Proto`, and list the proxy's addresses in
+  `PAYMESH_TRUSTED_PROXIES` (only those CIDRs may set `X-Forwarded-For`).
+- `PAYMESH_PUBLIC_BASE_URL` must be the external HTTPS URL; it is used to build provider webhook
+  URLs (`/hooks/{provider_code}/{connection_id}`), checkout URLs and return URLs.
+- `/metrics` and `/health/details` should not be exposed publicly.
+
+## Configuration essentials
+
+Full list: [configuration reference](../reference/configuration.md). Environment variables
+override `paymesh.yaml`; startup fails closed on invalid configuration.
+
+| Variable | Production guidance |
+|---|---|
+| `PAYMESH_ENVIRONMENT_MODE` | `production` (default). `development` enables the sandbox by default and permits an `http://` public URL. |
+| `PAYMESH_DATABASE_URL` | PostgreSQL 15+ DSN with TLS where the network is shared |
+| `PAYMESH_PUBLIC_BASE_URL` | External HTTPS URL |
+| `PAYMESH_KEK_PROVIDER` / `PAYMESH_MASTER_KEY_FILE` | `file` with a 32-byte key file, mode `0400`, owned by the service user; or `vault_transit` |
+| `PAYMESH_SECRET_PEPPER` | Required in production. Server pepper for API key verifiers (at least 32 random bytes, base64). Changing it invalidates every API key, so back it up. |
+| `PAYMESH_SANDBOX_ENABLED` | `false` in production |
+| `PAYMESH_TRUSTED_PROXIES` | Your proxy CIDRs only |
+| `PAYMESH_SESSION_SECURE_COOKIE` | `true` (automatic when the public URL is HTTPS) |
+| `PAYMESH_DATA_DIR` | Persistent, backed-up path for uploaded reconciliation files and exports |
+
+## Keys and secrets
+
+PayMesh encrypts provider credentials and webhook secrets with per-tenant data keys wrapped by a
+key-encryption key (KEK) that never enters the database:
+
+| KEK provider | Edition | Notes |
+|---|---|---|
+| Local master key file (`file`) | Community | Default. 32 bytes, mode `0400`. |
+| Environment variable (`env`) | Community | Containers; discouraged on shared hosts |
+| HashiCorp Vault / OpenBao Transit (`vault_transit`) | Community | KEK never leaves Vault |
+| AWS KMS, GCP KMS, Azure Key Vault, PKCS#11 | Enterprise / Cloud | |
+
+**Back up the master key separately from database backups.** A database backup is useless without
+the key, and a backup that contains both defeats the encryption. A restore drill must use both.
+Rotate data keys with `paymesh keys rotate-dek --all`: fields are re-encrypted and retired keys
+destroyed. To change the KEK, configure the new master key and run
+`paymesh keys rewrap --old-master-key-file <previous key>`, which re-wraps every data and lookup
+key. Backups made before the change stay encrypted under the previous key: keep it in the secret
+store for as long as you retain those backups (30 days by default), and restore them with
+`paymesh backup restore --old-master-key-file <previous key>`. `paymesh keys reindex-lookups --all --rotate` replaces the keys behind e-mail and phone
+search hashes (see the [threat model](../security/threat-model.md), "Key hierarchy and rotation").
+
+## Operations
+
+- Health: `/health/live` (process up), `/health/ready` (DB reachable, migrations at the expected
+  version, master key loaded), `/health/details` (admin only).
+- Metrics: Prometheus at `/metrics` ([metric reference](../reference/metrics.md)); traces via
+  `PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT`; structured JSON logs with secrets and PII redacted.
+- `paymesh doctor` checks the database, migrations, key file permissions, clock skew, egress to
+  configured providers and TLS. Run it after every install and upgrade.
+- Backups: `paymesh backup create` writes an encrypted `pg_dump` archive (AES-256-GCM under a
+  per-backup key wrapped by the master key; there is no unencrypted mode), and `paymesh backup
+  verify --scratch-database-url` runs the restore drill that makes it valid. Restoring needs the
+  master key that was active when the backup was taken and the pepper. See
+  [backup and restore](../operations/backup-restore.md); invariants after restore with
+  `paymesh verify invariants`.
+- Upgrades: [upgrading](upgrading.md).
+- Incidents: [runbooks](../operations/runbooks/README.md). SLO guidance:
+  [SLOs](../operations/slo.md).
+- Run NTP on every host; clock skew breaks webhook signature verification.
+- Restrict egress to your providers' hosts (each adapter manifest declares its `egress_hosts`).
+
+## Telemetry
+
+The Community Edition sends no telemetry. `PAYMESH_TELEMETRY=off` is the default; any opt-in
+telemetry is documented field by field.

@@ -1,0 +1,12 @@
+# Magic amount ending 11: the success webhook is followed by a stale "processing" one. The
+# payment never moves backwards and no extra event is emitted.
+name: magic-11-out-of-order-webhooks
+steps:
+  - create_payment: { amount: 250011, method: { type: upi, upi: { flow: intent } } }
+  - advance_clock: 3s
+  - expect:
+      payment.status: succeeded
+      attempts.0.status: succeeded
+      provider_webhooks_sent: 2
+      events: [payment.created, payment.processing, payment.succeeded]
+      merchant_webhooks_delivered: 3

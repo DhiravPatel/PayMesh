@@ -1,0 +1,571 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/paymesh/paymesh/adapters/all"
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/internal/admin"
+	"github.com/paymesh/paymesh/internal/analytics"
+	"github.com/paymesh/paymesh/internal/api"
+	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/checkout"
+	"github.com/paymesh/paymesh/internal/config"
+	"github.com/paymesh/paymesh/internal/connections"
+	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/disputes"
+	"github.com/paymesh/paymesh/internal/edition"
+	"github.com/paymesh/paymesh/internal/exports"
+	"github.com/paymesh/paymesh/internal/files"
+	"github.com/paymesh/paymesh/internal/health"
+	"github.com/paymesh/paymesh/internal/healthsync"
+	"github.com/paymesh/paymesh/internal/httpx"
+	"github.com/paymesh/paymesh/internal/idempotency"
+	"github.com/paymesh/paymesh/internal/jobs"
+	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/recon"
+	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/retention"
+	"github.com/paymesh/paymesh/internal/risk"
+	"github.com/paymesh/paymesh/internal/tenant"
+	"github.com/paymesh/paymesh/internal/vault"
+	"github.com/paymesh/paymesh/internal/webhooks"
+	"github.com/paymesh/paymesh/migrations"
+)
+
+// cmdServe runs the API, the worker or both (02 §2.2).
+func cmdServe(ctx context.Context, args []string) error {
+	fs := newFlags("serve", "[api|worker|all] [-config file]")
+	file := fs.String("config", "", "config file")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 1 {
+		fs.Usage()
+		return errUsage
+	}
+	c, err := loadConfig(*file, false)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() == 1 {
+		c.Mode = fs.Arg(0)
+	}
+	switch c.Mode {
+	case "api", "worker", "all":
+	default:
+		return &exitError{code: 2, msg: fmt.Sprintf("serve: unknown mode %q (api, worker or all)", c.Mode)}
+	}
+	return serve(ctx, c)
+}
+
+// cmdSandboxStart runs everything locally with the sandbox and seed data (13 §13.5): it
+// initialises the installation if needed (first tenant, owner, test keys, sandbox connection),
+// then serves api + worker in development mode.
+func cmdSandboxStart(ctx context.Context, args []string) error {
+	fs := newFlags("sandbox start", "[--admin-email you@example.com] [-config file]")
+	file := fs.String("config", "", "config file")
+	email := fs.String("admin-email", "admin@localhost", "owner email of the seeded tenant (used only on first start)")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	for k, v := range map[string]string{"PAYMESH_ENVIRONMENT_MODE": "development", "PAYMESH_SANDBOX_ENABLED": "true",
+		"PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS": "true", "PAYMESH_MODE": "all"} {
+		if os.Getenv(k) == "" {
+			_ = os.Setenv(k, v)
+		}
+	}
+	if os.Getenv("PAYMESH_ENVIRONMENT_MODE") != "development" {
+		return &exitError{code: 2, msg: "sandbox start is for local development (PAYMESH_ENVIRONMENT_MODE=development)"}
+	}
+	initArgs := []string{"--admin-email", *email}
+	if *file != "" {
+		initArgs = append(initArgs, "-config", *file)
+	}
+	// init is idempotent: on later starts it reuses the tenant and creates nothing new.
+	if err := cmdInit(ctx, initArgs); err != nil {
+		return fmt.Errorf("sandbox start: %w", err)
+	}
+	serveArgs := []string{"all"}
+	if *file != "" {
+		serveArgs = append(serveArgs, "-config", *file)
+	}
+	return cmdServe(ctx, serveArgs)
+}
+
+// deriveKey derives a purpose-specific key from the secret pepper, so every replica computes
+// the same key and no extra secret needs configuring.
+func deriveKey(pepper []byte, purpose string) []byte {
+	m := hmac.New(sha256.New, pepper)
+	m.Write([]byte("paymesh:" + purpose))
+	return m.Sum(nil)
+}
+
+// replicaID names this process in shared state (breaker snapshots, job claims in logs).
+func replicaID() string {
+	h, err := os.Hostname()
+	if err != nil || h == "" {
+		h = "paymesh"
+	}
+	return fmt.Sprintf("%s-%d", h, os.Getpid())
+}
+
+// stack is the wired application.
+type stack struct {
+	c        *config.Config
+	log      *slog.Logger
+	d        *db.DB
+	lookup   *db.DB // see openLookupDB
+	v        *vault.Vault
+	kek      vault.KEK
+	ed       edition.Provider
+	sbx      *all.Sandbox
+	reg      *registry.Registry
+	mon      *health.Monitor
+	tenants  *tenant.Cache
+	eng      *payments.Engine
+	hooks    *webhooks.Service
+	checkout *checkout.Service
+	disputes *disputes.Service
+	files    *files.Service
+	recon    *recon.Service
+	analytic *analytics.Service
+	exports  *exports.Service
+	retain   *retention.Service
+	conns    *connections.Service
+	admin    *admin.Service
+}
+
+func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, error) {
+	s := &stack{c: c, log: log}
+	d, err := openDB(ctx, c, "paymesh-"+c.Mode)
+	if err != nil {
+		return nil, err
+	}
+	s.d = d
+	fail := func(err error) (*stack, error) {
+		if s.lookup != nil {
+			s.lookup.Close()
+		}
+		d.Close()
+		return nil, err
+	}
+	// Short cache-miss reads (connections, tenants) that happen inside open transactions use
+	// their own pool, so concurrent requests cannot exhaust the main pool and deadlock it.
+	if s.lookup, err = openLookupDB(ctx, c, "paymesh-"+c.Mode+"-lookup"); err != nil {
+		return fail(err)
+	}
+	if err := checkMigrations(ctx, c, d, log); err != nil {
+		return fail(err)
+	}
+	if s.v, s.kek, err = openVault(ctx, c, d); err != nil {
+		return fail(err)
+	}
+	if s.ed, err = loadEdition(ctx, c, d); err != nil {
+		return fail(fmt.Errorf("licence: %w", err))
+	}
+	pep := pepper(c, s.kek)
+	if len(c.SecretPepper) == 0 {
+		if !c.Development() {
+			return fail(errors.New("PAYMESH_SECRET_PEPPER is required in production (API keys, risk counters and page tokens are keyed by it)"))
+		}
+		log.Warn("PAYMESH_SECRET_PEPPER is not set: using a development pepper derived from the KEK id")
+	}
+
+	providers := all.Providers()
+	if c.SandboxEnabled {
+		s.sbx = all.NewSandbox(all.SandboxConfig{Pool: d.Pool, BaseURL: c.BaseURL()})
+		providers = append(providers, s.sbx)
+	}
+	if s.reg, err = registry.New(d, s.v, providers, c.BaseURL(), c.SandboxEnabled, log); err != nil {
+		return fail(err)
+	}
+	s.reg.Lookup = s.lookup
+	s.mon = health.New(health.Config{}, nil)
+	facts := &risk.PGFacts{DB: d, Pepper: pep}
+	s.tenants = &tenant.Cache{DB: s.lookup, TTL: 10 * time.Second}
+	enterprise := edition.Func(s.ed, edition.FeatureAdvancedRouting)
+
+	s.eng = payments.New(d, s.v, s.reg, s.mon, &risk.Engine{Facts: facts}, facts, s.tenants, c.BaseURL(),
+		deriveKey(pep, "payment-page-token"), log)
+	s.eng.Enterprise = enterprise
+
+	s.files = files.New(d, s.v)
+	s.disputes = disputes.New(disputes.Config{DB: d, Registry: s.reg, Files: evidenceStore{s.files}, Log: log})
+	s.hooks = webhooks.New(webhooks.Config{DB: d, Vault: s.v, Registry: s.reg, Log: log,
+		Apply: func(ctx context.Context, conn *registry.Conn, o sdk.Observation) error {
+			if o.Kind == sdk.ObsDispute {
+				return s.disputes.Apply(ctx, conn, o)
+			}
+			return s.eng.ApplyObservation(ctx, conn, o)
+		},
+		IsUnmatched: func(err error) bool {
+			return errors.Is(err, payments.ErrUnmatched) || errors.Is(err, disputes.ErrUnmatched) || errors.Is(err, disputes.ErrAmbiguous)
+		},
+		AllowPrivate:      c.WebhookAllowPrivateNetworks,
+		MaxAttempts:       c.WebhookMaxAttempts,
+		InboundRetention:  c.InboundPayloadRetention,
+		DefaultAPIVersion: api.CurrentAPIVersion,
+		OnEndpointDisabled: func(_ context.Context, sc db.Scope, endpointID, url, reason string) {
+			// The owner is notified in the dashboard (home warning from the overview's
+			// webhook_health.disabled_endpoints; reason and Re-enable on the endpoint page).
+			// There is no e-mail sender; this log line alerts operators.
+			log.Warn("webhook endpoint disabled automatically", "tenant_id", sc.TenantID, "environment", sc.Environment,
+				"endpoint_id", endpointID, "url", url, "reason", reason)
+		},
+	})
+	if s.checkout, err = checkout.New(checkout.Config{DB: d, Engine: s.eng, Health: s.mon, Log: log}); err != nil {
+		return fail(err)
+	}
+	s.eng.SessionHook = s.checkout.Hook()
+	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Log: log})
+	s.admin = admin.New(admin.Config{DB: d, Registry: s.reg, Health: s.mon, Facts: facts, Enterprise: enterprise, Log: log})
+	s.recon = recon.New(d, s.reg, s.files, s.eng, log)
+	s.analytic = analytics.New(d, log)
+	s.exports = exports.New(d, s.v, s.files, log)
+	s.retain = retention.New(d, log)
+
+	if s.sbx != nil {
+		reg := s.reg
+		s.sbx.SetHooks(s.hooks.SandboxDeliver, func(ctx context.Context, id string) (sdk.Connection, error) {
+			c, err := reg.GetAny(ctx, id)
+			if err != nil {
+				return sdk.Connection{}, err
+			}
+			return reg.SDKConn(c), nil
+		})
+	}
+	return s, nil
+}
+
+// checkMigrations applies pending migrations in development and refuses to start otherwise
+// (15 §15.5: production upgrades run `paymesh migrate up` first, as a separate step).
+func checkMigrations(ctx context.Context, c *config.Config, d *db.DB, log *slog.Logger) error {
+	if c.Development() {
+		applied, err := d.Migrate(ctx, migrations.FS, func(f string, a ...any) { log.Info(fmt.Sprintf(f, a...)) })
+		if err != nil {
+			return fmt.Errorf("migrations: %w", err)
+		}
+		if len(applied) > 0 {
+			log.Info("migrations applied (development mode)", "count", len(applied))
+		}
+		return nil
+	}
+	_, pending, err := d.MigrationStatus(ctx, migrations.FS)
+	if err != nil {
+		return fmt.Errorf("migration status: %w", err)
+	}
+	if len(pending) > 0 {
+		return &exitError{code: 3, msg: fmt.Sprintf("%d migration(s) pending: run 'paymesh migrate up' before starting", len(pending))}
+	}
+	return nil
+}
+
+// evidenceStore adapts the files service to disputes.FileStore.
+type evidenceStore struct{ f *files.Service }
+
+const maxEvidenceFile = 8 << 20
+
+func (e evidenceStore) ReadFile(ctx context.Context, sc db.Scope, id string) (sdk.EvidenceFile, error) {
+	data, f, err := e.f.ReadAll(ctx, sc, id, maxEvidenceFile)
+	if err != nil {
+		return sdk.EvidenceFile{}, err
+	}
+	if f.Purpose != files.PurposeDisputeEvidence {
+		return sdk.EvidenceFile{}, fmt.Errorf("file %s was not uploaded as dispute evidence", id)
+	}
+	return sdk.EvidenceFile{Name: f.Filename, ContentType: f.ContentType, Data: data}, nil
+}
+
+// licenseModule serves GET /v1/admin/license (REQ-ED-003).
+type licenseModule struct{ ed edition.Provider }
+
+func (l licenseModule) Routes(m httpx.Mux) {
+	httpx.Route(m, "GET /v1/admin/license", func(w http.ResponseWriter, r *http.Request) error {
+		httpx.OK(w, l.ed.Status())
+		return nil
+	})
+}
+
+// hookRoutes mounts the public inbound provider webhook endpoint.
+type hookRoutes struct{ s *webhooks.Service }
+
+func (h hookRoutes) Routes(m httpx.Mux) { h.s.HookRoutes(m) }
+
+// cachedProbe runs a KEK round trip at most every 30 s (readiness is polled often; Vault
+// Transit is a network call).
+type cachedProbe struct {
+	k   vault.KEK
+	mu  sync.Mutex
+	at  time.Time
+	err error
+}
+
+func (p *cachedProbe) check(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if time.Since(p.at) < 30*time.Second {
+		return p.err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	p.err, p.at = vault.Probe(cctx, p.k), time.Now()
+	return p.err
+}
+
+func (s *stack) apiServer() (*api.Server, error) {
+	d := s.d
+	pep := pepper(s.c, s.kek)
+	enc, dec := mfaCrypto(s.v)
+	probe := &cachedProbe{k: s.kek}
+	cfg := api.Config{
+		DB:          d,
+		Keys:        auth.NewKeys(d, pep),
+		Users:       &auth.Users{DB: d, EncryptMFA: enc, DecryptMFA: dec},
+		Idempotency: &idempotency.Store{DB: d, Retention: s.c.IdempotencyRetention},
+		Payments:    s.eng,
+		Tenants:     s.tenants,
+		Sandbox:     s.sbx,
+		AuthenticateClientSecret: func(ctx context.Context, sessionID, secret string) (*auth.Principal, error) {
+			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
+		},
+		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.files, s.recon,
+			s.analytic, s.exports, licenseModule{s.ed}},
+		Logger:  s.log,
+		Version: version,
+		PageKey: deriveKey(pep, "api-page-key"),
+		ReadyChecks: map[string]func(ctx context.Context) error{
+			"kek": probe.check,
+		},
+		HealthDetails: map[string]func(ctx context.Context) (any, error){
+			"webhooks": func(ctx context.Context) (any, error) { return s.hooks.Stats(ctx) },
+			"breakers_open": func(context.Context) (any, error) {
+				n := 0
+				for _, st := range s.mon.States() {
+					if st.State == "open" || st.State == "forced_open" {
+						n++
+					}
+				}
+				return n, nil
+			},
+			"jobs_pending":       s.count(`SELECT count(*) FROM jobs WHERE failed_at IS NULL AND run_at <= now()`),
+			"jobs_dead":          s.count(`SELECT count(*) FROM jobs WHERE failed_at IS NOT NULL`),
+			"outbox_lag_seconds": s.count(`SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0)::bigint FROM outbox_events WHERE dispatched_at IS NULL`),
+			"license":            func(context.Context) (any, error) { return s.ed.Status(), nil },
+		},
+	}
+	if s.sbx != nil {
+		sbx := s.sbx
+		cfg.OnSandboxClockAdvance = func(ctx context.Context, _ string, _ time.Duration) error {
+			// Simulated provider events that became due are resolved and their webhooks
+			// delivered now; PayMesh's own timers keep real time.
+			return sbx.Tick(ctx)
+		}
+	}
+	cfg.ApplyConfig(s.c)
+	return api.New(cfg)
+}
+
+// count returns a health detail reading one number.
+func (s *stack) count(q string) func(ctx context.Context) (any, error) {
+	return func(ctx context.Context) (any, error) {
+		var n int64
+		err := s.d.System(ctx, func(tx db.Tx) error { return tx.QueryRow(ctx, q).Scan(&n) })
+		return n, err
+	}
+}
+
+// worker registers every background job.
+func (s *stack) worker() *jobs.Runner {
+	r := jobs.NewRunner(s.d, s.c.WorkerConcurrency, s.log)
+	s.eng.Register(r)
+	s.hooks.Register(r)
+	s.checkout.Register(r)
+	s.disputes.Register(r)
+	s.recon.Register(r)
+	s.analytic.Register(r)
+	s.exports.Register(r)
+	s.retain.Register(r)
+	// Previous secret versions (credential and webhook-secret rotation overlap) are destroyed
+	// once their overlap ends (09 §9.1.4).
+	r.Handle("vault.expire_previous", time.Minute, func(ctx context.Context, _ *jobs.Job) error {
+		n, err := s.v.ExpirePrevious(ctx)
+		if n > 0 {
+			s.log.Info("previous secret versions destroyed", "count", n)
+		}
+		return err
+	})
+	r.Every(jobs.Cron{Kind: "vault.expire_previous", Interval: 5 * time.Minute})
+	return r
+}
+
+func serve(ctx context.Context, c *config.Config) error {
+	log := newLogger(c.LogLevel).With("mode", c.Mode, "replica", replicaID())
+	stopTracing, err := startTracing(c, log)
+	if err != nil {
+		return err
+	}
+	defer stopTracing() // runs last: after the HTTP server, the workers and the request logs
+	if c.RedisURL != "" || c.RabbitMQURL != "" {
+		log.Info("PAYMESH_REDIS_URL / PAYMESH_RABBITMQ_URL are not used by this release: PostgreSQL carries queues and shared state")
+	}
+	s, err := build(ctx, c, log)
+	if err != nil {
+		return err
+	}
+	defer s.d.Close()
+	defer s.lookup.Close()
+	st := s.ed.Status()
+	log.Info("starting PayMesh", "edition", editionName, "license_state", st.State,
+		"sandbox", c.SandboxEnabled, "base_url", c.BaseURL(), "addr", c.HTTPAddr)
+	if st.Problem != "" {
+		log.Warn("licence problem", "problem", st.Problem)
+	}
+
+	runCtx, cancelRun := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRun()
+	var bg sync.WaitGroup
+	goBG := func(fn func()) {
+		bg.Add(1)
+		go func() { defer bg.Done(); fn() }()
+	}
+	goBG(func() { s.reg.Listen(runCtx) })
+	hsync := &healthsync.Syncer{DB: s.d, Monitor: s.mon, Replica: replicaID(), Log: log}
+	goBG(func() { hsync.Run(runCtx) })
+
+	var handler http.Handler
+	var srv *api.Server
+	if c.Mode == "api" || c.Mode == "all" {
+		if srv, err = s.apiServer(); err != nil {
+			return err
+		}
+		handler = srv.Handler()
+	} else {
+		handler = workerHealth(s)
+	}
+
+	var runner *jobs.Runner
+	runnerDone := make(chan struct{})
+	if c.Mode == "worker" || c.Mode == "all" {
+		runner = s.worker()
+		go func() {
+			defer close(runnerDone)
+			if err := runner.Run(runCtx); err != nil {
+				log.Error("job runner stopped", "error", err)
+			}
+		}()
+		if s.sbx != nil {
+			goBG(func() { sandboxTicker(runCtx, s, log) })
+		}
+	} else {
+		close(runnerDone)
+	}
+
+	hs := &http.Server{
+		Addr:              c.HTTPAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		// No overall Read/WriteTimeout: the SSE event stream is long-lived. The API applies its
+		// own per-request deadlines and body limits.
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 64 << 10,
+		ErrorLog:       slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	ln, err := net.Listen("tcp", c.HTTPAddr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", c.HTTPAddr, err)
+	}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- hs.Serve(ln) }()
+	log.Info("listening", "addr", ln.Addr().String())
+
+	select {
+	case <-ctx.Done():
+		log.Info("shutting down")
+	case err := <-serveErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Error("http server failed", "error", err)
+		}
+	}
+	// Graceful shutdown: stop accepting requests and finish in-flight ones, stop the SSE
+	// streams and delivery pumps, let running jobs finish, then flush request logs.
+	shCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s.hooks.Close()
+	if err := hs.Shutdown(shCtx); err != nil {
+		log.Warn("http shutdown", "error", err)
+	}
+	cancelRun()
+	select {
+	case <-runnerDone:
+	case <-shCtx.Done():
+		log.Warn("jobs still running at shutdown; their leases expire and another worker retries them")
+	}
+	bg.Wait()
+	if srv != nil {
+		srv.Close(shCtx)
+	}
+	log.Info("stopped")
+	return nil
+}
+
+// sandboxTicker resolves due simulated provider events and delivers simulated webhooks.
+func sandboxTicker(ctx context.Context, s *stack, log *slog.Logger) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if err := s.sbx.Tick(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("sandbox tick failed", "error", err)
+		}
+	}
+}
+
+// workerHealth serves /health/live and /health/ready for worker-only processes.
+func workerHealth(s *stack) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	probe := &cachedProbe{k: s.kek}
+	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		w.Header().Set("Content-Type", "application/json")
+		if err := s.d.Pool.Ping(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"unavailable"}`))
+			return
+		}
+		if err := probe.check(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"unavailable"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/health/") {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		http.NotFound(w, r)
+	})
+	return mux
+}

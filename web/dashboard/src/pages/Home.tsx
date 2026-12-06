@@ -1,0 +1,178 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { analytics } from '../api/endpoints';
+import { Badge } from '../components/Badge';
+import { Callout, PageHeader, Section } from '../components/Misc';
+import { EmptyState, QueryState } from '../components/States';
+import { Table } from '../components/Table';
+import { formatCount, formatDateTime, formatPercent, humanize } from '../lib/format';
+import { formatMoney } from '../lib/money';
+import { useConnections, useTenant } from '../lib/queries';
+import { useSession } from '../lib/session';
+
+function Metric({ label, value, tone, to }: { label: string; value: string; tone?: 'danger' | 'warning' | 'success'; to?: string }) {
+  const body = (
+    <>
+      <span className="metric__label">{label}</span>
+      <span className="metric__value">{value}</span>
+      {tone && (
+        <Badge tone={tone}>{tone === 'success' ? 'OK' : tone === 'warning' ? 'Needs attention' : 'Action required'}</Badge>
+      )}
+    </>
+  );
+  return <div className="metric">{to ? <Link to={to} className="metric__link">{body}</Link> : body}</div>;
+}
+
+export default function Home() {
+  const { environment } = useSession();
+  const q = useQuery({ queryKey: ['analytics', 'overview'], queryFn: analytics.overview, refetchInterval: 60_000 });
+  const conns = useConnections();
+  const tenant = useTenant();
+  const o = q.data;
+  const currency = o?.today.currency ?? tenant.data?.default_currency;
+  const disabledEndpoints = o?.webhook_health.disabled_endpoints ?? 0;
+
+  return (
+    <>
+      <PageHeader title="Home" subtitle={`Today at a glance (${environment} mode) · PayMesh records, not bank settlement`} />
+      <QueryState query={q}>
+        {o && (
+          <>
+            {disabledEndpoints > 0 && (
+              // 07 §7.2.3: the owner is told in the dashboard when PayMesh disables an endpoint.
+              <Callout tone="danger">
+                <p>
+                  <strong>
+                    {disabledEndpoints === 1
+                      ? '1 webhook endpoint was disabled automatically.'
+                      : `${formatCount(disabledEndpoints)} webhook endpoints were disabled automatically.`}
+                  </strong>{' '}
+                  PayMesh stopped sending events after no delivery succeeded for the auto-disable period, and moved undelivered
+                  events to the dead-letter queue. Fix the endpoint, re-enable it, then redeliver the dead-lettered events.
+                </p>
+                <p>
+                  <Link to="/webhooks">Review webhook endpoints</Link>
+                </p>
+              </Callout>
+            )}
+            <div className="metrics" role="list" aria-label="Key metrics">
+              <div role="listitem">
+                <Metric label="Payments today" value={formatCount(o.today.payments)} />
+              </div>
+              <div role="listitem">
+                <Metric
+                  label="Volume succeeded today"
+                  value={currency ? formatMoney(o.today.amount_succeeded, currency) : formatCount(o.today.amount_succeeded)}
+                />
+              </div>
+              <div role="listitem">
+                <Metric label="Payment success rate" value={formatPercent(o.today.success_rate)} />
+              </div>
+              <div role="listitem">
+                <Metric
+                  label="Unknown outcomes"
+                  value={formatCount(o.unknown_outcomes)}
+                  tone={o.unknown_outcomes > 0 ? 'warning' : 'success'}
+                  to="/payments?outcome_uncertain=true"
+                />
+              </div>
+              <div role="listitem">
+                <Metric
+                  label="Open breakers"
+                  value={formatCount(o.breakers_open.length)}
+                  tone={o.breakers_open.length > 0 ? 'danger' : 'success'}
+                  to="/providers"
+                />
+              </div>
+              <div role="listitem">
+                <Metric
+                  label="Reconciliation discrepancies"
+                  value={formatCount(o.reconciliation_discrepancies)}
+                  tone={o.reconciliation_discrepancies > 0 ? 'warning' : 'success'}
+                  to="/reconciliation"
+                />
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <Section title="Success rate by method" id="home-by-method">
+                {o.by_method.length === 0 ? (
+                  <EmptyState title="No payments yet today" />
+                ) : (
+                  <Table
+                    caption="Success rate by payment method, today"
+                    captionHidden
+                    rows={o.by_method}
+                    rowKey={(r) => r.method}
+                    columns={[
+                      { header: 'Method', cell: (r) => humanize(r.method) },
+                      { header: 'Success rate', align: 'right', cell: (r) => formatPercent(r.success_rate) },
+                      { header: 'Payments (n)', align: 'right', cell: (r) => formatCount(r.n) },
+                    ]}
+                  />
+                )}
+              </Section>
+
+              <Section title="Open incidents (breakers open)" id="home-breakers">
+                {o.breakers_open.length === 0 ? (
+                  <p>
+                    <Badge tone="success">No open breakers</Badge>
+                  </p>
+                ) : (
+                  <Table
+                    caption="Connections with an open circuit breaker"
+                    captionHidden
+                    rows={o.breakers_open}
+                    rowKey={(r) => `${r.connection_id}-${r.method}`}
+                    columns={[
+                      {
+                        header: 'Connection',
+                        cell: (r) => <Link to={`/providers/${r.connection_id}`}>{conns.name(r.connection_id)}</Link>,
+                      },
+                      { header: 'Method', cell: (r) => humanize(r.method) },
+                      { header: 'State', cell: () => <Badge tone="danger">Breaker open</Badge> },
+                      { header: 'Since', cell: (r) => formatDateTime(r.since) },
+                    ]}
+                  />
+                )}
+              </Section>
+
+              <Section title="Webhook delivery health" id="home-webhooks">
+                <dl className="dl">
+                  <div className="dl__row">
+                    <dt>Pending deliveries</dt>
+                    <dd>{formatCount(o.webhook_health.pending)}</dd>
+                  </div>
+                  <div className="dl__row">
+                    <dt>Failed in last 24 h</dt>
+                    <dd>
+                      {formatCount(o.webhook_health.failed_24h)}{' '}
+                      {o.webhook_health.failed_24h > 0 && <Badge tone="warning">Check endpoints</Badge>}
+                    </dd>
+                  </div>
+                  <div className="dl__row">
+                    <dt>Dead-letter queue</dt>
+                    <dd>
+                      {formatCount(o.webhook_health.dlq)}{' '}
+                      {o.webhook_health.dlq > 0 ? <Badge tone="danger">Redeliver needed</Badge> : <Badge tone="success">Empty</Badge>}
+                    </dd>
+                  </div>
+                  <div className="dl__row">
+                    <dt>Disabled endpoints</dt>
+                    <dd>
+                      {formatCount(disabledEndpoints)}{' '}
+                      {disabledEndpoints > 0 ? <Badge tone="danger">Re-enable needed</Badge> : <Badge tone="success">None</Badge>}
+                    </dd>
+                  </div>
+                </dl>
+                <p>
+                  <Link to="/webhooks">Manage webhooks</Link>
+                </p>
+              </Section>
+            </div>
+          </>
+        )}
+      </QueryState>
+    </>
+  );
+}

@@ -1,0 +1,61 @@
+# Adapter manifest (spec 05 §5.5). Embedded by adapter.go and validated at registration
+# (CNF-REG-01). Every value below describes the fictional "Template Pay" provider.
+# TEMPLATE: replace every value with facts from RESEARCH.md; keep `maturity: experimental`
+# until a passing conformance report against the provider's test account is attached.
+code: template
+display_name: "Template Pay"
+version: 0.1.0
+contract: "2.1"
+# REQ-ADP-001/003: new adapters start at experimental. Never raise this without a passing
+# `paymesh adapter test --suite full --live-test-account` report.
+maturity: experimental
+# TEMPLATE: the provider API version the mapping was written against.
+provider_api_version: "v1"
+# TEMPLATE: the official documentation URL and the date you reviewed it (YYYY-MM-DD).
+docs_url: https://docs.template.example/
+docs_reviewed_at: 2026-12-04
+maintainer: your-team
+security_contact: security@template.example
+egress_hosts:
+  # The first host of each environment is the API base URL (adapter.go baseURL). The core's
+  # HTTP client refuses every host not listed here.
+  # TEMPLATE: the provider's sandbox and production API hosts.
+  test: [sandbox.template.example]
+  live: [api.template.example]
+credentials:
+  # TEMPLATE: the credentials the provider issues. Exactly one may be `webhook: true`: the
+  # core keeps its previous version during rotation overlap and retries VerifyWebhook with it.
+  - name: key_id
+    label: Key ID
+    secret: false
+    fingerprint: true
+  - name: key_secret
+    label: Key secret
+    secret: true
+  - name: webhook_secret
+    label: Webhook signing secret
+    secret: true
+    webhook: true
+settings_schema:
+  type: object
+  properties:
+    base_url:
+      type: string
+      description: Test environment only. Overrides the API base URL (a provider mock or an alternate sandbox); its host must still be listed in egress_hosts.test. Ignored for live connections.
+rate_limits:
+  # TEMPLATE: the provider's documented limits; until confirmed, keep conservative values and
+  # mark them [Unverified] in RESEARCH.md.
+  create_payment: { rps: 10, burst: 20 }
+  get_payment: { rps: 10, burst: 20 }
+  create_refund: { rps: 5, burst: 10 }
+  get_refund: { rps: 10, burst: 20 }
+deadlines:
+  create_payment: 10s
+  get_payment: 5s
+  create_refund: 10s
+  get_refund: 5s
+  validate_credentials: 10s
+pii_fields:
+  # TEMPLATE: request fields that carry customer data, per method.
+  upi: [customer_email, customer_phone]
+  card: [customer_email, customer_phone]

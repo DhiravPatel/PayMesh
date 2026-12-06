@@ -1,0 +1,15 @@
+# Magic VPA invalid@sandbox: the provider rejects the VPA at once with upi_vpa_invalid. The VPA
+# would be invalid at any provider, so there is no failover.
+name: vpa-invalid-sandbox-rejected
+tenant: { connections: [primary: {}, secondary: {sandbox_scenario: success_after_action}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 150000, method: { type: upi, upi: { flow: collect, vpa: invalid@sandbox } } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: upi_vpa_invalid
+      payment.next_action: null
+      attempts: 1
+      events: [payment.created, payment.failed]
+      merchant_webhooks_delivered: 2
+      provider_calls: { primary.create: 1, secondary.create: 0 }

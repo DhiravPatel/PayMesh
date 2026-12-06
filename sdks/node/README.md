@@ -1,0 +1,293 @@
+# @paymesh/node
+
+Official TypeScript / Node.js server SDK for the [PayMesh](../../docs/PayMesh_Specification.md) payment
+orchestration API.
+
+- Runtimes: **Node 20+, Bun, Deno** (uses the platform `fetch`; webhook verification uses `node:crypto`).
+- Zero runtime dependencies. Ships ESM + CommonJS builds with type declarations.
+- Pins `PayMesh-Version: 2026-12-01` by default (SDK semver is independent of the API version).
+- No telemetry: the SDK only sends `User-Agent: paymesh-node/<version>` and `PayMesh-Client: node/<version>`.
+
+Do not use this package in browsers: it needs a secret key. Use checkout.js (`/checkout/v1/checkout.js`)
+with a checkout session `client_secret` on the frontend.
+
+## Install
+
+```bash
+npm install @paymesh/node
+```
+
+## Quick start (≈ 10 minutes)
+
+Prerequisites: a PayMesh server in sandbox mode (`docker compose up` or `paymesh sandbox start`) and a test
+secret key (`sk_test_...`) from `paymesh init` or the dashboard.
+
+```bash
+export PAYMESH_SECRET_KEY=sk_test_...
+export PAYMESH_WEBHOOK_SECRET=whsec_...   # from step 3
+```
+
+### 1. Create a payment
+
+```ts
+import PayMesh from "@paymesh/node";
+
+const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY!, {
+  baseUrl: "http://localhost:8080", // self-hosted
+});
+
+const payment = await paymesh.payments.create({
+  amount: 250000, // ₹2,500.00 in paise (integer minor units)
+  currency: "INR",
+  order_id: "order_12345",
+  payment_method: { type: "upi", upi: { flow: "intent" } },
+  customer: { name: "Customer", email: "customer@example.com" },
+  return_url: "https://merchant.example/payment-result",
+});
+```
+
+A decline is **not** an exception: it is a payment with `status: "failed"` and a `failure_code`.
+
+### 2. Handle `next_action` / `checkout_url`
+
+```ts
+switch (payment.status) {
+  case "requires_customer_action":
+    // Simplest: redirect the customer to the PayMesh-hosted page, which handles every next_action.
+    return redirect(payment.checkout_url!);
+    // Or handle it yourself:
+    // payment.next_action?.type === "upi_intent" -> open payment.next_action.upi_intent!.intent_url
+    // payment.next_action?.type === "upi_qr"     -> render payment.next_action.upi_qr!.qr_payload as a QR
+    // payment.next_action?.type === "redirect"   -> send the browser to payment.next_action.redirect!.url
+  case "succeeded":
+    return fulfil(payment.order_id);
+  case "processing":
+    // Outcome pending (payment.outcome_uncertain may be true). Wait for the webhook.
+    return showPending();
+  case "failed":
+    return showFailure(payment.failure_code);
+  default:
+    // New statuses may be added; treat unknown ones as pending and rely on webhooks.
+    return showPending();
+}
+```
+
+Prefer a checkout session if you want PayMesh to render method selection too:
+
+```ts
+const session = await paymesh.checkout.sessions.create({
+  amount: 250000,
+  currency: "INR",
+  order_id: "order_12345",
+  allowed_methods: ["upi", "card", "netbanking", "wallet"],
+  return_url: "https://merchant.example/payment-result",
+});
+// Hosted: redirect to session.url. Embedded: pass session.client_secret to checkout.js.
+```
+
+### 3. Verify webhooks
+
+Create an endpoint once (the secret is returned only in this response):
+
+```ts
+const endpoint = await paymesh.admin.webhookEndpoints.create({
+  url: "https://merchant.example/webhooks/paymesh",
+  events: ["payment.*", "refund.*"],
+});
+console.log(endpoint.secret); // whsec_... -> PAYMESH_WEBHOOK_SECRET
+```
+
+Then verify every delivery against the **raw** body:
+
+```ts
+import express from "express";
+
+const app = express();
+app.post("/webhooks/paymesh", express.raw({ type: "application/json" }), (req, res) => {
+  let event;
+  try {
+    event = paymesh.webhooks.constructEvent(
+      req.body, // raw Buffer, not parsed JSON
+      req.header("PayMesh-Signature")!,
+      req.header("PayMesh-Timestamp")!,
+      process.env.PAYMESH_WEBHOOK_SECRET!,
+    );
+  } catch {
+    return res.sendStatus(400);
+  }
+  if (alreadyProcessed(event.id)) return res.sendStatus(200); // at-least-once delivery: dedupe on event.id
+  switch (event.type) {
+    case "payment.succeeded":
+      fulfil(event.data.object.order_id); // also fires with late_success: true after failed/expired
+      break;
+    case "payment.failed":
+      markFailed(event.data.object.order_id);
+      break;
+  }
+  res.sendStatus(200);
+});
+```
+
+`constructEvent` collects every `v1=` value in `PayMesh-Signature` (several during secret rotation), rejects
+timestamps more than 300 s from now (pass a fifth argument to change the tolerance), compares
+HMAC-SHA256(secret, `timestamp + "." + body`) in constant time and returns the parsed event. Any failure
+throws `SignatureVerificationError`. No client is needed: `PayMesh.webhooks.constructEvent(...)` or
+`import { webhooks } from "@paymesh/node"` work too.
+
+For tests, generate valid headers:
+
+```ts
+const headers = paymesh.webhooks.generateTestHeaders({ payload: JSON.stringify(event), secret: "whsec_test" });
+```
+
+Locally, `paymesh listen --forward-to http://localhost:3000/webhooks/paymesh` forwards events without a tunnel.
+
+### 4. Refund
+
+```ts
+const refund = await paymesh.refunds.create({
+  payment_id: payment.id,
+  amount: 50000, // omit for the full remaining amount
+  reason: "requested_by_customer",
+});
+// refund.status: "pending" | "processing" | "succeeded" | "failed" | ... -> final state arrives via refund.* webhooks
+```
+
+## Resources
+
+| Namespace | Methods |
+|---|---|
+| `payments` | `create`, `retrieve(id, { expand })`, `list`, `confirm`, `capture`, `cancel`, `sync`, `review`, `timeline` |
+| `checkout.sessions` | `create`, `retrieve`, `expire` |
+| `refunds` | `create`, `retrieve`, `list`, `sync`, `cancel` |
+| `customers` | `create`, `retrieve`, `update`, `delete`, `list`, `listPaymentMethods`, `deletePaymentMethod` |
+| `paymentLinks` | `create`, `retrieve`, `list`, `deactivate` |
+| `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |
+| `disputes` | `list`, `retrieve`, `submitEvidence`, `accept` |
+| `events` | `list`, `retrieve` |
+| `admin.adapters` | `list` |
+| `admin.connections` | `create`, `retrieve`, `list`, `update`, `validate`, `rotateCredentials`, `disable`, `enable`, `health`, `overrideHealth`, `capabilities` |
+| `admin.routingPolicies` | `create`, `retrieve`, `list`, `update`, `validate`, `activate`, `rollback`, `versions`, `simulate` |
+| `admin.routingDecisions` | `list`, `retrieve`, `replay` |
+| `admin.webhookEndpoints` | `create`, `retrieve`, `list`, `update`, `delete`, `rotateSecret`, `test`, `pause`, `resume`, `deliveries` |
+| `admin.events` | `redeliver` |
+| `admin.apiKeys` | `create`, `list`, `roll`, `delete` |
+| `admin.reconciliation` | `createRun`, `listRuns`, `retrieveRun`, `listItems`, `resolveItem`, `feeAudit` |
+| `admin.analytics` | `overview`, `summary`, `timeseries` |
+| `webhooks` | `constructEvent`, `verifySignature`, `generateSignature`, `generateTestHeaders` |
+
+Anything not wrapped is reachable through the same transport:
+`await paymesh.request({ method: "GET", path: "/v1/admin/license" })`.
+
+Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown
+response fields are kept, so new server values never break your code.
+
+## Pagination
+
+`list()` returns a lazy `PagePromise`: `await` it for one page, or iterate it to walk every page
+(`starting_after` = `next_cursor`).
+
+```ts
+const page = await paymesh.payments.list({ limit: 50, status: "succeeded" });
+page.data; page.has_more; page.next_cursor; await page.nextPage();
+
+for await (const p of paymesh.payments.list({ created: { gte: "2026-12-01T00:00:00Z" } })) {
+  console.log(p.id);
+}
+
+const refunds = await paymesh.refunds.list({ payment_id: "pay_..." }).toArray({ limit: 500 });
+```
+
+## Errors
+
+All errors extend `PayMeshError` and expose `type`, `code`, `message`, `param`, `requestId`, `retryable`,
+`statusCode`, `docUrl`, `provider`, `details`, `raw` (parsed body), `rawBody` (text) and `headers`.
+
+| Class | When |
+|---|---|
+| `InvalidRequestError` | 400 / 404 / 409 / 413 / 422 `invalid_request_error` |
+| `AuthenticationError` | 401 |
+| `PermissionError` | 403 |
+| `RateLimitError` | 429 (`retryAfter` in seconds) |
+| `IdempotencyError` | `idempotency_key_reused`, `idempotency_request_in_progress`, `idempotency_key_required` |
+| `PaymentError` | 402 `payment_error` (e.g. `risk_blocked`) |
+| `APIError` | 5xx `api_error` / `provider_error`, unparseable responses |
+| `ConnectionError` | no HTTP response (DNS, refused, reset, timeout: `timedOut === true`, abort) |
+| `SignatureVerificationError` | webhook verification failed |
+
+```ts
+import { InvalidRequestError } from "@paymesh/node";
+
+try {
+  await paymesh.payments.create({ /* ... */ });
+} catch (err) {
+  if (err instanceof InvalidRequestError && err.code === "routing_no_eligible_provider") {
+    console.log(err.details); // exclusions explaining why
+  }
+  throw err;
+}
+```
+
+## Request options, idempotency, retries and timeouts
+
+Every method takes a final `RequestOptions` argument:
+
+```ts
+await paymesh.payments.create(params, {
+  idempotencyKey: "order_12345-attempt-1", // default: a fresh UUID v4 per call
+  apiVersion: "2026-12-01",                // PayMesh-Version override
+  tenant: "ten_...",                        // PayMesh-Tenant (platform act-as)
+  timeout: 15_000,                          // ms, per attempt
+  maxRetries: 1,
+  headers: { "X-Request-Id": "my-trace-id" },
+  signal: abortController.signal,
+});
+```
+
+- **Idempotency.** Every POST/PUT/PATCH/DELETE sends an `Idempotency-Key`. If you do not pass one, the SDK
+  generates a UUID v4 **once per call** and reuses it for that call's retries, so a retried create can never
+  create two payments. Pass your own key (for example derived from your order ID) to make retries safe
+  across process restarts too.
+- **Retries.** Up to 2 retries (configurable with `maxRetries`), only on connection errors and timeouts,
+  `409 idempotency_request_in_progress`, `429` and `5xx`. Never on other 4xx. Backoff is exponential with
+  full jitter (base 500 ms, cap 8 s) and `Retry-After` is honoured when present (up to 60 s).
+- **Timeouts.** 10 s for reads (GET) and 30 s for writes by default; change them with the
+  `readTimeout` / `writeTimeout` client options or per call with `timeout`.
+- Results carry non-enumerable `lastResponse` metadata: `requestId`, `idempotencyKey`,
+  `idempotentReplayed`, `attempts`, `status`, `headers`.
+
+## Client options
+
+```ts
+new PayMesh(apiKey, {
+  baseUrl: "http://localhost:8080", // default; a trailing /v1 is accepted
+  apiVersion: "2026-12-01",
+  maxRetries: 2,
+  readTimeout: 10_000,
+  writeTimeout: 30_000,
+  tenant: undefined,
+  headers: {},
+  fetch: globalThis.fetch,
+});
+```
+
+## CommonJS
+
+```js
+const PayMesh = require("@paymesh/node");          // also: require("@paymesh/node").PayMesh
+const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY);
+```
+
+## Development
+
+```bash
+npm install
+npm run typecheck
+npm run build   # dist/index.js (ESM), dist/index.cjs (CJS), dist/index.d.ts
+npm test        # vitest
+```
+
+## Versioning
+
+SDK versions follow semver independently of the API. Each SDK release pins a default `PayMesh-Version`
+(currently `2026-12-01`). See [CHANGELOG.md](./CHANGELOG.md).

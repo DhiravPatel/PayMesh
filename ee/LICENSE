@@ -1,0 +1,17 @@
+PayMesh Enterprise Edition Licence
+
+Commercial terms to be provided; not open source.
+
+Copyright (c) 2026 The PayMesh Authors. All rights reserved.
+
+The files in this directory (ee/) and its subdirectories are NOT licensed under the Apache License,
+Version 2.0 that covers the rest of this repository. Until the commercial terms are published, no
+licence to use, copy, modify, distribute or sublicense this code is granted, except that you may
+read it.
+
+Code in ee/ is compiled only with the `enterprise` build tag (`go build -tags enterprise`). The
+Community Edition build (the default) does not include it and builds and passes its tests with this
+directory deleted (REQ-ED-001).
+
+Contributions to ee/ are accepted only from contributors who have agreed to the PayMesh contributor
+terms for the Enterprise Edition; see CONTRIBUTING.md.

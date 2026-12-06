@@ -1,0 +1,24 @@
+# Magic amount ending 12: the payment fails (the customer did not approve in time), then the
+# provider reports success 5 minutes later. PayMesh accepts the late success: succeeded,
+# late_success true, a single payment.succeeded (TST-PAY-020 shape).
+name: magic-12-late-success
+tags: [fast]
+steps:
+  - create_payment: { amount: 250012, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: upi_timeout_customer
+      events: [payment.created, payment.failed]
+  - advance_clock: 4m
+  - expect: { payment.status: failed, payment.late_success: false }
+  - advance_clock: 1m
+  - expect:
+      payment.status: succeeded
+      payment.late_success: true
+      payment.amount_captured: 250012
+      attempts: 1
+      attempts.0.status: succeeded
+      attempts.0.late_success: true
+      events: [payment.created, payment.failed, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_payments: { sandbox: 1 }

@@ -1,0 +1,15 @@
+# Two partial refunds up to the captured amount; a third is refused once nothing is left (INV-02).
+name: partial-refunds
+tags: [fast]
+steps:
+  - create_payment: { amount: 50000, method: { type: card, card: {} } }
+  - customer: approve   # sandbox cards without a token go through 3-D Secure
+  - expect: { payment.status: succeeded }
+  - refund: { amount: 20000 }
+  - advance_clock: 10s
+  - expect: { refund.status: succeeded, payment.refund_status: partial, payment.amount_refunded: 20000 }
+  - refund: { amount: 30000 }
+  - advance_clock: 10s
+  - expect: { payment.refund_status: full, payment.amount_refunded: 50000 }
+  - refund: { amount: 1 }
+    expect_error: payment_not_refundable

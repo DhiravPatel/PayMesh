@@ -1,0 +1,58 @@
+{{- if .Values.migrations.enabled }}
+# `paymesh migrate up` before every install/upgrade (spec 15.4/15.5). Forward-only, advisory-locked:
+# concurrent runs wait. Failed jobs are kept for inspection (kubectl logs job/<name>).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "paymesh.fullname" . }}-migrate
+  labels:
+    {{- include "paymesh.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrations.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "paymesh.selectorLabels" (dict "ctx" . "component" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- if .Values.serviceAccount.create }}
+      # The chart ServiceAccount does not exist yet during pre-install; use the namespace default.
+      serviceAccountName: default
+      {{- else }}
+      serviceAccountName: {{ include "paymesh.serviceAccountName" . }}
+      {{- end }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      enableServiceLinks: false
+      {{- include "paymesh.initContainers" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "paymesh.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate", "up"]
+          env:
+            {{- include "paymesh.env" (dict "ctx" . "mode" "all") | nindent 12 }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "paymesh.volumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "paymesh.volumes" (dict "ctx" . "persistent" false) | nindent 8 }}
+{{- end }}

@@ -1,0 +1,58 @@
+code: phonepe
+display_name: PhonePe Payment Gateway (PG v1)
+version: 0.1.1
+contract: "2.1"
+# REQ-ADP-001/003: no PhonePe test account has been used to verify this adapter, and the PG v1
+# reference pages were no longer reachable during the 2026-12-04 review. Never raise this
+# without a passing conformance report recorded against a PhonePe UAT account.
+maturity: experimental
+provider_api_version: "pg-v1"
+docs_url: https://developer.phonepe.com/
+docs_reviewed_at: 2026-12-04
+maintainer: core-team
+egress_hosts:
+  test: [api-preprod.phonepe.com]
+  live: [api.phonepe.com]
+credentials:
+  - name: merchant_id
+    label: Merchant ID
+    secret: false
+    fingerprint: true
+  - name: salt_key
+    label: Salt key
+    secret: true
+    webhook: true
+  - name: salt_index
+    label: Salt index
+    secret: false
+settings_schema:
+  type: object
+  properties:
+    redirect_mode:
+      type: string
+      enum: [REDIRECT, POST]
+      default: REDIRECT
+      description: How PhonePe returns the customer to the PayMesh return URL after PAY_PAGE.
+    upi_target_app:
+      type: string
+      description: Optional UPI_INTENT targetApp (e.g. an Android package name) [Unverified].
+    upi_collect:
+      type: string
+      enum: ["true", "false"]
+      default: "false"
+      description: Declare the UPI collect flow (NPCI restrictions apply; off by default).
+rate_limits:
+  # PhonePe does not publish per-endpoint limits in material reviewed [Unverified].
+  create_payment: { rps: 10, burst: 20 }
+  get_payment: { rps: 10, burst: 20 }
+  create_refund: { rps: 5, burst: 10 }
+  get_refund: { rps: 10, burst: 20 }
+deadlines:
+  create_payment: 10s
+  get_payment: 5s
+  create_refund: 10s
+  get_refund: 5s
+  validate_credentials: 10s
+pii_fields:
+  upi: [vpa, mobileNumber]
+  card: [mobileNumber]

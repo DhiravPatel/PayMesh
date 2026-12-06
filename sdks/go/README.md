@@ -1,0 +1,249 @@
+# paymesh-go
+
+The official Go SDK for the [PayMesh](../../docs/PayMesh_Specification.md) payment
+orchestration API.
+
+- Module: `github.com/paymesh/paymesh-go`
+- Go 1.22 or newer, standard library only
+- Default API version: `PayMesh-Version: 2026-12-01`
+- No telemetry: the SDK sends only `User-Agent: paymesh-go/0.1.0` and `PayMesh-Client: go/0.1.0`
+
+## Install
+
+```bash
+go get github.com/paymesh/paymesh-go
+```
+
+## Quick start (about 10 minutes against the sandbox)
+
+You need a running PayMesh (for example `paymesh sandbox start` or `docker compose up`), a
+test secret key (`sk_test_...`) and, for webhooks, an endpoint secret (`whsec_...`).
+
+```bash
+export PAYMESH_SECRET_KEY=sk_test_...
+export PAYMESH_WEBHOOK_SECRET=whsec_...
+```
+
+### 1. Create a payment
+
+```go
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+
+	paymesh "github.com/paymesh/paymesh-go"
+)
+
+func main() {
+	ctx := context.Background()
+	client := paymesh.NewClient(os.Getenv("PAYMESH_SECRET_KEY"),
+		paymesh.WithBaseURL("http://localhost:8080")) // self-hosted
+
+	p, err := client.Payments.Create(ctx, &paymesh.PaymentCreateParams{
+		Amount:   250000, // ₹2,500.00 in paise
+		Currency: "INR",
+		OrderID:  "order_12345",
+		PaymentMethod: &paymesh.PaymentMethod{
+			Type: paymesh.MethodUPI,
+			UPI:  &paymesh.UPIOptions{Flow: paymesh.UPIIntent},
+		},
+		Customer:  &paymesh.CustomerInput{Name: "Customer", Email: "customer@example.com"},
+		ReturnURL: "https://merchant.example/payment-result",
+	}, paymesh.WithIdempotencyKey("order_12345-attempt-1"))
+	if err != nil {
+		var apiErr *paymesh.Error
+		if errors.As(err, &apiErr) && apiErr.Code == "routing_no_eligible_provider" {
+			log.Fatalf("no eligible provider: %s (request %s)", apiErr.Message, apiErr.RequestID)
+		}
+		log.Fatal(err)
+	}
+	fmt.Println(p.ID, p.Status)
+}
+```
+
+A decline is **not** an error: the call succeeds and `p.Status` is `failed` with
+`p.FailureCode` set.
+
+### 2. Handle `next_action` / `checkout_url`
+
+```go
+switch p.Status {
+case paymesh.PaymentStatusRequiresCustomerAction:
+	// Simplest: redirect the customer to the PayMesh-hosted page that handles every next action.
+	redirectTo(p.CheckoutURL)
+
+	// Or drive it yourself:
+	if na := p.NextAction; na != nil {
+		switch na.Type {
+		case paymesh.NextActionUPIIntent:
+			openDeepLink(na.UPIIntent.IntentURL)
+		case paymesh.NextActionUPIQR:
+			renderQR(na.UPIQR.QRPayload)
+		case paymesh.NextActionRedirect:
+			redirectTo(na.Redirect.URL)
+		default:
+			redirectTo(p.CheckoutURL) // unknown/new action types: fall back to hosted checkout
+		}
+	}
+case paymesh.PaymentStatusSucceeded:
+	fulfil(p.OrderID)
+case paymesh.PaymentStatusProcessing:
+	// outcome may be uncertain (p.OutcomeUncertain); wait for the webhook
+}
+```
+
+The browser-side status is only a hint: confirm through the webhook or `Payments.Retrieve`.
+
+### 3. Verify webhooks
+
+```go
+import "github.com/paymesh/paymesh-go/webhook"
+
+func paymeshWebhook(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20)) // raw body, not re-encoded JSON
+	ev, err := webhook.ConstructEvent(body,
+		r.Header.Get("PayMesh-Signature"), r.Header.Get("PayMesh-Timestamp"),
+		os.Getenv("PAYMESH_WEBHOOK_SECRET"))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if alreadyProcessed(ev.ID) { // events are at-least-once: dedupe on ev.ID
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	switch ev.Type {
+	case "payment.succeeded":
+		p, _ := ev.Data.Payment()
+		fulfil(p.OrderID) // p.LateSuccess may be true: fulfil or refund
+	case "payment.failed":
+		p, _ := ev.Data.Payment()
+		markFailed(p.OrderID)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+`ConstructEvent` accepts every `v1=` value in the header (several during secret rotation),
+rejects timestamps more than 300 s from now (`webhook.WithTolerance` to change), compares
+in constant time and returns `*webhook.SignatureVerificationError` on failure
+(`errors.Is(err, webhook.ErrTimestampOutside)`, `ErrSignatureMismatch`, ...).
+For tests, `webhook.GenerateTestHeaders(payload, time.Now(), secret)` signs a payload.
+
+### 4. Refund
+
+```go
+r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
+	PaymentID: p.ID,
+	Amount:    paymesh.Int64(50000), // omit for the full remaining amount
+	Reason:    "requested_by_customer",
+})
+// r.Status: pending | processing | succeeded | failed | unknown; refund.* webhooks follow.
+```
+
+## Resources
+
+| Field | Methods |
+|---|---|
+| `Payments` | `Create`, `Retrieve`, `List`, `Iter`, `Confirm`, `Capture`, `Cancel`, `Sync`, `Review`, `Timeline` |
+| `Checkout.Sessions` | `Create`, `Retrieve`, `Expire` |
+| `Refunds` | `Create`, `Retrieve`, `List`, `Iter`, `Sync`, `Cancel` |
+| `Customers` | `Create`, `Retrieve`, `Update`, `Delete`, `List`, `Iter`, `ListPaymentMethods`, `IterPaymentMethods`, `DeletePaymentMethod` |
+| `PaymentLinks` | `Create`, `Retrieve`, `List`, `Iter`, `Deactivate` |
+| `Mandates` | `Create`, `Retrieve`, `List`, `Iter`, `CreateExecution`, `Pause`, `Resume`, `Revoke` |
+| `Disputes` | `List`, `Iter`, `Retrieve`, `SubmitEvidence`, `Accept` |
+| `Events` | `List`, `Iter`, `Retrieve` |
+| `Admin.Adapters` | `List` |
+| `Admin.Connections` | `Create`, `Retrieve`, `List`, `Iter`, `Update`, `Validate`, `RotateCredentials`, `Disable`, `Enable`, `Health`, `OverrideHealth`, `Capabilities` |
+| `Admin.RoutingPolicies` | `Create`, `Retrieve`, `List`, `Iter`, `Update`, `Validate`, `Activate`, `Rollback`, `Versions`, `Simulate` |
+| `Admin.RoutingDecisions` | `List`, `Retrieve`, `Replay` |
+| `Admin.WebhookEndpoints` | `Create`, `Retrieve`, `List`, `Iter`, `Update`, `Delete`, `RotateSecret`, `Test`, `Pause`, `Resume`, `Deliveries`, `IterDeliveries` |
+| `Admin.Events` | `Redeliver` |
+| `Admin.APIKeys` | `Create`, `List`, `Iter`, `Roll`, `Delete` |
+| `Admin.Reconciliation` | `CreateRun`, `RetrieveRun`, `ListRuns`, `IterRuns`, `ListItems`, `IterItems`, `ResolveItem`, `FeeAudit` |
+| `Admin.Analytics` | `Overview`, `Summary`, `Timeseries` |
+
+Every params struct embeds `paymesh.Params`; `Params.Extra` adds top-level body fields the
+SDK does not model yet. Enum types (`PaymentStatus`, `NextActionType`, ...) are plain
+strings: new server values decode fine, so always keep a `default` branch.
+
+## Pagination
+
+```go
+page, err := client.Payments.List(ctx, &paymesh.PaymentListParams{
+	ListParams: paymesh.ListParams{Limit: 50},
+	Created:    &paymesh.TimeRange{Gte: &since},
+})
+// page.Data, page.HasMore, page.NextCursor
+
+it := client.Payments.Iter(ctx, &paymesh.PaymentListParams{Status: paymesh.PaymentStatusSucceeded})
+for it.Next() {
+	p := it.Current()
+	_ = p
+}
+if err := it.Err(); err != nil { /* ... */ }
+```
+
+`Iter` fetches pages lazily with `starting_after=<next_cursor>`.
+
+## Errors
+
+Non-2xx responses return `*paymesh.Error` (`Kind`, `Type`, `Code`, `Message`, `Param`,
+`RequestID`, `Retryable`, `HTTPStatus`, `DocURL`, `Provider`, `Details`, `Raw`, `Header`).
+Network failures return `*paymesh.ConnectionError`.
+
+| Spec error class | Go check | When |
+|---|---|---|
+| `IdempotencyError` | `errors.Is(err, paymesh.ErrIdempotency)` | `idempotency_key_reused`, `idempotency_request_in_progress`, `idempotency_key_required` |
+| `AuthenticationError` | `paymesh.ErrAuthentication` | 401 |
+| `PermissionError` | `paymesh.ErrPermission` | 403 |
+| `RateLimitError` | `paymesh.ErrRateLimit` | 429 |
+| `PaymentError` (extra) | `paymesh.ErrPayment` | 402 (`risk_blocked`, `decline_as_error`) |
+| `InvalidRequestError` | `paymesh.ErrInvalidRequest` | 400/404/409/413/422 |
+| `APIError` | `paymesh.ErrAPI` | 5xx, provider errors, unparseable responses |
+| `ConnectionError` | `paymesh.ErrConnection` / `*paymesh.ConnectionError` | DNS, refused, reset, timeout |
+
+## Idempotency, retries and timeouts
+
+- Every `POST`/`PUT`/`PATCH`/`DELETE` carries an `Idempotency-Key`. Pass your own with
+  `paymesh.WithIdempotencyKey(...)` (recommended: derived from your order and attempt), or
+  the SDK generates a UUID v4 per call.
+- The SDK retries up to 2 times (`WithMaxRetries`) **with the same key** and only on
+  connection errors/timeouts, `409 idempotency_request_in_progress`, `429` and `5xx`.
+  Validation errors are never retried. Backoff is exponential with full jitter (base 500 ms,
+  cap 8 s, `WithRetryBackoff`); a `Retry-After` header of up to 60 s is honoured.
+- Timeouts per attempt: 30 s for mutating calls (`WithWriteTimeout`), 10 s for reads
+  (`WithReadTimeout`); per call with `WithTimeout`. The `context.Context` you pass bounds the
+  whole call including retries.
+
+## Options
+
+| Option | Client (`NewClient`) | Per request |
+|---|---|---|
+| `WithBaseURL(url)` | yes | |
+| `WithHTTPClient(*http.Client)` | yes | |
+| `WithReadTimeout(d)`, `WithWriteTimeout(d)`, `WithRetryBackoff(base, max)` | yes | |
+| `WithIdempotencyKey(key)` | | yes |
+| `WithTimeout(d)` | | yes |
+| `WithAPIVersion(v)` (`PayMesh-Version`) | yes | yes |
+| `WithTenant(id)` (`PayMesh-Tenant`, platform act-as) | yes | yes |
+| `WithHeader(k, v)` | yes | yes |
+| `WithMaxRetries(n)` | yes | yes |
+
+## Supported versions
+
+Go 1.22 and newer (tested with the latest release). SDK versions follow semver independently
+of the API version; each release pins a default `PayMesh-Version`.
+
+## Development
+
+```bash
+cd sdks/go
+go vet ./...
+go test ./...
+```

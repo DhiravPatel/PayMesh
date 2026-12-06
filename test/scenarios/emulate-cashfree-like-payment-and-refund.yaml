@@ -1,0 +1,35 @@
+# Sandbox profile emulate: cashfree-like (12 §12.2.3: status vocabulary and webhook shape only, not
+# branding). The simulated provider reports the family's raw statuses and sends its webhooks in the
+# family's shape; PayMesh's normalized states, events and amounts are exactly the sandbox's own.
+name: emulate-cashfree-like-payment-and-refund
+tags: [fast]
+tenant: { connections: [primary: {profile: {emulate: cashfree-like}}] }
+steps:
+  - create_payment: { amount: 250000, method: { type: upi, upi: { flow: intent } } }
+  - expect:
+      payment.status: requires_customer_action
+      attempts.0.status: requires_action
+      attempts.0.provider_status_raw: "NOT_ATTEMPTED"
+  - customer: approve   # the success arrives as a webhook in the family's shape
+  - expect:
+      payment.status: succeeded
+      payment.amount_captured: 250000
+      attempts.0.status: succeeded
+      attempts.0.provider_status_raw: "SUCCESS"
+      observations_include: ["sync_response:NOT_ATTEMPTED", "webhook:SUCCESS"]
+      events: [payment.created, payment.requires_action, payment.succeeded]
+      merchant_webhooks_delivered: 3
+  - refund: { amount: 100000 }
+  - advance_clock: 10s  # the refund settles; its webhook (family shape) is delivered
+  - expect:
+      refund.status: succeeded
+      refund.provider_status_raw: "SUCCESS"
+      payment.amount_refunded: 100000
+      payment.refund_status: partial
+      refund_events: [refund.created, refund.processing, refund.succeeded]
+  - create_payment: { amount: 250001, method: { type: card, card: {} } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: card_declined
+      attempts.0.status: failed
+      attempts.0.provider_status_raw: "FAILED"

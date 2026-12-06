@@ -1,0 +1,232 @@
+package io.paymesh;
+
+import io.paymesh.model.PayMeshObject;
+import io.paymesh.net.ApiRequestor;
+import io.paymesh.net.ApiResponse;
+import io.paymesh.net.Sleeper;
+import io.paymesh.service.AdminService;
+import io.paymesh.service.CheckoutSessionService;
+import io.paymesh.service.CustomerService;
+import io.paymesh.service.DisputeService;
+import io.paymesh.service.EventService;
+import io.paymesh.service.MandateService;
+import io.paymesh.service.PaymentLinkService;
+import io.paymesh.service.PaymentMethodService;
+import io.paymesh.service.PaymentService;
+import io.paymesh.service.RefundService;
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * PayMesh API client. Thread-safe; create one and reuse it.
+ *
+ * <pre>{@code
+ * PayMeshClient client = PayMeshClient.builder()
+ *     .apiKey(System.getenv("PAYMESH_SECRET_KEY"))
+ *     .baseUrl("http://localhost:8080")
+ *     .build();
+ * Payment payment = client.payments().create(PaymentCreateParams.builder()
+ *     .amount(250000L).currency("INR").orderId("order_12345")
+ *     .paymentMethod(PaymentMethod.upi(UpiFlow.INTENT))
+ *     .returnUrl("https://merchant.example/payment-result")
+ *     .build());
+ * }</pre>
+ *
+ * <p>No telemetry is collected; only {@code User-Agent} and {@code PayMesh-Client} identify the SDK.
+ */
+public final class PayMeshClient {
+  public static final String VERSION = "0.1.0";
+  public static final String DEFAULT_API_VERSION = "2026-12-01";
+  public static final String DEFAULT_BASE_URL = "http://localhost:8080";
+
+  private final ApiRequestor requestor;
+  private final PaymentService payments;
+  private final CheckoutSessionService checkoutSessions;
+  private final RefundService refunds;
+  private final CustomerService customers;
+  private final MandateService mandates;
+  private final DisputeService disputes;
+  private final EventService events;
+  private final PaymentLinkService paymentLinks;
+  private final PaymentMethodService paymentMethods;
+  private final AdminService admin;
+
+  private PayMeshClient(Builder b) {
+    HttpClient http = b.httpClient;
+    if (http == null) {
+      HttpClient.Builder hb = HttpClient.newBuilder()
+          .connectTimeout(b.connectTimeout)
+          .followRedirects(HttpClient.Redirect.NEVER);
+      // HTTP/2 via ALPN for https; plain HTTP/1.1 otherwise (no h2c upgrade dance).
+      hb.version(b.baseUrl.startsWith("https://") ? HttpClient.Version.HTTP_2 : HttpClient.Version.HTTP_1_1);
+      http = hb.build();
+    }
+    this.requestor = new ApiRequestor(
+        b.apiKey,
+        b.baseUrl,
+        b.apiVersion,
+        b.maxRetries,
+        b.readTimeout,
+        b.writeTimeout,
+        http,
+        b.sleeper,
+        b.headers,
+        "paymesh-java/" + VERSION + " Java/" + System.getProperty("java.version"),
+        "paymesh-java/" + VERSION);
+    this.payments = new PaymentService(requestor);
+    this.checkoutSessions = new CheckoutSessionService(requestor);
+    this.refunds = new RefundService(requestor);
+    this.customers = new CustomerService(requestor);
+    this.mandates = new MandateService(requestor);
+    this.disputes = new DisputeService(requestor);
+    this.events = new EventService(requestor);
+    this.paymentLinks = new PaymentLinkService(requestor);
+    this.paymentMethods = new PaymentMethodService(requestor);
+    this.admin = new AdminService(requestor);
+  }
+
+  public static Builder builder() {
+    return new Builder();
+  }
+
+  public PaymentService payments() {
+    return payments;
+  }
+
+  public CheckoutSessionService checkoutSessions() {
+    return checkoutSessions;
+  }
+
+  public RefundService refunds() {
+    return refunds;
+  }
+
+  public CustomerService customers() {
+    return customers;
+  }
+
+  public MandateService mandates() {
+    return mandates;
+  }
+
+  public DisputeService disputes() {
+    return disputes;
+  }
+
+  public EventService events() {
+    return events;
+  }
+
+  public PaymentLinkService paymentLinks() {
+    return paymentLinks;
+  }
+
+  public PaymentMethodService paymentMethods() {
+    return paymentMethods;
+  }
+
+  /** Administration API ({@code /v1/admin}). */
+  public AdminService admin() {
+    return admin;
+  }
+
+  /**
+   * Escape hatch for endpoints not wrapped yet, with the same auth, idempotency and retry
+   * handling. {@code params} is the query (GET/DELETE) or JSON body.
+   */
+  public PayMeshObject request(String method, String path, Map<String, Object> params, RequestOptions opts) {
+    ApiResponse r = requestor.request(method, path, params, opts == null ? RequestOptions.NONE : opts);
+    return PayMeshObject.of(r.getBody(), r);
+  }
+
+  /** Builder for {@link PayMeshClient}. */
+  public static final class Builder {
+    private String apiKey;
+    private String baseUrl = DEFAULT_BASE_URL;
+    private String apiVersion = DEFAULT_API_VERSION;
+    private int maxRetries = 2;
+    private Duration connectTimeout = Duration.ofSeconds(10);
+    private Duration readTimeout = Duration.ofSeconds(10);
+    private Duration writeTimeout = Duration.ofSeconds(30);
+    private HttpClient httpClient;
+    private Sleeper sleeper = Sleeper.DEFAULT;
+    private final Map<String, String> headers = new LinkedHashMap<>();
+
+    /** Secret ({@code sk_...}) or restricted ({@code rk_...}) key. */
+    public Builder apiKey(String apiKey) {
+      this.apiKey = apiKey;
+      return this;
+    }
+
+    /** PayMesh host, e.g. {@code https://pay.example.com}; routes add {@code /v1}. */
+    public Builder baseUrl(String baseUrl) {
+      this.baseUrl = baseUrl;
+      return this;
+    }
+
+    /** Pinned {@code PayMesh-Version} (default {@value PayMeshClient#DEFAULT_API_VERSION}). */
+    public Builder apiVersion(String apiVersion) {
+      this.apiVersion = apiVersion;
+      return this;
+    }
+
+    /** Network retries per call (default 2). */
+    public Builder maxRetries(int maxRetries) {
+      if (maxRetries < 0) {
+        throw new IllegalArgumentException("maxRetries must be >= 0");
+      }
+      this.maxRetries = maxRetries;
+      return this;
+    }
+
+    public Builder connectTimeout(Duration d) {
+      this.connectTimeout = d;
+      return this;
+    }
+
+    /** Timeout for GET requests (default 10 s). */
+    public Builder readTimeout(Duration d) {
+      this.readTimeout = d;
+      return this;
+    }
+
+    /** Timeout for POST/PATCH/PUT/DELETE requests (default 30 s). */
+    public Builder writeTimeout(Duration d) {
+      this.writeTimeout = d;
+      return this;
+    }
+
+    /** Custom {@link HttpClient} (proxy, TLS settings…). */
+    public Builder httpClient(HttpClient httpClient) {
+      this.httpClient = httpClient;
+      return this;
+    }
+
+    /** Replaces the retry backoff sleeper (tests). */
+    public Builder sleeper(Sleeper sleeper) {
+      this.sleeper = sleeper;
+      return this;
+    }
+
+    /** Extra header on every request. */
+    public Builder header(String name, String value) {
+      this.headers.put(name, value);
+      return this;
+    }
+
+    public PayMeshClient build() {
+      if (apiKey == null || apiKey.isBlank() || apiKey.chars().anyMatch(Character::isWhitespace)) {
+        throw new IllegalArgumentException("A PayMesh API key (sk_... or rk_...) is required");
+      }
+      if (apiKey.startsWith("pk_")) {
+        throw new IllegalArgumentException("Publishable keys (pk_...) are for checkout.js only; use a secret or restricted key");
+      }
+      if (baseUrl == null || !(baseUrl.startsWith("http://") || baseUrl.startsWith("https://"))) {
+        throw new IllegalArgumentException("baseUrl must be an http(s) URL");
+      }
+      return new PayMeshClient(this);
+    }
+  }
+}

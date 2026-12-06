@@ -1,0 +1,528 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/mandate.expired.json",
+  "title": "mandate.expired",
+  "description": "Mandate expired. Envelope per spec 07 §7.2.1; `data.object` is a Mandate rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "mandate.expired"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Mandate"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Amount": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
+      "minimum": 1,
+      "maximum": 1000000000000000,
+      "examples": [
+        250000
+      ]
+    },
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "Mandate": {
+      "type": "object",
+      "description": "Recurring authorization bound to one connection; never fails over (REQ-MDT-001).",
+      "required": [
+        "id",
+        "object",
+        "customer_id",
+        "connection_id",
+        "provider",
+        "method",
+        "status",
+        "amount_rule",
+        "max_amount",
+        "currency",
+        "frequency",
+        "created_at",
+        "livemode"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^mdt_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "mandate"
+        },
+        "customer_id": {
+          "type": "string",
+          "pattern": "^cus_[0-9A-Za-z]+$"
+        },
+        "connection_id": {
+          "type": "string",
+          "pattern": "^conn_[0-9A-Za-z]+$"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "method": {
+          "$ref": "#/$defs/PaymentMethod"
+        },
+        "status": {
+          "$ref": "#/$defs/MandateStatus"
+        },
+        "amount_rule": {
+          "type": "string",
+          "enum": [
+            "max",
+            "fixed"
+          ]
+        },
+        "max_amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "frequency": {
+          "type": "string",
+          "enum": [
+            "monthly",
+            "weekly",
+            "daily",
+            "yearly",
+            "as_presented"
+          ]
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "provider_mandate_id": {
+          "type": "string"
+        },
+        "next_action": {
+          "$ref": "#/$defs/NextAction"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        }
+      }
+    },
+    "MandateStatus": {
+      "type": "string",
+      "enum": [
+        "created",
+        "requires_customer_action",
+        "pending_confirmation",
+        "active",
+        "paused",
+        "revoked",
+        "expired",
+        "failed"
+      ],
+      "description": "Mandate state (03 §3.12)."
+    },
+    "NextAction": {
+      "type": "object",
+      "description": "What the client must do next (03 §3.8). Never contains secrets.",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "redirect",
+            "upi_intent",
+            "upi_qr",
+            "upi_collect_pending",
+            "sdk_handoff",
+            "display_bank_transfer",
+            "await_otp"
+          ]
+        },
+        "redirect": {
+          "type": "object",
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "method": {
+              "type": "string",
+              "enum": [
+                "GET",
+                "POST"
+              ]
+            },
+            "form_fields": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "upi_intent": {
+          "type": "object",
+          "required": [
+            "intent_url"
+          ],
+          "properties": {
+            "intent_url": {
+              "type": "string",
+              "description": "`upi://pay?...` built by the provider."
+            },
+            "app_specific_urls": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "upi_qr": {
+          "type": "object",
+          "required": [
+            "qr_payload"
+          ],
+          "properties": {
+            "qr_payload": {
+              "type": "string"
+            },
+            "qr_image_url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+            }
+          }
+        },
+        "upi_collect_pending": {
+          "type": "object",
+          "properties": {
+            "vpa_masked": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+            }
+          }
+        },
+        "sdk_handoff": {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string"
+            },
+            "client_payload": {
+              "type": "object",
+              "description": "Opaque, provider-specific, browser-safe."
+            },
+            "sdk_min_version": {
+              "type": "string"
+            }
+          }
+        },
+        "display_bank_transfer": {
+          "type": "object",
+          "properties": {
+            "account_number": {
+              "type": "string"
+            },
+            "ifsc": {
+              "type": "string"
+            },
+            "routing": {
+              "type": "string"
+            },
+            "reference": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+            }
+          }
+        },
+        "await_otp": {
+          "type": "object",
+          "properties": {
+            "otp_length": {
+              "type": "integer"
+            },
+            "resend_after": {
+              "type": "integer",
+              "description": "Seconds."
+            }
+          }
+        }
+      }
+    },
+    "PaymentMethod": {
+      "type": "object",
+      "description": "Payment method as stored: mirrors the request, VPA masked as `payer_vpa_masked`.",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/PaymentMethodType"
+        },
+        "upi": {
+          "type": "object",
+          "properties": {
+            "flow": {
+              "type": "string",
+              "enum": [
+                "intent",
+                "qr",
+                "collect"
+              ]
+            },
+            "payer_vpa_masked": {
+              "type": "string",
+              "examples": [
+                "cu****@okbank"
+              ]
+            }
+          }
+        },
+        "card": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "pattern": "^pmt_[0-9A-Za-z]+$"
+            },
+            "network_preference": {
+              "type": "string"
+            },
+            "provider_hosted": {
+              "type": "boolean"
+            }
+          }
+        },
+        "netbanking": {
+          "type": "object",
+          "properties": {
+            "bank_code": {
+              "type": "string"
+            }
+          }
+        },
+        "wallet": {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string"
+            }
+          }
+        },
+        "emi": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "tenure_months": {
+              "type": "integer"
+            },
+            "bank_code": {
+              "type": "string"
+            }
+          }
+        },
+        "bnpl": {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string"
+            }
+          }
+        },
+        "bank_transfer": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          }
+        },
+        "apm": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          }
+        },
+        "details": {
+          "type": "object",
+          "description": "Provider-reported, masked method details (never full PAN or full VPA).",
+          "properties": {
+            "card": {
+              "type": "object",
+              "properties": {
+                "brand": {
+                  "type": "string"
+                },
+                "last4": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}$"
+                },
+                "exp_month": {
+                  "type": "integer"
+                },
+                "exp_year": {
+                  "type": "integer"
+                },
+                "issuer_country": {
+                  "type": "string"
+                },
+                "funding": {
+                  "type": "string",
+                  "enum": [
+                    "credit",
+                    "debit",
+                    "prepaid",
+                    "unknown"
+                  ]
+                }
+              }
+            },
+            "upi": {
+              "type": "object",
+              "properties": {
+                "payer_vpa_masked": {
+                  "type": "string"
+                },
+                "upi_app": {
+                  "type": "string"
+                },
+                "payer_bank": {
+                  "type": "string"
+                },
+                "rrn": {
+                  "type": "string"
+                },
+                "utr": {
+                  "type": "string"
+                }
+              }
+            },
+            "netbanking": {
+              "type": "object",
+              "properties": {
+                "bank_code": {
+                  "type": "string"
+                },
+                "bank_name": {
+                  "type": "string"
+                }
+              }
+            },
+            "wallet": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "PaymentMethodType": {
+      "type": "string",
+      "enum": [
+        "upi",
+        "card",
+        "netbanking",
+        "wallet",
+        "emi",
+        "bnpl",
+        "bank_transfer",
+        "paylater",
+        "international_apm"
+      ],
+      "description": "Normalized payment method type."
+    }
+  }
+}

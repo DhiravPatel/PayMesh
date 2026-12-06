@@ -1,0 +1,140 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useParams } from 'react-router-dom';
+import { customers, mandates, payments } from '../../api/endpoints';
+import type { PaymentMethodToken } from '../../api/types';
+import { Badge, StatusBadge } from '../../components/Badge';
+import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/Dialog';
+import { DescriptionList, JsonViewer, Money, Mono, PageHeader, Section } from '../../components/Misc';
+import { EmptyState, ErrorState, Loading, QueryState } from '../../components/States';
+import { Table } from '../../components/Table';
+import { formatDateTime, humanize } from '../../lib/format';
+import { useApiMutation } from '../../lib/useApiMutation';
+import { useConnections } from '../../lib/queries';
+
+export function maskedMethod(m: PaymentMethodToken): string {
+  if (m.card) {
+    const exp = m.card.exp_month && m.card.exp_year ? ` · exp ${String(m.card.exp_month).padStart(2, '0')}/${m.card.exp_year}` : '';
+    return `${humanize(m.card.brand ?? 'card')} •••• ${m.card.last4 ?? '????'}${exp}${m.card.issuer_country ? ` · ${m.card.issuer_country}` : ''}`;
+  }
+  if (m.upi) return `UPI ${m.upi.vpa_masked ?? m.upi.payer_vpa_masked ?? ''}`.trim();
+  return humanize(m.type);
+}
+
+export default function CustomerDetail() {
+  const { id = '' } = useParams();
+  const conns = useConnections();
+  const [removing, setRemoving] = useState<PaymentMethodToken | null>(null);
+  const q = useQuery({ queryKey: ['customers', 'detail', id], queryFn: () => customers.get(id) });
+  const methods = useQuery({ queryKey: ['customers', 'methods', id], queryFn: () => customers.paymentMethods(id), enabled: q.isSuccess });
+  const mds = useQuery({ queryKey: ['mandates', 'by-customer', id], queryFn: () => mandates.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
+  const pays = useQuery({ queryKey: ['payments', 'by-customer', id], queryFn: () => payments.list({ customer_id: id, limit: 10 }), enabled: q.isSuccess });
+  const remove = useApiMutation({
+    fn: (pmt: string, key) => customers.deletePaymentMethod(id, pmt, key),
+    invalidate: [['customers', 'methods', id]],
+    silentError: true,
+    successMessage: 'Saved payment method removed.',
+  });
+
+  if (q.isPending) return <Loading label="Loading customer…" />;
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  const c = q.data;
+
+  return (
+    <>
+      <PageHeader breadcrumb={{ to: '/customers', label: 'Customers' }} title={c.anonymised ? 'Anonymised customer' : (c.name ?? c.id)} subtitle={<Mono>{c.id}</Mono>} />
+      <Section title="Customer" id="customer-summary">
+        <DescriptionList
+          items={[
+            ['Name', c.name ?? '—'],
+            ['Email', c.email ?? '—'],
+            ['Phone', c.phone ?? '—'],
+            ['Reference', c.reference ?? '—'],
+            ['Anonymised', c.anonymised ? 'Yes' : 'No'],
+            ['Created', formatDateTime(c.created_at)],
+          ]}
+        />
+        {Object.keys(c.metadata ?? {}).length > 0 && <JsonViewer value={c.metadata} label="Metadata" collapsed />}
+      </Section>
+
+      <Section title="Saved payment methods (masked)" id="customer-methods">
+        <QueryState query={methods} isEmpty={(methods.data?.data.length ?? 0) === 0} empty={<EmptyState title="No saved methods" />}>
+          <Table
+            caption="Saved payment methods"
+            captionHidden
+            rows={methods.data?.data ?? []}
+            rowKey={(m) => m.id}
+            columns={[
+              { header: 'Method', cell: (m) => maskedMethod(m) },
+              { header: 'Token', cell: (m) => <Mono>{m.id}</Mono>, priority: 'low' },
+              { header: 'Connection', cell: (m) => conns.name(m.connection_id) },
+              {
+                header: 'Portability',
+                cell: (m) =>
+                  m.portable ? <Badge tone="success">Portable</Badge> : <Badge tone="info">Only on its connection</Badge>,
+              },
+              { header: 'Token kind', cell: (m) => humanize(m.provider_token_kind), priority: 'low' },
+              {
+                header: <span className="sr-only">Actions</span>,
+                cell: (m) => (
+                  <Button size="sm" variant="danger" onClick={() => setRemoving(m)}>
+                    Remove
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        </QueryState>
+      </Section>
+
+      <Section title="Mandates" id="customer-mandates">
+        <QueryState query={mds} isEmpty={(mds.data?.data.length ?? 0) === 0} empty={<EmptyState title="No mandates" />}>
+          <Table
+            caption="Mandates"
+            captionHidden
+            rows={mds.data?.data ?? []}
+            rowKey={(m) => m.id}
+            columns={[
+              { header: 'Mandate', cell: (m) => <Link to={`/mandates/${m.id}`} className="mono">{m.id}</Link> },
+              { header: 'Status', cell: (m) => <StatusBadge status={m.status} /> },
+              { header: 'Max amount', align: 'right', cell: (m) => <Money amount={m.max_amount} currency={m.currency} /> },
+              { header: 'Frequency', cell: (m) => humanize(m.frequency) },
+            ]}
+          />
+        </QueryState>
+      </Section>
+
+      <Section title="Recent payments" id="customer-payments" actions={<Link to={`/payments?customer_id=${encodeURIComponent(id)}`}>All payments</Link>}>
+        <QueryState query={pays} isEmpty={(pays.data?.data.length ?? 0) === 0} empty={<EmptyState title="No payments" />}>
+          <Table
+            caption="Recent payments"
+            captionHidden
+            rows={pays.data?.data ?? []}
+            rowKey={(p) => p.id}
+            columns={[
+              { header: 'Payment', cell: (p) => <Link to={`/payments/${p.id}`} className="mono">{p.id}</Link> },
+              { header: 'Amount', align: 'right', cell: (p) => <Money amount={p.amount} currency={p.currency} /> },
+              { header: 'Status', cell: (p) => <StatusBadge status={p.status} /> },
+              { header: 'Created', cell: (p) => formatDateTime(p.created_at) },
+            ]}
+          />
+        </QueryState>
+      </Section>
+
+      <ConfirmDialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title="Remove saved payment method"
+        confirmLabel="Remove method"
+        onConfirm={() => remove.mutateAsync(removing!.id)}
+        effect={
+          <p>
+            <strong>{removing ? maskedMethod(removing) : ''}</strong> will be detached from this customer and can no longer be used for
+            future payments or mandates. Past payments are not affected.
+          </p>
+        }
+      />
+    </>
+  );
+}

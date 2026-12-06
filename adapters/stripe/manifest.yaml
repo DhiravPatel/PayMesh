@@ -1,0 +1,54 @@
+# Stripe adapter manifest (05 §5.5). Facts marked [Unverified] in README.md must be checked
+# against official docs and a Stripe test account before promoting maturity.
+code: stripe
+display_name: Stripe
+version: 0.2.0
+contract: "2.1"
+# No Stripe test account was used to record fixtures: never claim more than experimental.
+maturity: experimental
+provider_api_version: "2024-06-20"
+docs_url: https://docs.stripe.com/api
+docs_reviewed_at: 2026-12-04
+maintainer: core-team
+security_contact: security@paymesh.dev
+egress_hosts:
+  test: [api.stripe.com]
+  live: [api.stripe.com]
+credentials:
+  - name: secret_key
+    label: Secret key (sk_test_/sk_live_ or restricted rk_test_/rk_live_)
+    secret: true
+  - name: publishable_key
+    label: Publishable key (pk_test_/pk_live_), sent to the browser for Stripe.js
+    secret: false
+    fingerprint: true
+  - name: webhook_secret
+    label: Webhook endpoint signing secret (whsec_...)
+    secret: true
+    webhook: true
+settings_schema:
+  type: object
+  properties:
+    api_version:
+      type: string
+      default: "2024-06-20"
+      description: Value of the Stripe-Version header. Webhook payloads use the endpoint's API version, not this one.
+rate_limits:
+  # Stripe documents per-account limits (lower in test mode) [Unverified exact values];
+  # conservative defaults until confirmed with a test account.
+  create_payment: { rps: 25, burst: 50 }
+  get_payment: { rps: 25, burst: 50 }
+  create_refund: { rps: 10, burst: 20 }
+  capture: { rps: 10, burst: 20 }
+  void: { rps: 10, burst: 20 }
+  list: { rps: 5, burst: 10 }
+deadlines:
+  create_payment: 10s
+  get_payment: 5s
+  get_refund: 5s
+  create_refund: 10s
+  capture: 10s
+  void: 10s
+  validate_credentials: 10s
+pii_fields:
+  card: [billing_details.email, billing_details.phone, billing_details.name, receipt_email]

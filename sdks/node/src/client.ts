@@ -1,0 +1,45 @@
+import { ApiClient, type PayMeshOptions } from "./core.js";
+import { Admin } from "./resources/admin.js";
+import { Checkout, Customers, Disputes, Events, Mandates, PaymentLinks, Refunds } from "./resources/merchant.js";
+import { Payments } from "./resources/payments.js";
+import { Webhooks } from "./webhooks.js";
+
+/**
+ * PayMesh API client.
+ *
+ * ```ts
+ * import PayMesh from "@paymesh/node";
+ * const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY!, { baseUrl: "http://localhost:8080" });
+ * const payment = await paymesh.payments.create({ amount: 250000, currency: "INR", order_id: "order_1" });
+ * ```
+ */
+export class PayMesh extends ApiClient {
+  readonly payments: Payments;
+  readonly checkout: Checkout;
+  readonly refunds: Refunds;
+  readonly customers: Customers;
+  readonly paymentLinks: PaymentLinks;
+  readonly mandates: Mandates;
+  readonly disputes: Disputes;
+  readonly events: Events;
+  readonly admin: Admin;
+  /** Webhook signature verification (no API key needed). */
+  readonly webhooks: Webhooks;
+
+  /** Also available without a client: `PayMesh.webhooks.constructEvent(...)`. */
+  static readonly webhooks = new Webhooks();
+
+  constructor(apiKey: string, options: PayMeshOptions = {}) {
+    super(apiKey, options);
+    this.payments = new Payments(this);
+    this.checkout = new Checkout(this);
+    this.refunds = new Refunds(this);
+    this.customers = new Customers(this);
+    this.paymentLinks = new PaymentLinks(this);
+    this.mandates = new Mandates(this);
+    this.disputes = new Disputes(this);
+    this.events = new Events(this);
+    this.admin = new Admin(this);
+    this.webhooks = PayMesh.webhooks;
+  }
+}

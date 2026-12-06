@@ -1,0 +1,14 @@
+# Magic amount ending 21: the provider's risk checks reject the payment. The failure is
+# definitive and not failover-eligible.
+name: magic-21-risk-rejected-by-provider
+tenant: { connections: [primary: {}, secondary: {sandbox_scenario: success_after_action}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250021, method: { type: card, card: {} } }
+  - expect:
+      payment.status: failed
+      payment.failure_code: risk_rejected_by_provider
+      attempts: 1
+      events: [payment.created, payment.failed]
+      merchant_webhooks_delivered: 2
+      provider_calls: { primary.create: 1, secondary.create: 0 }

@@ -1,0 +1,143 @@
+# PayMesh alert rules. Metric names: spec 15.1.2 (docs/reference/metrics.md).
+# Runbooks: docs/operations/runbooks/. The same file ships in the Helm chart (deploy/helm/paymesh/files/alerts.yml)
+# and is rendered as a PrometheusRule when prometheusRule.enabled=true. Keep both copies identical.
+groups:
+  - name: paymesh.availability
+    rules:
+      - alert: PayMeshInstanceDown
+        expr: up{job="paymesh"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PayMesh instance {{ $labels.instance }} is not scrapeable"
+          description: "Scrape of /metrics failing for 2 minutes. Check /health/ready (database, migrations, master key)."
+          runbook: docs/operations/runbooks/database-failover.md
+      - alert: PayMeshHigh5xxRate
+        expr: |
+          sum(rate(paymesh_http_requests_total{status_class="5xx"}[5m]))
+            / clamp_min(sum(rate(paymesh_http_requests_total[5m])), 1e-9) > 0.01
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 1% of PayMesh API responses are 5xx"
+          description: "Availability SLO (99.95%) budget is burning. Check recent deploys/migrations and the database."
+          runbook: docs/operations/runbooks/bad-migration.md
+      - alert: PayMeshCreateLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(paymesh_http_request_duration_seconds_bucket{route="/v1/payments"}[5m]))) > 2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 latency of /v1/payments above 2 s"
+          description: "Includes provider time. PayMesh-added latency (target p95 < 50 ms) is measured from traces."
+          runbook: docs/operations/runbooks/provider-outage.md
+      - alert: PayMeshDBPoolSaturated
+        expr: max by (instance) (paymesh_db_pool_in_use) >= 0.9 * 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database pool on {{ $labels.instance }} is >= 90% in use"
+          description: "Threshold assumes PAYMESH_DATABASE_MAX_CONNS=20; adjust to your pool size."
+          runbook: docs/operations/runbooks/database-failover.md
+
+  - name: paymesh.providers
+    rules:
+      - alert: PayMeshBreakerOpen
+        expr: max by (connection_id_hash, method) (paymesh_breaker_state) == 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Circuit breaker open for connection {{ $labels.connection_id_hash }} / {{ $labels.method }}"
+          description: "Traffic is routed around the connection. Confirm failover happens only on eligible failures."
+          runbook: docs/operations/runbooks/provider-outage.md
+      - alert: PayMeshUnknownOutcomesHigh
+        expr: sum by (provider) (paymesh_attempts_unknown) > 10
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value }} attempts with unknown outcome at {{ $labels.provider }}"
+          description: "Never shorten provider deadlines mid-incident; that increases unknowns. Check egress and provider status."
+          runbook: docs/operations/runbooks/unknown-outcomes-spike.md
+      - alert: PayMeshFailoverBlockedSpike
+        expr: sum by (provider, reason) (rate(paymesh_failover_blocked_total[15m])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Failover blocked at {{ $labels.provider }} ({{ $labels.reason }})"
+          description: "Payments are failing without failover; usually unknown outcomes or ineligible failure codes."
+          runbook: docs/operations/runbooks/provider-outage.md
+      - alert: PayMeshAdapterUnmappedCodes
+        expr: sum by (provider) (increase(paymesh_adapter_unmapped_code_total[1h])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "Unmapped provider error codes from {{ $labels.provider }}"
+          description: "Mapped to `unknown` and never failover-eligible (REQ-ERR-002). Update the adapter mapping table."
+          runbook: docs/guides/adapter-development.md
+
+      - alert: PayMeshJobTenantMismatch
+        expr: sum by (kind) (increase(paymesh_jobs_tenant_mismatch_total[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "A {{ $labels.kind }} job referenced another tenant's object"
+          description: "The job was dead-lettered, not run (12 TST-TEN-005). Treat as a possible cross-tenant defect: preserve the job row and logs (alert=true)."
+          runbook: docs/operations/runbooks/cross-tenant-exposure.md
+
+  - name: paymesh.webhooks
+    rules:
+      - alert: PayMeshOutboxLagHigh
+        expr: max(paymesh_outbox_lag_seconds) > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox lag {{ $value | humanizeDuration }}"
+          description: "Event delivery SLO is 99.5% within 60 s. Scale workers; check slow merchant endpoints."
+          runbook: docs/operations/runbooks/webhook-backlog.md
+      - alert: PayMeshWebhookDLQNotEmpty
+        expr: max(paymesh_webhook_dlq_size) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} webhook deliveries in the dead-letter queue"
+          description: "Inspect GET /v1/admin/webhook_endpoints/{id}/deliveries and redeliver with POST /v1/admin/events/{id}/redeliver."
+          runbook: docs/operations/runbooks/webhook-backlog.md
+      - alert: PayMeshInboundWebhookInvalidSignatures
+        expr: sum by (provider) (rate(paymesh_inbound_webhooks_total{outcome="invalid_signature"}[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inbound webhooks from {{ $labels.provider }} failing signature verification"
+          description: "Wrong/rotated webhook secret, clock skew, or forged requests."
+          runbook: docs/operations/runbooks/provider-credential-compromise.md
+      - alert: PayMeshJobsBacklog
+        expr: sum by (kind) (paymesh_jobs_pending) > 1000 and sum by (kind) (deriv(paymesh_jobs_pending[15m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Job backlog growing for kind {{ $labels.kind }}"
+          description: "Scale worker replicas or PAYMESH_WORKER_CONCURRENCY; check database health."
+          runbook: docs/operations/runbooks/webhook-backlog.md
+
+  - name: paymesh.reconciliation
+    rules:
+      - alert: PayMeshReconciliationDiscrepancies
+        expr: sum by (outcome) (increase(paymesh_reconciliation_items_total{outcome=~"duplicate|missing_at_provider|amount_mismatch"}[1d])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reconciliation found {{ $value }} {{ $labels.outcome }} items in the last day"
+          description: "A `duplicate` outcome may mean a double charge: follow the runbook."
+          runbook: docs/operations/runbooks/suspected-double-charge.md

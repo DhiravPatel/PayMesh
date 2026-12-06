@@ -1,0 +1,69 @@
+# ---------------------------------------------------------------- Go
+/bin/
+# `go build ./cmd/paymesh` from the repository root
+/paymesh
+*.exe
+*.test
+*.out
+*.prof
+coverage.*
+go.work
+go.work.sum
+# Fuzz crashers are written to testdata/fuzz/<Target>/ - review and commit them deliberately as regression inputs.
+
+# ---------------------------------------------------------------- build outputs
+# GoReleaser output and every dist/ directory, except the placeholders that keep the go:embed paths of the
+# dashboard and checkout.js valid on a fresh clone.
+**/dist/*
+!web/dashboard/dist/.gitkeep
+!web/checkout/dist/.gitkeep
+**/build/
+**/target/
+
+# ---------------------------------------------------------------- Node.js
+node_modules/
+.npm/
+*.tgz
+**/coverage/
+**/test-results/
+**/playwright-report/
+*.tsbuildinfo
+
+# ---------------------------------------------------------------- Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---------------------------------------------------------------- PHP / Java SDKs
+/sdks/php/vendor/
+/sdks/php/composer.lock
+/sdks/php/.phpunit.cache/
+
+# ---------------------------------------------------------------- secrets (never commit)
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example
+deploy/compose/secrets/
+paymesh.yaml
+*.license
+
+# ---------------------------------------------------------------- editors and OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# ---------------------------------------------------------------- local load-test output
+test/load/k6/results/

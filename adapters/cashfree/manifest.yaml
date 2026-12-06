@@ -1,0 +1,65 @@
+code: cashfree
+display_name: Cashfree Payments
+version: 0.1.1
+contract: "2.1"
+# REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
+# without a passing conformance report recorded against a Cashfree test account.
+maturity: experimental
+# Default x-api-version. Current docs (2026-12) show 2026-01-01; response parsing in this
+# adapter targets 2023-08-01. Override per connection with setting api_version.
+provider_api_version: "2023-08-01"
+docs_url: https://www.cashfree.com/docs/api-reference/payments/latest/orders/create
+docs_reviewed_at: 2026-12-04
+maintainer: core-team
+egress_hosts:
+  test: [sandbox.cashfree.com]
+  live: [api.cashfree.com]
+credentials:
+  - name: client_id
+    label: App ID (x-client-id)
+    secret: false
+    fingerprint: true
+  - name: client_secret
+    label: Secret key (x-client-secret; also signs webhooks)
+    secret: true
+    webhook: true
+settings_schema:
+  type: object
+  properties:
+    api_version:
+      type: string
+      default: "2023-08-01"
+      description: Value of the x-api-version header.
+    payment_session_mode:
+      type: string
+      enum: [hosted, sdk]
+      default: hosted
+      description: hosted = redirect-style checkout (JS SDK redirectTarget _self, or hosted_checkout_url when set); sdk = hand off to the Cashfree SDK.
+    hosted_checkout_url:
+      type: string
+      description: Optional URL template containing {payment_session_id}; when set, hosted mode emits a plain redirect to it.
+    default_customer_phone:
+      type: string
+      description: Fallback customer_phone (required by Cashfree) when the payment carries none.
+    upi_collect:
+      type: string
+      enum: ["true", "false"]
+      default: "false"
+      description: Declare the UPI collect flow (NPCI restrictions apply).
+rate_limits:
+  # Conservative defaults until confirmed with Cashfree [Unverified].
+  create_payment: { rps: 20, burst: 40 }
+  get_payment: { rps: 20, burst: 40 }
+  create_refund: { rps: 10, burst: 20 }
+  get_refund: { rps: 20, burst: 40 }
+  cancel_pending: { rps: 10, burst: 20 }
+deadlines:
+  create_payment: 10s
+  get_payment: 5s
+  create_refund: 10s
+  get_refund: 5s
+  cancel_pending: 10s
+  validate_credentials: 10s
+pii_fields:
+  upi: [upi_id, customer_phone, customer_email, customer_name]
+  card: [customer_phone, customer_email, customer_name]

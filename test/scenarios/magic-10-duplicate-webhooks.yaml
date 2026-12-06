@@ -1,0 +1,12 @@
+# Magic amount ending 10: the provider sends its success webhook three times. PayMesh applies
+# it once: one payment.succeeded event, one merchant delivery for it.
+name: magic-10-duplicate-webhooks
+steps:
+  - create_payment: { amount: 250010, method: { type: upi, upi: { flow: intent } } }
+  - expect: { payment.status: processing, events: [payment.created, payment.processing] }
+  - advance_clock: 3s
+  - expect:
+      payment.status: succeeded
+      provider_webhooks_sent: 3
+      events: [payment.created, payment.processing, payment.succeeded]
+      merchant_webhooks_delivered: 3

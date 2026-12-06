@@ -1,0 +1,18 @@
+{{- range $comp := list "api" "worker" }}
+{{- $cfg := index $.Values $comp }}
+{{- if $cfg.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "paymesh.fullname" $ }}-{{ $comp }}
+  labels:
+    {{- include "paymesh.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $comp }}
+spec:
+  minAvailable: {{ $cfg.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "paymesh.selectorLabels" (dict "ctx" $ "component" $comp) | nindent 6 }}
+{{- end }}
+{{- end }}

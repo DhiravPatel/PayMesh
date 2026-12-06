@@ -1,0 +1,321 @@
+import { useEffect, useState } from 'react';
+import { payments } from '../../api/endpoints';
+import type { CreateRefundRequest, Payment, Refund } from '../../api/types';
+import { Button } from '../../components/Button';
+import { ConfirmDialog, Dialog } from '../../components/Dialog';
+import { SelectField, TextField } from '../../components/Field';
+import { Callout } from '../../components/Misc';
+import { describeError } from '../../api/errors';
+import { formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
+import { useApiMutation } from '../../lib/useApiMutation';
+import { useCan } from '../../lib/permissions';
+import { useConnections } from '../../lib/queries';
+
+const REFUND_REASONS = [
+  { value: 'requested_by_customer', label: 'Requested by customer' },
+  { value: 'duplicate', label: 'Duplicate' },
+  { value: 'fraudulent', label: 'Fraudulent' },
+  { value: 'order_cancelled', label: 'Order cancelled' },
+  { value: 'other', label: 'Other' },
+];
+
+const CANCEL_REASONS = [
+  { value: 'requested_by_customer', label: 'Requested by customer' },
+  { value: 'duplicate', label: 'Duplicate' },
+  { value: 'fraudulent', label: 'Fraudulent' },
+  { value: 'abandoned', label: 'Abandoned' },
+];
+
+export function refundableAmount(p: Payment): number {
+  return Math.max(0, p.amount_captured - p.amount_refunded - p.amount_refund_pending);
+}
+
+const CANCELLABLE = new Set(['created', 'requires_review', 'requires_customer_action', 'authorized']);
+const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'expired']);
+
+/** Action bar for a payment: refund, capture, cancel, sync, review. */
+export function PaymentActions({ payment }: { payment: Payment }) {
+  const [open, setOpen] = useState<null | 'refund' | 'capture' | 'cancel' | 'approve' | 'reject'>(null);
+  const canRefund = useCan('refunds:create');
+  const invalidate = [['payments'], ['refunds']];
+  const refundable = refundableAmount(payment);
+  const fmt = (v: number) => formatMoney(v, payment.currency);
+
+  const sync = useApiMutation({
+    fn: (_: void, key) => payments.sync(payment.id, key),
+    invalidate,
+    successMessage: 'Status inquiry sent to the provider. The payment has been refreshed.',
+  });
+  const capture = useApiMutation({
+    fn: (amount: number | undefined, key) => payments.capture(payment.id, amount, key),
+    invalidate,
+    silentError: true,
+    successMessage: 'Capture requested.',
+  });
+  const cancel = useApiMutation({
+    fn: (reason: string, key) => payments.cancel(payment.id, reason, key),
+    invalidate,
+    silentError: true,
+    successMessage: 'Payment cancelled.',
+  });
+  const review = useApiMutation({
+    fn: (decision: 'approve' | 'reject', key) => payments.review(payment.id, decision, key),
+    invalidate,
+    silentError: true,
+    successMessage: (_r, d) => (d === 'approve' ? 'Payment approved and released for routing.' : 'Payment rejected.'),
+  });
+
+  const [cancelReason, setCancelReason] = useState('requested_by_customer');
+  const [captureInput, setCaptureInput] = useState(minorToDecimalString(payment.amount_capturable, payment.currency));
+  useEffect(() => {
+    if (open === 'capture') setCaptureInput(minorToDecimalString(payment.amount_capturable, payment.currency));
+  }, [open, payment.amount_capturable, payment.currency]);
+  const captureMinor = parseMajorToMinor(captureInput, payment.currency);
+  const captureValid = captureMinor !== null && captureMinor > 0 && captureMinor <= payment.amount_capturable;
+
+  return (
+    <div className="action-bar" role="group" aria-label="Payment actions">
+      {payment.status === 'succeeded' && (
+        <Button
+          variant="primary"
+          onClick={() => setOpen('refund')}
+          disabled={!canRefund || refundable <= 0}
+          title={!canRefund ? 'Your role cannot create refunds in this environment' : refundable <= 0 ? 'Nothing left to refund' : undefined}
+        >
+          Refund
+        </Button>
+      )}
+      {payment.status === 'authorized' && (
+        <Button variant="primary" onClick={() => setOpen('capture')}>
+          Capture
+        </Button>
+      )}
+      {payment.status === 'requires_review' && (
+        <>
+          <Button variant="primary" onClick={() => setOpen('approve')}>
+            Approve
+          </Button>
+          <Button variant="danger" onClick={() => setOpen('reject')}>
+            Reject
+          </Button>
+        </>
+      )}
+      {CANCELLABLE.has(payment.status) && (
+        <Button variant="danger" onClick={() => setOpen('cancel')}>
+          Cancel payment
+        </Button>
+      )}
+      {(!TERMINAL.has(payment.status) || payment.outcome_uncertain) && (
+        <Button onClick={() => sync.mutate()} loading={sync.isPending}>
+          Sync with provider
+        </Button>
+      )}
+
+      <RefundDialog open={open === 'refund'} onClose={() => setOpen(null)} payment={payment} />
+
+      <ConfirmDialog
+        open={open === 'capture'}
+        onClose={() => setOpen(null)}
+        title="Capture payment"
+        tone="primary"
+        confirmLabel={captureValid ? `Capture ${fmt(captureMinor!)}` : 'Capture'}
+        confirmDisabled={!captureValid}
+        onConfirm={() => capture.mutateAsync(captureMinor === payment.amount_capturable ? undefined : captureMinor!)}
+        effect={
+          <p>
+            Captures funds held by the authorization of <strong>{fmt(payment.amount)}</strong>. Up to{' '}
+            <strong>{fmt(payment.amount_capturable)}</strong> can be captured. Partial capture only works when the provider
+            supports it; any uncaptured remainder is released by the provider.
+          </p>
+        }
+      >
+        <TextField
+          label={`Amount to capture (${payment.currency})`}
+          inputMode="decimal"
+          value={captureInput}
+          onChange={(e) => setCaptureInput(e.target.value)}
+          error={captureValid ? null : `Enter an amount between ${fmt(1)} and ${fmt(payment.amount_capturable)}`}
+        />
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={open === 'cancel'}
+        onClose={() => setOpen(null)}
+        title="Cancel payment"
+        confirmLabel="Cancel payment"
+        onConfirm={() => cancel.mutateAsync(cancelReason)}
+        effect={
+          <p>
+            {payment.status === 'authorized' ? (
+              <>
+                The authorization of <strong>{fmt(payment.amount)}</strong> will be <strong>voided</strong> and the held funds
+                released to the customer.
+              </>
+            ) : (
+              <>
+                Payment <strong>{payment.id}</strong> for <strong>{fmt(payment.amount)}</strong> will be marked{' '}
+                <strong>cancelled</strong>; the provider order is cancelled where supported. If the provider later reports a
+                success, PayMesh records it as a late success and alerts you.
+              </>
+            )}{' '}
+            This cannot be undone.
+          </p>
+        }
+      >
+        <SelectField label="Reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} options={CANCEL_REASONS} />
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={open === 'approve'}
+        onClose={() => setOpen(null)}
+        title="Approve payment"
+        tone="primary"
+        confirmLabel="Approve and route"
+        onConfirm={() => review.mutateAsync('approve')}
+        effect={
+          <p>
+            The risk review is cleared and PayMesh routes <strong>{fmt(payment.amount)}</strong> to a provider. The customer may
+            be charged.
+          </p>
+        }
+      />
+      <ConfirmDialog
+        open={open === 'reject'}
+        onClose={() => setOpen(null)}
+        title="Reject payment"
+        confirmLabel="Reject payment"
+        onConfirm={() => review.mutateAsync('reject')}
+        effect={
+          <p>
+            The payment of <strong>{fmt(payment.amount)}</strong> is marked <strong>failed</strong> without contacting a
+            provider. No money moves. This cannot be undone.
+          </p>
+        }
+      />
+    </div>
+  );
+}
+
+/** Two-step refund: enter amount/reason, then confirm the exact effect. */
+export function RefundDialog({ open, onClose, payment }: { open: boolean; onClose: () => void; payment: Payment }) {
+  const refundable = refundableAmount(payment);
+  const conns = useConnections();
+  const [step, setStep] = useState<'form' | 'confirm'>('form');
+  const [amountInput, setAmountInput] = useState(minorToDecimalString(refundable, payment.currency));
+  const [reason, setReason] = useState('requested_by_customer');
+  const [speed, setSpeed] = useState<'normal' | 'instant'>('normal');
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setAmountInput(minorToDecimalString(refundable, payment.currency));
+      setStep('form');
+      setError(null);
+    }
+  }, [open, refundable, payment.currency]);
+  const amount = parseMajorToMinor(amountInput, payment.currency);
+  const amountError =
+    amount === null
+      ? `Enter an amount in ${payment.currency} with at most the currency’s decimal places`
+      : amount <= 0
+        ? 'Amount must be greater than zero'
+        : amount > refundable
+          ? `At most ${formatMoney(refundable, payment.currency)} can be refunded`
+          : null;
+
+  const refund = useApiMutation({
+    fn: (body: CreateRefundRequest, key) => payments.refund(payment.id, body, key),
+    invalidate: [['payments'], ['refunds']],
+    silentError: true,
+    successMessage: (r: Refund) => `Refund ${r.id} created (${r.status}).`,
+  });
+
+  const close = () => {
+    setStep('form');
+    setError(null);
+    onClose();
+  };
+
+  const submit = async () => {
+    setError(null);
+    try {
+      await refund.mutateAsync({ amount: amount!, reason: reason as CreateRefundRequest['reason'], speed });
+      close();
+    } catch (e) {
+      setError(describeError(e));
+    }
+  };
+
+  const fmt = (v: number) => formatMoney(v, payment.currency);
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      title={step === 'form' ? 'Refund payment' : 'Confirm refund'}
+      busy={refund.isPending}
+      footer={
+        step === 'form' ? (
+          <>
+            <Button onClick={close}>Cancel</Button>
+            <Button variant="primary" disabled={Boolean(amountError)} onClick={() => setStep('confirm')}>
+              Review refund
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={() => setStep('form')} disabled={refund.isPending}>
+              Back
+            </Button>
+            <Button variant="danger" onClick={submit} loading={refund.isPending}>
+              Refund {amount !== null ? fmt(amount) : ''}
+            </Button>
+          </>
+        )
+      }
+    >
+      {step === 'form' ? (
+        <div className="form">
+          <p>
+            Captured {fmt(payment.amount_captured)} · refunded {fmt(payment.amount_refunded)} · pending{' '}
+            {fmt(payment.amount_refund_pending)} · <strong>refundable {fmt(refundable)}</strong>
+          </p>
+          <TextField
+            label={`Refund amount (${payment.currency})`}
+            inputMode="decimal"
+            value={amountInput}
+            onChange={(e) => setAmountInput(e.target.value)}
+            error={amountInput ? amountError : 'Amount is required'}
+            required
+          />
+          <SelectField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} options={REFUND_REASONS} />
+          <SelectField
+            label="Speed"
+            value={speed}
+            onChange={(e) => setSpeed(e.target.value as 'normal' | 'instant')}
+            options={[
+              { value: 'normal', label: 'Normal' },
+              { value: 'instant', label: 'Instant (only if the provider supports it; may incur a fee)' },
+            ]}
+          />
+        </div>
+      ) : (
+        <div className="confirm__effect">
+          <p>
+            <strong>{fmt(amount!)}</strong> will be refunded to the customer for payment <strong>{payment.id}</strong> (order{' '}
+            {payment.order_id}) through <strong>{payment.connection_id ? conns.name(payment.connection_id) : payment.provider}</strong>
+            {speed === 'instant' ? ' as an instant refund' : ''}.
+          </p>
+          <p>
+            After this refund, <strong>{fmt(refundable - (amount ?? 0))}</strong> remains refundable.{' '}
+            {amount === refundable ? 'This is a full refund of the remaining amount.' : 'This is a partial refund.'}
+          </p>
+          <Callout tone="warning">Refunds are sent to the provider and cannot be reversed from PayMesh.</Callout>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </Dialog>
+  );
+}

@@ -1,0 +1,61 @@
+code: razorpay
+display_name: Razorpay
+version: 0.1.1
+contract: "2.1"
+# REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
+# without a passing conformance report recorded against a Razorpay test account.
+maturity: experimental
+provider_api_version: "v1"
+docs_url: https://razorpay.com/docs/api/
+docs_reviewed_at: 2026-12-04
+maintainer: core-team
+egress_hosts:
+  # Razorpay uses one API host for test and live mode; the key pair selects the mode.
+  test: [api.razorpay.com]
+  live: [api.razorpay.com]
+credentials:
+  - name: key_id
+    label: Key ID (rzp_test_... / rzp_live_...)
+    secret: false
+    fingerprint: true
+  - name: key_secret
+    label: Key secret
+    secret: true
+  - name: webhook_secret
+    label: Webhook secret
+    secret: true
+    webhook: true
+settings_schema:
+  type: object
+  properties:
+    upi_s2s:
+      type: string
+      enum: ["true", "false"]
+      default: "false"
+      description: Create UPI intent/collect payments server-to-server (S2S UPI must be enabled on the Razorpay account) instead of handing off to Razorpay Checkout.
+    upi_collect:
+      type: string
+      enum: ["true", "false"]
+      default: "false"
+      description: Declare the UPI collect flow (requires upi_s2s; NPCI restrictions apply).
+    checkout_name:
+      type: string
+      description: Optional business name shown in Razorpay Checkout.
+rate_limits:
+  # Conservative defaults; Razorpay does not publish per-endpoint limits [Unverified].
+  create_payment: { rps: 20, burst: 40 }
+  get_payment: { rps: 20, burst: 40 }
+  create_refund: { rps: 10, burst: 20 }
+  get_refund: { rps: 20, burst: 40 }
+  capture: { rps: 10, burst: 20 }
+  list_transactions: { rps: 2, burst: 4 }
+deadlines:
+  create_payment: 10s
+  get_payment: 5s
+  create_refund: 10s
+  get_refund: 5s
+  capture: 10s
+  validate_credentials: 10s
+pii_fields:
+  upi: [vpa, contact, email]
+  card: [contact, email]

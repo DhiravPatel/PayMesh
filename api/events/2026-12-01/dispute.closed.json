@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/dispute.closed.json",
+  "title": "dispute.closed",
+  "description": "Dispute closed. Envelope per spec 07 §7.2.1; `data.object` is a Dispute rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "dispute.closed"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Dispute"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Amount": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
+      "minimum": 1,
+      "maximum": 1000000000000000,
+      "examples": [
+        250000
+      ]
+    },
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "Dispute": {
+      "type": "object",
+      "required": [
+        "id",
+        "object",
+        "payment_id",
+        "attempt_id",
+        "connection_id",
+        "provider",
+        "provider_dispute_id",
+        "amount",
+        "currency",
+        "reason",
+        "status",
+        "created_at",
+        "updated_at",
+        "livemode"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^dsp_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "dispute"
+        },
+        "payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$"
+        },
+        "attempt_id": {
+          "type": "string",
+          "pattern": "^att_[0-9A-Za-z]+$"
+        },
+        "connection_id": {
+          "type": "string",
+          "pattern": "^conn_[0-9A-Za-z]+$"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "provider_dispute_id": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "fraudulent",
+            "product_not_received",
+            "duplicate",
+            "subscription_cancelled",
+            "credit_not_processed",
+            "general",
+            "unrecognized",
+            "other"
+          ]
+        },
+        "network_reason_code": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/DisputeStatus"
+        },
+        "evidence_due_by": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        }
+      }
+    },
+    "DisputeStatus": {
+      "type": "string",
+      "enum": [
+        "needs_response",
+        "under_review",
+        "won",
+        "lost",
+        "accepted",
+        "warning_needs_response",
+        "warning_closed"
+      ],
+      "description": "Dispute state (03 §3.13)."
+    }
+  }
+}

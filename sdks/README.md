@@ -1,0 +1,56 @@
+# PayMesh SDKs
+
+Official client libraries for the PayMesh API. Server SDKs are thin, typed wrappers over the documented
+HTTP API (spec 04). Anything an SDK does can also be done with plain HTTP (spec 13.3.6).
+
+## SDK matrix (spec 13.2)
+
+| SDK | Package | Runtime | Phase | Directory | Notes |
+|---|---|---|---|---|---|
+| JavaScript (browser) | `@paymesh/checkout` (checkout.js) | Modern browsers | 9 | [`web/checkout`](../web/checkout) | Publishable key + client secret only |
+| TypeScript / Node.js | `@paymesh/node` | Node 20+, Bun, Deno (fetch-based) | 2 | [`node/`](./node) | First server SDK. One isomorphic server package; checkout.js covers browsers |
+| Go | `github.com/paymesh/paymesh-go` | Go 1.22+ | 2 | [`go/`](./go) | Also used by the CLI |
+| Python | `paymesh` | 3.9+ | 9 | [`python/`](./python) | Sync `Client` + async `AsyncClient` (httpx) |
+| PHP | `paymesh/paymesh-php` | 8.1+ | 11 | [`php/`](./php) | PSR-18 client |
+| Java | `io.paymesh:paymesh-java` | 11+ | 11 | [`java/`](./java) | Also usable from Kotlin |
+| React Native / Flutter / Android / iOS | | | Later | | Wrap checkout + UPI intent handling |
+
+## Behaviour shared by every server SDK (spec 13.1)
+
+| Topic | Behaviour |
+|---|---|
+| Models | Typed models for every API object. Field names follow the wire format. Unknown fields are kept, and enums accept values the SDK doesn't know yet |
+| Idempotency | Every POST/PUT/PATCH/DELETE sends `Idempotency-Key`. If the caller passes none, the SDK generates a UUID v4 once per call and reuses it for every retry of that call |
+| Retries | Max 2 retries (configurable), always with the same key. Only on connection errors and timeouts, `409 idempotency_request_in_progress`, `429` and `5xx`. Never on other 4xx. Backoff is exponential with full jitter (500 ms base, 8 s cap). `Retry-After` is honoured up to 60 s |
+| Timeouts | 30 s for mutating calls and 10 s for reads. Configurable per client and per request |
+| Errors | `InvalidRequestError`, `AuthenticationError`, `PermissionError`, `RateLimitError`, `IdempotencyError`, `PaymentError` (402), `APIError` and `ConnectionError`. Each exposes code, param, request ID (falling back to the `PayMesh-Request-Id` header), retryable, HTTP status and the raw body |
+| Webhooks | `constructEvent(rawBody, signature, timestamp, secret, tolerance=300)` collects every `v1=` value in `PayMesh-Signature`. It rejects timestamps more than 300 s from now and checks HMAC-SHA256(secret, `ts + "." + body`) in constant time. Any failure raises `SignatureVerificationError`. Helpers to generate signatures for tests are included |
+| Headers | `Authorization: Bearer`, `User-Agent: paymesh-<lang>/<version>`, `PayMesh-Client: <lang>/<version>` and `PayMesh-Version: 2026-12-01`. `PayMesh-Version` can be overridden per client or per request. `PayMesh-Tenant` is sent when set. There is no telemetry |
+| Pagination | Auto-paging iterators follow `next_cursor` via `starting_after`: `for await` in TypeScript, `Iter` in Go, `auto_paging_iter()` in Python |
+| Per-request options | Idempotency key, API version, timeout, tenant (platform act-as), extra headers and max retries |
+| Base URL | Default `http://localhost:8080`, the self-hosted sandbox. The SDK adds `/v1/...`, and a trailing `/v1` on the configured URL is accepted |
+
+## Method names across languages
+
+| Resource | TypeScript | Go | Python |
+|---|---|---|---|
+| Create payment | `paymesh.payments.create({...})` | `client.Payments.Create(ctx, &paymesh.PaymentCreateParams{...})` | `client.payments.create(amount=..., ...)` |
+| Checkout session | `paymesh.checkout.sessions.create` | `client.Checkout.Sessions.Create` | `client.checkout.sessions.create` |
+| Mandate debit | `paymesh.mandates.createExecution` | `client.Mandates.CreateExecution` | `client.mandates.create_execution` |
+| Dispute evidence | `paymesh.disputes.submitEvidence` | `client.Disputes.SubmitEvidence` | `client.disputes.submit_evidence` |
+| Admin | `paymesh.admin.connections.list()` | `client.Admin.Connections.List` | `client.admin.connections.list()` |
+| Webhook | `paymesh.webhooks.constructEvent` | `webhook.ConstructEvent` | `paymesh.Webhook.construct_event` |
+
+## Quick starts
+
+- [Node / TypeScript](./node/README.md)
+- [Go](./go/README.md)
+- [Python](./python/README.md)
+
+## Testing the SDKs
+
+```bash
+cd sdks/node   && npm install && npm run build && npm test
+cd sdks/go     && go vet ./... && go test ./...
+cd sdks/python && python3 -m venv .venv && .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest
+```

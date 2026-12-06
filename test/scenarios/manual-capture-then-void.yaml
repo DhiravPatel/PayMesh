@@ -1,0 +1,9 @@
+# Manual capture: authorize, then cancel; the authorization is voided at the provider.
+name: manual-capture-then-void
+tags: [fast]
+steps:
+  - create_payment: { amount: 70000, capture_method: manual, method: { type: card, card: {} } }
+  - customer: approve
+  - expect: { payment.status: authorized }
+  - cancel: { reason: requested_by_customer }
+  - expect: { payment.status: cancelled, provider_calls: { sandbox.void: 1 } }

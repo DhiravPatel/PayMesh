@@ -1,0 +1,883 @@
+# PayMesh implementation notes
+
+These notes pin down implementation details that the specification
+(`docs/PayMesh_Specification.md`, chapters 00–17) leaves open. Where this file and the
+specification disagree, the specification wins for behaviour; this file wins for concrete
+names, routes and headers not defined in the specification.
+
+## 1. Repository layout and ownership
+
+| Path | Contents |
+|---|---|
+| `go.mod` | Module `github.com/paymesh/paymesh`, Go ≥ 1.25 |
+| `cmd/paymesh/` | Single binary: `serve api|worker|all`, `migrate`, CLI commands (13 §13.5) |
+| `adapters/sdk/` | Adapter contract 2.1 (package `adaptersdk`; 2.1 adds `CreatePaymentRequest.RequestThreeDS`; the core loads same-major adapters whose minor is ≤ its own), money table, HTTP transport with reach tracking, manifest, redaction |
+| `adapters/sdk/testkit/` | Fake provider server, fault transports, offline conformance checks |
+| `adapters/<provider>/` | One package per provider. Only stdlib + `adapters/sdk` (+ `gopkg.in/yaml.v3` via the SDK) |
+| `adapters/all/` | Registration of built-in adapters (`all.Register` from `init`) |
+| `internal/...` | Core modules (02 §2.9). Never imported by adapters or SDKs |
+| `migrations/` | Forward-only SQL migrations, embedded in the binary |
+| `api/openapi.yaml` | OpenAPI 3.1 contract |
+| `web/dashboard/` | React + TypeScript + Vite dashboard, built to `web/dashboard/dist` and embedded |
+| `web/checkout/` | checkout.js (TypeScript, no framework), built to `web/checkout/dist/checkout.js` and embedded |
+| `sdks/<lang>/` | Server SDKs: `node`, `go`, `python`, `php`, `java` |
+| `ee/` | Enterprise code (separate licence). Built only with `-tags enterprise` |
+| `deploy/` | Docker, Compose, Helm, systemd, Caddy/Nginx |
+| `test/` | Scenarios, load tests, fixtures |
+
+## 2. HTTP surface
+
+Base URL `http(s)://<host>`. All JSON is `snake_case`. All list endpoints return
+`{"object":"list","data":[...],"has_more":bool,"next_cursor":string|null}` and accept
+`limit` (1–100, default 20) and `starting_after=<id>`.
+
+### 2.1 Authentication
+
+| Caller | How |
+|---|---|
+| Server (secret/restricted key) | `Authorization: Bearer sk_test_...` / `rk_test_...` |
+| Browser checkout | `PayMesh-Client-Secret: cs_..._secret_...` header (or `client_secret` query param); optional `Authorization: Bearer pk_test_...` |
+| Dashboard | Cookie `paymesh_session` (HttpOnly, SameSite=Lax, Secure when served over HTTPS) + header `X-CSRF-Token: <csrf_token>` on every non-GET request |
+
+Dashboard requests choose context with:
+
+- `PayMesh-Tenant: ten_...` — one of the user's memberships (default: first membership).
+- `PayMesh-Environment: test|live` — default `test`.
+
+Dashboard auth endpoints (no API key):
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/v1/auth/login` | `{email, password, totp_code?}` | `200 {user:{id,email,mfa_enabled}, memberships:[{tenant_id,tenant_name,role}], csrf_token}` + session cookie. `401 authentication_failed`; `401 mfa_required` when TOTP is enabled and missing |
+| POST | `/v1/auth/logout` | — | `204` |
+| GET | `/v1/auth/session` | — | same as login, or `401` |
+| POST | `/v1/auth/reauth` | `{password, totp_code?}` | `200 {reauthenticated_at}` |
+| POST | `/v1/auth/password` | `{current_password, new_password}` | `204` |
+| POST | `/v1/auth/mfa/setup` | — | `200 {secret, otpauth_url}` |
+| POST | `/v1/auth/mfa/enable` | `{totp_code}` | `204` |
+
+Sensitive dashboard actions return `403 reauthentication_required` when the last
+(re)authentication is older than 10 minutes (09 §9.4). The dashboard then calls
+`/v1/auth/reauth` and retries.
+
+### 2.2 Routes
+
+Merchant API (secret key, restricted key with scope, or dashboard session):
+
+```
+POST   /v1/payments                         GET /v1/payments            GET /v1/payments/{id}
+POST   /v1/payments/{id}/confirm|capture|cancel|sync|review
+POST   /v1/payments/{id}/refunds
+GET    /v1/payments/{id}/timeline           (attempts, routing decisions, observations, events, deliveries)
+POST   /v1/checkout/sessions                GET /v1/checkout/sessions/{id}
+POST   /v1/checkout/sessions/{id}/expire
+GET    /v1/checkout/sessions/{id}/public    (client secret)
+POST   /v1/checkout/sessions/{id}/pay       (client secret; Idempotency-Key required) body {payment_method}
+POST   /v1/refunds   GET /v1/refunds   GET /v1/refunds/{id}   POST /v1/refunds/{id}/sync|cancel
+POST   /v1/customers GET /v1/customers GET|PATCH|DELETE /v1/customers/{id}
+GET    /v1/customers/{id}/payment_methods   DELETE /v1/customers/{id}/payment_methods/{pmt_id}
+POST   /v1/payment_links  GET /v1/payment_links  GET /v1/payment_links/{id}  POST /v1/payment_links/{id}/deactivate
+POST   /v1/mandates  GET /v1/mandates  GET /v1/mandates/{id}
+POST   /v1/mandates/{id}/executions|pause|resume|revoke
+GET    /v1/disputes  GET /v1/disputes/{id}  POST /v1/disputes/{id}/evidence|accept
+GET    /v1/events    GET /v1/events/{id}   GET /v1/events/stream (Server-Sent Events, used by `paymesh listen`)
+GET    /v1/payment_methods?currency=&amount=&type=
+```
+
+Administration API (`/v1/admin`, scopes per 04 §4.1.2 or dashboard role per 09 §9.4):
+
+```
+GET    /v1/admin/adapters                   (manifests: credentials fields, settings schema, maturity)
+POST   /v1/admin/connections   GET /v1/admin/connections   GET|PATCH /v1/admin/connections/{id}
+POST   /v1/admin/connections/{id}/validate|rotate_credentials|disable|enable
+GET    /v1/admin/connections/{id}/health|capabilities
+POST   /v1/admin/connections/{id}/health/override   {method, state: forced_open|forced_closed|auto}
+POST   /v1/admin/routing_policies  GET /v1/admin/routing_policies  GET|PUT /v1/admin/routing_policies/{id}
+POST   /v1/admin/routing_policies/{id}/validate|activate|rollback
+GET    /v1/admin/routing_policies/{id}/versions
+POST   /v1/admin/routing/simulate
+GET    /v1/admin/routing/decisions?payment_id=    GET /v1/admin/routing/decisions/{id}
+POST   /v1/admin/routing/decisions/{id}/replay
+GET|PUT /v1/admin/risk_rules     POST /v1/admin/risk/simulate
+GET|POST /v1/admin/blocklists/{list}/entries   DELETE /v1/admin/blocklists/{list}/entries/{entry_id}
+POST   /v1/admin/webhook_endpoints  GET /v1/admin/webhook_endpoints  GET|PATCH|DELETE /v1/admin/webhook_endpoints/{id}
+POST   /v1/admin/webhook_endpoints/{id}/rotate_secret|test|pause|resume
+GET    /v1/admin/webhook_endpoints/{id}/deliveries
+POST   /v1/admin/events/{id}/redeliver   {endpoint_id}
+POST   /v1/admin/files (multipart/form-data: file, purpose)
+POST   /v1/admin/reconciliation/runs  GET /v1/admin/reconciliation/runs  GET /v1/admin/reconciliation/runs/{id}
+GET    /v1/admin/reconciliation/runs/{id}/items?outcome=
+POST   /v1/admin/reconciliation/items/{id}/resolve   {resolution, note}
+GET    /v1/admin/reconciliation/fee_audit?connection_id=&from=&to=
+GET    /v1/admin/analytics/overview   GET /v1/admin/analytics/summary   GET /v1/admin/analytics/timeseries
+POST   /v1/admin/api_keys  GET /v1/admin/api_keys  POST /v1/admin/api_keys/{id}/roll  DELETE /v1/admin/api_keys/{id}
+GET    /v1/admin/users  POST /v1/admin/users  PATCH|DELETE /v1/admin/users/{id}
+GET|PATCH /v1/admin/tenant      POST /v1/admin/tenants   GET /v1/admin/tenants
+GET    /v1/admin/audit_events   POST /v1/admin/audit/verify
+POST   /v1/admin/exports  GET /v1/admin/exports  GET /v1/admin/exports/{id}  GET /v1/admin/exports/{id}/download
+GET    /v1/admin/request_logs
+GET    /v1/admin/sandbox/clock  POST /v1/admin/sandbox/clock/advance {duration:"10m"}
+GET    /v1/admin/license
+```
+
+Other:
+
+```
+POST   /hooks/{provider_code}/{connection_id}     inbound provider webhooks
+GET    /checkout/{cs_id}?client_secret=...        hosted checkout page
+GET    /checkout/return/{attempt_id}              return landing (never authoritative, REQ-WHI-003)
+GET    /checkout/v1/checkout.js                   checkout.js bundle
+GET    /pay/{payment_link_id}                     payment link landing
+GET    /sandbox/...                               sandbox simulator pages (test environment only)
+GET    /dashboard/...                             dashboard SPA (history fallback to index.html)
+GET    /health/live  /health/ready  /health/details  /metrics
+```
+
+## 3. Errors
+
+Every error uses the envelope of 04 §4.2 with codes from 04 §4.12. Extra codes used by the
+implementation: `reauthentication_required` (403, permission_error), `mfa_required` (401,
+authentication_error), `csrf_token_invalid` (403, permission_error),
+`payload_too_large` (413, invalid_request_error).
+
+## 4. Events and webhook signatures
+
+Outbound signature: `PayMesh-Signature: v1=<hex HMAC-SHA256(secret, timestamp + "." + body)>`
+(several `v1=` values separated by `, ` during rotation), `PayMesh-Timestamp: <unix seconds>`,
+`PayMesh-Event-Id: evt_...`. Tolerance 300 s. Every server SDK implements verification exactly
+like this (07 §7.2.2).
+
+## 5. Building
+
+```
+make build          # go build + embeds dashboard and checkout.js if built
+make web            # builds web/dashboard and web/checkout
+make test           # unit tests
+make test-integration PAYMESH_TEST_DATABASE_URL=postgres://...
+```
+
+## 6. Object shapes
+
+Fields marked `?` are omitted when empty. Timestamps are RFC 3339 UTC with milliseconds.
+Every object has `object` (type name) and, when tenant-owned, `livemode` (bool).
+
+**payment** — 04 §4.3.1 plus: `amount_capturable`, `amount_refund_pending`, `late_success`,
+`failure_code?`, `failure_message?`, `customer_id?`, `mandate_id?`, `checkout_session_id?`,
+`description?`, `return_url?`, `updated_at`, `simulated?` (sandbox), `attempts?` (expand),
+`refunds?` (expand). `payment_method` mirrors the request object (VPA masked as
+`payer_vpa_masked`), and includes `details` with provider-reported masked method details.
+
+**attempt** (in `attempts`): `id, object:"payment_attempt", sequence, provider, connection_id, status,
+reached_provider, reached_customer, failure_code?, failure_category?, failover_reason?,
+three_ds_requested?, reattempt_reason?,
+provider_payment_id?, provider_order_id?, provider_reference, rrn?, utr?, arn?, created_at,
+request_sent_at?, completed_at?`.
+
+**refund** — 04 §4.5.1 plus `reason?`, `refund_reference?`, `failure_code?`, `origin`
+(`merchant|provider_auto|duplicate_auto`), `utr?`, `metadata`, `updated_at`.
+
+**checkout_session**: `id, object, status (open|complete|expired|cancelled), amount, currency,
+order_id, allowed_methods[], method_order[], url, client_secret (create response only),
+payment_id?, return_url, ui, expires_at, created_at, livemode`. The public variant
+(`object: "checkout_session_public"`) adds `eligible_methods: [{type, flows[], banks?[{code,name,available}]}]`
+and `payment: {id, status, next_action?, failure_code?, outcome_uncertain}`; it never includes
+metadata or customer data.
+
+**customer**: `id, object, reference?, name?, email?, phone?` (masked unless
+`expand[]=customer_pii` with scope `customers:read_pii`), `metadata, anonymised, created_at`.
+
+**payment_method_token**: 04 §4.6.
+
+**mandate**: `id, object, customer_id, connection_id, provider, method {type,...}, status,
+amount_rule, max_amount, currency, frequency, start_at?, end_at?, provider_mandate_id?,
+next_action?, created_at, livemode`.
+
+**dispute**: `id, object, payment_id, attempt_id, connection_id, provider, provider_dispute_id,
+amount, currency, reason, network_reason_code?, status, evidence_due_by?, created_at, updated_at`.
+
+**event**: 07 §7.2.1.
+
+**connection**: `id, object:"provider_connection", provider, display_name, environment, status
+(active|disabled_for_new_payments|disabled), enabled_methods[], currencies[], limits, fees[],
+settings, allow_experimental, credential_fingerprint, webhook_url, adapter {code, version,
+maturity}, created_at, updated_at`. Never credential values.
+
+**connection health**: `{connection_id, methods: [{method, state (closed|half_open|open|forced_open|forced_closed|degraded), opened_at?, window: {requests, provider_failures, failure_ratio, p95_ms}, updated_at}]}`.
+
+**adapter** (`/v1/admin/adapters`): `{code, display_name, version, maturity, docs_url,
+credentials:[{name,label,secret,optional}], settings_schema, methods:[{type,flows,verified}],
+currencies[], live_allowed}`.
+
+**routing_policy**: `{id, object, name, description?, active_version?, draft (policy document 06 §6.3),
+versions:[{version, created_by, created_at, document_sha256}], created_at}`.
+Validation result: `{valid: bool, issues: [{path, code, message}]}`.
+Simulation: request `{payment: {amount, currency, payment_method, customer?, metadata?, channel?}, policy_id?, document?}`
+→ response = routing decision (06 §6.11) without persistence.
+
+**webhook_endpoint**: `{id, object, url, events[], api_version, description?, status
+(active|paused|disabled), secret (create/rotate responses only), created_at}`.
+**webhook_delivery**: `{id, endpoint_id, event_id, event_type, status (pending|succeeded|failed|dead),
+attempt_count, next_attempt_at?, last_status_code?, last_error?, last_response_excerpt?, delivered_at?, created_at}`.
+
+**api_key**: `{id, object, name, kind (secret|restricted|publishable), environment, scopes[],
+ip_allowlist[], prefix (first 12 chars), secret (create/roll responses only), expires_at?,
+last_used_at?, revoked_at?, created_at}`.
+
+**user**: `{id, object, email, role, mfa_enabled, status, created_at}` (role is the
+membership role in the current tenant: owner|admin|developer|finance|support|read_only|auditor).
+
+**tenant**: `{id, object, name, parent_tenant_id?, country, default_currency, timezone,
+api_version, settings{...}, status, created_at}`.
+
+**reconciliation_run**: `{id, object, connection_id, source (provider_api|file), file_id?,
+period_start, period_end, status (queued|running|completed|failed), summary?: {counts:{outcome:n},
+amounts:{outcome:minor}, fees_actual, fees_estimated, net_settled}, created_at, completed_at?}`.
+**reconciliation_item**: `{id, run_id, outcome, paymesh_object_type?, paymesh_object_id?,
+details, resolution?, resolved_by?, resolved_at?, note?}`.
+
+**analytics summary** (`group_by=connection,method`): `{from, to, rows:[{connection_id?, provider?,
+method?, attempts, succeeded, failed, abandoned, success_rate, success_rate_ci:[lo,hi],
+enough_data: bool, latency_p50_ms, latency_p95_ms, amount_succeeded, estimated_fees}]}`.
+**timeseries**: `{metric, interval, points:[{t, value, n}]}`.
+**overview** (home): `{today:{payments, amount_succeeded, success_rate}, by_method:[{method,
+success_rate, n}], breakers_open:[{connection_id, method, since}], unknown_outcomes,
+webhook_health:{pending, failed_24h, dlq}, reconciliation_discrepancies}`.
+
+**audit_event**: `{seq, actor_type, actor_id, action, object_type?, object_id?, details, ip?, created_at}`.
+
+**export**: `{id, object, objects[], format, from, to, status (queued|running|completed|failed),
+row_count?, file_id?, created_at, completed_at?}`.
+
+**timeline** (`/v1/payments/{id}/timeline`): `{payment_id, entries:[{at, kind
+(routing|attempt|observation|failover|inquiry|event|webhook_delivery|inbound_webhook|refund),
+attempt_id?, message, details}]}` (14 §14.2).
+
+## 7. Core obligations raised by adapter work
+
+These come from building the Stripe/Adyen adapters and are handled in the payments engine:
+
+1. `GetPayment` / `GetRefund` may return `ErrUnsupported` with `ReachNo` (Adyen has no status
+   lookup). Status inquiry, the return endpoint (REQ-WHI-003) and the "ambiguous webhook → inquire"
+   path treat this as "no information": the attempt keeps its state and waits for webhooks; the
+   unknown-resolution schedule still escalates to manual review after 24 h.
+2. Capture/void may answer `processing` for an attempt that is `authorized` (Adyen modifications
+   are asynchronous). The engine records this as an operation-level pending state (operation
+   `sent`) and does not move the attempt backwards; the final state arrives by webhook/inquiry.
+3. A provider can replay a stored 5xx for the same idempotency key (Stripe). When a create
+   response was lost and lookup by reference is unsupported, the attempt stays `unknown` until a
+   webhook or reconciliation resolves it; it never fails over (06 §6.9.3 step 2).
+4. `next_action` may carry provider client secrets scoped to one payment (Stripe `client_secret`).
+   They are returned only to the payment's owner or the checkout session holder and are never
+   logged; the column is not exported.
+5. Wallet flow is optional (`payment_method.wallet.flow`); empty means any flow the connection
+   declares.
+6. There is no adapter operation for submitting redirect return details (Adyen
+   `/payments/details`); such flows rely on webhooks and status inquiry.
+
+## 8. Contract decisions adopted from the SDKs
+
+The server implements these exactly (they were open in §6 and the spec):
+
+- `payment_link`: `{id, object:"payment_link", url, amount, currency, description, status
+  (active|inactive|expired|completed), active (bool), max_uses, uses, customer_notify, expires_at,
+  metadata, livemode, created_at}`.
+- `routing_decision`: the 06 §6.11 shape plus `object:"routing_decision"`.
+- `POST /v1/admin/connections/{id}/validate` → `{ "valid": bool, "issues": [{code, message}] }`.
+- `POST /v1/admin/webhook_endpoints/{id}/test` and `POST /v1/admin/events/{id}/redeliver` → a
+  `webhook_delivery` object.
+- `POST /v1/admin/api_keys/{id}/roll` body `{ "old_key_expires_in_hours": 0..168 }` → the new
+  `api_key` with `secret` shown once.
+- `DELETE /v1/customers/{id}` → the anonymised `customer`; `DELETE /v1/admin/api_keys/{id}` → the
+  revoked `api_key`; other DELETEs → the deleted object with `deleted: true`.
+- Routing policy create/PUT body `{ name, description, draft }` (draft = policy document);
+  activation snapshots the draft as a new immutable version.
+- Dispute evidence body `{ file_ids: [...], evidence: {...}, submit: bool }`.
+- `payment_method_token` objects carry `object: "payment_method"`.
+- `GET /v1/admin/adapters` returns a list envelope.
+- Mandate executions: `POST /v1/mandates/{id}/executions`.
+7. A webhook that verifies but fails `ParseWebhook` is retried at most 5 times by the worker
+   (backoff), then the inbound row is marked `failed` with the error and surfaced on
+   `/health/details`; it is never retried indefinitely.
+8. Adapters log through `Connection.Logger` (set by the core: JSON, redacting, with
+   `connection_id`/`provider` attributes). `RedactJSON` matches sensitive keys case- and
+   separator-insensitively (`payerVpa`, `mobileNumber`, `X-Client-Secret`).
+9. A capability `Limit` with `Max: 0` means "no adapter-declared maximum".
+10. Duplicate-reference errors on create from weak-idempotency providers are `ReachMaybe`; the
+    core resolves them by status inquiry by reference (never failover).
+
+## 9. Contract decisions adopted from checkout.js
+
+- `POST /v1/checkout/sessions/{id}/otp` (`pk_` + client secret) body `{ "otp": "123456" }` or
+  `{ "resend": true }`. No v1 adapter exposes OTP submission, so the server answers
+  `422 capability_not_supported` unless the active attempt's connection supports it; the route
+  exists so clients have one stable target.
+- `POST /v1/checkout/sessions/{id}/pay` returns the **public checkout session** object with the
+  public `payment` embedded (including `next_action`).
+- `next_action` fields are nested under the type key (`{type:"redirect", redirect:{url,...}}`).
+- CORS on `/v1/checkout/sessions/{id}/public|pay|otp`: any origin, methods GET/POST, allowed
+  headers `Authorization, Content-Type, Idempotency-Key, PayMesh-Client-Secret, PayMesh-Client,
+  PayMesh-Version`. No credentials. Other API routes send no CORS headers.
+- Query keys may arrive percent-encoded (`expand%5B%5D`, `created%5Bgte%5D`); Go's URL parser
+  decodes them, and the server reads `expand[]`, `created[gte]` etc.
+- `eligible_methods[]`: `{ type, flows: [...], providers?: [...] }` where `providers` lists
+  wallet/BNPL providers the routed connections declare (from connection settings `wallets`,
+  `bnpl_providers`); clients may send `{type:"wallet"}` without a provider.
+
+## 10. Implementation decisions and deviations
+
+Decisions taken while building the modules, where the specification was silent, ambiguous or
+self-contradictory. Each names the module that owns it.
+
+### 10.1 Payments engine
+
+- Cancel from `created` / `requires_review` is applied directly; no provider call is needed
+  because no attempt exists yet.
+- Mandate pause and resume are PayMesh-local states: no v1 adapter exposes a provider pause API.
+  Executions are refused while paused.
+- A mandate debit does not re-validate the payment method: the mandate stores the method without
+  the VPA, and the provider debits against the mandate reference.
+- Refunds and captures on a connection with status `disabled` fail with `409
+  connection_disabled`. `disabled_for_new_payments` stays usable for them (08 §8.1.4). Status
+  inquiries and inbound webhooks are never refused, so money already in flight always resolves.
+- Return routes: `/checkout/return/{attempt_id}`, `/checkout/pay/{payment_id}?token=`, and in
+  test mode `/sandbox/{checkout|3ds|upi}/{sbx_id}`.
+- `POST /v1/refunds/{id}/cancel` works only while the refund is `pending` and has not been sent
+  to the provider (its send job is unclaimed). The refund ends `cancelled` and its amount is
+  released. No event is emitted, because the merchant asked
+  for it; the call is idempotent. A refund already sent returns `409 state_transition_invalid`.
+- Payer VPA: the full VPA is kept only while the payment is in flight (the status inquiry may
+  need it). When the payment reaches a final state, only the masked form is kept, unless the
+  tenant setting `store_payer_vpa` is on.
+- Tenant settings used by the engine and checkout: `risk_fail_mode` (`open`|`closed`, used when
+  the rule set names none), `store_payer_vpa`, `upi_collect_enabled` (checkout offers collect
+  only when this is on *and* the connection enables the flow; the API still accepts an explicit
+  collect request), `reconciliation_local_time` (`HH:MM`). Unknown settings are rejected.
+- `authentication_required` on a card (05 failure table, 06 §6.9.5, 10 §10.3) triggers one 3DS
+  re-attempt on the same connection under the same routing decision (`internal/payments/threeds.go`):
+  `three_ds_requested` and `reattempt_reason` are set and `failover_reason` stays empty, so it uses
+  no failover budget, routing counter or velocity fact and emits no `payment.attempt_failed`. At
+  most one per payment; if it fails too, the normal failover procedure (06 §6.9.3) decides.
+- Deviation: saved-card payments and mandate executions are never re-attempted with 3DS (no
+  customer is present for a challenge). Appendix A lists `card_saved_*` and DT-MDX card rows as
+  "3DS on same provider", but the spec text says nothing about off-session 3DS.
+- Re-attempt guards: at least 60 s before expiry, no pending cancel, no uncertain attempt; if the
+  customer already saw a page for the failed attempt, only with an open checkout session (as in
+  06 §6.9.3 step 5).
+- The core sends `RequestThreeDS` only to adapters that declare `Payment.ThreeDS` on contract ≥
+  2.1. Stripe maps it to `payment_method_options[card][request_three_d_secure]=any` (asks for 3DS,
+  the issuer decides frictionless vs challenge), Adyen to `authenticationData.attemptAuthentication=always`.
+  Razorpay, Cashfree, PayU, PhonePe and the template no longer declare it: their 3DS/AFA always
+  runs on the provider's hosted page and has no per-request switch.
+
+### 10.2 Sandbox and scenario runner
+
+- `paymesh sandbox clock advance` moves **simulated provider time only**; PayMesh's own timers
+  keep real time. Inside the scenario runner `advance_clock` moves both, because the runner owns
+  the engine's clock.
+- An extra sandbox scenario `instant_success` (`IS`) succeeds without customer action.
+- The 12 §12.3 example expects `[payment.created, payment.processing, payment.succeeded]` and
+  three deliveries. When the status inquiry finds the UPI intent waiting for the customer, the
+  payment passes through `requires_customer_action` (03 P16; Appendix A DT-CRT-000650
+  `requires_customer_action->succeeded`). The versioned scenario therefore asserts the
+  `payment.requires_action` event and four deliveries.
+- The runner's `settle` fast-forwards the simulated provider clock to the next scheduled provider
+  webhook (at most a minute ahead) instead of sleeping, so scenarios run in seconds.
+- Faults are injected by wrapping the sandbox adapter per connection and operation, with the reach
+  semantics of 05 §5.3.2. The fault names are listed in `docs/guides/sandbox.md`.
+- `paymesh sandbox scenario run` refuses unless `PAYMESH_ENVIRONMENT_MODE=development`, because
+  every run creates a tenant (`Scenario: <name>`).
+
+### 10.3 Webhooks (inbound and outbound)
+
+- Delivery statuses are `pending`, `failed`, `succeeded` and `dead` (the dead-letter queue). The
+  User-Agent is `PayMesh-Webhooks/2.0`.
+- Retry schedule: 0, 1 m, 5 m, 30 m, 2 h, 5 h, 10 h, 10 h, 10 h, each ±20 %. Manual redeliveries
+  are outside the budget.
+- An endpoint that has failed for 72 h without a success is disabled automatically; its
+  outstanding deliveries are dead-lettered, and resuming it clears the state. The owner is
+  notified in the dashboard (07 "owner notified by email/dashboard"; there is no e-mail sender):
+  the home overview's `webhook_health.disabled_endpoints` drives a warning on the home page, the
+  endpoint page shows `disabled_reason`/`failing_since` and offers Re-enable (`resume`). Only the
+  automatic disable sets `disabled` (pausing is `paused`), so the count needs no extra column.
+- A paused endpoint holds deliveries; a disabled one gets none. `max_concurrency` per endpoint is
+  at most 10. Ordering per object is best effort.
+- SSRF rules:
+  - Cloud metadata addresses are always blocked, including IPv4-mapped forms.
+  - DNS is re-resolved and pinned for the connection.
+  - Plain `http` is allowed only in test mode, to loopback, or with
+    `PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS`.
+- `rotate_secret` accepts `overlap_hours` or `expires_in_hours` (0..168, default 24) and returns
+  `previous_secret_expires_at`.
+- Endpoint objects add `max_concurrency`, `disabled_reason`, `last_success_at` and
+  `failing_since`. Delivery ids use the prefix `whd_`.
+- `POST .../test` sends a synthetic event that is not listed; redeliver is synchronous.
+- Inbound webhooks with an invalid signature get `401` and increment a counter, but no row is
+  stored. This deviates from the minimal-record rule of §2.5.3: storing unauthenticated bodies
+  would be a storage-exhaustion vector.
+- Inbound retries:
+  - Parse failures: at most 5.
+  - Unmatched objects: 8 tries over about 4 h, then status `unmatched`.
+  - Other failures: at most 20.
+- The SSE stream `/v1/events/stream` uses `LISTEN paymesh_outbox` plus a 5 s poll, a 60 s
+  lookback, a 15 s heartbeat and `Last-Event-ID`.
+- The webhooks module purges dispatched `outbox_events` older than 30 days.
+
+### 10.4 Connections, disputes, routing and risk administration
+
+- **Connection create** checks credentials with the provider before storing anything:
+  - Invalid credentials: `422 credentials_invalid`.
+  - Provider unreachable: the connection is created with credential status `unknown`.
+- **`rotate_credentials`:**
+  - The overlap (default 24 h, max 168 h) applies to the manifest's webhook credential only;
+    other fields are replaced immediately.
+  - A missing sandbox webhook secret is generated.
+- **Other connection behaviour:**
+  - The settings schema check implements a subset of JSON Schema.
+  - `disable` takes an optional `{status}` (default `disabled_for_new_payments`).
+  - Health overrides are stored in `connection_health.override`.
+- **Disputes:**
+  - Accept is recorded locally only: no v1 adapter has an accept operation or a dispute list
+    API.
+  - Evidence submission claims the dispute first; an unknown provider answer is settled by the
+    next sync. Providers without an evidence API get `handled_externally`.
+  - `dispute.evidence_due_soon` (extra field `days_remaining`) fires 7, 3 and 1 days before
+    the deadline.
+- **Routing policies:**
+  - Create and update accept the SDK body `{name, description, draft}` or the bare document.
+  - `validate` and `activate` accept no body, `{}`, `{document}` or a bare document.
+  - In live mode, `activate`, `rollback` and `PUT risk_rules` require recent reauthentication;
+    API keys are exempt.
+- **Simulation and replay:**
+  - Simulation persists nothing and does not use half-open breaker slots.
+  - The simulate response adds `simulated: true` and `explanation[]`.
+  - Replay re-evaluates the stored policy version with the stored personal-condition results
+    and returns `differences[]`.
+- **Risk rules** use optimistic concurrency: a stale `version` gets `409
+  state_transition_invalid`.
+- **Blocklists:**
+  - Lists are addressed by name; a list named after a kind is created on first use.
+  - Adding an entry is an upsert.
+  - Values are stored normalised but not hashed, because matching needs CIDR, prefix and suffix
+    comparison. The audit log never records list values.
+
+### 10.5 Editions and licensing
+
+- Enterprise code lives in `ee/licensing` rather than `ee/license`, which clashes with the
+  `ee/LICENSE` file on case-insensitive filesystems.
+- A licence is an Ed25519-signed envelope `{key_id, payload, signature}`. Grace is at least 30
+  days.
+- `ee/licensing/trusted_keys.txt` ships without keys: the vendor adds its public key at release
+  time. Until then every licence is rejected as `unknown key`.
+- A community build reports the `none` licence state, and `paymesh license install` refuses.
+
+### 10.6 CLI
+
+- `paymesh listen` reads the SSE stream (ADR 0004). It re-signs every event with a per-session
+  secret it prints, using the normal `PayMesh-Signature` headers, so local handlers verify
+  exactly as in production.
+- `paymesh trigger <event>` creates a sandbox payment with the matching
+  `PayMesh-Sandbox-Scenario` header, and a refund for `refund.*` events.
+- `paymesh migrate down-to` refuses: migrations are forward-only (15 §15.5); restore from backup
+  instead.
+- Flags may appear before or after positional arguments (`paymesh backup verify x.dump --json`);
+  `--` ends flag parsing.
+- `paymesh serve` checks migrations at start. In development mode it applies pending ones; in any
+  other mode it exits with code 3 and the list, so migrations stay an explicit deploy step.
+- `paymesh backup create|verify|restore` wraps `pg_dump` / `pg_restore` (custom format) and
+  writes a manifest with the checksum, schema version and KEK id. Dumps run with
+  `--enable-row-security` and the system bypass setting, because every table forces row-level
+  security. `verify --scratch-database-url` runs the full restore drill (schema, invariants,
+  audit chain, decryptability).
+- Backups are encrypted at rest (15.6): `paymesh backup` writes only `paymesh-backup/2`
+  (`internal/backupcrypt`). A random per-backup file key is wrapped by the configured KEK
+  (`vault.KEK`); the header (magic, version, algorithm, chunk size, salt, KEK id, wrapped key) is
+  authenticated by HMAC-SHA256; the body is 64 KiB AES-256-GCM chunks in the STREAM construction
+  (nonce = counter ‖ final, AAD = SHA-256(header) ‖ index ‖ final); header and payload keys are
+  derived with HKDF-SHA256 because `KEK.Wrap` takes no AAD. `pg_dump` stdout is encrypted into a
+  0600 temporary file that is renamed into place; there is no unencrypted mode.
+- verify/restore authenticate the whole file before touching the target, then decrypt into
+  `pg_restore` stdin (single transaction, so no `-j`) and kill `pg_restore` before commit if a
+  chunk fails to authenticate. The manifest is untrusted (the header decides format and KEK);
+  `paymesh-backup/1` plain archives are still read, with a warning. `--old-master-key-file` on
+  restore/verify opens backups taken before a KEK change; verify of an encrypted backup needs the
+  full configuration (for the KEK).
+- `paymesh keys rewrap` also re-seals operator MFA secrets, which are sealed with the global
+  KEK (`vault.SealGlobal`, purpose `mfa:<user_id>`) because users are not tenant-scoped.
+- `paymesh adapter new --code <code>` copies `adapters/template` (embedded in the binary) into
+  `adapters/<code>`, renaming identifiers. The template is linked into `paymesh` but never
+  registered as a provider. `paymesh adapter test --adapter <code> --suite offline|full` runs the
+  package tests through `go test -json`, so it needs a Go toolchain and a source checkout.
+  The offline suite blocks network access through the Go module proxy and HTTP(S) proxy settings
+  only: raw network connections are not blocked. `--report` writes a JSON summary.
+- Template adapter conventions:
+  - Webhook dedupe keys hash the signed body rather than decoding the event id, to stay within the
+    1 ms verification budget for 64 KiB bodies (CNF-PRF-01).
+  - Rotation overlap is handled by the core, which retries verification with each overlapping
+    credential version. Adapters check one secret.
+  - The `base_url` setting is honoured for test connections only; the egress allowlist still
+    applies.
+- Environment variables not named in the specification:
+  - `PAYMESH_VAULT_TOKEN` for Vault Transit.
+  - `PAYMESH_API_KEY` and `PAYMESH_API_BASE` for the API-calling commands.
+  - `PAYMESH_INIT_ADMIN_PASSWORD` for `paymesh init`.
+
+### 10.7 Checkout sessions and payment links
+
+- **Client secret:**
+  - Only a SHA-256 verifier of a session's client secret is stored.
+  - The secret, and a `url` that carries it, are returned only by create. Later reads return
+    `url` without the secret.
+- **One active payment per session:**
+  - `pay` creates the payment unconfirmed, links it to the session, then confirms it.
+  - `pay`, merchant expiry and the expiry job are serialised by a per-session advisory lock. A
+    busy lock gives a retryable `409 idempotency_request_in_progress`.
+  - Paying again with the same method while the customer is acting returns the existing next
+    action.
+  - After a failure the customer may retry with another method. This creates a new payment and
+    releases the failed payment's order id reservation.
+- **Completion and expiry:**
+  - A session completes on `succeeded` or `authorized`.
+  - The expiry job skips sessions whose payment is in flight; such a session expires if that
+    payment then fails.
+  - Merchant expiry answers `409` while a payment is in flight. The `cancelled` session status
+    is not used.
+- **Payment links:**
+  - The public URL is `/pay/{token}` with an unguessable token, not `/pay/{plink_id}`: ULIDs
+    are predictable within a millisecond.
+  - `GET` serves a landing page whose form is auto-submitted by script, so link-preview bots
+    never create sessions. Closed links answer `410`.
+  - Uses are counted when a session completes. Concurrent sessions can overshoot `max_uses`.
+  - `customer_notify` is stored masked, with the original encrypted; no notification sender is
+    built yet.
+  - No `payment_link.*` events exist in the catalogue, so create and deactivate are audited
+    instead.
+- **Methods on the hosted page:**
+  - Saved card tokens are rejected from the browser; card entry always happens on the provider.
+  - A wallet or BNPL choice without a provider uses the first eligible provider.
+  - UPI collect is offered only when a connection's `enabled_methods.upi` lists `collect`.
+  - International APMs are not offered.
+- **Browser API:**
+  - The OTP route validates the request, then answers `422 capability_not_supported` (§9).
+  - CORS also exposes `PayMesh-Request-Id`.
+  - The return URL gets `checkout_session_id`, `payment_id` and `status` as hints only;
+    merchants must confirm the outcome on their server.
+- **Hosted pages:**
+  - They are server-rendered and work without JavaScript.
+  - They use a strict nonce CSP (`default-src 'none'`, `frame-ancestors 'none'`), `no-store`
+    and `no-referrer`, and load no third-party assets.
+  - The UPI QR code is rendered on the server as SVG. App deep links are allow-listed by scheme.
+  - Unknown sessions and bad secrets or tokens all show the same 404 page.
+  - The text is English only.
+
+### 10.8 HTTP API layer
+
+- **Status codes:**
+  - Create endpoints return `201`; actions (confirm, capture, roll, validate...) return `200`,
+    as in `api/openapi.yaml`.
+  - A wrong current password on `POST /v1/auth/password` is `400` (`current_password`) rather
+    than `401`, so the dashboard session is not dropped.
+  - Account lockout looks exactly like a bad password.
+- **Routes added beyond the specification:**
+  - `POST /v1/auth/invitations/accept {token, password}`. The invite link is
+    `<base>/dashboard/accept-invite#token=...`.
+  - `GET /v1/admin/api_keys/{id}` and `GET /v1/admin/users/{id}`.
+- **API keys:**
+  - Key objects add `status`, `display` and `livemode`.
+  - Roll accepts `expires_in_hours`, `overlap_hours` or `old_key_expires_in_hours` (0..168);
+    conflicting values are a `400`.
+- **Access rules:**
+  - Restricted keys cannot use admin endpoints that list no scopes (keys, users, tenant
+    writes).
+  - Restricted keys cannot grant scopes they do not hold; owners may grant `platform:act_as`.
+  - Dashboard users are checked against their role's scopes in the *target* environment, so a
+    developer manages test keys only.
+- **Re-authentication** is required for:
+  - creating, rolling or revoking live keys;
+  - every user change and tenant `PATCH`;
+  - MFA setup and sub-tenant creation;
+  - live dashboard refunds above `refund_approval_threshold`.
+
+  Login counts as re-authentication. Changing `auto_refund_duplicates` needs `tenant:dangerous`.
+- **Users:** the last active owner cannot be demoted, disabled or removed. Disabling a user
+  revokes their sessions.
+- **Idempotency:**
+  - `Idempotency-Key` is required on every `/v1` POST except the auth endpoints and the
+    read-like actions in `api.IdempotencyAllowlist` (`sync`, `validate`, `simulate`, `replay`,
+    `test`, `files`, `audit/verify`, checkout `otp`).
+  - Responses `5xx`, `400/401/403/404/405/408/413/415/429` release the key. Other `4xx`
+    responses are stored and replayed.
+  - Secrets (`secret`, `invite_url`) are removed from stored responses.
+- **Request logs:**
+  - They hold metadata only (no bodies); `request_id` equals the row id.
+  - They are written asynchronously in batches. When the queue is full, rows are dropped and
+    counted in `paymesh_request_logs_dropped_total`.
+- **Rate limits** are per process: N API replicas allow N times the configured rate.
+- **Audit:**
+  - Verification is global (the hash chain spans tenants); counts are reported for the
+    caller's tenant only. `from_seq`/`to_seq` are validated but not yet used.
+  - Payment create, confirm and sync and mandate executions are not audited because of their
+    volume; every operator action is.
+- **Timeline:** inbound webhooks appear as the attempt observations they produced.
+- **Sandbox simulator pages:** they use no cookies. A signed token bound to the page kind and
+  object id protects their forms; they use a script-free CSP.
+- **Readiness:** the check reads `schema_migrations` directly, because the application role may
+  not create tables.
+
+### 10.9 Files, reconciliation, analytics, exports and retention
+
+- **Files:**
+  - Files are stored encrypted in 256 KiB chunks, each bound to its position.
+  - Identical content with the same purpose is stored once.
+  - The upload limit is 1 MiB; `POST /v1/admin/files` enforces it itself, outside the 256 KiB
+    API body limit.
+  - The purpose `reconciliation` is rendered as `reconciliation_report`; both are accepted.
+- **Reconciliation runs and items:**
+  - Runs stored as `pending` are shown as `queued`.
+  - Matched items are stored as `resolved`, so they stay out of the discrepancy queue.
+  - A newer run closes older open items about the same attempt or refund, with resolution
+    `superseded`.
+- **Reconciliation periods and schedule:**
+  - Periods are UTC days with an inclusive end, at most 92 days. Provider data is pulled with a
+    day of margin on each side.
+  - Scheduled runs cover the previous UTC day daily, plus 14 days on the tenant's local Sunday
+    (setting `reconciliation_local_time`, default `06:00`).
+- **Reconciliation CSV import:** the specification has no per-provider CSV templates, so one
+  generic column mapping with aliases is accepted (`internal/recon/csv.go`). Rows without any
+  reference are rejected: nothing is matched on amount alone.
+- **Exports:**
+  - Export files are kept 7 days.
+  - A CSV mixing object types uses an `object` column and the union of columns.
+  - Cells a spreadsheet would evaluate get a leading apostrophe.
+  - Personal data is stored in clear only when the creator holds `customers:read_pii`, and is
+    masked on download for readers without it.
+- **Analytics:**
+  - Currency is always a grouping key; `group_by=network` is not supported.
+  - Rollups are incremental with a 2-minute lag.
+  - A late success after a failure is counted again in its new bucket.
+- **Retention:**
+  - Periods are operator-level (`retention.Defaults()`), the same for every tenant: request
+    logs 7 days, minute rollups 7 days, hour/day rollups 25 months, closed reconciliation data
+    2 years, sandbox webhooks 30 days, settled sandbox objects 90 days.
+  - Purges run hourly in batches. Customer anonymisation is a separate, explicit operation.
+
+### 10.10 Health sharing between replicas
+
+- Breaker state is shared through `connection_health` (02 §2.3.5) by `internal/healthsync`, every
+  10 s. Each replica publishes the pairs with traffic in the last 10 minutes or a non-closed state,
+  then merges rows written in the last 5 minutes plus every row with an operator override.
+- A replica adopts a remote `open` only when it is newer than its own state. A replica's `closed`
+  never overwrites another replica's `open` before that open period ends. The `override` column
+  is written only by the connections module.
+- Analytics reads breaker state from this table, so it covers all replicas.
+- The worker also runs `vault.expire_previous` every 5 minutes. It destroys rotated secret
+  versions whose overlap window has ended.
+
+### 10.11 Tracing
+
+- `internal/tracing` is a small OTLP/HTTP **JSON** exporter with no dependencies; gRPC and
+  protobuf are not supported. Tracing is off unless an OTLP endpoint is configured, and costs no
+  allocations when off.
+- Sampling is parent-based, with a trace-id ratio for root spans (`PAYMESH_OTEL_TRACES_SAMPLER_ARG`,
+  default 1.0). Spans go into a bounded queue (2048); when it is full they are dropped and
+  counted, and failed exports are not retried.
+- Attributes pass an allow-list (ids, states, codes, routes; never paths, bodies, payer data or
+  error messages). Anything else is dropped.
+- Spans: `http.server`, `payments.create|confirm`, `risk.assess`, `routing.evaluate`,
+  `adapter.<provider>.<operation>`, `http.client` (adapter egress, without propagating
+  `traceparent` to providers), `webhooks.deliver` (parented on the event's stored
+  `trace_context`), and `job.<kind>` (root spans; job rows carry no trace context).
+- No trace headers are sent to merchant webhook endpoints.
+
+### 10.12 Verification and hardening (test plans, exit criteria)
+
+Decisions taken while implementing the 12 §12.5, 06 §6.12, 07 §7.4 and 08 §8.12 test plans and the
+17.1 exit criteria. Every spec test ID is labelled in the test that implements it;
+`make traceability` maps IDs to tests and `make evidence` builds the 17.2 bundle
+([release-evidence](../operations/release-evidence.md)).
+
+**Release verification**
+
+- `tools/evidence` exits 1 when a check fails (a suite it ran, traceability, licences, the
+  capability matrix) even without `-strict`, so the nightly evidence job goes red on a failing
+  test; `-strict` (release) also requires every item, the source commit and external evidence.
+- The e2e RBAC sweep does not wait out per-operation limits that are applied after the
+  permission check (`POST /v1/admin/audit/verify` once a minute per tenant,
+  `POST /v1/payments/{id}/sync` once per payment per 10 s): their 429 proves authorization, and a
+  denied role still gets 403 first. Waiting them out took 4 of the sweep's 4 minutes and made it
+  time out under load. The sweep logs its slowest operations.
+- Database-outage chaos test: a creation the client saw fail may have committed its payment
+  without confirming it (create and confirm are separate transactions). Such a payment is
+  `created` with no attempt and no operation, is resumed by a retry with the same idempotency key
+  and otherwise expires (`TestExpiryOfUnconfirmedPayment`); the test allows exactly that state,
+  expires those payments and requires every other payment to be final.
+- Rolling-restart chaos test (TST-OPS-003): draining is proven with a request sent straight to
+  the replica 300 ms before its SIGTERM while the provider call takes 1.5 s (the test first waits
+  until both replicas apply the slow profile through their connection cache); that request must
+  succeed. Inferring draining from the stop duration failed whenever no slow call happened to be
+  in flight.
+
+**Validation and errors**
+
+- Payment `amount` must be a JSON integer in range: fractions, strings and out-of-range values are
+  `400 amount_invalid`.
+- Payment create rejects lower-case currencies with `400 currency_invalid`. Checkout session
+  create, mandate create and the routing simulator still normalise them.
+- Manual capture requested for a method that cannot be captured manually (UPI) is
+  `422 capability_not_supported`, on create and on confirm.
+- Card numbers in any field are `400 invalid_request` naming the field (REQ-PCI-001). The
+  non-catalogue code `card_data_not_allowed` was removed everywhere.
+- `order_id_duplicate` carries the existing payment's id in `details.payment_id`.
+- Authorization runs before body validation, so denied roles get `403`, not `400`/`422`.
+
+**Idempotency**
+
+- Stored responses are kept verbatim (a jsonb string), so a replay is byte-identical.
+- With a strong-idempotency provider, a timeout after accept (magic 06) is resolved inside the
+  first request by the engine's same-key retry. TST-IDM-008 ("replay returns processing") is
+  therefore tested against a weak-idempotency profile.
+
+**Crash recovery and jobs**
+
+- Recovery re-dispatches a `pending` operation whose `sent_at` is null, with its original
+  identifiers, after 30 s, rather than inquiring first. This is safe because `sent_at` commits
+  before the provider request is written, and the sender re-checks the attempt under the
+  payment lock.
+- An operation whose response was lost stays `unknown` in the journal; the attempt carries the
+  resolution.
+- Create-and-confirm commits the payment (with `payment.created` and the Idempotency-Key
+  attachment) before routing. If the process dies in between, the payment stays `created` with
+  no attempt and nothing was sent. The merchant's retry with the same key and body is reprocessed
+  (03 §3.9): the idempotent resume calls `Engine.ResumeCreate`, which confirms the payment if it
+  is still `created`, has a method, has no attempt and has not expired. Without a retry it
+  expires unconfirmed; recovery never confirms on its own, because the merchant was told the
+  request failed. A retry of a `confirm: false` create is not confirmed.
+- Job leases are 30 s and renewed every 10 s while the job runs. A dead worker's jobs return
+  within one lease (REQ-WHO-002), and long jobs never run twice concurrently.
+- A job whose payload names an object of another tenant or environment is dead-lettered, logged
+  with `alert=true` and counted in `paymesh_jobs_tenant_mismatch_total` (TST-TEN-005).
+
+**Refunds and roles**
+
+- A refund timeout with reached = maybe always becomes `unknown` and is resolved by GetRefund,
+  even when the provider's refund idempotency is strong. Only provably unprocessed failures
+  keep the refund `pending` and cancellable.
+- TST-RCN-008 "disabled connection" means `disabled_for_new_payments` (see 10.1). A fully
+  `disabled` connection refuses new refunds but still resolves inquiries and webhooks.
+- Support refunds "≤ limit" (09 §9.4): the limit is the membership's `refund_limit`, set with
+  `PATCH /v1/admin/users/{id} {"refund_limit": n}` (owner/admin, re-authentication, audited as
+  `user.refund_limit_changed`) or from Settings → Users & roles in the dashboard. Without a limit,
+  support cannot refund (fail closed). The limit is a plain minor-unit number compared with the
+  refund amount, whatever the payment's currency; the dashboard enters and shows it in the tenant's
+  default currency.
+- The return-URL redirect carries only the merchant's own parameters, `payment_id` and a
+  non-authoritative `status` hint (TST-WHK-008).
+
+**Database**
+
+- Each process opens a second, small pool (4 connections) for connection-registry and tenant
+  cache misses. Those reads happen while a request holds a main-pool transaction. Sharing one
+  pool deadlocked the API once concurrent payment creations reached
+  `PAYMESH_DATABASE_MAX_CONNS` (regression test `test/chaos` TestConcurrentCreatesBeyondPoolSize).
+- The spec 16 rule that every statement on a tenant table binds `tenant_id` is enforced in tests
+  (TST-TEN-003): `PAYMESH_TEST_TENANT_GUARD=1` fails a test whose tenant-scoped transaction runs
+  such a statement without it (`=report` lists them; `testdb.NewGuarded(t)` forces it). CI,
+  the nightly run and `make test-integration` set it; the whole suite has no violations. Row-level
+  security remains the isolation boundary; the predicate is defence in depth.
+- Where a scope is in hand the predicate is `tenant_id = $n AND environment = $m`. Internal loaders
+  (attempts, refunds, mandates, operations, sessions, deliveries, disputes, …) take a `db.Scope`;
+  saves bind the row's own tenant. `registry.ListScope` is the only connection listing.
+  System-scope jobs (dispatch, retention, sweeps, stats) span tenants and are not filtered.
+- Tests that prove row-level security itself filter `tenant_id = ANY(<both tenants>)`, so hiding
+  the other tenant's rows is left to RLS.
+- `paymesh verify invariants` also checks refund bookkeeping on payments (INV-02), that the
+  immutability triggers exist and are enabled on every partition (INV-07), and that every
+  attempt's routing decision exists (INV-09).
+- Each invariant check runs in its own read-only transaction with a batch time limit
+  (`-check-timeout`, default 30 min; 0 = none) instead of the pool's 15 s statement timeout:
+  the 1M-payment run (`PAYMESH_TEST_FULL=1 TestInvariantsSyntheticDataset`) showed INV-02 and
+  INV-06 exceeding 15 s. Output lines carry each check's duration.
+- `sandbox_clocks` has forced row-level security with a tenant-only policy (0007).
+
+**Keys (09 §9.1.4)**
+
+- E-mail and phone lookup hashes use a per-tenant lookup key (`lookup_keys`, 0006), wrapped by
+  the KEK like data keys and independent of DEK rotation. New hashes are
+  `0x01 | u32 version | HMAC-SHA256`. 32-byte hashes from before 0006 were keyed with DEK v1; they
+  still match in search while DEK v1 exists, `keys rotate-dek` re-hashes them, and DEK v1 is then
+  destroyed like every other retired DEK.
+- Search computes every hash a value may have (active key, a key being replaced, legacy) and
+  never creates a key, so it works in read-only transactions.
+- `paymesh keys reindex-lookups (--tenant|--all) [--rotate]` recomputes hashes in batches while
+  the tenant is live (audited `vault.lookups_reindexed`); `keys rewrap` also re-wraps lookup keys.
+- File chunks and payment-link contacts are re-encrypted by DEK rotation and counted before a
+  retired DEK is destroyed (previously a second rotation could destroy a key still holding file
+  contents).
+- Every transaction that encrypts under the active DEK holds a per-tenant advisory lock in shared
+  mode (`pg_advisory_xact_lock_shared('PMDK', hashtext(tenant))`, taken in its own statement
+  before reading `data_keys`); `RotateDEK` takes it exclusively first. A rotation therefore waits
+  for writers that chose the outgoing version, and writers arriving during it see the new one, so
+  `DestroyRetired` can never destroy a key under which an uncommitted value is about to land. An
+  advisory lock rather than `SELECT … FOR SHARE`: row locks on the one `data_keys` row per tenant
+  would write WAL and multixacts on every encrypted write. This relies on READ COMMITTED (all
+  PayMesh transactions); `TestDEKRotationWaitsForInFlightWriters`.
+
+**Failover (06 §6.9)**
+
+- Parallel attempts while unknown (06 §6.9.4) run only when the active policy allows them and,
+  for the payment at hand, a duplicate is safe: manual capture, or the tenant's
+  `auto_refund_duplicates`. Never for mandate executions or forced connections. The decision also
+  applies the customer-reach rule, the attempt budget, the time left and the need for an
+  alternate connection.
+- Activating (or rolling back to) a policy version that turns `allow_parallel_on_unknown` on needs
+  the owner (`tenant:dangerous`) and writes `routing_policy.parallel_on_unknown_enabled`; keeping
+  it on across later versions does not. A refused activation leaves the previous version active.
+- A second success is flagged `duplicate_capture` before it is saved (the
+  one-primary-success index would otherwise reject it). Duplicates the provider reports itself
+  (`DuplicateProviderPayments`) set `duplicate_detected` and emit `payment.duplicate_detected` but
+  are not auto-refunded: there is no second PayMesh attempt to refund.
+- `outcome_uncertain` clears on unknown → processing / requires_action, and when the last
+  uncertain attempt is resolved, including on terminal payments.
+- Expiry or cancellation waits while any attempt is unknown. A failed parallel attempt that was
+  waiting on an unknown one is re-decided; a cancelled one is not.
+- Failover never picks a connection that already has an attempt in flight.
+- Same-operation resends back off in real time (1 s, then 3 s).
+- The property test (TST-FOV-014/RTE-009) runs 48 interleavings by default and 10,000 with
+  `PAYMESH_TEST_FULL=1`; the database trigger that forbids a new attempt while another is unknown
+  is the authority, the test's step checker compares only with earlier attempts.
+
+**Sandbox and scenarios**
+
+- Inside a scenario run, provider time stands still between steps; it moves only on
+  `advance_clock` and settle's jumps.
+- `visibility_delay` both declares the window and, when set explicitly on a profile, simulates
+  it. The 90 s default is only declared.
+- `emulate` (12 §12.2.3: `razorpay-like`, `cashfree-like`, `stripe-like`, `adyen-like`,
+  `payu-like`) changes only representation: `ProviderStatusRaw` on payment/refund webhook,
+  inquiry and sync observations and transaction listings, and the webhook body shape, event
+  names and `EventType`. Normalized states, magic values, delays, duplicates, reordering, 5xx,
+  dedupe keys and sequences are unchanged. Vocabularies come from the in-tree adapters and tests
+  check them against those adapters' mappings and `ParseWebhook`.
+- A state a family never reports keeps the sandbox name (a stand-in), so token ↔ state is
+  one-to-one. stripe-like failed is `requires_payment_method` with `last_payment_error`;
+  adyen-like uses `REDIRECT_SHOPPER` and `REFUND_RECEIVED` for states Adyen never notifies;
+  payu-like tokens are `status/unmappedstatus`.
+- Every emulated body keeps the sandbox event id as top-level `id` (the dedupe key); sandbox-only
+  fields travel in the family's metadata field; signatures, ids and pages stay sandbox (not
+  branding). `ParseWebhook` picks the shape from the body, not the profile, so plain webhooks
+  queued before a profile change still parse.
+- An unknown `emulate` is rejected on connection create/update (manifest enum including `""`)
+  and by `ValidateCredentials`; a stored legacy value is ignored at runtime with a warning (other
+  profile settings kept). The scenario harness exposes `attempts.N.provider_status_raw`,
+  `refund.provider_status_raw` and `observations_include` (`source:raw`).
+- Magic 09 (429) fails over like a 503.
+- Scenario files may carry `tags: [fast]` (the per-PR set) and `gap: <reason>` (skipped with the
+  reason). `PAYMESH_TEST_FULL=1` runs every file (nightly, 12 §12.4).
+
+**Test infrastructure**
+
+- `PAYMESH_TEST_FULL=1` switches heavy tests to the spec's sizes: 1M rows for TST-TEN-007 and
+  the invariants dataset, 10k property runs for TST-FOV-014 and TST-RTE-009, 10k decisions for
+  the routing replay, and real-time waits in the chaos tests.
+- The chaos tests (`test/chaos`, `make test-chaos`) need a superuser test DSN and take about
+  5 min. TST-OPS-006 emulates "N-2" by migrating to all but the last two migrations, because
+  this is the first release.

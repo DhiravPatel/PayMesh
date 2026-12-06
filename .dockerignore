@@ -1,0 +1,43 @@
+# Keep the Docker build context small and free of secrets.
+# Only go.mod/go.sum, cmd/, internal/, adapters/, ee/, migrations/, api/ and web/ sources are needed.
+
+.git
+.github
+.gitignore
+.dockerignore
+**/.DS_Store
+**/.idea
+**/.vscode
+
+# Secrets and local configuration: never send to the daemon.
+**/*.key
+**/*.pem
+**/.env
+**/.env.*
+!**/.env.example
+deploy/compose/secrets
+paymesh.yaml
+
+# Build outputs (rebuilt inside the image).
+dist/
+bin/
+coverage.*
+*.out
+*.test
+web/*/dist/*
+!web/*/dist/.gitkeep
+
+# Dependencies and caches.
+**/node_modules
+**/.venv
+**/venv
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/vendor/bin
+
+# Not needed to build the server binary.
+docs/
+sdks/
+deploy/
+test/load/

@@ -1,0 +1,13 @@
+# Magic amount ending 14: a forged webhook (bad signature, claiming the payment failed) arrives
+# before the genuine success. The forgery is rejected before its body is read; the payment
+# succeeds and never shows the forged failure.
+name: magic-14-bad-signature-then-valid
+steps:
+  - create_payment: { amount: 250014, method: { type: upi, upi: { flow: intent } } }
+  - advance_clock: 3s
+  - expect:
+      payment.status: succeeded
+      payment.failure_code: null
+      provider_webhooks_sent: 2
+      events: [payment.created, payment.processing, payment.succeeded]
+      merchant_webhooks_delivered: 3

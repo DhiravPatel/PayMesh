@@ -1,0 +1,444 @@
+"""Typed keyword arguments accepted by resource methods.
+
+Every ``*Params`` TypedDict also accepts the request options of :class:`RequestOptions`
+(``idempotency_key``, ``paymesh_version``, ``timeout``, ``tenant``, ``extra_headers``,
+``max_retries``); they are sent as headers / client settings, never in the body or query.
+Nested objects are typed loosely (``Mapping[str, Any]``) on purpose: the API rejects unknown
+fields server-side with ``unknown_field``.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Mapping, Sequence, TypedDict, Union
+
+Timestamp = Union[str, int, datetime]
+"""RFC 3339 string, unix seconds, or ``datetime`` (serialised as RFC 3339 UTC)."""
+
+RangeFilter = Mapping[str, Any]
+"""Range filter such as ``{"gte": "2026-12-01T00:00:00Z", "lt": ...}`` → ``created[gte]=...``."""
+
+
+class RequestOptions(TypedDict, total=False):
+    idempotency_key: str
+    """Idempotency-Key for mutating calls. Generated (UUID v4) when omitted."""
+    paymesh_version: str
+    """Overrides the client's ``PayMesh-Version`` for this call."""
+    timeout: float
+    """Seconds. Defaults: 10 s for reads, 30 s for mutating calls."""
+    tenant: str
+    """``PayMesh-Tenant`` (platform act-as, scope ``platform:act_as``)."""
+    extra_headers: Mapping[str, str]
+    max_retries: int
+
+
+class ListParams(RequestOptions, total=False):
+    limit: int
+    starting_after: str
+    created: RangeFilter
+
+
+class RetrieveParams(RequestOptions, total=False):
+    expand: Sequence[str]
+
+
+# ---------------------------------------------------------------------------- payments
+
+
+class UpiOptionsParam(TypedDict, total=False):
+    flow: str
+    vpa: str
+
+
+class PaymentMethodParam(TypedDict, total=False):
+    """``{"type": "upi", "upi": {"flow": "intent"}}`` and friends (04 §4.3.2)."""
+
+    type: str
+    upi: UpiOptionsParam
+    card: Mapping[str, Any]
+    netbanking: Mapping[str, Any]
+    wallet: Mapping[str, Any]
+    emi: Mapping[str, Any]
+    bnpl: Mapping[str, Any]
+    bank_transfer: Mapping[str, Any]
+
+
+class CustomerRefParam(TypedDict, total=False):
+    id: str
+    name: str
+    email: str
+    phone: str
+    reference: str
+
+
+class _PaymentCreateRequired(TypedDict):
+    amount: int
+    currency: str
+    order_id: str
+
+
+class PaymentCreateParams(_PaymentCreateRequired, RequestOptions, total=False):
+    payment_method: Union[str, PaymentMethodParam, Mapping[str, Any]]
+    capture_method: str
+    customer: Union[CustomerRefParam, Mapping[str, Any]]
+    description: str
+    return_url: str
+    cancel_url: str
+    confirm: bool
+    routing: Mapping[str, Any]
+    expires_in: int
+    statement_descriptor: str
+    billing_address: Mapping[str, Any]
+    shipping_address: Mapping[str, Any]
+    browser_info: Mapping[str, Any]
+    mandate: Mapping[str, Any]
+    setup_future_usage: str
+    metadata: Mapping[str, str]
+
+
+class PaymentListParams(ListParams, total=False):
+    status: str
+    order_id: str
+    customer_id: str
+    provider: str
+    connection_id: str
+    payment_method_type: str
+    currency: str
+    amount: RangeFilter
+    outcome_uncertain: bool
+    expand: Sequence[str]
+
+
+class PaymentConfirmParams(RequestOptions, total=False):
+    payment_method: Union[str, PaymentMethodParam, Mapping[str, Any]]
+    return_url: str
+    browser_info: Mapping[str, Any]
+
+
+class PaymentCaptureParams(RequestOptions, total=False):
+    amount: int
+
+
+class PaymentCancelParams(RequestOptions, total=False):
+    reason: str
+
+
+class _PaymentReviewRequired(TypedDict):
+    decision: str
+
+
+class PaymentReviewParams(_PaymentReviewRequired, RequestOptions, total=False):
+    pass
+
+
+# ---------------------------------------------------------------------------- checkout
+
+
+class _CheckoutSessionCreateRequired(TypedDict):
+    amount: int
+    currency: str
+    order_id: str
+
+
+class CheckoutSessionCreateParams(_CheckoutSessionCreateRequired, RequestOptions, total=False):
+    allowed_methods: Sequence[str]
+    method_order: Sequence[str]
+    customer: Mapping[str, Any]
+    return_url: str
+    ui: Mapping[str, Any]
+    expires_in: int
+    metadata: Mapping[str, str]
+
+
+# ---------------------------------------------------------------------------- refunds
+
+
+class _RefundCreateRequired(TypedDict):
+    payment_id: str
+
+
+class RefundCreateParams(_RefundCreateRequired, RequestOptions, total=False):
+    amount: int
+    reason: str
+    speed: str
+    refund_reference: str
+    metadata: Mapping[str, str]
+
+
+class RefundListParams(ListParams, total=False):
+    payment_id: str
+    status: str
+
+
+# ---------------------------------------------------------------------------- customers
+
+
+class CustomerCreateParams(RequestOptions, total=False):
+    name: str
+    email: str
+    phone: str
+    reference: str
+    metadata: Mapping[str, str]
+
+
+CustomerUpdateParams = CustomerCreateParams
+
+
+class CustomerRetrieveParams(RetrieveParams, total=False):
+    pass
+
+
+class CustomerListParams(ListParams, total=False):
+    email: str
+    reference: str
+
+
+# ---------------------------------------------------------------------------- payment links
+
+
+class _PaymentLinkCreateRequired(TypedDict):
+    amount: int
+    currency: str
+
+
+class PaymentLinkCreateParams(_PaymentLinkCreateRequired, RequestOptions, total=False):
+    description: str
+    expires_at: Timestamp
+    max_uses: int
+    customer_notify: Union[bool, Mapping[str, Any]]
+    metadata: Mapping[str, str]
+
+
+# ---------------------------------------------------------------------------- mandates
+
+
+class _MandateCreateRequired(TypedDict):
+    customer_id: str
+    method: Mapping[str, Any]
+    currency: str
+
+
+class MandateCreateParams(_MandateCreateRequired, RequestOptions, total=False):
+    amount_rule: str
+    max_amount: int
+    frequency: str
+    start_at: Timestamp
+    end_at: Timestamp
+    first_payment: Mapping[str, Any]
+    return_url: str
+    metadata: Mapping[str, str]
+
+
+class MandateListParams(ListParams, total=False):
+    customer_id: str
+    status: str
+
+
+class _MandateExecutionRequired(TypedDict):
+    amount: int
+
+
+class MandateExecutionCreateParams(_MandateExecutionRequired, RequestOptions, total=False):
+    debit_at: Timestamp
+    order_id: str
+    metadata: Mapping[str, str]
+
+
+# ---------------------------------------------------------------------------- disputes / events
+
+
+class DisputeListParams(ListParams, total=False):
+    status: str
+    payment_id: str
+
+
+class DisputeEvidenceParams(RequestOptions, total=False):
+    file_ids: Sequence[str]
+    text: str
+    evidence: Mapping[str, Any]
+    submit: bool
+
+
+class EventListParams(ListParams, total=False):
+    type: str
+
+
+# ---------------------------------------------------------------------------- admin
+
+
+class ConnectionCreateParams(RequestOptions, total=False):
+    provider: str
+    display_name: str
+    environment: str
+    credentials: Mapping[str, str]
+    enabled_methods: Sequence[str]
+    currencies: Sequence[str]
+    limits: Mapping[str, Any]
+    fees: Sequence[Mapping[str, Any]]
+    settings: Mapping[str, Any]
+    allow_experimental: bool
+
+
+class ConnectionUpdateParams(RequestOptions, total=False):
+    display_name: str
+    enabled_methods: Sequence[str]
+    currencies: Sequence[str]
+    limits: Mapping[str, Any]
+    fees: Sequence[Mapping[str, Any]]
+    settings: Mapping[str, Any]
+    allow_experimental: bool
+
+
+class ConnectionListParams(ListParams, total=False):
+    provider: str
+    status: str
+    environment: str
+
+
+class ConnectionRotateCredentialsParams(RequestOptions, total=False):
+    credentials: Mapping[str, str]
+    overlap_hours: int
+
+
+class _HealthOverrideRequired(TypedDict):
+    method: str
+    state: str
+
+
+class ConnectionHealthOverrideParams(_HealthOverrideRequired, RequestOptions, total=False):
+    pass
+
+
+class RoutingPolicyCreateParams(RequestOptions, total=False):
+    name: str
+    description: str
+    document: Mapping[str, Any]
+    draft: Mapping[str, Any]
+
+
+RoutingPolicyUpdateParams = RoutingPolicyCreateParams
+
+
+class _RoutingPolicyRollbackRequired(TypedDict):
+    version: int
+
+
+class RoutingPolicyRollbackParams(_RoutingPolicyRollbackRequired, RequestOptions, total=False):
+    pass
+
+
+class _RoutingSimulateRequired(TypedDict):
+    payment: Mapping[str, Any]
+
+
+class RoutingSimulateParams(_RoutingSimulateRequired, RequestOptions, total=False):
+    policy_id: str
+    document: Mapping[str, Any]
+
+
+class RoutingDecisionListParams(ListParams, total=False):
+    payment_id: str
+
+
+class _WebhookEndpointCreateRequired(TypedDict):
+    url: str
+
+
+class WebhookEndpointCreateParams(_WebhookEndpointCreateRequired, RequestOptions, total=False):
+    events: Sequence[str]
+    api_version: str
+    description: str
+
+
+class WebhookEndpointUpdateParams(RequestOptions, total=False):
+    url: str
+    events: Sequence[str]
+    api_version: str
+    description: str
+
+
+class WebhookEndpointRotateSecretParams(RequestOptions, total=False):
+    overlap_hours: int
+
+
+class WebhookEndpointTestParams(RequestOptions, total=False):
+    event_type: str
+
+
+class WebhookDeliveryListParams(ListParams, total=False):
+    status: str
+
+
+class _RedeliverRequired(TypedDict):
+    endpoint_id: str
+
+
+class EventRedeliverParams(_RedeliverRequired, RequestOptions, total=False):
+    pass
+
+
+class ApiKeyCreateParams(RequestOptions, total=False):
+    name: str
+    kind: str
+    environment: str
+    scopes: Sequence[str]
+    ip_allowlist: Sequence[str]
+    expires_at: Timestamp
+
+
+class ApiKeyRollParams(RequestOptions, total=False):
+    # Field name not fixed by the spec (REQ-AUTH-003: old key may live 0-7 days).
+    old_key_expires_in_hours: int
+
+
+class _ReconRunCreateRequired(TypedDict):
+    connection_id: str
+    source: str
+
+
+class ReconciliationRunCreateParams(_ReconRunCreateRequired, RequestOptions, total=False):
+    period_start: Timestamp
+    period_end: Timestamp
+    file_id: str
+
+
+class ReconciliationRunListParams(ListParams, total=False):
+    connection_id: str
+    status: str
+
+
+class ReconciliationItemListParams(ListParams, total=False):
+    outcome: str
+
+
+class _ReconResolveRequired(TypedDict):
+    resolution: str
+
+
+class ReconciliationItemResolveParams(_ReconResolveRequired, RequestOptions, total=False):
+    note: str
+
+
+class FeeAuditParams(RequestOptions, total=False):
+    connection_id: str
+    to: Timestamp
+    # ``from`` is a Python keyword: pass it as ``**{"from": ...}`` or use ``from_``.
+    from_: Timestamp
+
+
+class AnalyticsParams(RequestOptions, total=False):
+    to: Timestamp
+    from_: Timestamp
+    """Sent as ``from`` (Python keyword)."""
+    group_by: Union[str, Sequence[str]]
+    connection_id: str
+    method: str
+    metric: str
+    interval: str
+
+
+__all__ = [name for name in list(globals()) if name.endswith("Params") and not name.startswith("_")] + [
+    "RequestOptions",
+    "Timestamp",
+    "RangeFilter",
+]

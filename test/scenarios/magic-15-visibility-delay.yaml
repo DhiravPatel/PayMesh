@@ -1,0 +1,30 @@
+# Magic amount ending 15: the response is lost after acceptance and the status inquiry returns
+# not-found for 60 s (the provider's visibility delay). Not-found inside the provider's declared
+# window is not a definitive answer, so PayMesh neither fails nor fails over; once the payment
+# is visible the inquiry finds it succeeded.
+name: magic-15-visibility-delay
+tenant: { connections: [primary: {profile: {idempotency: weak}}, secondary: {}] }
+routing: { strategy: priority, connections: [primary, secondary] }
+steps:
+  - create_payment: { amount: 250015, method: { type: upi, upi: { flow: intent } } }
+  - sync:
+  - expect:
+      payment.status: processing
+      payment.outcome_uncertain: true
+      attempts: 1
+      attempts.0.status: unknown
+      provider_calls: { secondary.create: 0 }
+  - advance_clock: 50s
+  - expect:
+      payment.status: processing
+      attempts.0.status: unknown
+      provider_calls: { secondary.create: 0 }
+  - advance_clock: 11s
+  - expect:
+      payment.status: succeeded
+      payment.outcome_uncertain: false
+      attempts: 1
+      events: [payment.created, payment.processing, payment.succeeded]
+      merchant_webhooks_delivered: 3
+      provider_calls: { primary.create: 1, secondary.create: 0 }
+      provider_payments: { primary: 1, secondary: 0 }

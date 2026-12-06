@@ -1,0 +1,52 @@
+# One-shot database migration: `sudo systemctl start paymesh-migrate` (forward-only, advisory-locked;
+# concurrent runs wait). Take `paymesh backup create` and run `paymesh doctor` first (spec 15.5).
+# Not enabled at boot on purpose: upgrades are an explicit operator step (docs/guides/upgrading.md).
+
+[Unit]
+Description=PayMesh database migrations
+Documentation=https://github.com/paymesh/paymesh/blob/main/docs/guides/upgrading.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=paymesh
+Group=paymesh
+EnvironmentFile=/etc/paymesh/paymesh.env
+Environment=PAYMESH_DATA_DIR=/var/lib/paymesh
+Environment=PAYMESH_KEK_PROVIDER=file
+Environment=PAYMESH_MASTER_KEY_FILE=/etc/paymesh/master.key
+ExecStart=/usr/local/bin/paymesh migrate up
+StateDirectory=paymesh
+StateDirectoryMode=0750
+UMask=0077
+
+# Hardening (systemd-analyze security paymesh-api.service).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+DevicePolicy=closed
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM

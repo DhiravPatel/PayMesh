@@ -1,0 +1,8 @@
+node_modules/
+# Build output, except the placeholder that keeps the go:embed path valid on a fresh clone.
+dist/*
+!dist/.gitkeep
+coverage/
+test-results/
+playwright-report/
+*.local

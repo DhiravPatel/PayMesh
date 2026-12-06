@@ -1,0 +1,11 @@
+# A refund larger than what is left is refused; the payment keeps its partial refund.
+name: refund-over-remaining
+tags: [fast]
+steps:
+  - create_payment: { amount: 40000, method: { type: card, card: {} } }
+  - customer: approve
+  - refund: { amount: 15000 }
+  - advance_clock: 10s
+  - refund: { amount: 25001 }
+    expect_error: refund_amount_exceeds_refundable
+  - expect: { payment.amount_refunded: 15000, payment.refund_status: partial, refunds: 1 }

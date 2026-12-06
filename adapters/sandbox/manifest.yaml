@@ -1,0 +1,52 @@
+code: sandbox
+display_name: PayMesh Sandbox
+version: 1.1.0
+contract: "2.1"
+# The sandbox simulates a provider in-process (spec 12.2). It is verified by its own test
+# suite; it can never be used on a live connection (REQ-SBX-002, live_allowed: false).
+maturity: sandbox_verified
+provider_api_version: "sandbox-1"
+docs_url: https://github.com/paymesh/paymesh/blob/main/docs/guides/sandbox.md
+docs_reviewed_at: 2026-12-04
+maintainer: core-team
+live_allowed: false
+egress_hosts:
+  # REQ-SBX-001: no network access.
+  test: []
+  live: []
+credentials:
+  - name: webhook_secret
+    label: Webhook signing secret (generated when omitted)
+    secret: true
+    webhook: true
+settings_schema:
+  type: object
+  properties:
+    sandbox_profile:
+      type: object
+      description: Simulated provider semantics (spec 12.2.3).
+      properties:
+        emulate:
+          type: string
+          # Keep in sync with sandbox.Families() (TestManifestFamilies); "" is the sandbox's own.
+          enum: [razorpay-like, cashfree-like, stripe-like, adyen-like, payu-like, ""]
+          description: "Provider family whose status vocabulary and webhook shape the sandbox uses (not branding); empty for the sandbox's own."
+        idempotency: { type: string, enum: [none, weak, strong] }
+        status_by_reference: { type: boolean }
+        visibility_delay: { type: string, description: "Duration, e.g. 30s." }
+        webhook_delay: { type: string, description: "Duration or range, e.g. 2s..10s." }
+        webhook_duplicate_rate: { type: number, minimum: 0, maximum: 1 }
+        webhook_reorder_rate: { type: number, minimum: 0, maximum: 1 }
+        error_rate_5xx: { type: number, minimum: 0, maximum: 1 }
+        latency_p50: { type: string }
+        latency_p99: { type: string }
+deadlines:
+  create_payment: 10s
+  get_payment: 5s
+  create_refund: 10s
+  get_refund: 5s
+  capture: 10s
+  void: 10s
+  cancel_pending: 10s
+  mandate_create: 10s
+  mandate_revoke: 10s
