@@ -18,14 +18,22 @@ test('landing page renders under the strict CSP, meets WCAG 2.2 AA and leads to 
   await expect(page.getByRole('heading', { level: 1 })).toContainText('One API.');
   await expectAccessible(page, 'landing page');
 
-  // Code samples: tabs switch with the keyboard and show this installation's address.
-  const curl = page.getByRole('tab', { name: 'cURL' });
-  await curl.focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Node.js' })).toHaveAttribute('aria-selected', 'true');
-  const panel = page.getByRole('tabpanel');
-  await expect(panel).toContainText('@paymesh/node');
-  await expect(panel).toContainText(new URL(page.url()).origin);
+  // Gateway switch: choosing a gateway (keyboard) moves the traffic to it, and taking the
+  // active gateway down fails over to the next healthy one.
+  await expect(page.locator('#sw-gw-0')).toHaveAttribute('data-state', 'active');
+  await page.getByRole('radio', { name: /Razorpay/ }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('radio', { name: /Cashfree/ })).toBeChecked();
+  await expect(page.locator('#sw-gw-1')).toHaveAttribute('data-state', 'active');
+  await expect(page.locator('#sw-gw-0')).toHaveAttribute('data-state', 'standby');
+  await expect(page.locator('#sw-flap')).toHaveText('CASHFREE');
+  await page.getByRole('button', { name: 'Take Cashfree down' }).click();
+  await expect(page.locator('#sw-gw-1')).toHaveAttribute('data-state', 'down');
+  await expect(page.locator('#sw-gw-2')).toHaveAttribute('data-state', 'active');
+  await expect(page.locator('#sw-badge')).toHaveText('Cashfree down · using Stripe');
+  await expect(page.locator('#sw-switches')).toHaveText('2');
+  await expect(page.locator('#sw-live')).toContainText('payments switched to Stripe');
+  await expect(page.getByRole('button', { name: 'Take Stripe down' })).toBeVisible();
 
   // Sandbox explorer: choosing an amount shows that scenario's outcome.
   await page.getByRole('button', { name: /Declined/ }).click();

@@ -634,19 +634,33 @@ self-contradictory. Each names the module that owns it.
   `docs/guides/sandbox.md`: update the page when they change. All motion is decorative and is
   off under `prefers-reduced-motion` (colour fades included, so a change of state is immediate);
   the page works without its script.
-  The landing page is black and white with square corners throughout, on system fonts: white
-  and near-black bands, hairline rules, vertical rails and monospace labels. Because it has no
-  hue, state is carried by form and by text: in the routing diagram a healthy provider is an
-  outlined box with a solid indicator, an open breaker inverts the box, half-open is a dashed
-  outline, a payment in flight is a solid marker and a failed attempt a hollow one. Keep new
-  elements to that vocabulary rather than adding colour. The dashboard is separate and keeps
-  its own colours (status badges, and the live-mode header that 14.4 requires).
+  Both the landing page and the dashboard are black and white with square corners throughout,
+  on system fonts (the user's direction; the only round thing left is the loading spinner).
+  Because there is no hue, state is carried by form and by text, and new elements should keep
+  to this vocabulary rather than add colour:
+  - outlined = good or normal, inverted (white on black) = failed or needs action, dashed =
+    warning or half-open, grey = informational, hatched = destructive or live;
+  - landing page diagram: a healthy provider is an outlined box with a solid indicator, an open
+    breaker inverts the box, half-open is a dashed outline, a payment in flight is a solid
+    marker and a failed attempt a hollow one;
+  - dashboard: `Succeeded` badges are outlined and `Failed` ones inverted, warnings are dashed,
+    destructive buttons are hatched, the current page in the sidebar is the inverted row.
+  The landing page has no code samples. Its "gateway switch" (`initSwitch`) illustrates
+  priority routing with failover: payments stream from the checkout through a selector whose
+  knob slides to the active gateway, and a letter board flips to that gateway's name. The
+  visitor can pick a gateway or take the active one down; its breaker opens, payments already
+  on their way turn back and follow the switch, and after a few seconds it goes half-open, takes
+  one probe payment and recovers (the breaker behaviour of `internal/routing` and the health
+  tracker, on a shortened clock). It plays by itself until the visitor uses the controls.
   The dashboard keeps one stylesheet (`src/styles.css`) and the same class names. The shell is a
-  sidebar (grouped navigation with icons) plus a header that carries the environment: white in
-  test mode, red with a `LIVE MODE` label in live mode (14.4). On narrow screens the sidebar is
-  a drawer and the header wraps instead of hiding the account or environment controls.
-  Animations of dashboard content use transforms only, never opacity, so the accessibility
-  audits never see half-transparent text. `e2e/landing.spec.ts` covers the landing page.
+  sidebar (grouped navigation with icons) plus a header that carries the environment: white
+  with a dashed `TEST MODE` label in test mode, black with a white `LIVE MODE` label and a
+  striped lower edge in live mode (14.4: a distinct header colour and a text label). On narrow
+  screens the sidebar is a drawer and the header wraps instead of hiding the account or
+  environment controls. Animations of dashboard content use transforms only, never opacity,
+  and colours never fade (selected and hovered states invert, and a fade between black and
+  white passes through grey on grey), so the accessibility audits never see low-contrast text.
+  `e2e/landing.spec.ts` covers the landing page.
 
 ### 10.9 Files, reconciliation, analytics, exports and retention
 

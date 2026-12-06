@@ -75,16 +75,6 @@ a {
   outline-color: #fff;
 }
 
-code {
-  font-family: var(--mono);
-  font-size: 0.88em;
-}
-
-p code {
-  padding: 0.1em 0.35em;
-  background: #efefef;
-}
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -316,7 +306,7 @@ ol.cells {
 
 /* Pale dotted surface behind every product demo. */
 .hero__visual,
-.code__stage,
+.sw__stage,
 .lab__stage {
   background-color: var(--panel);
   background-image: radial-gradient(circle at 1px 1px, #cfcfcf 1px, transparent 0);
@@ -877,16 +867,6 @@ ol.cells {
   color: var(--muted);
 }
 
-.mini--code {
-  overflow: hidden;
-  white-space: pre;
-  font-size: 0.7rem;
-}
-
-.mini--code code {
-  font-size: inherit;
-}
-
 /* Indicators: solid (ok), hollow (test only), grey (in progress), half (failed over). */
 .led {
   flex: none;
@@ -909,97 +889,202 @@ ol.cells {
   background: linear-gradient(135deg, var(--ink) 50%, #fff 50%);
 }
 
-/* Syntax in greyscale: weight and tone, not hue. Each is at least 4.5:1 on white. */
-.c-k,
-.c-f {
-  font-weight: 700;
-  color: var(--ink);
+/* ───────────── Word band ───────────── */
+.marquee {
+  overflow: hidden;
+  padding-block: 1.6rem;
 }
 
-.c-a,
-.c-n {
-  font-weight: 600;
-  color: var(--ink);
+.marquee__track {
+  display: flex;
+  width: max-content;
 }
 
-.c-s {
-  color: var(--muted);
+.marquee__set {
+  display: flex;
+  flex: none;
+  align-items: center;
 }
 
-.c-c {
-  font-style: italic;
-  color: #6a6a6a;
+.marquee__set span {
+  display: inline-flex;
+  align-items: center;
+  font-size: clamp(2.4rem, 5.5vw, 4.5rem);
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
 }
 
-/* ───────────── Developers ───────────── */
-.code {
+/* Every other word is drawn in outline. The stroke is painted first and the white fill over
+   it, which hides the overlapping contours inside the letters of a variable font. */
+.marquee__set span:nth-child(even) {
+  -webkit-text-stroke: 3px var(--ink);
+  paint-order: stroke fill;
+  color: var(--paper);
+}
+
+.marquee__set span::after {
+  content: '';
+  width: 0.26em;
+  height: 0.26em;
+  margin-inline: 0.55em;
+  background: var(--ink);
+}
+
+/* ───────────── Gateway switch ───────────── */
+.sw {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
   margin-inline: calc(var(--pad) * -1);
   border-top: 1px solid var(--line);
 }
 
-.code__tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-bottom: 1px solid var(--line);
-}
-
-.code__tabs button {
-  padding: 1.05rem 1rem;
-  border: 0;
-  border-right: 1px solid var(--line);
-  background: var(--paper);
-  font-family: var(--mono);
-  font-size: 0.76rem;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--muted);
-  cursor: pointer;
-  transition:
-    background 0.18s ease,
-    color 0.18s ease;
-}
-
-.code__tabs button:last-child {
-  border-right: 0;
-}
-
-.code__tabs button:hover {
-  color: var(--ink);
-}
-
-.code__tabs button[aria-selected='true'] {
-  background: var(--ink);
-  color: #fff;
-}
-
-.code__tabs button:focus-visible {
-  outline-offset: -3px;
-}
-
-.code__tabs button[aria-selected='true']:focus-visible {
-  outline-color: #fff;
-}
-
-.code__body {
-  display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-}
-
-.code__copy {
+.sw__panel {
   padding: 3rem 2.5rem 3rem var(--pad);
 }
 
-.code__copy h3 {
+.sw__panel h3 {
   font-size: 1.6rem;
   font-weight: 500;
   line-height: 1.15;
   letter-spacing: -0.03em;
 }
 
-.code__copy > p:not(.label) {
-  margin-top: 0.9rem;
+.sw__controls {
+  margin-top: 1.6rem;
+  border: 1px solid var(--ink);
+}
+
+.sw__legend {
+  padding: 0.8rem 1rem 0.7rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
   color: var(--muted);
+}
+
+/* One row per gateway. The box is filled for the chosen one; the tag on the right says what the
+   gateway is doing: outlined (active), plain (standby), inverted (down), dashed (half-open). */
+.sw__opt {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.8rem 1rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sw__opt input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.sw__opt i {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--ink);
+}
+
+.sw__opt input:checked + i {
+  background: var(--ink);
+}
+
+.sw__opt em {
+  margin-left: auto;
+  padding: 0.14rem 0.45rem;
+  border: 1px solid transparent;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sw__opt[data-state='active'] em {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.sw__opt[data-state='down'] em {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.sw__opt[data-state='half'] em {
+  border: 1px dashed var(--ink);
+  color: var(--ink);
+}
+
+.sw__opt[data-state='down'],
+.sw__opt[data-state='half'] {
+  cursor: not-allowed;
+}
+
+.sw__opt:hover {
+  background: var(--panel);
+}
+
+.sw__opt:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: -3px;
+}
+
+.sw__fail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.95rem 1rem;
+  border: 0;
+  border-top: 1px solid var(--ink);
+  background: var(--ink);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: left;
+  color: #fff;
+  cursor: pointer;
+}
+
+.sw__fail em {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #c8c8c8;
+}
+
+.sw__fail:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.sw__fail:hover em {
+  color: var(--muted);
+}
+
+.sw__fail:focus-visible {
+  outline-color: #fff;
+  outline-offset: -4px;
+}
+
+.sw__fail:hover:focus-visible {
+  outline-color: var(--ink);
 }
 
 .ticks {
@@ -1028,58 +1113,227 @@ ol.cells {
   transform: rotate(-45deg);
 }
 
-.code__stage {
+.sw__stage {
   display: grid;
   align-items: center;
   padding: 2.5rem;
   border-left: 1px solid var(--line);
 }
 
-.code__card {
-  overflow: hidden;
+.sw__board {
   border: 1px solid var(--ink);
   background: var(--paper);
 }
 
-.code__card pre {
-  margin: 0;
-  overflow-x: auto;
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  line-height: 1.7;
-  color: var(--text-2);
-}
-
-.code__card pre code {
-  font-size: inherit;
-}
-
-.code__panel {
-  min-height: 19.5rem;
-  padding: 1.3rem 1.4rem;
-}
-
-.code__panel:focus-visible {
-  outline-offset: -3px;
-}
-
-.code__resp {
-  padding: 1rem 1.4rem 1.2rem;
-  border-top: 1px solid var(--ink);
-  background: #fafafa;
-}
-
-.code__status {
-  display: inline-flex;
+.sw__bar {
+  display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.6rem;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--ink);
+}
+
+.sw__title {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
   font-family: var(--mono);
   font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-weight: 500;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
+}
+
+.sw__title::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: var(--ink);
+}
+
+.sw__badge {
+  padding: 0.22rem 0.6rem;
+  border: 1px solid var(--ink);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.sw__badge[data-tone='warn'] {
+  background: var(--ink);
+  color: #fff;
+}
+
+/* The letter board: one black tile per letter, split across the middle like a departure board. */
+.sw__now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 1.15rem 1rem 0.35rem;
+}
+
+.sw__now-label {
+  padding-bottom: 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.flap {
+  display: flex;
+  gap: 3px;
+  perspective: 420px;
+}
+
+.flap i {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.05rem;
+  height: 2.7rem;
+  background: var(--ink);
+  font-family: var(--mono);
+  font-size: 1.35rem;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  backface-visibility: hidden;
+}
+
+.flap i::after {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.sw__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 0.25rem 0.75rem 0.75rem;
+}
+
+.sw__lanes path {
+  stroke: #b5b5b5;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 6;
+}
+
+.sw__housing {
+  fill: #fff;
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.sw__notch {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+/* The live route: from the checkout into the switch, then out on the selected lane. */
+.sw__feed,
+.sw__route {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-linejoin: miter;
+}
+
+.sw__knob {
+  transition: transform 0.5s var(--ease);
+}
+
+.sw__knob > rect {
+  fill: var(--ink);
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+/* Gateways: heavy outline (active), plain (standby), inverted (down), dashed (half-open). */
+.sw__gw-box {
+  fill: #fff;
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.sw__gw-led {
+  fill: #fff;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.sw__gw[data-state='active'] .sw__gw-box {
+  stroke-width: 3;
+}
+
+.sw__gw[data-state='active'] .sw__gw-led {
+  fill: var(--ink);
+}
+
+.sw__gw[data-state='active'] .flow__sub {
+  fill: var(--ink);
+}
+
+.sw__gw[data-state='down'] .sw__gw-box {
+  fill: var(--ink);
+}
+
+.sw__gw[data-state='down'] .flow__name {
+  fill: #fff;
+}
+
+.sw__gw[data-state='down'] .flow__sub {
+  fill: #d4d4d4;
+}
+
+.sw__gw[data-state='down'] .sw__gw-led {
+  fill: var(--ink);
+  stroke: #fff;
+}
+
+.sw__gw[data-state='half'] .sw__gw-box {
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.sw__gw[data-state='half'] .flow__sub {
+  fill: var(--ink);
+}
+
+.sw__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 2rem;
+  padding: 0.85rem 1rem;
+  border-top: 1px solid var(--ink);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sw__foot b {
+  margin-left: 0.35rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
+}
+
+/* Without the script there is nothing to choose. */
+html:not(.js) .sw__controls {
+  display: none;
 }
 
 /* ───────────── Numbers ───────────── */
@@ -1403,8 +1657,12 @@ ol.cells {
     animation-delay: calc(var(--i, 0) * 90ms);
   }
 
-  .code__panel:not([hidden]) {
-    animation: panel-in 0.3s ease both;
+  .marquee__track {
+    animation: marquee 38s linear infinite;
+  }
+
+  .marquee:hover .marquee__track {
+    animation-play-state: paused;
   }
 }
 
@@ -1478,9 +1736,10 @@ ol.cells {
   }
 }
 
-@keyframes panel-in {
-  from {
-    opacity: 0;
+/* The track holds the words twice, so moving it by half its width loops without a seam. */
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
   }
 }
 
@@ -1523,24 +1782,26 @@ ol.cells {
     grid-column: span 2;
   }
 
-  .code__body,
+  .sw,
   .lab {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .code__stage,
+  .sw__stage,
   .lab__stage {
     padding: 2rem var(--pad);
     border-top: 1px solid var(--line);
     border-left: 0;
   }
 
-  .code__copy {
+  .sw__panel {
     padding: 2.5rem var(--pad);
   }
 
-  .code__panel {
-    min-height: 0;
+  .sw__board {
+    width: 100%;
+    max-width: 44rem;
+    margin-inline: auto;
   }
 }
 
@@ -1637,17 +1898,26 @@ ol.cells {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .code__card pre {
-    font-size: 0.74rem;
+  .sw__svg {
+    padding: 0.25rem 0.35rem 0.5rem;
   }
 
-  .code__panel,
-  .code__resp {
-    padding-inline: 1rem;
+  .sw__svg .flow__name {
+    font-size: 19px;
   }
 
-  .code__tabs button {
-    padding-inline: 0.4rem;
+  .sw__svg .flow__sub {
+    font-size: 13.5px;
+  }
+
+  .flap i {
+    width: 1.75rem;
+    height: 2.3rem;
+    font-size: 1.15rem;
+  }
+
+  .sw__foot {
+    gap: 0.4rem 1.25rem;
   }
 
   .lab__out {

@@ -355,40 +355,323 @@ function initFlow() {
   void story();
 }
 
-/* ───────────── Code tabs (WAI-ARIA tabs with arrow keys) ───────────── */
-function initTabs() {
-  const tabs = $$<HTMLButtonElement>('#code [role="tab"]');
-  if (tabs.length === 0) return;
-  const select = (tab: HTMLButtonElement, focus = false) => {
-    for (const t of tabs) {
-      const on = t === tab;
-      t.setAttribute('aria-selected', String(on));
-      t.tabIndex = on ? 0 : -1;
-      const panel = document.getElementById(t.getAttribute('aria-controls') ?? '');
-      if (panel) panel.hidden = !on;
-    }
-    if (focus) tab.focus();
-  };
-  tabs.forEach((tab, i) => {
-    tab.addEventListener('click', () => select(tab));
-    tab.addEventListener('keydown', (e) => {
-      let next = -1;
-      if (e.key === 'ArrowRight') next = (i + 1) % tabs.length;
-      else if (e.key === 'ArrowLeft') next = (i - 1 + tabs.length) % tabs.length;
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = tabs.length - 1;
-      if (next >= 0) {
-        e.preventDefault();
-        select(tabs[next]!, true);
+/* ───────────── Gateway switch: a selector that moves the traffic between gateways ───────────── */
+const GATEWAYS = ['Razorpay', 'Cashfree', 'Stripe'] as const;
+/** The diagram's geometry, in the units of its viewBox. */
+const SW = { start: 124, pivot: 290, end: 466, feedY: 150, laneY: [60, 150, 240], speed: 150, every: 470, mark: 9 };
+const SW_HALF_OPEN_MS = 4600;
+const SW_RECOVER_MS = 6600;
+const FLAP_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+type GatewayHealth = 'up' | 'down' | 'half';
+
+function initSwitch() {
+  const root = $<HTMLElement>('#switch');
+  const controls = $<HTMLElement>('.sw__controls');
+  const layer = $<SVGGElement>('#sw-packets');
+  const knob = $<SVGGElement>('#sw-knob');
+  const route = $<SVGPathElement>('#sw-route');
+  const badge = $<HTMLElement>('#sw-badge');
+  const outage = $<HTMLButtonElement>('#sw-outage');
+  const outageText = $<HTMLElement>('#sw-outage-text');
+  if (!root || !controls || !layer || !knob || !route || !badge || !outage || !outageText) return;
+  const boxes = GATEWAYS.map((_, i) => $<SVGGElement>(`#sw-gw-${i}`));
+  const options = $$<HTMLLabelElement>('.sw__opt', root);
+  const radios = $$<HTMLInputElement>('input[name="sw-gateway"]', root);
+  if (boxes.some((box) => !box) || options.length !== GATEWAYS.length || radios.length !== GATEWAYS.length) return;
+  const tiles = $$<HTMLElement>('#sw-flap i');
+  const switchCount = $<HTMLElement>('#sw-switches');
+  const openCount = $<HTMLElement>('#sw-open');
+  const live = $<HTMLElement>('#sw-live');
+
+  const health: GatewayHealth[] = GATEWAYS.map(() => 'up');
+  const timers: number[][] = GATEWAYS.map(() => []);
+  let preferred = 0; // the gateway the rule sends payments to
+  let active = 0; // the gateway that is getting them: the preferred one, or the next healthy one
+  let probe: number | null = null; // a half-open gateway waiting for its one probe payment
+  let switches = 0;
+
+  /* ── Moving payments (only when motion is allowed) ── */
+  type Packet = { el: SVGRectElement; s: number; lane: number | null; back: boolean };
+  const packets: Packet[] = [];
+  const feed = SW.pivot - SW.start;
+  const rise = (lane: number) => Math.abs(SW.laneY[lane]! - SW.feedY);
+  const place = (p: Packet) => {
+    let x = SW.start + Math.min(p.s, feed);
+    let y = SW.feedY;
+    if (p.lane !== null && p.s > feed) {
+      const laneY = SW.laneY[p.lane]!;
+      const along = p.s - feed;
+      if (along <= rise(p.lane)) {
+        x = SW.pivot;
+        y = SW.feedY + Math.sign(laneY - SW.feedY) * along;
+      } else {
+        x = SW.pivot + (along - rise(p.lane));
+        y = laneY;
       }
+    }
+    p.el.setAttribute('x', String(x - SW.mark / 2));
+    p.el.setAttribute('y', String(y - SW.mark / 2));
+  };
+  const spawn = () => {
+    const el = document.createElementNS(SVG_NS, 'rect');
+    el.setAttribute('width', String(SW.mark));
+    el.setAttribute('height', String(SW.mark));
+    el.setAttribute('class', 'flow__pulse');
+    const packet: Packet = { el, s: 0, lane: null, back: false };
+    place(packet);
+    layer.append(el);
+    packets.push(packet);
+  };
+  const advance = (dt: number) => {
+    for (let i = packets.length - 1; i >= 0; i--) {
+      const p = packets[i]!;
+      if (p.back) {
+        // Its gateway went down: back to the switch, then out again on the lane now selected.
+        p.s -= SW.speed * 1.7 * dt;
+        if (p.s <= feed) {
+          p.s = feed;
+          p.back = false;
+          p.lane = active;
+          p.el.setAttribute('class', 'flow__pulse');
+        }
+      } else {
+        p.s += SW.speed * dt;
+        if (p.lane === null && p.s >= feed) {
+          p.lane = probe ?? active;
+          probe = null;
+        }
+        if (p.lane !== null && p.s >= feed + rise(p.lane) + (SW.end - SW.pivot)) {
+          p.el.remove();
+          packets.splice(i, 1);
+          continue;
+        }
+      }
+      place(p);
+    }
+  };
+
+  /* ── The letter board ── */
+  const flapRun = tiles.map(() => 0);
+  const setFlap = (text: string) => {
+    tiles.forEach((tile, i) => {
+      const target = text[i] ?? '';
+      const run = ++flapRun[i]!;
+      if (tile.textContent === target) return;
+      if (still()) {
+        tile.textContent = target;
+        return;
+      }
+      // Each tile flips through a few letters before it lands, a little later than the one before.
+      const hops = 2 + (i % 3);
+      let hop = 0;
+      const flip = () => {
+        hop += 1;
+        const landing = hop >= hops;
+        const next = landing ? target : FLAP_LETTERS[(i * 7 + hop * 11 + switches * 5) % FLAP_LETTERS.length]!;
+        const away = tile.animate([{ transform: 'rotateX(0deg)' }, { transform: 'rotateX(-90deg)' }], {
+          duration: 75,
+          delay: hop === 1 ? i * 45 : 0,
+          easing: 'ease-in',
+          fill: 'forwards',
+        });
+        away.onfinish = () => {
+          if (flapRun[i] !== run) {
+            away.cancel();
+            return;
+          }
+          tile.textContent = next;
+          const back = tile.animate([{ transform: 'rotateX(90deg)' }, { transform: 'rotateX(0deg)' }], {
+            duration: 75,
+            easing: 'ease-out',
+          });
+          away.cancel();
+          back.onfinish = () => {
+            if (!landing && flapRun[i] === run) flip();
+          };
+        };
+      };
+      flip();
+    });
+  };
+
+  /* ── State and drawing ── */
+  const upCount = () => health.filter((h) => h === 'up').length;
+  const firstHealthy = () => {
+    for (let k = 0; k < GATEWAYS.length; k++) {
+      const i = (preferred + k) % GATEWAYS.length;
+      if (health[i] === 'up') return i;
+    }
+    return active;
+  };
+  const look = (i: number) => (health[i] === 'down' ? 'down' : health[i] === 'half' ? 'half' : i === active ? 'active' : 'standby');
+  const word = (i: number) =>
+    health[i] === 'down' ? 'breaker open' : health[i] === 'half' ? 'half-open' : i === active ? 'active' : 'standby';
+
+  const render = (moved: boolean) => {
+    const y = SW.laneY[active]!;
+    knob.style.transform = `translate(${SW.pivot}px, ${y}px)`;
+    route.setAttribute('d', `M${SW.pivot} ${SW.feedY} V${y} H${SW.end}`);
+    if (moved && !still()) {
+      const length = route.getTotalLength();
+      route.animate(
+        [
+          { strokeDasharray: `${length}`, strokeDashoffset: length },
+          { strokeDasharray: `${length}`, strokeDashoffset: 0 },
+        ],
+        { duration: 520, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' },
+      );
+    }
+    GATEWAYS.forEach((_, i) => {
+      const box = boxes[i]!;
+      box.dataset.state = look(i);
+      const sub = box.querySelector('.flow__sub');
+      if (sub) sub.textContent = word(i);
+      const option = options[i]!;
+      option.dataset.state = look(i);
+      const tag = option.querySelector('em');
+      if (tag) tag.textContent = i === active && i !== preferred ? 'active (failover)' : word(i);
+      radios[i]!.checked = i === preferred;
+      radios[i]!.disabled = health[i] !== 'up';
+    });
+    const last = upCount() <= 1;
+    outageText.textContent = last ? 'One gateway has to stay up' : `Take ${GATEWAYS[active]} down`;
+    outage.setAttribute('aria-disabled', String(last));
+    const unwell = health.findIndex((h) => h !== 'up');
+    if (unwell < 0) {
+      badge.textContent = 'All gateways healthy';
+      delete badge.dataset.tone;
+    } else {
+      badge.textContent = `${GATEWAYS[unwell]} ${health[unwell] === 'half' ? 'half-open' : 'down'} · using ${GATEWAYS[active]}`;
+      badge.dataset.tone = 'warn';
+    }
+    if (switchCount) switchCount.textContent = String(switches);
+    if (openCount) openCount.textContent = String(health.filter((h) => h === 'down').length);
+    setFlap(GATEWAYS[active]!.toUpperCase());
+  };
+
+  /** Works out which gateway gets the payments now and redraws. */
+  const sync = () => {
+    const next = firstHealthy();
+    const moved = next !== active;
+    if (moved) {
+      active = next;
+      switches += 1;
+    }
+    render(moved);
+  };
+
+  // Until the visitor uses the controls, the switch demonstrates itself.
+  let auto = !still();
+  const takeOver = () => {
+    auto = false;
+  };
+  const announce = (text: string) => {
+    if (live && !auto) live.textContent = text;
+  };
+
+  /** Takes a gateway down. Its breaker opens, later lets one probe payment through, then closes. */
+  const fail = (i: number) => {
+    if (health[i] !== 'up' || upCount() <= 1) return;
+    health[i] = 'down';
+    for (const p of packets) {
+      if (p.lane === i && !p.back) {
+        p.back = true;
+        p.el.setAttribute('class', 'flow__pulse flow__pulse--hollow');
+      }
+    }
+    if (!still()) {
+      boxes[i]!.querySelector('.sw__gw-in')?.animate(
+        [
+          { transform: 'translateX(0)' },
+          { transform: 'translateX(-5px)' },
+          { transform: 'translateX(5px)' },
+          { transform: 'translateX(-3px)' },
+          { transform: 'translateX(0)' },
+        ],
+        { duration: 340 },
+      );
+    }
+    timers[i]!.forEach((id) => window.clearTimeout(id));
+    timers[i] = [
+      window.setTimeout(() => {
+        health[i] = 'half';
+        probe = i;
+        sync();
+      }, SW_HALF_OPEN_MS),
+      window.setTimeout(() => {
+        health[i] = 'up';
+        if (probe === i) probe = null;
+        sync();
+        announce(`${GATEWAYS[i]} has recovered. Payments go to ${GATEWAYS[active]}.`);
+      }, SW_RECOVER_MS),
+    ];
+    sync();
+  };
+
+  controls.addEventListener('pointerdown', takeOver);
+  controls.addEventListener('keydown', takeOver);
+  controls.addEventListener('focusin', takeOver);
+  radios.forEach((radio, i) => {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      takeOver();
+      preferred = i;
+      sync();
+      announce(`Payments now go to ${GATEWAYS[active]}.`);
     });
   });
-}
+  outage.addEventListener('click', () => {
+    takeOver();
+    if (upCount() <= 1) {
+      announce('One gateway has to stay up.');
+      return;
+    }
+    const name = GATEWAYS[active]!;
+    fail(active);
+    announce(`${name} is down. Its breaker is open, so payments switched to ${GATEWAYS[active]}.`);
+  });
+  render(false);
+  if (still()) return;
 
-/** The snippets call this installation: show its real address instead of the documented default. */
-function initOrigin() {
-  if (!/^https?:$/.test(window.location.protocol)) return;
-  for (const el of $$<HTMLElement>('[data-origin]')) el.textContent = window.location.origin;
+  const visible = watchVisible(root);
+  let before = performance.now();
+  let sinceSpawn = SW.every;
+  const frame = (now: number) => {
+    window.requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - before) / 1000);
+    before = now;
+    if (!visible()) return;
+    sinceSpawn += dt * 1000;
+    if (sinceSpawn >= SW.every) {
+      sinceSpawn = 0;
+      spawn();
+    }
+    advance(dt);
+  };
+  window.requestAnimationFrame(frame);
+
+  const onScreen = async () => {
+    while (auto && !visible()) await sleep(400);
+  };
+  const demo = async () => {
+    while (auto) {
+      await onScreen();
+      await sleep(2800);
+      if (!auto) return;
+      fail(active); // an outage: the breaker opens, traffic moves, the gateway recovers
+      await sleep(SW_RECOVER_MS + 1800);
+      if (!auto) return;
+      await onScreen();
+      preferred = 2; // a change of rule: send payments to another gateway
+      sync();
+      await sleep(3400);
+      if (!auto) return;
+      preferred = 0;
+      sync();
+      await sleep(900);
+    }
+  };
+  void demo();
 }
 
 /* ───────────── Sandbox scenarios (docs/guides/sandbox.md, "Magic values") ───────────── */
@@ -476,8 +759,7 @@ function initLab() {
 
 initScrollChrome();
 initReveal();
-initOrigin();
-initTabs();
+initSwitch();
 initLab();
 initMesh();
 initFlow();

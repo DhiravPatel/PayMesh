@@ -205,10 +205,10 @@ export function LogoMark({ size = 30 }: { size?: number }) {
   return (
     <span className="brand__mark" style={{ width: size, height: size }} aria-hidden="true">
       <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 24 24" fill="none" focusable="false">
-        <path d="M5 19V6l7 8 7-8v13" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx="5" cy="6" r="2.3" fill="currentColor" />
-        <circle cx="19" cy="6" r="2.3" fill="currentColor" />
-        <circle cx="12" cy="14" r="2.3" fill="currentColor" />
+        <path d="M5 19V6l7 8 7-8v13" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" />
+        <rect x="2.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
+        <rect x="16.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
+        <rect x="9.9" y="11.9" width="4.2" height="4.2" fill="currentColor" />
       </svg>
     </span>
   );
