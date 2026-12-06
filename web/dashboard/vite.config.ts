@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -16,6 +17,14 @@ export default defineConfig({
     // No inline module-preload polyfill script: keeps index.html CSP-clean.
     modulePreload: { polyfill: false },
     assetsInlineLimit: 0,
+    // Two pages share the build: the dashboard SPA (index.html) and the public landing page
+    // (landing.html, which the Go binary serves at /).
+    rollupOptions: {
+      input: {
+        index: resolve(import.meta.dirname, 'index.html'),
+        landing: resolve(import.meta.dirname, 'landing.html'),
+      },
+    },
   },
   server: {
     port: 5173,

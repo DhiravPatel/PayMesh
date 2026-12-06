@@ -498,8 +498,25 @@ func TestDashboardAndCheckoutJS(t *testing.T) {
 	if w := do(t, h, "GET", "/dashboard", ""); w.Code != 301 || w.Header().Get("Location") != "/dashboard/" {
 		t.Fatalf("redirect: %d %v", w.Code, w.Header())
 	}
-	if w := do(t, h, "GET", "/", ""); w.Code != 302 {
-		t.Fatalf("root: %d", w.Code)
+	// A build without the landing page sends the site root to the dashboard.
+	if w := do(t, h, "GET", "/", ""); w.Code != 302 || w.Header().Get("Location") != "/dashboard/" {
+		t.Fatalf("root without a landing page: %d %v", w.Code, w.Header())
+	}
+	// With the landing page built, the site root serves it: never cached, same-origin scripts
+	// only, not frameable. Only the exact root path is the landing page.
+	dash["landing.html"] = &fstest.MapFile{Data: []byte("<!doctype html><title>PayMesh landing</title>")}
+	s3, _ := newTestServer(t, func(c *Config) { c.Dashboard, c.Checkout = dash, co })
+	w = do(t, s3.Handler(), "GET", "/", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "PayMesh landing") ||
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || w.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("landing page: %d %v", w.Code, w.Header())
+	}
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") ||
+		!strings.Contains(csp, "frame-ancestors 'none'") || w.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("landing page security headers: %v", w.Header())
+	}
+	if w := do(t, s3.Handler(), "GET", "/landing.html", ""); w.Code != 404 {
+		t.Fatalf("only the root path is the landing page: %d", w.Code)
 	}
 
 	w = do(t, h, "GET", "/checkout/v1/checkout.js", "")

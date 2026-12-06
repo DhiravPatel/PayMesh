@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { analytics } from '../api/endpoints';
 import { Badge } from '../components/Badge';
+import { Glyph } from '../components/Icon';
+import type { GlyphName } from '../components/Icon';
 import { Callout, PageHeader, Section } from '../components/Misc';
 import { EmptyState, QueryState } from '../components/States';
 import { Table } from '../components/Table';
@@ -10,17 +12,53 @@ import { formatMoney } from '../lib/money';
 import { useConnections, useTenant } from '../lib/queries';
 import { useSession } from '../lib/session';
 
-function Metric({ label, value, tone, to }: { label: string; value: string; tone?: 'danger' | 'warning' | 'success'; to?: string }) {
+function Metric({
+  label,
+  value,
+  icon,
+  tone,
+  to,
+  note,
+}: {
+  label: string;
+  value: string;
+  icon: GlyphName;
+  tone?: 'danger' | 'warning' | 'success';
+  to?: string;
+  note?: string;
+}) {
   const body = (
     <>
       <span className="metric__label">{label}</span>
       <span className="metric__value">{value}</span>
-      {tone && (
-        <Badge tone={tone}>{tone === 'success' ? 'OK' : tone === 'warning' ? 'Needs attention' : 'Action required'}</Badge>
-      )}
+      <span className="metric__icon">
+        <Glyph name={icon} size={20} />
+      </span>
+      <span className="metric__foot">
+        {tone ? (
+          <Badge tone={tone}>{tone === 'success' ? 'OK' : tone === 'warning' ? 'Needs attention' : 'Action required'}</Badge>
+        ) : (
+          <span>{note}</span>
+        )}
+        {to && (
+          <span className="metric__more">
+            View <Glyph name="arrow" size={14} />
+          </span>
+        )}
+      </span>
     </>
   );
-  return <div className="metric">{to ? <Link to={to} className="metric__link">{body}</Link> : body}</div>;
+  return (
+    <div className={`metric${tone ? ` metric--${tone}` : ''}`}>
+      {to ? (
+        <Link to={to} className="metric__link">
+          {body}
+        </Link>
+      ) : (
+        <div className="metric__body">{body}</div>
+      )}
+    </div>
+  );
 }
 
 export default function Home() {
@@ -57,20 +95,23 @@ export default function Home() {
             )}
             <div className="metrics" role="list" aria-label="Key metrics">
               <div role="listitem">
-                <Metric label="Payments today" value={formatCount(o.today.payments)} />
+                <Metric label="Payments today" icon="payments" note="Created since midnight" value={formatCount(o.today.payments)} />
               </div>
               <div role="listitem">
                 <Metric
                   label="Volume succeeded today"
+                  icon="volume"
+                  note="Captured on succeeded payments"
                   value={currency ? formatMoney(o.today.amount_succeeded, currency) : formatCount(o.today.amount_succeeded)}
                 />
               </div>
               <div role="listitem">
-                <Metric label="Payment success rate" value={formatPercent(o.today.success_rate)} />
+                <Metric label="Payment success rate" icon="rate" note="Of payments that have ended" value={formatPercent(o.today.success_rate)} />
               </div>
               <div role="listitem">
                 <Metric
                   label="Unknown outcomes"
+                  icon="question"
                   value={formatCount(o.unknown_outcomes)}
                   tone={o.unknown_outcomes > 0 ? 'warning' : 'success'}
                   to="/payments?outcome_uncertain=true"
@@ -79,6 +120,7 @@ export default function Home() {
               <div role="listitem">
                 <Metric
                   label="Open breakers"
+                  icon="breaker"
                   value={formatCount(o.breakers_open.length)}
                   tone={o.breakers_open.length > 0 ? 'danger' : 'success'}
                   to="/providers"
@@ -87,6 +129,7 @@ export default function Home() {
               <div role="listitem">
                 <Metric
                   label="Reconciliation discrepancies"
+                  icon="reconciliation"
                   value={formatCount(o.reconciliation_discrepancies)}
                   tone={o.reconciliation_discrepancies > 0 ? 'warning' : 'success'}
                   to="/reconciliation"

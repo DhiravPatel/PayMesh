@@ -5,6 +5,7 @@ import { auth } from '../api/endpoints';
 import { describeError, isApiError } from '../api/errors';
 import { Button } from '../components/Button';
 import { TextField } from '../components/Field';
+import { AuthLayout } from '../layout/AuthLayout';
 
 /** Reads the one-time token from "#token=..." and removes it from the address bar. */
 function takeToken(): string {
@@ -49,54 +50,50 @@ export default function AcceptInvite() {
   };
 
   return (
-    <main className="login" id="main">
-      <div className="login__card">
-        <p className="brand brand--dark">PayMesh</p>
-        <h1>Accept your invitation</h1>
-        {done ? (
-          <>
-            <p role="status">Your password is set. Sign in with your email address and the new password.</p>
-            <Link to="/login" className="btn btn--primary btn--block">
-              Go to sign in
-            </Link>
-          </>
-        ) : !token ? (
-          <p className="form-error" role="alert">
-            This invitation link is incomplete. Open the full link you received, or ask an account owner for a new invitation.
-          </p>
-        ) : (
-          <form onSubmit={submit} className="form">
-            <TextField
-              label="New password"
-              type="password"
-              autoComplete="new-password"
-              hint="At least 12 characters."
-              minLength={12}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              autoFocus
-            />
-            <TextField
-              label="Confirm password"
-              type="password"
-              autoComplete="new-password"
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              error={mismatch}
-              required
-            />
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-            <Button type="submit" variant="primary" loading={busy} className="btn--block">
-              Set password
-            </Button>
-          </form>
-        )}
-      </div>
-    </main>
+    <AuthLayout title="Accept your invitation" lead="Choose a password to finish setting up your PayMesh account.">
+      {done ? (
+        <>
+          <p role="status">Your password is set. Sign in with your email address and the new password.</p>
+          <Link to="/login" className="btn btn--primary btn--block">
+            Go to sign in
+          </Link>
+        </>
+      ) : !token ? (
+        <p className="form-error" role="alert">
+          This invitation link is incomplete. Open the full link you received, or ask an account owner for a new invitation.
+        </p>
+      ) : (
+        <form onSubmit={submit} className="form">
+          <TextField
+            label="New password"
+            type="password"
+            autoComplete="new-password"
+            hint="At least 12 characters."
+            minLength={12}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            autoFocus
+          />
+          <TextField
+            label="Confirm password"
+            type="password"
+            autoComplete="new-password"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            error={mismatch}
+            required
+          />
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <Button type="submit" variant="primary" loading={busy} className="btn--block">
+            Set password
+          </Button>
+        </form>
+      )}
+    </AuthLayout>
   );
 }

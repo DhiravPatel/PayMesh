@@ -6,6 +6,7 @@ import { describeError, isApiError } from '../api/errors';
 import { useSession } from '../lib/session';
 import { Button } from '../components/Button';
 import { TextField } from '../components/Field';
+import { AuthLayout } from '../layout/AuthLayout';
 
 export default function Login() {
   const { status, establish } = useSession();
@@ -43,52 +44,56 @@ export default function Login() {
   };
 
   return (
-    <main className="login" id="main">
-      <div className="login__card">
-        <p className="brand brand--dark">PayMesh</p>
-        <h1>Sign in to your dashboard</h1>
-        <form onSubmit={submit} className="form" noValidate={false}>
+    <AuthLayout
+      title="Sign in to your dashboard"
+      lead="Use the email address and password of your PayMesh account."
+      footer={
+        <>
+          New to PayMesh? <a href="/">See what it does</a>
+        </>
+      }
+    >
+      <form onSubmit={submit} className="form" noValidate={false}>
+        <TextField
+          label="Email"
+          type="email"
+          autoComplete="username"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          autoFocus
+        />
+        <TextField
+          label="Password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+        {mfaRequired && (
           <TextField
-            label="Email"
-            type="email"
-            autoComplete="username"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            label="Authenticator code"
+            hint="Two-factor authentication is enabled for this account."
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            value={totp}
+            onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
             required
             autoFocus
           />
-          <TextField
-            label="Password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          {mfaRequired && (
-            <TextField
-              label="Authenticator code"
-              hint="Two-factor authentication is enabled for this account."
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              value={totp}
-              onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
-              required
-              autoFocus
-            />
-          )}
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <Button type="submit" variant="primary" loading={busy} className="btn--block">
-            {mfaRequired ? 'Verify and sign in' : 'Sign in'}
-          </Button>
-        </form>
-      </div>
-    </main>
+        )}
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <Button type="submit" variant="primary" loading={busy} className="btn--block">
+          {mfaRequired ? 'Verify and sign in' : 'Sign in'}
+        </Button>
+      </form>
+    </AuthLayout>
   );
 }

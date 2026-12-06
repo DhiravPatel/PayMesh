@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react';
 import { Button } from './Button';
-import { StatusIcon } from './Icon';
+import { Glyph, StatusIcon } from './Icon';
 import { isApiError } from '../api/errors';
 
 export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty-state">
-      <StatusIcon tone="neutral" />
+      <span className="empty-state__icon">
+        <Glyph name="inbox" size={22} />
+      </span>
       <h3>{title}</h3>
       {children && <div className="empty-state__body">{children}</div>}
       {action && <div className="empty-state__action">{action}</div>}

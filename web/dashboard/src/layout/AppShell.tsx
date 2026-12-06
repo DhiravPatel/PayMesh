@@ -3,25 +3,30 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '../lib/session';
 import type { Environment } from '../api/types';
 import { Loading } from '../components/States';
-import { StatusIcon } from '../components/Icon';
+import { Glyph, LogoMark, StatusIcon } from '../components/Icon';
+import type { GlyphName } from '../components/Icon';
 import { humanize } from '../lib/format';
 
-export const NAV: { to: string; label: string; end?: boolean }[] = [
-  { to: '/', label: 'Home', end: true },
-  { to: '/payments', label: 'Payments' },
-  { to: '/refunds', label: 'Refunds' },
-  { to: '/disputes', label: 'Disputes' },
-  { to: '/customers', label: 'Customers' },
-  { to: '/mandates', label: 'Mandates' },
-  { to: '/providers', label: 'Providers' },
-  { to: '/routing', label: 'Routing' },
-  { to: '/risk', label: 'Risk' },
-  { to: '/webhooks', label: 'Webhooks' },
-  { to: '/reconciliation', label: 'Reconciliation' },
-  { to: '/analytics', label: 'Analytics' },
-  { to: '/developers', label: 'Developers' },
-  { to: '/settings', label: 'Settings' },
+export type NavGroup = 'Overview' | 'Money movement' | 'Orchestration' | 'Operations' | 'Workspace';
+
+export const NAV: { to: string; label: string; end?: boolean; icon: GlyphName; group: NavGroup }[] = [
+  { to: '/', label: 'Home', end: true, icon: 'home', group: 'Overview' },
+  { to: '/payments', label: 'Payments', icon: 'payments', group: 'Money movement' },
+  { to: '/refunds', label: 'Refunds', icon: 'refunds', group: 'Money movement' },
+  { to: '/disputes', label: 'Disputes', icon: 'disputes', group: 'Money movement' },
+  { to: '/customers', label: 'Customers', icon: 'customers', group: 'Money movement' },
+  { to: '/mandates', label: 'Mandates', icon: 'mandates', group: 'Money movement' },
+  { to: '/providers', label: 'Providers', icon: 'providers', group: 'Orchestration' },
+  { to: '/routing', label: 'Routing', icon: 'routing', group: 'Orchestration' },
+  { to: '/risk', label: 'Risk', icon: 'risk', group: 'Orchestration' },
+  { to: '/webhooks', label: 'Webhooks', icon: 'webhooks', group: 'Operations' },
+  { to: '/reconciliation', label: 'Reconciliation', icon: 'reconciliation', group: 'Operations' },
+  { to: '/analytics', label: 'Analytics', icon: 'analytics', group: 'Operations' },
+  { to: '/developers', label: 'Developers', icon: 'developers', group: 'Workspace' },
+  { to: '/settings', label: 'Settings', icon: 'settings', group: 'Workspace' },
 ];
+
+const NAV_GROUPS: NavGroup[] = ['Overview', 'Money movement', 'Orchestration', 'Operations', 'Workspace'];
 
 export function TenantSwitcher() {
   const { memberships, tenantId, switchTenant } = useSession();
@@ -93,6 +98,18 @@ export function AppShell() {
 
   useEffect(() => setNavOpen(false), [location.pathname]);
 
+  // The menu is a drawer on narrow screens: Escape closes it.
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNavOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navOpen]);
+
+  const initial = (user?.email ?? '?').trim().charAt(0).toUpperCase() || '?';
+
   return (
     <div className={`shell${live ? ' shell--live' : ''}`}>
       <a href="#main" className="skip-link">
@@ -107,10 +124,13 @@ export function AppShell() {
             aria-controls={navId}
             onClick={() => setNavOpen((o) => !o)}
           >
-            <span aria-hidden="true">☰</span>
+            <Glyph name="menu" size={20} />
             <span className="sr-only">Menu</span>
           </button>
-          <span className="brand">PayMesh</span>
+          {/* Shown only on narrow screens, where the sidebar (which carries the brand) is a drawer. */}
+          <span className="brand" aria-hidden="true">
+            <LogoMark size={28} />
+          </span>
           {live ? (
             <span className="mode-label mode-label--live">
               <StatusIcon tone="live" /> LIVE MODE
@@ -123,33 +143,58 @@ export function AppShell() {
           <TenantSwitcher />
           <EnvironmentToggle />
           <div className="header__user">
+            <span className="avatar" aria-hidden="true">
+              {initial}
+            </span>
             <span className="header__email" title={user?.email}>
               {user?.email}
             </span>
-            <button type="button" className="btn btn--ghost btn--sm btn--on-dark" onClick={() => void logout()}>
+            <button type="button" className="header-btn" onClick={() => void logout()}>
               Sign out
             </button>
           </div>
         </div>
       </header>
-      <div className="shell__body">
-        <nav id={navId} className={`sidenav${navOpen ? ' sidenav--open' : ''}`} aria-label="Main">
-          <ul>
-            {NAV.map((n) => (
-              <li key={n.to}>
-                <NavLink to={n.to} end={n.end} className={({ isActive }) => `sidenav__link${isActive ? ' sidenav__link--active' : ''}`}>
-                  {n.label}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <main id="main" className="main" tabIndex={-1}>
-          <Suspense fallback={<Loading label="Loading page…" />}>
-            <Outlet />
-          </Suspense>
-        </main>
-      </div>
+      {navOpen && (
+        <button type="button" className="sidenav-backdrop" tabIndex={-1} aria-label="Close menu" onClick={() => setNavOpen(false)} />
+      )}
+      <nav id={navId} className={`sidenav${navOpen ? ' sidenav--open' : ''}`} aria-label="Main">
+        <div className="sidenav__brand">
+          <span className="brand">
+            <LogoMark />
+            <span>PayMesh</span>
+          </span>
+        </div>
+        {NAV_GROUPS.map((group) => {
+          const headingId = `${navId}-${group.replace(/\s+/g, '-').toLowerCase()}`;
+          return (
+            <div key={group} className="sidenav__section">
+              <p id={headingId} className="sidenav__heading">
+                {group}
+              </p>
+              <ul aria-labelledby={headingId}>
+                {NAV.filter((n) => n.group === group).map((n) => (
+                  <li key={n.to}>
+                    <NavLink
+                      to={n.to}
+                      end={n.end}
+                      className={({ isActive }) => `sidenav__link${isActive ? ' sidenav__link--active' : ''}`}
+                    >
+                      <Glyph name={n.icon} />
+                      <span>{n.label}</span>
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </nav>
+      <main id="main" className="main" tabIndex={-1}>
+        <Suspense fallback={<Loading label="Loading page…" />}>
+          <Outlet />
+        </Suspense>
+      </main>
     </div>
   );
 }

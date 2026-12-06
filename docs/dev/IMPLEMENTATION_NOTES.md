@@ -130,6 +130,7 @@ GET    /checkout/v1/checkout.js                   checkout.js bundle
 GET    /pay/{payment_link_id}                     payment link landing
 GET    /sandbox/...                               sandbox simulator pages (test environment only)
 GET    /dashboard/...                             dashboard SPA (history fallback to index.html)
+GET    /                                          landing page (static; redirects to /dashboard/ if not built)
 GET    /health/live  /health/ready  /health/details  /metrics
 ```
 
@@ -622,6 +623,30 @@ self-contradictory. Each names the module that owns it.
   object id protects their forms; they use a script-free CSP.
 - **Readiness:** the check reads `schema_migrations` directly, because the application role may
   not create tables.
+
+- **Landing page and dashboard design.** The site root serves a static, public landing page
+  instead of redirecting to the dashboard. It is the second page of the dashboard build
+  (`web/dashboard/landing.html`, `src/landing/`): plain HTML, CSS and a small script, no React,
+  no data and no session. `serveLanding` sends it with the dashboard's content security policy
+  (same-origin scripts only), `X-Frame-Options: DENY` and `Cache-Control: no-cache`; a binary
+  built without it keeps the old `302 /dashboard/`. Its figures (adapters, API operations,
+  sandbox scenarios, SDKs) and the sandbox outcomes it describes are copied from the code and
+  `docs/guides/sandbox.md`: update the page when they change. All motion is decorative and is
+  off under `prefers-reduced-motion` (colour fades included, so a change of state is immediate);
+  the page works without its script.
+  The landing page is black and white with square corners throughout, on system fonts: white
+  and near-black bands, hairline rules, vertical rails and monospace labels. Because it has no
+  hue, state is carried by form and by text: in the routing diagram a healthy provider is an
+  outlined box with a solid indicator, an open breaker inverts the box, half-open is a dashed
+  outline, a payment in flight is a solid marker and a failed attempt a hollow one. Keep new
+  elements to that vocabulary rather than adding colour. The dashboard is separate and keeps
+  its own colours (status badges, and the live-mode header that 14.4 requires).
+  The dashboard keeps one stylesheet (`src/styles.css`) and the same class names. The shell is a
+  sidebar (grouped navigation with icons) plus a header that carries the environment: white in
+  test mode, red with a `LIVE MODE` label in live mode (14.4). On narrow screens the sidebar is
+  a drawer and the header wraps instead of hiding the account or environment controls.
+  Animations of dashboard content use transforms only, never opacity, so the accessibility
+  audits never see half-transparent text. `e2e/landing.spec.ts` covers the landing page.
 
 ### 10.9 Files, reconciliation, analytics, exports and retention
 

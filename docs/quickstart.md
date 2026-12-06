@@ -49,6 +49,9 @@ publishable key (`pk_test_...`), the dashboard URL (<http://localhost:8080/dashb
 one-time admin password. The secret key is shown once; store it now. Run
 `paymesh init --help` for all options.
 
+The server's root URL (<http://localhost:8080/>) is a public landing page that introduces PayMesh
+and links to the dashboard. It shows no account data.
+
 ```bash
 export PAYMESH_SECRET_KEY=sk_test_...
 ```

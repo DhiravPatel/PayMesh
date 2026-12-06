@@ -23,7 +23,9 @@ func (s *Server) staticRoutes(m httpx.Mux) {
 		s.serveDashboard(w, r, dash)
 	}))
 	m.Handle("GET /dashboard", http.RedirectHandler("/dashboard/", http.StatusMovedPermanently))
-	m.Handle("GET /{$}", http.RedirectHandler("/dashboard/", http.StatusFound))
+	m.Handle("GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveLanding(w, r, dash)
+	}))
 	co := &staticFS{fsys: s.cfg.Checkout}
 	m.Handle("GET /checkout/v1/checkout.js", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveCheckoutJS(w, r, co)
@@ -136,6 +138,27 @@ func (s *Server) serveDashboard(w http.ResponseWriter, r *http.Request, dash *st
 		return
 	}
 	serveStatic(w, r, "index.html", sf, "no-cache")
+}
+
+// landingPage is the public landing page: the second page of the dashboard build
+// (web/dashboard/landing.html). Its script and stylesheet are content-hashed files under
+// /dashboard/assets/.
+const landingPage = "landing.html"
+
+// serveLanding serves the landing page at the site root, never cached so deploys take effect.
+// It is a static page with no data and no session, under the dashboard's content security
+// policy (same-origin scripts only) and not frameable. A build without the page (for example
+// a binary built before `make web`) keeps the old behaviour and redirects to the dashboard.
+func (s *Server) serveLanding(w http.ResponseWriter, r *http.Request, dash *staticFS) {
+	sf, err := dash.file(landingPage)
+	if err != nil {
+		http.Redirect(w, r, "/dashboard/", http.StatusFound)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Security-Policy", cspDashboard)
+	h.Set("X-Frame-Options", "DENY")
+	serveStatic(w, r, landingPage, sf, "no-cache")
 }
 
 // serveCheckoutJS serves checkout.js for merchant pages on any origin: CORS-readable (needed
