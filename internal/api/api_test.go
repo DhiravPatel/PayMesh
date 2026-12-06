@@ -519,6 +519,35 @@ func TestDashboardAndCheckoutJS(t *testing.T) {
 		t.Fatalf("only the root path is the landing page: %d", w.Code)
 	}
 
+	// The Help page is the third page of the build, at /help, with the same headers. A build
+	// without it says so instead of serving the dashboard in its place.
+	if w := do(t, s3.Handler(), "GET", "/help", ""); w.Code != 503 || !strings.Contains(w.Body.String(), "make web") {
+		t.Fatalf("help without a help page: %d %s", w.Code, w.Body.String())
+	}
+	dash["help.html"] = &fstest.MapFile{Data: []byte("<!doctype html><title>PayMesh help</title>")}
+	dash["paymesh-production-setup-guide.pdf"] = &fstest.MapFile{Data: []byte("%PDF-1.4\n%%EOF\n")}
+	s4, _ := newTestServer(t, func(c *Config) { c.Dashboard, c.Checkout = dash, co })
+	w = do(t, s4.Handler(), "GET", "/help", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "PayMesh help") ||
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || w.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("help page: %d %v", w.Code, w.Header())
+	}
+	if csp := w.Header().Get("Content-Security-Policy"); csp != cspDashboard || w.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("help page security headers: %v", w.Header())
+	}
+	if w := do(t, s4.Handler(), "GET", "/help/", ""); w.Code != 301 || w.Header().Get("Location") != "/help" {
+		t.Fatalf("help with a trailing slash: %d %v", w.Code, w.Header())
+	}
+	if w := do(t, s4.Handler(), "GET", "/help.html", ""); w.Code != 404 {
+		t.Fatalf("only /help is the help page: %d", w.Code)
+	}
+	// The setup guide it links to is one of the dashboard's files, served as a PDF.
+	w = do(t, s4.Handler(), "GET", "/dashboard/paymesh-production-setup-guide.pdf", "")
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/pdf" || !strings.HasPrefix(w.Body.String(), "%PDF-") ||
+		w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("ETag") == "" {
+		t.Fatalf("setup guide: %d %v", w.Code, w.Header())
+	}
+
 	w = do(t, h, "GET", "/checkout/v1/checkout.js", "")
 	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") ||
 		w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Cross-Origin-Resource-Policy") != "cross-origin" ||

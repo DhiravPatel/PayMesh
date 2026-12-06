@@ -13,9 +13,9 @@ import { useConnections, useTenant } from '../../lib/queries';
 
 const METRICS = [
   { value: 'success_rate', label: 'Attempt success rate', format: (v: number) => formatPercent(v), yMin: 0, yMax: 1 },
-  { value: 'payments', label: 'Payments (count)', format: (v: number) => formatCount(v) },
-  { value: 'latency_p95_ms', label: 'Provider latency p95', format: (v: number) => formatMs(v) },
-  { value: 'unknown_outcome_rate', label: 'Unknown outcome rate', format: (v: number) => formatPercent(v, 2), yMin: 0 },
+  { value: 'volume', label: 'Payments (count)', format: (v: number) => formatCount(v) },
+  { value: 'latency_p95', label: 'Provider latency p95', format: (v: number) => formatMs(v) },
+  { value: 'unknown_rate', label: 'Unknown outcome rate', format: (v: number) => formatPercent(v, 2), yMin: 0 },
 ];
 
 function isoDate(d: Date): string {

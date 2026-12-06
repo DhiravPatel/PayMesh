@@ -2,10 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { analytics } from '../api/endpoints';
 import { Badge } from '../components/Badge';
+import { BarChart } from '../components/BarChart';
 import { Glyph } from '../components/Icon';
 import type { GlyphName } from '../components/Icon';
 import { Callout, PageHeader, Section } from '../components/Misc';
-import { EmptyState, QueryState } from '../components/States';
+import { EmptyState, Loading, QueryState } from '../components/States';
 import { Table } from '../components/Table';
 import { formatCount, formatDateTime, formatPercent, humanize } from '../lib/format';
 import { formatMoney } from '../lib/money';
@@ -58,6 +59,35 @@ function Metric({
         <div className="metric__body">{body}</div>
       )}
     </div>
+  );
+}
+
+/** Payments created per hour over the last 24 hours (the server's default window for hourly series). */
+function PaymentsTrend() {
+  const q = useQuery({
+    queryKey: ['analytics', 'timeseries', 'home', 'volume', 'hour'],
+    queryFn: () => analytics.timeseries({ metric: 'volume', interval: 'hour' }),
+    refetchInterval: 60_000,
+  });
+  if (q.isPending) return <Loading label="Loading trend…" />;
+  // The figures above already answer "how is today going"; the trend is an extra, so it fails quietly.
+  if (q.isError) return <p className="muted">The hourly trend is not available right now.</p>;
+  const points = q.data.points;
+  const total = points.reduce((sum, p) => sum + p.value, 0);
+  return (
+    <>
+      <p className="chart__summary">
+        <span className="chart__total">{formatCount(total)}</span>
+        <span className="muted">payments created · hourly, PayMesh records</span>
+      </p>
+      <BarChart
+        title="Payments created per hour, last 24 hours"
+        points={points}
+        formatValue={formatCount}
+        formatTime={(t) => new Date(t).toLocaleString(undefined, { month: 'short', day: '2-digit', hour: 'numeric' })}
+        formatTick={(t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric' })}
+      />
+    </>
   );
 }
 
@@ -137,7 +167,11 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="grid-2">
+            <div className="home-grid">
+              <Section title="Payments in the last 24 hours" id="home-trend" actions={<Link to="/analytics">Open analytics</Link>}>
+                <PaymentsTrend />
+              </Section>
+
               <Section title="Success rate by method" id="home-by-method">
                 {o.by_method.length === 0 ? (
                   <EmptyState title="No payments yet today" />
@@ -149,13 +183,26 @@ export default function Home() {
                     rowKey={(r) => r.method}
                     columns={[
                       { header: 'Method', cell: (r) => humanize(r.method) },
-                      { header: 'Success rate', align: 'right', cell: (r) => formatPercent(r.success_rate) },
+                      {
+                        header: 'Success rate',
+                        align: 'right',
+                        cell: (r) => (
+                          <span className="meter">
+                            <span className="meter__track" aria-hidden="true">
+                              <span className="meter__fill" style={{ width: `${Math.max(0, Math.min(1, r.success_rate)) * 100}%` }} />
+                            </span>
+                            <span>{formatPercent(r.success_rate)}</span>
+                          </span>
+                        ),
+                      },
                       { header: 'Payments (n)', align: 'right', cell: (r) => formatCount(r.n) },
                     ]}
                   />
                 )}
               </Section>
+            </div>
 
+            <div className="grid-2">
               <Section title="Open incidents (breakers open)" id="home-breakers">
                 {o.breakers_open.length === 0 ? (
                   <p>

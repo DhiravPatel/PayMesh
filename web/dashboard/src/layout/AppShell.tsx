@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '../lib/session';
 import type { Environment } from '../api/types';
 import { Loading } from '../components/States';
-import { Glyph, LogoMark, StatusIcon } from '../components/Icon';
+import { Glyph, LogoMark } from '../components/Icon';
 import type { GlyphName } from '../components/Icon';
 import { humanize } from '../lib/format';
 
@@ -90,7 +90,7 @@ function sectionRoot(pathname: string): string {
 }
 
 export function AppShell() {
-  const { environment, user, logout } = useSession();
+  const { environment, user, role, logout } = useSession();
   const [navOpen, setNavOpen] = useState(false);
   const location = useLocation();
   const live = environment === 'live';
@@ -131,65 +131,66 @@ export function AppShell() {
           <span className="brand" aria-hidden="true">
             <LogoMark size={28} />
           </span>
-          {live ? (
-            <span className="mode-label mode-label--live">
-              <StatusIcon tone="live" /> LIVE MODE
-            </span>
-          ) : (
-            <span className="mode-label mode-label--test">TEST MODE</span>
-          )}
+          {live ? <span className="mode-label mode-label--live">LIVE MODE</span> : <span className="mode-label mode-label--test">TEST MODE</span>}
         </div>
         <div className="header__right">
           <TenantSwitcher />
           <EnvironmentToggle />
-          <div className="header__user">
-            <span className="avatar" aria-hidden="true">
-              {initial}
-            </span>
-            <span className="header__email" title={user?.email}>
-              {user?.email}
-            </span>
-            <button type="button" className="header-btn" onClick={() => void logout()}>
-              Sign out
-            </button>
-          </div>
         </div>
       </header>
       {navOpen && (
         <button type="button" className="sidenav-backdrop" tabIndex={-1} aria-label="Close menu" onClick={() => setNavOpen(false)} />
       )}
-      <nav id={navId} className={`sidenav${navOpen ? ' sidenav--open' : ''}`} aria-label="Main">
+      <div id={navId} className={`sidenav${navOpen ? ' sidenav--open' : ''}`}>
         <div className="sidenav__brand">
           <span className="brand">
             <LogoMark />
             <span>PayMesh</span>
           </span>
         </div>
-        {NAV_GROUPS.map((group) => {
-          const headingId = `${navId}-${group.replace(/\s+/g, '-').toLowerCase()}`;
-          return (
-            <div key={group} className="sidenav__section">
-              <p id={headingId} className="sidenav__heading">
-                {group}
-              </p>
-              <ul aria-labelledby={headingId}>
-                {NAV.filter((n) => n.group === group).map((n) => (
-                  <li key={n.to}>
-                    <NavLink
-                      to={n.to}
-                      end={n.end}
-                      className={({ isActive }) => `sidenav__link${isActive ? ' sidenav__link--active' : ''}`}
-                    >
-                      <Glyph name={n.icon} />
-                      <span>{n.label}</span>
-                    </NavLink>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          );
-        })}
-      </nav>
+        <nav className="sidenav__nav" aria-label="Main">
+          {NAV_GROUPS.map((group) => {
+            const headingId = `${navId}-${group.replace(/\s+/g, '-').toLowerCase()}`;
+            return (
+              <div key={group} className="sidenav__section">
+                <p id={headingId} className="sidenav__heading">
+                  {group}
+                </p>
+                <ul aria-labelledby={headingId}>
+                  {NAV.filter((n) => n.group === group).map((n) => (
+                    <li key={n.to}>
+                      <NavLink
+                        to={n.to}
+                        end={n.end}
+                        className={({ isActive }) => `sidenav__link${isActive ? ' sidenav__link--active' : ''}`}
+                      >
+                        <Glyph name={n.icon} />
+                        <span>{n.label}</span>
+                      </NavLink>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </nav>
+        {/* The signed-in user and sign out sit at the foot of the sidebar (in the drawer on narrow screens). */}
+        <div className="sidenav__user">
+          <span className="avatar" aria-hidden="true">
+            {initial}
+          </span>
+          <span className="sidenav__who">
+            <span className="sidenav__email" title={user?.email}>
+              {user?.email}
+            </span>
+            {role && <span className="sidenav__role">{humanize(role)}</span>}
+          </span>
+          <button type="button" className="icon-btn" title="Sign out" onClick={() => void logout()}>
+            <Glyph name="logout" size={17} />
+            <span className="sr-only">Sign out</span>
+          </button>
+        </div>
+      </div>
       <main id="main" className="main" tabIndex={-1}>
         <Suspense fallback={<Loading label="Loading page…" />}>
           <Outlet />

@@ -70,7 +70,8 @@ export type GlyphName =
   | 'breaker'
   | 'menu'
   | 'inbox'
-  | 'arrow';
+  | 'arrow'
+  | 'logout';
 
 const GLYPHS: Record<GlyphName, ReactElement> = {
   home: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z" />,
@@ -177,6 +178,13 @@ const GLYPHS: Record<GlyphName, ReactElement> = {
     </>
   ),
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  logout: (
+    <>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5" />
+      <path d="M21 12H9" />
+    </>
+  ),
 };
 
 /** Decorative line icon (navigation, metric tiles, empty states). Always paired with text. */
@@ -205,10 +213,10 @@ export function LogoMark({ size = 30 }: { size?: number }) {
   return (
     <span className="brand__mark" style={{ width: size, height: size }} aria-hidden="true">
       <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 24 24" fill="none" focusable="false">
-        <path d="M5 19V6l7 8 7-8v13" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" />
-        <rect x="2.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
-        <rect x="16.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
-        <rect x="9.9" y="11.9" width="4.2" height="4.2" fill="currentColor" />
+        <path d="M5 19V6l7 8 7-8v13" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="5" cy="6" r="2.3" fill="currentColor" />
+        <circle cx="19" cy="6" r="2.3" fill="currentColor" />
+        <circle cx="12" cy="14" r="2.3" fill="currentColor" />
       </svg>
     </span>
   );

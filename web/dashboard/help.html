@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="referrer" content="same-origin" />
+    <meta
+      name="description"
+      content="Set up PayMesh in seven steps: start the server, create test keys, take a sandbox payment, add it to your app, receive webhooks, connect your providers and go live. Includes a production setup guide as a PDF."
+    />
+    <link rel="icon" type="image/svg+xml" href="/dashboard/favicon.svg" />
+    <link rel="stylesheet" href="/src/landing/landing.css" />
+    <link rel="stylesheet" href="/src/help/help.css" />
+    <title>Help — set up PayMesh step by step</title>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to main content</a>
+
+    <header class="nav" id="nav">
+      <div class="wrap nav__inner">
+        <a class="brand" href="/" aria-label="PayMesh home">
+          <span class="brand__mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+              <path d="M5 19V6l7 8 7-8v13" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" />
+              <rect x="2.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
+              <rect x="16.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
+              <rect x="9.9" y="11.9" width="4.2" height="4.2" fill="currentColor" />
+            </svg>
+          </span>
+          <span>PayMesh</span>
+        </a>
+        <nav class="nav__links" aria-label="Site">
+          <a href="/#how">How it works</a>
+          <a href="/#features">Features</a>
+          <a href="/#gateways">Gateways</a>
+          <a href="/#sandbox">Sandbox</a>
+          <a href="/#security">Security</a>
+          <a class="nav__keep" href="/help" aria-current="page">Help</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- ───────────── Hero ───────────── -->
+      <section class="hero" id="top">
+        <div class="wrap hero__grid help-hero">
+          <div class="hero__copy">
+            <div class="hero__text">
+              <p class="label rise" style="--d: 0ms"><span class="label__dot" aria-hidden="true"></span>Help · Setup guide</p>
+              <h1 class="hero__title rise" style="--d: 70ms">Set up PayMesh, start to finish.</h1>
+              <p class="hero__lead rise" style="--d: 160ms">
+                Seven steps take you from an empty machine to live payments. Each step tells you what to do, what to run and how
+                to check that it worked. You need no provider account until step 6.
+              </p>
+              <div class="actions rise" style="--d: 240ms">
+                <a class="btn btn--primary btn--lg" href="#before">
+                  Start the setup
+                  <svg class="btn__arrow" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                    <path d="M8 2v11M3.5 8.5 8 13l4.5-4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" />
+                  </svg>
+                </a>
+                <a class="btn btn--outline btn--lg" href="/dashboard/paymesh-production-setup-guide.pdf" download>
+                  Download the PDF guide
+                </a>
+              </div>
+            </div>
+            <ul class="hero__facts rise" style="--d: 320ms">
+              <li>About 15 minutes to your first test payment</li>
+              <li>Runs on your own machine with Docker</li>
+              <li>The PDF covers the full production setup</li>
+            </ul>
+          </div>
+
+          <div class="hero__visual">
+            <div class="route rise" style="--d: 200ms">
+              <div class="route__bar">
+                <span class="route__title">Setup route</span>
+                <span class="route__badge">7 steps</span>
+              </div>
+              <ol class="route__list">
+                <li style="--i: 0">
+                  <a href="#step-1">
+                    <span class="route__n">01</span>
+                    <span class="route__what">Start PayMesh</span>
+                    <span class="route__how">docker compose up</span>
+                    <span class="route__led" aria-hidden="true"></span>
+                  </a>
+                </li>
+                <li style="--i: 1">
+                  <a href="#step-2">
+                    <span class="route__n">02</span>
+                    <span class="route__what">Create your account and keys</span>
+                    <span class="route__how">paymesh init</span>
+                    <span class="route__led" aria-hidden="true"></span>
+                  </a>
+                </li>
+                <li style="--i: 2">
+                  <a href="#step-3">
+                    <span class="route__n">03</span>
+                    <span class="route__what">Take a test payment</span>
+                    <span class="route__how">POST /v1/payments</span>
+                    <span class="route__led" aria-hidden="true"></span>
+                  </a>
+                </li>
+                <li style="--i: 3">
+                  <a href="#step-4">
+                    <span class="route__n">04</span>
+                    <span class="route__what">Add it to your app</span>
+                    <span class="route__how">SDK and checkout</span>
+                    <span class="route__led" aria-hidden="true"></span>
+                  </a>
+                </li>
+                <li style="--i: 4">
+                  <a href="#step-5">
+                    <span class="route__n">05</span>
+                    <span class="route__what">Receive webhooks</span>
+                    <span class="route__how">payment.succeeded</span>
+                    <span class="route__led" aria-hidden="true"></span>
+                  </a>
+                </li>
+                <li style="--i: 5">
+                  <a href="#step-6">
+                    <span class="route__n">06</span>
+                    <span class="route__what">Connect your providers</span>
+                    <span class="route__how">Routing and failover</span>
+                    <span class="route__led" aria-hidden="true"></span>
+                  </a>
+                </li>
+                <li style="--i: 6">
+                  <a href="#step-7">
+                    <span class="route__n">07</span>
+                    <span class="route__what">Go live</span>
+                    <span class="route__how">sk_live_…</span>
+                    <span class="route__led route__led--last" aria-hidden="true"></span>
+                  </a>
+                </li>
+              </ol>
+              <p class="route__foot">Steps 1 to 5 use the built-in sandbox. No money moves.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── Steps ───────────── -->
+      <section class="band" aria-labelledby="steps-title">
+        <div class="wrap guide">
+          <nav class="guide__rail" aria-label="Setup steps">
+            <p class="label">On this page</p>
+            <ol class="rail" id="rail">
+              <li><a href="#before"><span class="rail__n">00</span>Before you start</a></li>
+              <li><a href="#step-1"><span class="rail__n">01</span>Start PayMesh</a></li>
+              <li><a href="#step-2"><span class="rail__n">02</span>Account and keys</a></li>
+              <li><a href="#step-3"><span class="rail__n">03</span>Test payment</a></li>
+              <li><a href="#step-4"><span class="rail__n">04</span>Add it to your app</a></li>
+              <li><a href="#step-5"><span class="rail__n">05</span>Webhooks</a></li>
+              <li><a href="#step-6"><span class="rail__n">06</span>Providers and routing</a></li>
+              <li><a href="#step-7"><span class="rail__n">07</span>Go live</a></li>
+              <li><a href="#trouble"><span class="rail__n">?</span>If something fails</a></li>
+            </ol>
+            <a class="btn btn--outline rail__pdf" href="/dashboard/paymesh-production-setup-guide.pdf" download>PDF guide</a>
+          </nav>
+
+          <div class="guide__body">
+            <h2 class="sr-only" id="steps-title">Setup steps</h2>
+
+            <!-- 00 -->
+            <section class="step" id="before" aria-labelledby="before-title">
+              <p class="label"><span class="step__n">00</span>Before you start</p>
+              <h3 class="step__title" id="before-title">What PayMesh is, and what you need</h3>
+              <p>
+                PayMesh is a server you run yourself. Your app talks to PayMesh, and PayMesh talks to your payment providers
+                (Razorpay, Cashfree, Stripe and others). It picks a provider for each payment, switches to another one when a
+                provider is down, and tells your app the result. The money always goes from the provider straight to your bank
+                account; PayMesh never holds it.
+              </p>
+              <ul class="need">
+                <li>
+                  <strong>Docker</strong>
+                  <span>Docker Engine 24 or later with Compose v2.20 or later, or Docker Desktop.</span>
+                </li>
+                <li>
+                  <strong>Three small tools</strong>
+                  <span><code>git</code>, <code>openssl</code> and <code>curl</code>. Most machines already have them.</span>
+                </li>
+                <li>
+                  <strong>About 1 GiB of free memory</strong>
+                  <span>PayMesh and its PostgreSQL database run in containers.</span>
+                </li>
+                <li>
+                  <strong>No provider account yet</strong>
+                  <span>A built-in sandbox provider plays the role of a real one until step 6.</span>
+                </li>
+              </ul>
+            </section>
+
+            <!-- 01 -->
+            <section class="step" id="step-1" aria-labelledby="step-1-title">
+              <p class="label"><span class="step__n">01</span>About 5 minutes, plus the first build</p>
+              <h3 class="step__title" id="step-1-title">Start PayMesh</h3>
+              <p>
+                Download the project, create its encryption key and start it. The last command starts three things in order: a
+                PostgreSQL database, a one-time job that creates the tables, and PayMesh itself on port 8080.
+              </p>
+              <div class="cmd">
+                <div class="cmd__bar">
+                  <span class="cmd__title">Terminal</span>
+                  <button class="cmd__copy" type="button" data-copy="cmd-1" hidden>Copy</button>
+                </div>
+                <pre class="cmd__body"><code id="cmd-1">git clone https://github.com/paymesh/paymesh.git
+cd paymesh/deploy/compose
+cp .env.example .env
+mkdir -p secrets
+openssl rand -out secrets/master.key 32
+chmod 0400 secrets/master.key
+docker compose up -d</code></pre>
+              </div>
+              <p class="note">
+                <strong>On Linux</strong>, run <code>sudo chown 65532:65532 secrets/master.key</code> before
+                <code>docker compose up -d</code>. The container runs as user 65532 and must be able to read the key.
+              </p>
+              <p>
+                <code>secrets/master.key</code> encrypts the provider passwords that PayMesh stores. Keep it out of version
+                control and keep a copy somewhere safe: without it, those stored passwords cannot be read again.
+              </p>
+              <div class="check">
+                <p class="check__label">Check it worked</p>
+                <div class="cmd cmd--light">
+                  <div class="cmd__bar">
+                    <span class="cmd__title">Terminal</span>
+                    <button class="cmd__copy" type="button" data-copy="cmd-1c" hidden>Copy</button>
+                  </div>
+                  <pre class="cmd__body"><code id="cmd-1c">curl -fsS http://localhost:8080/health/ready</code></pre>
+                </div>
+                <p>
+                  It prints <code>{"status":"ok"}</code> once the database, the tables and the key are ready. The very first
+                  start builds PayMesh from source, so give it a few minutes.
+                </p>
+              </div>
+            </section>
+
+            <!-- 02 -->
+            <section class="step" id="step-2" aria-labelledby="step-2-title">
+              <p class="label"><span class="step__n">02</span>About 1 minute</p>
+              <h3 class="step__title" id="step-2-title">Create your account and test keys</h3>
+              <p>
+                One command creates your business account (a <em>tenant</em>), your sign-in for the dashboard and your first API
+                keys. Use your own name and email address.
+              </p>
+              <div class="cmd">
+                <div class="cmd__bar">
+                  <span class="cmd__title">Terminal</span>
+                  <button class="cmd__copy" type="button" data-copy="cmd-2" hidden>Copy</button>
+                </div>
+                <pre class="cmd__body"><code id="cmd-2">docker compose exec paymesh paymesh init \
+  --tenant-name "Demo Store" \
+  --admin-email admin@example.com</code></pre>
+              </div>
+              <p>The command prints what you need next. Save it now, because the secret key and the password are shown only once.</p>
+              <dl class="kv">
+                <div>
+                  <dt><code>ten_…</code></dt>
+                  <dd>Your tenant ID.</dd>
+                </div>
+                <div>
+                  <dt><code>sk_test_…</code></dt>
+                  <dd>Your test <strong>secret key</strong>. Only your server may know it.</dd>
+                </div>
+                <div>
+                  <dt><code>pk_test_…</code></dt>
+                  <dd>Your test <strong>publishable key</strong>. It is safe to use in a web page.</dd>
+                </div>
+                <div>
+                  <dt>Dashboard URL</dt>
+                  <dd><code>http://localhost:8080/dashboard/</code>, the dashboard of your own installation.</dd>
+                </div>
+                <div>
+                  <dt>Password</dt>
+                  <dd>A generated password for the email address you gave. Change it after you sign in.</dd>
+                </div>
+              </dl>
+              <p>Put the secret key in your terminal session. The next steps read it from there.</p>
+              <div class="cmd">
+                <div class="cmd__bar">
+                  <span class="cmd__title">Terminal</span>
+                  <button class="cmd__copy" type="button" data-copy="cmd-2b" hidden>Copy</button>
+                </div>
+                <pre class="cmd__body"><code id="cmd-2b">export PAYMESH_SECRET_KEY=sk_test_...</code></pre>
+              </div>
+              <div class="check">
+                <p class="check__label">Check it worked</p>
+                <p>
+                  Open <code>http://localhost:8080/dashboard/</code> in your browser and sign in with the email address and the
+                  password. The top of the page shows <strong>TEST MODE</strong>: everything you do there uses test data.
+                </p>
+              </div>
+            </section>
+
+            <!-- 03 -->
+            <section class="step" id="step-3" aria-labelledby="step-3-title">
+              <p class="label"><span class="step__n">03</span>About 2 minutes</p>
+              <h3 class="step__title" id="step-3-title">Take a test payment</h3>
+              <p>
+                Ask PayMesh to collect ₹2,500.03 by UPI. Amounts are whole numbers in the smallest unit, so ₹2,500.03 is
+                <code>250003</code> paise. In the sandbox, the last two digits of the amount choose what happens:
+                <code>03</code> is a payment that succeeds by itself after 30 seconds, so you need no phone and no UPI app.
+              </p>
+              <div class="cmd">
+                <div class="cmd__bar">
+                  <span class="cmd__title">Terminal</span>
+                  <button class="cmd__copy" type="button" data-copy="cmd-3" hidden>Copy</button>
+                </div>
+                <pre class="cmd__body"><code id="cmd-3">curl -X POST http://localhost:8080/v1/payments \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": 250003,
+    "currency": "INR",
+    "order_id": "order_12345",
+    "payment_method": { "type": "upi", "upi": { "flow": "intent" } },
+    "return_url": "https://merchant.example/payment-result"
+  }'</code></pre>
+              </div>
+              <p>
+                The <code>Idempotency-Key</code> header makes the call safe to repeat. If your request times out, send it again
+                with the same key and PayMesh returns the first answer instead of creating a second payment.
+              </p>
+              <ol class="do">
+                <li>
+                  The answer contains an <code>id</code> that starts with <code>pay_</code> and the status
+                  <code>processing</code>: the provider has the payment and has not given the result yet.
+                </li>
+                <li>Wait half a minute.</li>
+                <li>Ask PayMesh for the payment again with the command below.</li>
+              </ol>
+              <div class="check">
+                <p class="check__label">Check it worked</p>
+                <div class="cmd cmd--light">
+                  <div class="cmd__bar">
+                    <span class="cmd__title">Terminal</span>
+                    <button class="cmd__copy" type="button" data-copy="cmd-3c" hidden>Copy</button>
+                  </div>
+                  <pre class="cmd__body"><code id="cmd-3c">curl -s http://localhost:8080/v1/payments/pay_... \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY"</code></pre>
+                </div>
+                <p>
+                  Use the <code>id</code> from the answer. The status is now <code>succeeded</code>, and the payment is listed
+                  under <strong>Payments</strong> in the dashboard.
+                </p>
+              </div>
+
+              <h4 class="step__sub">Now try a payment that goes wrong</h4>
+              <p>
+                Other endings do other things. Change the amount and send the request again to see how PayMesh behaves.
+              </p>
+              <div class="tablewrap">
+                <table class="grid">
+                  <thead>
+                    <tr>
+                      <th scope="col">Amount</th>
+                      <th scope="col">What the sandbox does</th>
+                      <th scope="col">What you will see</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><code>250000</code></td>
+                      <td>The payment waits for the customer</td>
+                      <td>
+                        Status <code>requires_customer_action</code> and a <code>checkout_url</code>, the payment page your
+                        customer opens
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><code>250001</code></td>
+                      <td>The customer declines</td>
+                      <td>Status <code>failed</code> with a <code>failure_code</code></td>
+                    </tr>
+                    <tr>
+                      <td><code>250008</code></td>
+                      <td>The provider is down</td>
+                      <td>PayMesh tries the next provider, if you have one</td>
+                    </tr>
+                    <tr>
+                      <td><code>250006</code></td>
+                      <td>The provider accepts the payment, then stops answering</td>
+                      <td>Status <code>processing</code> until PayMesh confirms the result</td>
+                    </tr>
+                    <tr>
+                      <td><code>250012</code></td>
+                      <td>The payment fails, then succeeds five minutes later</td>
+                      <td>Status <code>failed</code>, then a <code>payment.succeeded</code> event marked <code>late_success</code></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p>You can also try these amounts without a server on the home page, in the <a href="/#sandbox">sandbox explorer</a>.</p>
+            </section>
+
+            <!-- 04 -->
+            <section class="step" id="step-4" aria-labelledby="step-4-title">
+              <p class="label"><span class="step__n">04</span>About 20 minutes</p>
+              <h3 class="step__title" id="step-4-title">Add it to your app</h3>
+              <p>
+                Your server creates the payment, the customer pays on a PayMesh page, and your server learns the result. Use an
+                SDK or plain HTTP: every SDK call is one HTTP request.
+              </p>
+              <div class="cmd">
+                <div class="cmd__bar">
+                  <span class="cmd__title">Your server · Node.js</span>
+                  <button class="cmd__copy" type="button" data-copy="cmd-4" hidden>Copy</button>
+                </div>
+                <pre class="cmd__body"><code id="cmd-4"><span class="c">// npm install @paymesh/node</span>
+import PayMesh from "@paymesh/node";
+
+const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY, {
+  baseUrl: "http://localhost:8080",
+});
+
+const payment = await paymesh.payments.create({
+  amount: 250000,
+  currency: "INR",
+  order_id: "order_12345",
+  payment_method: { type: "upi", upi: { flow: "intent" } },
+  return_url: "https://merchant.example/payment-result",
+});
+
+<span class="c">// Send the customer to payment.checkout_url to pay.</span></code></pre>
+              </div>
+              <div class="tablewrap">
+                <table class="grid">
+                  <thead>
+                    <tr>
+                      <th scope="col">Language</th>
+                      <th scope="col">Package</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Node.js and TypeScript</td>
+                      <td><code>@paymesh/node</code></td>
+                    </tr>
+                    <tr>
+                      <td>Go</td>
+                      <td><code>github.com/paymesh/paymesh-go</code></td>
+                    </tr>
+                    <tr>
+                      <td>Python</td>
+                      <td><code>paymesh</code></td>
+                    </tr>
+                    <tr>
+                      <td>PHP</td>
+                      <td><code>paymesh/paymesh-php</code></td>
+                    </tr>
+                    <tr>
+                      <td>Java and Kotlin</td>
+                      <td><code>io.paymesh:paymesh-java</code></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h4 class="step__sub">Two ways to show the payment page</h4>
+              <ul class="cells2">
+                <li>
+                  <p class="label">Simplest</p>
+                  <h5>Hosted page</h5>
+                  <p>
+                    Redirect the customer to <code>checkout_url</code>. PayMesh shows the page and sends the customer back to
+                    your <code>return_url</code>.
+                  </p>
+                </li>
+                <li>
+                  <p class="label">Inside your page</p>
+                  <h5>Embedded checkout</h5>
+                  <p>
+                    Create a checkout session with <code>POST /v1/checkout/sessions</code>, then load
+                    <code>/checkout/v1/checkout.js</code> with your publishable key and the session’s
+                    <code>client_secret</code>.
+                  </p>
+                </li>
+              </ul>
+
+              <div class="rule">
+                <p class="rule__label">The one rule to remember</p>
+                <p>
+                  <strong>The customer coming back to your site is not proof of payment.</strong> Mark an order as paid only
+                  when your server receives a <code>payment.succeeded</code> webhook (step 5), or when
+                  <code>GET /v1/payments/{id}</code> answers <code>succeeded</code>.
+                </p>
+              </div>
+            </section>
+
+            <!-- 05 -->
+            <section class="step" id="step-5" aria-labelledby="step-5-title">
+              <p class="label"><span class="step__n">05</span>About 15 minutes</p>
+              <h3 class="step__title" id="step-5-title">Receive webhooks</h3>
+              <p>
+                A webhook is a message PayMesh sends to your server when something happens, for example
+                <code>payment.succeeded</code>. On your own machine you need no public address: the
+                <code>paymesh</code> command-line tool passes the messages on to your local app.
+              </p>
+              <div class="cmd">
+                <div class="cmd__bar">
+                  <span class="cmd__title">Terminal · top folder of the repository</span>
+                  <button class="cmd__copy" type="button" data-copy="cmd-5" hidden>Copy</button>
+                </div>
+                <pre class="cmd__body"><code id="cmd-5"><span class="c"># Build the tool once. This needs Go and writes bin/paymesh.</span>
+make build
+
+<span class="c"># The tool reads the key from PAYMESH_API_KEY. Use your key from step 2.</span>
+export PAYMESH_API_KEY=sk_test_...
+./bin/paymesh listen --forward-to http://localhost:3000/webhooks/paymesh</code></pre>
+              </div>
+              <p>
+                The tool prints a signing secret that starts with <code>whsec_</code>. Give it to your app as
+                <code>PAYMESH_WEBHOOK_SECRET</code>. Then, in a second terminal, send a test message. A new terminal does not know your
+                key, so set it there too:
+              </p>
+              <div class="cmd">
+                <div class="cmd__bar">
+                  <span class="cmd__title">Second terminal · top folder of the repository</span>
+                  <button class="cmd__copy" type="button" data-copy="cmd-5b" hidden>Copy</button>
+                </div>
+                <pre class="cmd__body"><code id="cmd-5b">export PAYMESH_API_KEY=sk_test_...
+./bin/paymesh trigger payment.succeeded</code></pre>
+              </div>
+              <p>Your app must check that each message really comes from PayMesh before it trusts it:</p>
+              <div class="cmd">
+                <div class="cmd__bar">
+                  <span class="cmd__title">Your server · Node.js with Express</span>
+                  <button class="cmd__copy" type="button" data-copy="cmd-5c" hidden>Copy</button>
+                </div>
+                <pre class="cmd__body"><code id="cmd-5c">app.post("/webhooks/paymesh",
+  express.raw({ type: "application/json" }),
+  (req, res) => {
+    let event;
+    try {
+      event = paymesh.webhooks.constructEvent(
+        req.body, <span class="c">// the raw bytes, not parsed JSON</span>
+        req.header("PayMesh-Signature"),
+        req.header("PayMesh-Timestamp"),
+        process.env.PAYMESH_WEBHOOK_SECRET,
+      );
+    } catch {
+      return res.sendStatus(400);
+    }
+    if (alreadyProcessed(event.id)) return res.sendStatus(200);
+    if (event.type === "payment.succeeded") {
+      fulfil(event.data.object.order_id);
+    }
+    res.sendStatus(200);
+  });</code></pre>
+              </div>
+              <ul class="cells3">
+                <li>
+                  <p class="label">Rule 1</p>
+                  <h4>Check the signature</h4>
+                  <p>Verify it over the raw request body, before you read the message.</p>
+                </li>
+                <li>
+                  <p class="label">Rule 2</p>
+                  <h4>Expect repeats</h4>
+                  <p>The same event can arrive more than once. Remember each event ID and skip the ones you have handled.</p>
+                </li>
+                <li>
+                  <p class="label">Rule 3</p>
+                  <h4>Answer fast</h4>
+                  <p>Reply with a <code>2xx</code> status within 10 seconds and do slow work afterwards.</p>
+                </li>
+              </ul>
+              <p>
+                For a server that has a public address, register it in the dashboard under
+                <strong>Webhooks</strong> with <strong>Add endpoint</strong>. PayMesh shows that endpoint’s
+                signing secret once.
+              </p>
+            </section>
+
+            <!-- 06 -->
+            <section class="step" id="step-6" aria-labelledby="step-6-title">
+              <p class="label"><span class="step__n">06</span>About 30 minutes for each provider</p>
+              <h3 class="step__title" id="step-6-title">Connect your providers and set the routing</h3>
+              <p>
+                Now replace the sandbox with your real providers, still with their <em>test</em> credentials. You need an
+                account with each provider you want to use.
+              </p>
+              <ol class="do">
+                <li>
+                  In the dashboard, open <strong>Providers</strong> and choose
+                  <strong>Add connection</strong>. Pick the provider and paste its test credentials.
+                </li>
+                <li>
+                  PayMesh shows a <code>webhook_url</code> for the connection. Paste it into that provider’s own dashboard, so
+                  the provider can tell PayMesh about payment results.
+                </li>
+                <li>
+                  Open <strong>Routing</strong> and write a policy: which connection takes each kind of
+                  payment first, and which one is next when the first is unavailable.
+                </li>
+                <li>
+                  Use <strong>Simulate</strong> to see where a sample payment would go, then activate the policy.
+                </li>
+                <li>Take a payment through each provider’s test mode, the same way as in step 3.</li>
+              </ol>
+              <p class="note">
+                <strong>Your app does not change.</strong> It keeps calling the same PayMesh API. Moving payments from one
+                provider to another is a change to the routing policy, not to your code.
+              </p>
+            </section>
+
+            <!-- 07 -->
+            <section class="step" id="step-7" aria-labelledby="step-7-title">
+              <p class="label"><span class="step__n">07</span>Plan a day, with a second person to review</p>
+              <h3 class="step__title" id="step-7-title">Go live</h3>
+              <p>
+                Live mode moves real money, so the server needs more care than the sandbox on your laptop. These are the main
+                points. The PDF guide walks through each of them with the exact commands and a full checklist.
+              </p>
+              <ul class="tick">
+                <li>
+                  <strong>Run in production mode behind HTTPS.</strong> Set
+                  <code>PAYMESH_ENVIRONMENT_MODE=production</code>, turn the sandbox off and give the server a public
+                  <code>https://</code> address.
+                </li>
+                <li>
+                  <strong>Replace every development secret.</strong> Use a new database password and a new
+                  <code>PAYMESH_SECRET_PEPPER</code>, and set the pepper before you create any API key.
+                </li>
+                <li>
+                  <strong>Back up the key and the database separately.</strong> Store <code>master.key</code> and the pepper
+                  away from the database backups, and restore a backup once to prove that it works.
+                </li>
+                <li>
+                  <strong>Add live connections.</strong> Enter each provider’s live credentials as a separate live connection
+                  and set its <code>webhook_url</code> at the provider.
+                </li>
+                <li>
+                  <strong>Use live keys.</strong> Your server uses <code>sk_live_…</code> from a secret store. Browsers only
+                  ever see <code>pk_live_…</code>.
+                </li>
+                <li>
+                  <strong>Protect the dashboard.</strong> Turn on two-factor sign-in for every user and give each person the
+                  smallest role that lets them do their work.
+                </li>
+                <li>
+                  <strong>Watch it.</strong> Run <code>paymesh doctor</code>, collect the metrics and make sure someone
+                  receives the alerts.
+                </li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── PDF guide ───────────── -->
+      <section class="band band--dark" id="guide" aria-labelledby="guide-title">
+        <div class="wrap pdf">
+          <div class="pdf__copy">
+            <p class="label"><span class="label__dot label__dot--light" aria-hidden="true"></span>Production setup guide · PDF</p>
+            <h2 id="guide-title">Going to production? Take the full guide with you.</h2>
+            <p>
+              The same route in full detail, written for the person who installs and runs PayMesh for real traffic. Read it on
+              screen or print it and tick the checklist as you go.
+            </p>
+            <div class="actions">
+              <a class="btn btn--invert btn--lg" href="/dashboard/paymesh-production-setup-guide.pdf" download>
+                Download the guide (PDF)
+                <svg class="btn__arrow" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+                  <path d="M8 2v9M3.5 7 8 11.5 12.5 7M3 14h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" />
+                </svg>
+              </a>
+              <a class="btn btn--outline-dark btn--lg" href="/dashboard/paymesh-production-setup-guide.pdf">Read it in the browser</a>
+            </div>
+            <p class="pdf__meta" id="pdf-meta">PDF · A4 · free to share inside your team</p>
+          </div>
+          <ol class="pdf__toc" aria-label="What the guide covers">
+            <li><span>01</span>Plan the installation</li>
+            <li><span>02</span>Install with Docker Compose, Kubernetes or systemd</li>
+            <li><span>03</span>Configure secrets, TLS and the reverse proxy</li>
+            <li><span>04</span>First run: tenant, users and API keys</li>
+            <li><span>05</span>Integrate your application</li>
+            <li><span>06</span>Webhooks, signatures and retries</li>
+            <li><span>07</span>Providers, routing and failover</li>
+            <li><span>08</span>Test the failure cases</li>
+            <li><span>09</span>Going-live checklist</li>
+            <li><span>10</span>Operate: monitoring, backups, upgrades, key rotation</li>
+            <li><span>11</span>Troubleshooting and quick reference</li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- ───────────── Troubleshooting ───────────── -->
+      <section class="band" id="trouble" aria-labelledby="trouble-title">
+        <div class="wrap">
+          <div class="head head--left">
+            <p class="label"><span class="label__dot" aria-hidden="true"></span>If something fails</p>
+            <h2 id="trouble-title">Common problems and how to fix them.</h2>
+          </div>
+          <div class="faq">
+            <details>
+              <summary>PayMesh keeps restarting and the log says “master key file … permission denied”</summary>
+              <p>
+                This happens on Linux. The container runs as user 65532 and cannot read the key. Run
+                <code>sudo chown 65532:65532 secrets/master.key</code> and keep the file mode at <code>0400</code>.
+              </p>
+            </details>
+            <details>
+              <summary>The log says the master key “must not be readable by group or others”</summary>
+              <p>
+                PayMesh refuses a key file that other users can read. Run <code>chmod 0400 secrets/master.key</code> and start
+                it again.
+              </p>
+            </details>
+            <details>
+              <summary>The <code>migrate</code> service exits with an error</summary>
+              <p>
+                Read its log with <code>docker compose logs migrate</code>. A common cause is a database password that was
+                changed in <code>.env</code> after the database was first created: the database keeps the old one. On a
+                throwaway installation, <code>docker compose down -v</code> deletes everything so you can start again.
+              </p>
+            </details>
+            <details>
+              <summary>Docker Compose says “set POSTGRES_PASSWORD in .env” or “set PAYMESH_SECRET_PEPPER in .env”</summary>
+              <p>The <code>.env</code> file is missing. Run <code>cp .env.example .env</code> in <code>deploy/compose</code>.</p>
+            </details>
+            <details>
+              <summary>The API answers 401</summary>
+              <p>
+                The secret key is missing or wrong. Check that <code>echo $PAYMESH_SECRET_KEY</code> prints a key that starts
+                with <code>sk_test_</code>, and that the header is exactly
+                <code>Authorization: Bearer &lt;your key&gt;</code>. If you lost the key, create a new one in the dashboard
+                under <strong>Developers</strong>, <strong>API keys</strong>.
+              </p>
+            </details>
+            <details>
+              <summary>My webhook handler rejects every message</summary>
+              <p>
+                Three things cause this. The handler verifies parsed JSON instead of the raw request body. The app uses a
+                different signing secret from the one that <code>paymesh listen</code> printed or the dashboard showed. Or the
+                clock of your machine is more than five minutes off.
+              </p>
+            </details>
+            <details>
+              <summary>A payment stays in <code>processing</code></summary>
+              <p>
+                The provider accepted the payment but has not confirmed the result yet. Do not tell the customer that it
+                failed. PayMesh keeps asking the provider and sends a webhook with the final result.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer__inner">
+        <div class="footer__about">
+          <a class="brand" href="/" aria-label="PayMesh home">
+            <span class="brand__mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <path d="M5 19V6l7 8 7-8v13" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" />
+                <rect x="2.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
+                <rect x="16.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
+                <rect x="9.9" y="11.9" width="4.2" height="4.2" fill="currentColor" />
+              </svg>
+            </span>
+            <span>PayMesh</span>
+          </a>
+          <p>Self-hosted payment orchestration. Your providers, your data, your infrastructure.</p>
+        </div>
+        <nav class="footer__col" aria-label="Product">
+          <p class="label">Product</p>
+          <a href="/#how">How it works</a>
+          <a href="/#features">Features</a>
+          <a href="/#sandbox">Sandbox</a>
+          <a href="/#security">Security</a>
+        </nav>
+        <nav class="footer__col" aria-label="Get started">
+          <p class="label">Get started</p>
+          <a href="#before">Setup steps</a>
+          <a href="/dashboard/paymesh-production-setup-guide.pdf" download>Setup guide (PDF)</a>
+          <a href="#trouble">If something fails</a>
+          <a href="#top">Back to top</a>
+        </nav>
+      </div>
+    </footer>
+
+    <div class="sr-only" id="copy-status" role="status" aria-live="polite"></div>
+    <script type="module" src="/src/help/main.ts"></script>
+  </body>
+</html>

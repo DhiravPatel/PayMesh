@@ -50,7 +50,8 @@ one-time admin password. The secret key is shown once; store it now. Run
 `paymesh init --help` for all options.
 
 The server's root URL (<http://localhost:8080/>) is a public landing page that introduces PayMesh
-and links to the dashboard. It shows no account data.
+and links to the dashboard. It shows no account data. Its Help page (<http://localhost:8080/help>)
+walks through this setup step by step and offers a production setup guide as a PDF.
 
 ```bash
 export PAYMESH_SECRET_KEY=sk_test_...

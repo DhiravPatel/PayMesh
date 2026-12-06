@@ -633,18 +633,18 @@ self-contradictory. Each names the module that owns it.
   sandbox scenarios, SDKs) and the sandbox outcomes it describes are copied from the code and
   `docs/guides/sandbox.md`: update the page when they change. All motion is decorative and is
   off under `prefers-reduced-motion` (colour fades included, so a change of state is immediate);
-  the page works without its script.
-  Both the landing page and the dashboard are black and white with square corners throughout,
-  on system fonts (the user's direction; the only round thing left is the loading spinner).
-  Because there is no hue, state is carried by form and by text, and new elements should keep
-  to this vocabulary rather than add colour:
-  - outlined = good or normal, inverted (white on black) = failed or needs action, dashed =
-    warning or half-open, grey = informational, hatched = destructive or live;
-  - landing page diagram: a healthy provider is an outlined box with a solid indicator, an open
-    breaker inverts the box, half-open is a dashed outline, a payment in flight is a solid
-    marker and a failed attempt a hollow one;
-  - dashboard: `Succeeded` badges are outlined and `Failed` ones inverted, warnings are dashed,
-    destructive buttons are hatched, the current page in the sidebar is the inverted row.
+  the page works without its script. The public pages have no "Sign in" or "Open dashboard"
+  buttons (project decision, 2026-12-06): PayMesh is open source, so the site has nothing to
+  sign in to. Their calls to action lead to `/help` and the PDF guide, and the navbar holds only
+  the section links and Help. An installation's dashboard is still at `/dashboard/`; the Help
+  page gives that address in its steps as text.
+  The landing page is black and white with square corners throughout, on system fonts (the
+  user's direction). Because it has no hue, state is carried by form and by text, and new
+  elements there should keep to this vocabulary rather than add colour: a healthy provider is
+  an outlined box with a solid indicator, an open breaker inverts the box, half-open is a
+  dashed outline, a payment in flight is a solid marker and a failed attempt a hollow one.
+  The dashboard shares its ink but not its form: the user found the square, colourless
+  version harsh there and asked for the look of current payment consoles instead (see below).
   The landing page has no code samples. Its "gateway switch" (`initSwitch`) illustrates
   priority routing with failover: payments stream from the checkout through a selector whose
   knob slides to the active gateway, and a letter board flips to that gateway's name. The
@@ -652,15 +652,80 @@ self-contradictory. Each names the module that owns it.
   on their way turn back and follow the switch, and after a few seconds it goes half-open, takes
   one probe payment and recovers (the breaker behaviour of `internal/routing` and the health
   tracker, on a shortened clock). It plays by itself until the visitor uses the controls.
-  The dashboard keeps one stylesheet (`src/styles.css`) and the same class names. The shell is a
-  sidebar (grouped navigation with icons) plus a header that carries the environment: white
-  with a dashed `TEST MODE` label in test mode, black with a white `LIVE MODE` label and a
-  striped lower edge in live mode (14.4: a distinct header colour and a text label). On narrow
-  screens the sidebar is a drawer and the header wraps instead of hiding the account or
-  environment controls. Animations of dashboard content use transforms only, never opacity,
-  and colours never fade (selected and hovered states invert, and a fade between black and
-  white passes through grey on grey), so the accessibility audits never see low-contrast text.
+  The dashboard keeps one stylesheet (`src/styles.css`); its tokens are at the top. It is a
+  light console: white cards with rounded corners and soft shadows on a neutral grey canvas,
+  system fonts. Its one accent is the landing page's black (buttons, links, the current page,
+  charts, focus rings), and its greys are neutral, so the two match; nothing is blue. Only
+  status carries colour, always with an icon and text (green succeeded, red failed, amber
+  waiting; informational is ink on white, neutral is grey). Because links and text-only
+  buttons are ink like the text around them, they keep their underline. Text pairs meet 4.5:1
+  and form-control borders 3:1; check a new pair before using it.
+  - Shell: a light sidebar (brand, grouped navigation, and at its foot the signed-in user, their
+    role and sign out) plus a header that carries only the environment and the account
+    switcher. Test mode is a white header with an amber `TEST MODE` label; live mode is a dark
+    header with a green lower edge and a `LIVE MODE` label (14.4: a distinct header colour and a
+    text label). On narrow screens the sidebar, with the user and sign out, is a drawer, and the
+    header wraps instead of hiding the account or environment controls; the account switcher's
+    label is hidden from view only, so it keeps its name.
+  - Home adds "Payments in the last 24 hours" (`BarChart`, the hourly `volume` series with the
+    server's default window). The chart is an extra: when the series cannot be loaded the card
+    says so in one line and the rest of the page is unaffected.
+  - The Analytics trend asked for three metrics by names the API does not serve (`payments`,
+    `latency_p95_ms`, `unknown_outcome_rate`), so those choices returned an error; it now uses
+    `volume`, `latency_p95` and `unknown_rate`, and a unit test holds the list to the server's.
+  - Destructive buttons are solid red in dialogs and quiet (red text on white) when repeated
+    on table rows.
+  - Animations of dashboard content use transforms only, never opacity, and buttons, tabs and
+    toggles do not fade between colours: a control that changes both its text and its
+    background would pass through low contrast, and the accessibility audits run straight
+    after a click.
+  `e2e/shell.spec.ts` covers the shell in both modes and at phone width.
   `e2e/landing.spec.ts` covers the landing page.
+- **Help page and the production setup guide (not in the spec).** The landing page's navbar has
+  a Help link to `/help`: a third page of the dashboard build (`web/dashboard/help.html`, with
+  `src/help/`), served by `serveHelp` in `internal/api/static.go` under the same policy and
+  headers as the landing page (`/help/` redirects to `/help`; a build without the page answers
+  503 "not built"). It uses the landing page's stylesheet and adds `help.css`.
+  - The page is the short route: seven steps from `docker compose up` to going live, each with
+    the command to run and a check that it worked, a side rail that marks the step being read,
+    copy buttons (shown only when the Clipboard API is available, which needs HTTPS or
+    localhost) and a troubleshooting list (`<details>`). Command blocks wrap instead of
+    scrolling, so there are no scrollable regions to operate from the keyboard. The page works
+    without its script.
+  - The long route is a PDF, `paymesh-production-setup-guide.pdf`, which the page offers for
+    download: plan, install (Compose, Helm, systemd), configure, first run, integrate, webhooks,
+    providers and routing, sandbox testing, the going-live checklist, operations and a reference.
+    Its source is `web/dashboard/guide/guide.html`. `npm run guide` (`scripts/build-guide.mjs`)
+    prints it with the Chromium that Playwright already installs, so it adds no dependency, and
+    writes the PDF to `web/dashboard/public/`, from where the build copies it into `dist` and
+    the binary serves it at `/dashboard/paymesh-production-setup-guide.pdf` as `application/pdf`.
+  - The PDF is committed, not built by `make web`, because building the dashboard must not need
+    a browser. `guide/guide.lock.json` records the SHA-256 of the source and the PDF's page count
+    and size; `src/help/guide.test.ts` fails while the lock does not match `guide.html`, so an
+    edit without `npm run guide` is noticed. The Help page reads the page count and size from
+    the same file.
+  - Chromium has no CSS for page numbers in a table of contents, so the script finds them:
+    every chapter starts on a new page, and a chapter's first page is one more than the number
+    of pages printed with that chapter and all later ones hidden. The PDF is tagged and has an
+    outline (bookmarks); the tagging is about 40% of its size. It uses Arial and Andale Mono
+    (with Liberation and DejaVu fallbacks), not the system UI fonts, whose licences do not
+    cover embedding in a distributed document.
+  - Every command, setting and endpoint in the two documents was checked against the CLI help,
+    `api/openapi.yaml`, `docs/reference/configuration.md` and `deploy/`, and then reviewed
+    against the code. When those change, the Help page and `guide.html` change with them. Where
+    the code and the older docs disagree, the two documents follow the code: the shared
+    `paymesh.env` does not set `PAYMESH_HTTP_ADDR` (the systemd units give the api and the worker
+    different ports, and an `EnvironmentFile` value would override both), `paymesh doctor` is
+    described by the checks it runs, `hybrid` is marked Enterprise Edition only, and Redis and
+    RabbitMQ are described as unused.
+  - The first test payment in the Help page uses an amount ending `03` (success by itself after
+    30 seconds) and not `00` (success after the customer approves). The `00` case cannot be
+    completed in a browser today: the hosted checkout page does not link to the sandbox
+    simulator, and the simulator's **Approve** form is refused because browsers send
+    `Origin: null` from a `no-referrer` page (the gap recorded in
+    `e2e/sandbox-simulator.spec.ts`). `docs/quickstart.md`, `README.md`,
+    `deploy/compose/README.md` and `docs/guides/sandbox.md` still describe the `00` case.
+  `e2e/help.spec.ts` covers the page, the navbar link at phone widths and the download.
 
 ### 10.9 Files, reconciliation, analytics, exports and retention
 

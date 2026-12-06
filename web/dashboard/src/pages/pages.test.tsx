@@ -181,6 +181,38 @@ describe('Home', () => {
     expect(screen.queryByText(/disabled automatically/)).not.toBeInTheDocument();
   });
 
+  it('charts the payments created per hour, and says so quietly when the trend cannot be loaded', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/admin/analytics/overview': { body: OVERVIEW },
+      'GET /v1/admin/analytics/timeseries': {
+        body: {
+          metric: 'volume',
+          interval: 'hour',
+          points: [
+            { t: '2026-12-04T05:00:00.000Z', value: 0, n: 0 },
+            { t: '2026-12-04T06:00:00.000Z', value: 7, n: 7 },
+            { t: '2026-12-04T07:00:00.000Z', value: 5, n: 5 },
+          ],
+        },
+      },
+    });
+    const first = renderApp('/');
+    expect(await screen.findByRole('img', { name: /Payments created per hour, last 24 hours.*Total 12, highest 7/ })).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeInTheDocument();
+    const req = calls.find((c) => c.url.pathname === '/v1/admin/analytics/timeseries')!;
+    expect(req.url.searchParams.get('metric')).toBe('volume');
+    expect(req.url.searchParams.get('interval')).toBe('hour');
+    first.unmount();
+
+    // Without the series the page still shows its figures; the chart gives way to a plain note.
+    mockFetch({ ...base, 'GET /v1/admin/analytics/overview': { body: OVERVIEW } });
+    renderApp('/');
+    expect(await screen.findByText('The hourly trend is not available right now.')).toBeInTheDocument();
+    expect(screen.getByText('1,234')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('warns when PayMesh disabled webhook endpoints automatically (07 §7.2.3)', async () => {
     mockFetch({
       ...base,
@@ -360,6 +392,26 @@ describe('Analytics', () => {
     await user.click(screen.getByRole('button', { name: 'Show data table' }));
     expect(screen.getByRole('columnheader', { name: 'Sample size' })).toBeInTheDocument();
     expect(screen.getByText('720')).toBeInTheDocument();
+  });
+
+  it('asks for trend metrics by the names the API serves', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/admin/analytics/summary': { body: { from: '2026-11-27T00:00:00.000Z', to: '2026-12-04T23:59:59.999Z', rows: [] } },
+      'GET /v1/admin/analytics/timeseries': { body: { metric: 'volume', interval: 'day', points: [] } },
+    });
+    renderApp('/analytics');
+    const metric = await screen.findByLabelText('Metric');
+    // internal/analytics: success_rate, volume, amount, latency_p95, unknown_rate, estimated_fees.
+    const served = ['success_rate', 'volume', 'amount', 'latency_p95', 'unknown_rate', 'estimated_fees'];
+    const offered = within(metric).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
+    expect(offered.filter((v) => !served.includes(v))).toEqual([]);
+
+    await user.selectOptions(metric, 'Payments (count)');
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.pathname === '/v1/admin/analytics/timeseries' && c.url.searchParams.get('metric') === 'volume')).toBe(true),
+    );
   });
 });
 

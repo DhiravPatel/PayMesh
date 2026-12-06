@@ -17,12 +17,14 @@ export default defineConfig({
     // No inline module-preload polyfill script: keeps index.html CSP-clean.
     modulePreload: { polyfill: false },
     assetsInlineLimit: 0,
-    // Two pages share the build: the dashboard SPA (index.html) and the public landing page
-    // (landing.html, which the Go binary serves at /).
+    // Three pages share the build: the dashboard SPA (index.html) and two public pages that the
+    // Go binary serves outside /dashboard/: the landing page (landing.html, at /) and the Help
+    // page (help.html, at /help).
     rollupOptions: {
       input: {
         index: resolve(import.meta.dirname, 'index.html'),
         landing: resolve(import.meta.dirname, 'landing.html'),
+        help: resolve(import.meta.dirname, 'help.html'),
       },
     },
   },

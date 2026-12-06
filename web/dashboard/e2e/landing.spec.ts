@@ -3,7 +3,7 @@ import { expect, expectAccessible, test } from './support/fixtures';
 // The public landing page: a second page of the dashboard build, served by the Go binary at the
 // site root (internal/api/static.go, serveLanding). It needs no session.
 
-test('landing page renders under the strict CSP, meets WCAG 2.2 AA and leads to the dashboard', async ({ page }) => {
+test('landing page renders under the strict CSP, meets WCAG 2.2 AA and leads to the setup guide', async ({ page }) => {
   const problems: string[] = [];
   page.on('console', (msg) => {
     if (msg.type() === 'error') problems.push(msg.text());
@@ -44,10 +44,18 @@ test('landing page renders under the strict CSP, meets WCAG 2.2 AA and leads to 
   // signed-out visitor, which the browser logs as an error.
   expect(problems, 'console errors on the landing page (CSP violations included)').toEqual([]);
 
-  // The call to action opens the dashboard, which asks a signed-out visitor to sign in.
-  await page.getByRole('link', { name: 'Open the dashboard' }).first().click();
+  // PayMesh is open source: the public page has no account buttons, only the way to set it up.
+  await expect(page.getByRole('link', { name: /sign in|dashboard/i })).toHaveCount(0);
+  for (const name of ['How it works', 'Features', 'Gateways', 'Sandbox', 'Security', 'Help']) {
+    await expect(page.locator('.nav__links').getByRole('link', { name, exact: true })).toBeVisible();
+  }
+  await page.getByRole('link', { name: 'Get started' }).click();
+  await expect(page).toHaveURL(/\/help$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Set up PayMesh, start to finish.');
+
+  // The dashboard of an installation is still at /dashboard/, and its sign-in page links back.
+  await page.goto('/dashboard/');
   await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
-  // The sign-in page links back.
   await page.getByRole('link', { name: 'See what it does' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('One API.');

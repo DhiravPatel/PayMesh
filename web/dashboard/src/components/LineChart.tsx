@@ -43,6 +43,9 @@ export function LineChart({
   const y = (v: number) => pad.top + innerH - ((v - lo) / (hi - lo)) * innerH;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => lo + f * (hi - lo));
   const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
+  // The same line closed down to the axis: a light fill under the curve.
+  const base = (pad.top + innerH).toFixed(1);
+  const area = points.length > 1 ? `${path} L${x(points.length - 1).toFixed(1)},${base} L${x(0).toFixed(1)},${base} Z` : '';
 
   const first = points[0];
   const last = points[points.length - 1];
@@ -82,6 +85,7 @@ export function LineChart({
             </text>
           ) : null,
         )}
+        {area && <path d={area} className="chart__area" />}
         {points.length > 0 && <path d={path} className="chart__line" fill="none" />}
         {points.map((p, i) => (
           <circle key={p.t} cx={x(i)} cy={y(p.value)} r={3} className="chart__point">

@@ -1,0 +1,2499 @@
+<!doctype html>
+<!--
+  Source of the PayMesh production setup guide (PDF). It is not served: `npm run guide` prints it
+  with the Chromium that Playwright installs and writes public/paymesh-production-setup-guide.pdf,
+  which the Help page (/help) offers for download. After any change here, run `npm run guide`;
+  src/help/guide.test.ts fails while the PDF is older than this file.
+
+  Every command, path, setting and endpoint in this file comes from the documents under docs/
+  and deploy/. When those change, change this file with them.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>PayMesh production setup guide</title>
+    <meta name="author" content="PayMesh" />
+    <meta name="description" content="Install, secure, integrate, test, launch and operate a self-hosted PayMesh installation." />
+    <style>
+      @page {
+        size: A4;
+        margin: 19mm 18mm 21mm;
+        @bottom-left {
+          content: 'PayMesh · Production setup guide';
+          font: 7.5pt Arial, 'Liberation Sans', Helvetica, sans-serif;
+          color: #5a5a5a;
+        }
+        @bottom-right {
+          content: counter(page);
+          font: 8pt Arial, 'Liberation Sans', Helvetica, sans-serif;
+          color: #0d0d0d;
+        }
+      }
+
+      @page cover {
+        margin: 0;
+        @bottom-left {
+          content: none;
+        }
+        @bottom-right {
+          content: none;
+        }
+      }
+
+      :root {
+        --ink: #0d0d0d;
+        --text: #1f1f1f;
+        --muted: #5a5a5a;
+        --line: #cfcfcf;
+        --panel: #f4f4f4;
+        --sans: Arial, 'Liberation Sans', Helvetica, sans-serif;
+        --mono: 'Andale Mono', 'DejaVu Sans Mono', 'Liberation Mono', 'Courier New', monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      body {
+        margin: 0;
+        font-family: var(--sans);
+        font-size: 10pt;
+        line-height: 1.5;
+        color: var(--text);
+      }
+
+      /* ── Cover ── */
+      .cover {
+        page: cover;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        height: 297mm;
+        padding: 24mm 22mm 22mm;
+        background: var(--ink);
+        color: #fff;
+      }
+
+      .cover__brand {
+        display: flex;
+        align-items: center;
+        gap: 3.5mm;
+        font-size: 15pt;
+        font-weight: bold;
+        letter-spacing: -0.2pt;
+      }
+
+      .cover__mark {
+        display: grid;
+        place-items: center;
+        width: 10mm;
+        height: 10mm;
+        background: #fff;
+        color: var(--ink);
+      }
+
+      .cover__kicker {
+        font-family: var(--mono);
+        font-size: 9pt;
+        letter-spacing: 1.2pt;
+        text-transform: uppercase;
+        color: #b5b5b5;
+      }
+
+      .cover h1 {
+        margin: 5mm 0 0;
+        font-size: 44pt;
+        font-weight: normal;
+        line-height: 1.04;
+        letter-spacing: -1.6pt;
+      }
+
+      .cover__lead {
+        max-width: 125mm;
+        margin: 8mm 0 0;
+        font-size: 13pt;
+        line-height: 1.45;
+        color: #d6d6d6;
+      }
+
+      .cover__path {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border: 0.5pt solid #555;
+      }
+
+      .cover__path li {
+        padding: 4mm 3mm 4.5mm;
+        font-size: 9pt;
+        line-height: 1.3;
+      }
+
+      .cover__path li + li {
+        border-left: 0.5pt solid #555;
+      }
+
+      .cover__path span {
+        display: block;
+        margin-bottom: 2mm;
+        font-family: var(--mono);
+        font-size: 7.5pt;
+        color: #b5b5b5;
+      }
+
+      .cover__foot {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 8mm;
+        font-family: var(--mono);
+        font-size: 8pt;
+        letter-spacing: 0.6pt;
+        text-transform: uppercase;
+        color: #b5b5b5;
+      }
+
+      /* ── Contents ── */
+      .toc h1 {
+        margin: 0 0 8mm;
+        font-size: 24pt;
+        font-weight: normal;
+        letter-spacing: -0.7pt;
+      }
+
+      .toc ol {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border-top: 1pt solid var(--ink);
+      }
+
+      .toc li {
+        border-bottom: 0.5pt solid var(--line);
+      }
+
+      .toc a {
+        display: grid;
+        grid-template-columns: 10mm 1fr 10mm;
+        align-items: baseline;
+        padding: 2.6mm 0;
+        color: var(--ink);
+        text-decoration: none;
+      }
+
+      .toc__n {
+        font-family: var(--mono);
+        font-size: 8pt;
+        color: var(--muted);
+      }
+
+      .toc__t {
+        font-size: 11pt;
+        font-weight: bold;
+      }
+
+      .toc__t small {
+        display: block;
+        margin-top: 0.6mm;
+        font-size: 8.5pt;
+        font-weight: normal;
+        color: var(--muted);
+      }
+
+      .toc__p {
+        font-family: var(--mono);
+        font-size: 9pt;
+        text-align: right;
+      }
+
+      /* ── Chapters ── */
+      .chapter {
+        break-before: page;
+      }
+
+      .kicker {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: 8pt;
+        letter-spacing: 1pt;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .kicker b {
+        margin-right: 2.5mm;
+        padding: 0.6mm 1.6mm;
+        background: var(--ink);
+        color: #fff;
+        font-weight: normal;
+      }
+
+      h1.title {
+        margin: 3mm 0 0;
+        padding-bottom: 4mm;
+        border-bottom: 1pt solid var(--ink);
+        font-size: 23pt;
+        font-weight: normal;
+        line-height: 1.1;
+        letter-spacing: -0.7pt;
+        color: var(--ink);
+      }
+
+      .lead {
+        margin: 4.5mm 0 0;
+        font-size: 11pt;
+        line-height: 1.5;
+        color: var(--ink);
+      }
+
+      h2 {
+        margin: 7.5mm 0 0;
+        font-size: 12.5pt;
+        line-height: 1.25;
+        letter-spacing: -0.15pt;
+        color: var(--ink);
+        break-after: avoid;
+      }
+
+      h2.brk {
+        margin-top: 0;
+        break-before: page;
+      }
+
+      h3 {
+        margin: 5mm 0 0;
+        font-size: 10pt;
+        color: var(--ink);
+        break-after: avoid;
+      }
+
+      p {
+        margin: 2.4mm 0 0;
+        orphans: 3;
+        widows: 3;
+      }
+
+      a {
+        color: var(--ink);
+      }
+
+      ul,
+      ol {
+        margin: 2.4mm 0 0;
+        padding-left: 5.5mm;
+      }
+
+      li {
+        margin-top: 1.1mm;
+      }
+
+      code {
+        font-family: var(--mono);
+        font-size: 8.6pt;
+      }
+
+      p code,
+      li code,
+      td code {
+        padding: 0.1mm 0.9mm;
+        border: 0.5pt solid var(--line);
+        background: var(--panel);
+        overflow-wrap: anywhere;
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
+      }
+
+      pre {
+        margin: 3mm 0 0;
+        padding: 3mm 3.5mm;
+        border: 0.5pt solid var(--line);
+        border-left: 2pt solid var(--ink);
+        background: var(--panel);
+        font-family: var(--mono);
+        font-size: 8.1pt;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        break-inside: avoid;
+      }
+
+      pre code {
+        font-size: inherit;
+      }
+
+      pre .c {
+        color: var(--muted);
+      }
+
+      .cap {
+        margin: 3.5mm 0 -1.5mm;
+        font-family: var(--mono);
+        font-size: 7.4pt;
+        letter-spacing: 0.7pt;
+        text-transform: uppercase;
+        color: var(--muted);
+        break-after: avoid;
+      }
+
+      table {
+        width: 100%;
+        margin: 3.2mm 0 0;
+        border-collapse: collapse;
+        font-size: 9pt;
+        line-height: 1.4;
+      }
+
+      th,
+      td {
+        padding: 1.7mm 2.2mm;
+        border: 0.5pt solid var(--line);
+        text-align: left;
+        vertical-align: top;
+      }
+
+      th {
+        background: var(--panel);
+        font-family: var(--mono);
+        font-size: 7.2pt;
+        font-weight: normal;
+        letter-spacing: 0.6pt;
+        text-transform: uppercase;
+        color: var(--ink);
+      }
+
+      tr {
+        break-inside: avoid;
+      }
+
+      thead {
+        display: table-header-group;
+      }
+
+      /* Callouts: a rule on the left; the "must" variant is inverted. */
+      .call {
+        margin: 3.5mm 0 0;
+        padding: 2.6mm 3.5mm 3mm;
+        border: 0.5pt solid var(--line);
+        border-left: 2pt solid var(--ink);
+        break-inside: avoid;
+      }
+
+      .call > p:first-child {
+        margin-top: 0;
+      }
+
+      .call b:first-child {
+        color: var(--ink);
+      }
+
+      .call--must {
+        border: 0;
+        background: var(--ink);
+        color: #fff;
+      }
+
+      .call--must b:first-child {
+        color: #fff;
+      }
+
+      .call--must code {
+        border-color: #666;
+        background: #262626;
+        color: #fff;
+      }
+
+      /* Checklists with boxes to tick on paper. */
+      ul.checks {
+        padding: 0;
+        list-style: none;
+        border-top: 0.5pt solid var(--line);
+      }
+
+      ul.checks li {
+        position: relative;
+        margin: 0;
+        padding: 1.9mm 0 1.9mm 7mm;
+        border-bottom: 0.5pt solid var(--line);
+        break-inside: avoid;
+      }
+
+      ul.checks li::before {
+        content: '';
+        position: absolute;
+        left: 0.4mm;
+        top: 2.5mm;
+        width: 3.1mm;
+        height: 3.1mm;
+        border: 0.9pt solid var(--ink);
+      }
+
+      .tag {
+        padding: 0.2mm 1.3mm;
+        border: 0.5pt solid var(--ink);
+        font-family: var(--mono);
+        font-size: 6.8pt;
+        letter-spacing: 0.4pt;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
+      /* Box-and-arrow diagrams. */
+      .dia {
+        display: flex;
+        align-items: stretch;
+        gap: 0;
+        margin: 4mm 0 0;
+        break-inside: avoid;
+      }
+
+      .dia__box {
+        flex: 1;
+        padding: 2.6mm 2.6mm 3mm;
+        border: 0.8pt solid var(--ink);
+        font-size: 8.6pt;
+        line-height: 1.35;
+      }
+
+      .dia__box b {
+        display: block;
+        margin-bottom: 0.8mm;
+        font-size: 9.2pt;
+        color: var(--ink);
+      }
+
+      .dia__box--ink {
+        background: var(--ink);
+        color: #e6e6e6;
+      }
+
+      .dia__box--ink b {
+        color: #fff;
+      }
+
+      .dia__arrow {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 7mm;
+        font-size: 11pt;
+        color: var(--ink);
+      }
+
+      .dia-note {
+        margin-top: 1.6mm;
+        font-size: 8.4pt;
+        color: var(--muted);
+      }
+
+      .two {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 5mm;
+      }
+
+      .steps {
+        padding: 0;
+        list-style: none;
+        counter-reset: s;
+      }
+
+      .steps > li {
+        position: relative;
+        margin-top: 2.2mm;
+        padding-left: 8mm;
+        counter-increment: s;
+      }
+
+      .steps > li::before {
+        content: counter(s);
+        position: absolute;
+        left: 0;
+        top: 0.2mm;
+        display: grid;
+        place-items: center;
+        width: 4.6mm;
+        height: 4.6mm;
+        border: 0.8pt solid var(--ink);
+        font-family: var(--mono);
+        font-size: 7.6pt;
+        color: var(--ink);
+      }
+
+      ul.refs {
+        columns: 2;
+        column-gap: 8mm;
+        margin-top: 3mm;
+        padding: 0;
+        list-style: none;
+        font-size: 9pt;
+      }
+
+      ul.refs li {
+        margin: 0;
+        padding: 1.5mm 0;
+        border-bottom: 0.5pt solid var(--line);
+        break-inside: avoid;
+      }
+
+      ul.refs code {
+        display: block;
+        width: fit-content;
+        margin-bottom: 0.6mm;
+      }
+
+      .end {
+        margin-top: 7mm;
+        padding-top: 3mm;
+        border-top: 1pt solid var(--ink);
+        font-size: 8.6pt;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- ═════════════ Cover ═════════════ -->
+    <section class="cover">
+      <div class="cover__brand">
+        <span class="cover__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+            <path d="M5 19V6l7 8 7-8v13" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" />
+            <rect x="2.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
+            <rect x="16.9" y="3.9" width="4.2" height="4.2" fill="currentColor" />
+            <rect x="9.9" y="11.9" width="4.2" height="4.2" fill="currentColor" />
+          </svg>
+        </span>
+        PayMesh
+      </div>
+
+      <div>
+        <p class="cover__kicker">Production setup guide</p>
+        <h1>From an empty server<br />to live payments.</h1>
+        <p class="cover__lead">
+          How to install, secure, integrate, test, launch and operate a self-hosted PayMesh installation, with the exact commands
+          and a checklist for the day you go live.
+        </p>
+      </div>
+
+      <div>
+        <ol class="cover__path">
+          <li><span>01–03</span>Plan, install and configure</li>
+          <li><span>04</span>Tenant, users and keys</li>
+          <li><span>05–06</span>Integrate and receive webhooks</li>
+          <li><span>07–08</span>Connect providers and test</li>
+          <li><span>09</span>Go live</li>
+          <li><span>10–11</span>Operate and fix</li>
+        </ol>
+        <div class="cover__foot">
+          <span>Edition 1 · December 2026</span>
+          <span>API version 2026-12-01</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═════════════ Contents ═════════════ -->
+    <section class="toc" id="contents">
+      <p class="kicker">PayMesh · Production setup guide</p>
+      <h1>Contents</h1>
+      <ol>
+        <li>
+          <a href="#ch-0"><span class="toc__n">00</span><span class="toc__t">Start here<small>What this guide covers, the route to production and the words it uses</small></span><span class="toc__p" data-page-of="ch-0"></span></a>
+        </li>
+        <li>
+          <a href="#ch-1"><span class="toc__n">01</span><span class="toc__t">Plan the installation<small>Architecture, topology, prerequisites and the three secrets you own</small></span><span class="toc__p" data-page-of="ch-1"></span></a>
+        </li>
+        <li>
+          <a href="#ch-2"><span class="toc__n">02</span><span class="toc__t">Install PayMesh<small>Docker Compose, Kubernetes with Helm, or systemd</small></span><span class="toc__p" data-page-of="ch-2"></span></a>
+        </li>
+        <li>
+          <a href="#ch-3"><span class="toc__n">03</span><span class="toc__t">Configure for production<small>Required settings, TLS and the reverse proxy, network rules</small></span><span class="toc__p" data-page-of="ch-3"></span></a>
+        </li>
+        <li>
+          <a href="#ch-4"><span class="toc__n">04</span><span class="toc__t">First run: tenant, users and keys<small>paymesh init, two-factor sign-in, roles, API key types</small></span><span class="toc__p" data-page-of="ch-4"></span></a>
+        </li>
+        <li>
+          <a href="#ch-5"><span class="toc__n">05</span><span class="toc__t">Integrate your application<small>Create a payment, show the checkout, confirm the result safely</small></span><span class="toc__p" data-page-of="ch-5"></span></a>
+        </li>
+        <li>
+          <a href="#ch-6"><span class="toc__n">06</span><span class="toc__t">Webhooks<small>Endpoints, signatures, retries, duplicates and missed events</small></span><span class="toc__p" data-page-of="ch-6"></span></a>
+        </li>
+        <li>
+          <a href="#ch-7"><span class="toc__n">07</span><span class="toc__t">Providers, routing and failover<small>Connections, routing policies, safe failover, moving traffic</small></span><span class="toc__p" data-page-of="ch-7"></span></a>
+        </li>
+        <li>
+          <a href="#ch-8"><span class="toc__n">08</span><span class="toc__t">Test the failure cases<small>Sandbox magic amounts and what your integration must do</small></span><span class="toc__p" data-page-of="ch-8"></span></a>
+        </li>
+        <li>
+          <a href="#ch-9"><span class="toc__n">09</span><span class="toc__t">Going-live checklist<small>Every item to tick before live traffic</small></span><span class="toc__p" data-page-of="ch-9"></span></a>
+        </li>
+        <li>
+          <a href="#ch-10"><span class="toc__n">10</span><span class="toc__t">Operate<small>Monitoring, backups and restore drills, upgrades, key rotation</small></span><span class="toc__p" data-page-of="ch-10"></span></a>
+        </li>
+        <li>
+          <a href="#ch-11"><span class="toc__n">11</span><span class="toc__t">Troubleshooting and quick reference<small>Common problems, commands, addresses and key prefixes</small></span><span class="toc__p" data-page-of="ch-11"></span></a>
+        </li>
+      </ol>
+    </section>
+
+    <!-- ═════════════ 00 ═════════════ -->
+    <section class="chapter" id="ch-0">
+      <p class="kicker"><b>00</b>Start here</p>
+      <h1 class="title">What this guide covers</h1>
+      <p class="lead">
+        PayMesh is a payment orchestrator that you host yourself. Your application calls one API. PayMesh sends each payment to one
+        of your payment providers, switches to another provider when it is safe to do so, and reports one result back to you. This
+        guide takes you from an empty server to live payments, and then through the work of keeping the installation healthy.
+      </p>
+
+      <h2>Who it is for</h2>
+      <p>
+        The guide is for the engineer who installs PayMesh and the developer who connects an application to it. They are often the
+        same person. You should be comfortable with a Linux shell, Docker or systemd, PostgreSQL basics and HTTP APIs. You do not
+        need to know PayMesh.
+      </p>
+      <p>
+        If you only want to try PayMesh on your laptop, the Help page of your PayMesh server (<code>/help</code>) is shorter. Come
+        back here when you prepare a server for real traffic.
+      </p>
+
+      <h2>The route to production</h2>
+      <p>Use three stages. Each stage finds a different kind of mistake, and each is cheap compared with a mistake in live traffic.</p>
+      <div class="dia">
+        <div class="dia__box">
+          <b>1. Sandbox</b>
+          Your laptop. The built-in sandbox provider plays every provider. No account, no network, no money. You build your
+          integration and test the failure cases here.
+        </div>
+        <div class="dia__arrow">→</div>
+        <div class="dia__box">
+          <b>2. Provider test mode</b>
+          A server that is configured like production. Test connections use each provider’s own test credentials. You prove that
+          credentials, webhooks and routing work.
+        </div>
+        <div class="dia__arrow">→</div>
+        <div class="dia__box dia__box--ink">
+          <b>3. Live</b>
+          The same server, live connections and live keys. Real money moves. You start with a small share of traffic and watch
+          the dashboards.
+        </div>
+      </div>
+      <p class="dia-note">
+        Every tenant has a test environment and a live environment on the same installation. Test and live data never mix, and
+        test keys cannot touch live objects.
+      </p>
+
+      <h2>Words used in this guide</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 32mm">Word</th>
+            <th>Meaning</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Tenant</td>
+            <td>One business account in PayMesh. It has its own keys, users, connections and data.</td>
+          </tr>
+          <tr>
+            <td>Provider</td>
+            <td>A payment company that moves the money, for example Razorpay, Cashfree, PayU, PhonePe, Stripe or Adyen.</td>
+          </tr>
+          <tr>
+            <td>Connection</td>
+            <td>Your account at one provider, entered in PayMesh with its credentials. IDs start with <code>conn_</code>.</td>
+          </tr>
+          <tr>
+            <td>Routing policy</td>
+            <td>The rules that decide which connection takes each payment and which ones come next.</td>
+          </tr>
+          <tr>
+            <td>Attempt</td>
+            <td>One try to take a payment through one connection. A payment has one or more attempts.</td>
+          </tr>
+          <tr>
+            <td>Failover</td>
+            <td>A new attempt on another connection after a failure that provably did not charge the customer.</td>
+          </tr>
+          <tr>
+            <td>Webhook</td>
+            <td>An HTTP request that tells a server about an event. Providers send them to PayMesh, and PayMesh sends them to you.</td>
+          </tr>
+          <tr>
+            <td>Minor units</td>
+            <td>Amounts are whole numbers in the smallest unit of the currency. ₹2,500.00 is <code>250000</code> paise.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Conventions</h2>
+      <ul>
+        <li><code>pay.example.com</code> stands for the public host name of your installation.</li>
+        <li>Text in angle brackets, such as <code>&lt;version&gt;</code>, is a value that you replace.</li>
+        <li>Paths such as <code>deploy/compose/</code> and <code>docs/guides/</code> are folders of the PayMesh repository.</li>
+        <li>Items marked <span class="tag">Legal review</span> need an answer from your counsel or your providers. PayMesh cannot give it.</li>
+      </ul>
+      <div class="call">
+        <p>
+          <b>PayMesh never holds funds.</b> Each provider settles to your bank account under your own contract with that provider.
+          You need a contract and completed onboarding with every provider that you route live payments to.
+        </p>
+      </div>
+    </section>
+
+    <!-- ═════════════ 01 ═════════════ -->
+    <section class="chapter" id="ch-1">
+      <p class="kicker"><b>01</b>Plan</p>
+      <h1 class="title">Plan the installation</h1>
+      <p class="lead">
+        PayMesh is one program, <code>paymesh</code>, and one required dependency, PostgreSQL. Decide where they run, how they are
+        reached and where the secrets live before you install anything.
+      </p>
+
+      <h2>Architecture at a glance</h2>
+      <div class="dia">
+        <div class="dia__box">
+          <b>Customer</b>
+          Pays on the checkout page in a browser or a UPI app.
+        </div>
+        <div class="dia__arrow">→</div>
+        <div class="dia__box">
+          <b>Your application</b>
+          Creates payments with a secret key. Receives signed webhooks.
+        </div>
+        <div class="dia__arrow">→</div>
+        <div class="dia__box dia__box--ink">
+          <b>PayMesh</b>
+          Reverse proxy with TLS, then <code>api</code> and <code>worker</code> processes, then PostgreSQL 15 or later.
+        </div>
+        <div class="dia__arrow">→</div>
+        <div class="dia__box">
+          <b>Providers</b>
+          Take the money and settle to your bank account.
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 20mm">Mode</th>
+            <th style="width: 44mm">Command</th>
+            <th>What it does</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>api</td>
+            <td><code>paymesh serve api</code></td>
+            <td>The merchant and admin API, provider webhooks under <code>/hooks/</code>, the checkout and the dashboard.</td>
+          </tr>
+          <tr>
+            <td>worker</td>
+            <td><code>paymesh serve worker</code></td>
+            <td>Webhook delivery, status polling, reconciliation and scheduled jobs.</td>
+          </tr>
+          <tr>
+            <td>all</td>
+            <td><code>paymesh serve all</code></td>
+            <td>Both in one process. This is the default and it suits a single node.</td>
+          </tr>
+          <tr>
+            <td>migrate</td>
+            <td><code>paymesh migrate up</code></td>
+            <td>Applies database migrations. Runs that start at the same time wait for each other.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        All durable work is stored in PostgreSQL, so you can run any number of api and worker replicas. Nothing else is
+        needed: this release does not use Redis or RabbitMQ, even when their addresses are set.
+      </p>
+
+      <h2>Choose a topology</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 34mm">Topology</th>
+            <th>Layout</th>
+            <th style="width: 48mm">Install with</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Single node</td>
+            <td>Caddy or Nginx for TLS, <code>paymesh serve all</code>, PostgreSQL on the same host or a managed service.</td>
+            <td>Docker Compose, or systemd</td>
+          </tr>
+          <tr>
+            <td>High availability</td>
+            <td>
+              A load balancer, two or more api replicas, two or more worker replicas, a PostgreSQL primary with a synchronous
+              standby.
+            </td>
+            <td>Kubernetes with Helm, or systemd on several hosts</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Published load-test figures are not available yet. As a starting point for a single node, use 2 vCPU, 4 GB of memory and
+        40 GB of SSD storage, then size from your own measurements.
+      </p>
+
+      <h2>What to have ready</h2>
+      <ul class="checks">
+        <li>A host name for the installation, for example <code>pay.example.com</code>, with DNS that points at the server or load balancer.</li>
+        <li>A TLS certificate. Caddy obtains one automatically. With Nginx or an ingress controller, bring your own.</li>
+        <li>PostgreSQL 15 or later, with a database and a user for PayMesh.</li>
+        <li>Outbound HTTPS access from the server to your providers.</li>
+        <li>NTP on every host. A wrong clock breaks webhook signature checks.</li>
+        <li>A secret store (a password manager, a vault or an HSM) for the master key and the pepper.</li>
+        <li>A place for database backups that is separate from that secret store.</li>
+        <li>Test credentials for each provider now, and live credentials before chapter 9.</li>
+      </ul>
+
+      <h2>The three secrets you own</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 50mm">Secret</th>
+            <th>What it protects</th>
+            <th>If you lose it</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Master key<br /><code>master.key</code></td>
+            <td>Encrypts the provider credentials and webhook secrets in the database. It also encrypts backups made by <code>paymesh backup create</code>.</td>
+            <td>Stored provider credentials and webhook secrets cannot be recovered, and backups cannot be opened.</td>
+          </tr>
+          <tr>
+            <td>Pepper<br /><code>PAYMESH_SECRET_PEPPER</code></td>
+            <td>Protects the stored form of every API key.</td>
+            <td>Every API key of every tenant stops working. The same happens if you change it.</td>
+          </tr>
+          <tr>
+            <td>Database password</td>
+            <td>Access to all payment data.</td>
+            <td>Reset it in PostgreSQL and in <code>PAYMESH_DATABASE_URL</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="call call--must">
+        <p>
+          <b>Keep the master key and the pepper apart from the database backups.</b> A database backup is useless without the
+          key, and a backup set that contains both defeats the encryption. Store the key and the pepper in the secret store, and
+          the backups somewhere else.
+        </p>
+      </div>
+    </section>
+
+    <!-- ═════════════ 02 ═════════════ -->
+    <section class="chapter" id="ch-2">
+      <p class="kicker"><b>02</b>Install</p>
+      <h1 class="title">Install PayMesh</h1>
+      <p class="lead">
+        Pick one of three ways to install. All of them use the same program and the same settings. Chapter 3 explains each
+        setting that appears here.
+      </p>
+
+      <h2>Option A: Docker Compose on one host</h2>
+      <p>
+        This is the quickest way to a small production installation. It runs PostgreSQL 16, a one-time migration job, PayMesh in
+        <code>all</code> mode and, with the <code>caddy</code> profile, a Caddy server that obtains the TLS certificate. You need
+        Docker Engine 24 or later with Compose v2.20 or later. Ports 80 and 443 must be reachable from the internet.
+      </p>
+      <p class="cap">1. Get the files and create the master key</p>
+      <pre><code>git clone https://github.com/paymesh/paymesh.git
+cd paymesh/deploy/compose
+cp .env.example .env
+mkdir -p secrets
+openssl rand -out secrets/master.key 32
+chmod 0400 secrets/master.key
+sudo chown 65532:65532 secrets/master.key   <span class="c"># the container runs as user 65532</span></code></pre>
+      <p class="cap">2. Create the secrets and edit .env</p>
+      <pre><code>openssl rand -hex 24       <span class="c"># use the output as POSTGRES_PASSWORD</span>
+openssl rand -base64 32    <span class="c"># use the output as PAYMESH_SECRET_PEPPER</span></code></pre>
+      <pre><code><span class="c"># deploy/compose/.env — the lines to change for production</span>
+PAYMESH_IMAGE=ghcr.io/paymesh/paymesh:&lt;version&gt;
+POSTGRES_PASSWORD=&lt;output of openssl rand -hex 24&gt;
+PAYMESH_ENVIRONMENT_MODE=production
+PAYMESH_SANDBOX_ENABLED=false
+PAYMESH_SECRET_PEPPER=&lt;output of openssl rand -base64 32&gt;
+PAYMESH_DOMAIN=pay.example.com
+PAYMESH_PUBLIC_BASE_URL=https://pay.example.com
+PAYMESH_SESSION_SECURE_COOKIE=true
+<span class="c"># Leave PAYMESH_TRUSTED_PROXIES empty for the first start. Step 4 sets it.</span></code></pre>
+      <div class="call">
+        <p>
+          <b>Set the pepper and the database password before the first start.</b> The pepper in <code>.env.example</code> is a
+          public placeholder. Changing the pepper later invalidates every API key. Changing <code>POSTGRES_PASSWORD</code> after
+          the database volume exists has no effect on the database, which keeps the first password.
+        </p>
+      </div>
+      <p class="cap">3. Verify the release image, then start</p>
+      <pre><code>cosign verify ghcr.io/paymesh/paymesh:&lt;version&gt; \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp \
+  'https://github.com/paymesh/paymesh/.github/workflows/release.yml@.*'
+
+docker compose pull paymesh migrate
+docker compose --profile caddy up -d
+docker compose ps -a     <span class="c"># migrate "exited (0)", paymesh "healthy"</span></code></pre>
+      <p class="cap">4. Trust only the proxy</p>
+      <pre><code>docker network inspect paymesh_default    <span class="c"># read the Subnet, for example 172.18.0.0/16</span>
+<span class="c"># put that range in PAYMESH_TRUSTED_PROXIES in .env, then recreate the container:</span>
+docker compose --profile caddy up -d</code></pre>
+      <p>
+        Keep <code>PAYMESH_BIND=127.0.0.1</code>, so that port 8080 is reachable only through Caddy. After any change to a
+        <code>PAYMESH_*</code> value in <code>.env</code>, run <code>docker compose --profile caddy up -d</code> again.
+      </p>
+
+      <h2>Option B: Kubernetes with Helm</h2>
+      <p>
+        The chart in <code>deploy/helm/paymesh/</code> runs separate api and worker Deployments and applies migrations in a Job
+        before each install and upgrade. PostgreSQL 15 or later must already exist. Create the Secret yourself, so that the
+        master key never appears in Helm values or in the release history.
+      </p>
+      <pre><code>openssl rand -out master.key 32          <span class="c"># 32 random bytes; store a copy in your secret store</span>
+PEPPER=$(openssl rand -base64 32)        <span class="c"># store this value in your secret store too</span>
+DB_URL='postgres://paymesh:&lt;password&gt;@&lt;db-host&gt;:5432/paymesh?sslmode=verify-full'
+
+kubectl create namespace paymesh
+kubectl -n paymesh create secret generic paymesh \
+  --from-literal=database-url="$DB_URL" \
+  --from-file=master-key=./master.key \
+  --from-literal=secret-pepper="$PEPPER"
+
+helm install paymesh deploy/helm/paymesh -n paymesh \
+  --set image.tag=&lt;version&gt; \
+  --set config.publicBaseUrl=https://pay.example.com \
+  --set secrets.existingSecret=paymesh
+
+kubectl -n paymesh rollout status deploy/paymesh-api</code></pre>
+      <ul>
+        <li>The chart defaults are production defaults: <code>config.environmentMode: production</code> and <code>config.sandboxEnabled: false</code>.</li>
+        <li>Set <code>config.trustedProxies</code> to the address range of your ingress controller.</li>
+        <li>
+          For the ingress, allow request bodies of 1 MiB (needed by <code>/hooks/</code>), turn response buffering off and use a
+          long read timeout for <code>/v1/events/stream</code>, and do not route <code>/metrics</code>. The comments in
+          <code>values.yaml</code> list the annotations for ingress-nginx.
+        </li>
+        <li>The probes use <code>/health/live</code> and <code>/health/ready</code>. Pods get 30 seconds to finish requests when they stop.</li>
+        <li>Delete the local <code>master.key</code> file once the Secret exists and the copy is in your secret store.</li>
+      </ul>
+
+      <h2>Option C: systemd on a Linux host</h2>
+      <p>
+        Use the release binary and the three unit files in <code>deploy/systemd/</code>. Write <code>paymesh.env</code> first; chapter
+        3 has a complete sample. Put the binary, the unit files and <code>paymesh.env</code> in one folder on the host and run
+        the commands there. PostgreSQL must already run and accept the connection in <code>PAYMESH_DATABASE_URL</code>.
+      </p>
+      <pre><code>sudo useradd --system --home-dir /var/lib/paymesh --shell /usr/sbin/nologin paymesh
+sudo install -m 0755 paymesh /usr/local/bin/paymesh
+sudo install -d -m 0750 -o root -g paymesh /etc/paymesh
+sudo install -m 0640 -o root -g paymesh paymesh.env /etc/paymesh/paymesh.env
+
+sudo sh -c 'umask 077; openssl rand -out /etc/paymesh/master.key 32'
+sudo chown paymesh:paymesh /etc/paymesh/master.key
+sudo chmod 0400 /etc/paymesh/master.key
+
+sudo cp paymesh-api.service paymesh-worker.service paymesh-migrate.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start paymesh-migrate              <span class="c"># applies the migrations once</span>
+sudo systemctl enable --now paymesh-api paymesh-worker</code></pre>
+      <p>
+        PayMesh refuses a key file that the group or other users can read. The file must belong to the <code>paymesh</code> user
+        with mode <code>0400</code>. Put Caddy or Nginx in front of <code>127.0.0.1:8080</code> with
+        <code>deploy/caddy/Caddyfile</code> or <code>deploy/nginx/paymesh.conf</code>.
+      </p>
+
+      <h2>Check the installation</h2>
+      <pre><code><span class="c"># Both print {"status":"ok"}. "ready" also needs the database, the migrations and the key.</span>
+curl -fsS https://pay.example.com/health/live
+curl -fsS https://pay.example.com/health/ready
+
+<span class="c"># Run doctor where PayMesh runs. Docker Compose:</span>
+docker compose exec paymesh paymesh doctor
+<span class="c"># Kubernetes:</span>
+kubectl -n paymesh exec deploy/paymesh-api -- paymesh doctor
+<span class="c"># systemd:</span>
+sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'</code></pre>
+      <p>
+        <code>paymesh doctor</code> checks the configuration, the database connection, the migrations, the permissions of the key
+        file, that the stored keys can be read, the clock, the secret pepper and that the public address uses HTTPS. Run it
+        after every install and every upgrade, and fix everything it reports before you continue.
+      </p>
+    </section>
+
+    <!-- ═════════════ 03 ═════════════ -->
+    <section class="chapter" id="ch-3">
+      <p class="kicker"><b>03</b>Configure</p>
+      <h1 class="title">Configure for production</h1>
+      <p class="lead">
+        PayMesh reads environment variables and, if you want, a <code>paymesh.yaml</code> file. A variable wins over the file. The
+        process checks the whole configuration when it starts and refuses to start if anything is missing or wrong.
+      </p>
+
+      <h2>Settings that matter in production</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 62mm">Variable</th>
+            <th>Value for production</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>PAYMESH_ENVIRONMENT_MODE</code></td>
+            <td><code>production</code>. This is the default: the sandbox is off and the pepper is required. <code>development</code> is for laptops.</td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_PUBLIC_BASE_URL</code></td>
+            <td>
+              The external HTTPS address, for example <code>https://pay.example.com</code>. PayMesh builds provider webhook
+              addresses, checkout addresses and return addresses from it. If you change it later, you must update the webhook
+              address at every provider.
+            </td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_DATABASE_URL</code></td>
+            <td>The PostgreSQL connection string. Use TLS when the network is shared: <code style="white-space: nowrap">?sslmode=verify-full</code>.</td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_KEK_PROVIDER</code><br /><code>PAYMESH_MASTER_KEY_FILE</code></td>
+            <td>
+              <code>file</code> with the path of the 32-byte key file (mode <code>0400</code>, owned by the service user), or
+              <code>vault_transit</code> to keep the key in HashiCorp Vault or OpenBao.
+            </td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_SECRET_PEPPER</code></td>
+            <td>At least 32 random bytes in base64: <code>openssl rand -base64 32</code>. Never change it casually.</td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_SANDBOX_ENABLED</code></td>
+            <td><code>false</code>.</td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_TRUSTED_PROXIES</code></td>
+            <td>
+              The address ranges of your reverse proxy or load balancer, and nothing else. Only these may set
+              <code>X-Forwarded-For</code>. Client addresses feed rate limits, API key allowlists and audit records.
+            </td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_HTTP_ADDR</code></td>
+            <td>
+              Where PayMesh listens. Default <code>:8080</code>. On a single host, use <code>127.0.0.1:8080</code> behind the proxy.
+              With the systemd units, leave it out of <code>paymesh.env</code>: each unit sets its own address.
+            </td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_DATA_DIR</code></td>
+            <td>A persistent folder that is backed up. It holds uploaded reconciliation files and exports. Default <code>/var/lib/paymesh</code>.</td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_DATABASE_MAX_CONNS</code></td>
+            <td>
+              Connections for each process, default <code>20</code>. Each process uses up to this number plus 4. Add up all
+              replicas when you size PostgreSQL <code>max_connections</code>.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p>The full list, with defaults, is in <code>docs/reference/configuration.md</code>.</p>
+
+      <p class="cap">Sample /etc/paymesh/paymesh.env (owner root:paymesh, mode 0640)</p>
+      <pre><code><span class="c"># Required</span>
+PAYMESH_PUBLIC_BASE_URL=https://pay.example.com
+PAYMESH_DATABASE_URL=postgres://paymesh:CHANGE_ME@127.0.0.1:5432/paymesh?sslmode=require
+PAYMESH_SECRET_PEPPER=CHANGE_ME_openssl_rand_base64_32
+
+<span class="c"># Keys</span>
+PAYMESH_KEK_PROVIDER=file
+PAYMESH_MASTER_KEY_FILE=/etc/paymesh/master.key
+
+<span class="c"># Runtime</span>
+PAYMESH_ENVIRONMENT_MODE=production
+PAYMESH_DATA_DIR=/var/lib/paymesh
+PAYMESH_LOG_LEVEL=info
+PAYMESH_DATABASE_MAX_CONNS=20
+PAYMESH_WORKER_CONCURRENCY=32
+PAYMESH_TRUSTED_PROXIES=127.0.0.1/32
+
+<span class="c"># Do not set PAYMESH_HTTP_ADDR here. The api unit listens on 127.0.0.1:8080 and the</span>
+<span class="c"># worker unit on 127.0.0.1:8081. A value in this file would give both the same port.</span></code></pre>
+
+      <h2>TLS and the reverse proxy</h2>
+      <p>
+        PayMesh speaks plain HTTP. Put a reverse proxy in front of it that terminates TLS 1.2 or later. The repository has two
+        ready configurations: <code>deploy/caddy/Caddyfile</code>, which obtains certificates automatically, and
+        <code>deploy/nginx/paymesh.conf</code>. Whatever proxy you use, it must do the following.
+      </p>
+      <ul class="checks">
+        <li>Send HSTS on the dashboard and the hosted checkout.</li>
+        <li>Limit request bodies to 256 KiB for the API and 1 MiB for <code>/hooks/</code>. PayMesh enforces the same limits and answers <code>413</code>.</li>
+        <li>Turn response buffering off for <code>/v1/events/stream</code>, which <code>paymesh listen</code> uses.</li>
+        <li>Pass <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code>, and list the proxy in <code>PAYMESH_TRUSTED_PROXIES</code>.</li>
+        <li>Keep <code>/metrics</code> and <code>/health/details</code> away from the internet.</li>
+        <li>Use <code>/health/ready</code> as the health check of the load balancer.</li>
+      </ul>
+
+      <h2>Network rules</h2>
+      <ul>
+        <li>Expose only ports 80 and 443 of the proxy. Never expose port 8080 or PostgreSQL.</li>
+        <li>
+          Where your platform allows it, restrict outbound traffic from PayMesh to the hosts of your providers. Each adapter
+          declares its hosts as <code>egress_hosts</code> in its manifest.
+        </li>
+        <li>
+          Webhook endpoints on private addresses are refused. Self-hosted operators who need them can set
+          <code>PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true</code>.
+        </li>
+        <li>The Community Edition sends no telemetry.</li>
+      </ul>
+    </section>
+
+    <!-- ═════════════ 04 ═════════════ -->
+    <section class="chapter" id="ch-4">
+      <p class="kicker"><b>04</b>First run</p>
+      <h1 class="title">First run: tenant, users and keys</h1>
+      <p class="lead">
+        One command creates the first tenant, its owner and a first pair of test keys. After that, you work in the dashboard.
+      </p>
+
+      <h2>Create the tenant</h2>
+      <pre><code><span class="c"># Docker Compose</span>
+docker compose exec paymesh paymesh init \
+  --tenant-name "Example Store" --admin-email you@example.com
+
+<span class="c"># Kubernetes</span>
+kubectl -n paymesh exec -it deploy/paymesh-api -- paymesh init \
+  --tenant-name "Example Store" --admin-email you@example.com
+
+<span class="c"># systemd</span>
+sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; \
+  exec paymesh init --tenant-name "Example Store" --admin-email you@example.com'</code></pre>
+      <p>
+        <code>--country</code> (default <code>IN</code>) and <code>--currency</code> (default <code>INR</code>) set the tenant’s
+        defaults. The command prints the following. The secret key and the password are shown once, so store them at once.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 42mm">Printed</th>
+            <th>What it is</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>ten_…</code></td>
+            <td>The tenant ID.</td>
+          </tr>
+          <tr>
+            <td><code>sk_test_…</code></td>
+            <td>A test secret key. Only your server may know it.</td>
+          </tr>
+          <tr>
+            <td><code>pk_test_…</code></td>
+            <td>A test publishable key, for the browser checkout.</td>
+          </tr>
+          <tr>
+            <td>Dashboard address</td>
+            <td><code>https://pay.example.com/dashboard/</code></td>
+          </tr>
+          <tr>
+            <td>Owner password</td>
+            <td>
+              A generated password for the address you gave, shown once. Change it after the first sign-in. For automated installs, set
+              <code>PAYMESH_INIT_ADMIN_PASSWORD</code> instead.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Secure the dashboard</h2>
+      <ol class="steps">
+        <li>Sign in at <code>/dashboard/</code> with the owner address and password.</li>
+        <li>Open <b>Settings</b> and turn on <b>Two-factor authentication</b>. You need an authenticator app.</li>
+        <li>
+          Under <b>Settings</b>, use <b>Invite user</b> for each colleague and give each person the smallest role that lets them
+          do their work. Ask every user to turn on two-factor authentication.
+        </li>
+      </ol>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24mm">Role</th>
+            <th>Meant for</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>owner</td>
+            <td>Everything, including the settings that carry financial risk (parallel attempts on unknown outcomes, automatic refund of duplicates).</td>
+          </tr>
+          <tr>
+            <td>admin</td>
+            <td>Connections, routing, webhooks, API keys, users and refunds, in test and live.</td>
+          </tr>
+          <tr>
+            <td>developer</td>
+            <td>Webhooks everywhere; connections, routing, API keys and refunds in the test environment only.</td>
+          </tr>
+          <tr>
+            <td>finance</td>
+            <td>Refunds, reconciliation and exports.</td>
+          </tr>
+          <tr>
+            <td>support</td>
+            <td>Viewing payments, and refunds up to a limit.</td>
+          </tr>
+          <tr>
+            <td>read_only</td>
+            <td>Viewing payments.</td>
+          </tr>
+          <tr>
+            <td>auditor</td>
+            <td>Viewing payments, the audit log and exports.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Sensitive actions ask the user to sign in again if the last sign-in is more than 10 minutes old. They include rotating
+        credentials, activating a live routing policy, creating a live API key and changing a role.
+      </p>
+
+      <h2>API keys</h2>
+      <p>
+        Create keys in the dashboard under <b>Developers</b>, <b>API keys</b>, with <b>Create API key</b>. The header of the
+        dashboard shows which environment you are in: <b>TEST MODE</b> or <b>LIVE MODE</b>. A key belongs to the environment in
+        which you create it, and its value is shown once.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 26mm">Type</th>
+            <th style="width: 40mm">Prefix</th>
+            <th>Use</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Secret</td>
+            <td><code>sk_test_</code>, <code>sk_live_</code></td>
+            <td>Full access, for your server only. Never put it in a web page, a mobile app, source code or a log.</td>
+          </tr>
+          <tr>
+            <td>Restricted</td>
+            <td><code>rk_test_</code>, <code>rk_live_</code></td>
+            <td>Only the scopes you select. Prefer it for services that need one task, such as reading analytics.</td>
+          </tr>
+          <tr>
+            <td>Publishable</td>
+            <td><code>pk_test_</code>, <code>pk_live_</code></td>
+            <td>The browser checkout only. Safe to publish.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Keep secret keys in a secret manager and give server keys an IP allowlist where you can. Revoke keys that you no longer
+        use. If a key leaks, follow <code>docs/operations/runbooks/api-key-leak.md</code>.
+      </p>
+    </section>
+
+    <!-- ═════════════ 05 ═════════════ -->
+    <section class="chapter" id="ch-5">
+      <p class="kicker"><b>05</b>Integrate</p>
+      <h1 class="title">Integrate your application</h1>
+      <p class="lead">
+        Your server creates a payment, the customer pays on a PayMesh page, and your server learns the result from a webhook. The
+        examples use a test key and <code>http://localhost:8080</code>, the address of a local sandbox. On your server, use
+        <code>https://pay.example.com</code>.
+      </p>
+
+      <h2>The payment flow</h2>
+      <div class="dia">
+        <div class="dia__box">
+          <b>1. Create</b>
+          Your server calls <code>POST /v1/payments</code> with a secret key.
+        </div>
+        <div class="dia__arrow">→</div>
+        <div class="dia__box">
+          <b>2. Pay</b>
+          The customer pays on the hosted page or the embedded checkout.
+        </div>
+        <div class="dia__arrow">→</div>
+        <div class="dia__box">
+          <b>3. Confirm</b>
+          PayMesh confirms the result with the provider.
+        </div>
+        <div class="dia__arrow">→</div>
+        <div class="dia__box dia__box--ink">
+          <b>4. Fulfil</b>
+          Your server receives <code>payment.succeeded</code> and ships the order.
+        </div>
+      </div>
+
+      <h2>Create a payment</h2>
+      <pre><code>curl -X POST http://localhost:8080/v1/payments \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": 250000,
+    "currency": "INR",
+    "order_id": "order_12345",
+    "payment_method": { "type": "upi", "upi": { "flow": "intent" } },
+    "return_url": "https://merchant.example/payment-result"
+  }'</code></pre>
+      <p>
+        The answer is <code>201 Created</code> with a payment object. Its <code>id</code> starts with <code>pay_</code>, its
+        <code>status</code> is <code>requires_customer_action</code>, and <code>checkout_url</code> is the page where the customer
+        pays. The same call with the Node.js SDK:
+      </p>
+      <pre><code><span class="c">// npm install @paymesh/node</span>
+import PayMesh from "@paymesh/node";
+
+const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY, {
+  baseUrl: "http://localhost:8080",
+});
+
+const payment = await paymesh.payments.create({
+  amount: 250000,
+  currency: "INR",
+  order_id: "order_12345",
+  payment_method: { type: "upi", upi: { flow: "intent" } },
+  return_url: "https://merchant.example/payment-result",
+});
+<span class="c">// redirect the customer to payment.checkout_url</span></code></pre>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 40mm">Language</th>
+            <th style="width: 66mm">Package</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Node.js, TypeScript</td>
+            <td><code>@paymesh/node</code></td>
+            <td>Node 20 or later, Bun, Deno</td>
+          </tr>
+          <tr>
+            <td>Go</td>
+            <td><code>github.com/paymesh/paymesh-go</code></td>
+            <td>Go 1.22 or later</td>
+          </tr>
+          <tr>
+            <td>Python</td>
+            <td><code>paymesh</code></td>
+            <td>Python 3.9 or later, sync and async clients</td>
+          </tr>
+          <tr>
+            <td>PHP</td>
+            <td><code>paymesh/paymesh-php</code></td>
+            <td>PHP 8.1 or later</td>
+          </tr>
+          <tr>
+            <td>Java, Kotlin</td>
+            <td><code>io.paymesh:paymesh-java</code></td>
+            <td>Java 11 or later</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Every SDK call is one HTTP request, so anything an SDK does also works with plain HTTP. The SDKs send an
+        <code>Idempotency-Key</code> for you, retry safely and verify webhook signatures. <code>docs/quickstart.md</code> shows the
+        call above in each language.
+      </p>
+
+      <h2>Show the checkout</h2>
+      <div class="two">
+        <div>
+          <h3>Hosted page</h3>
+          <p>
+            Redirect the customer to <code>checkout_url</code>. PayMesh shows the payment page and sends the customer back to your
+            <code>return_url</code>. This is the least work.
+          </p>
+        </div>
+        <div>
+          <h3>Embedded checkout</h3>
+          <p>
+            Create a checkout session on your server with <code>POST /v1/checkout/sessions</code> and give its
+            <code>client_secret</code> to your page. The page loads <code>checkout.js</code> from your PayMesh host.
+          </p>
+        </div>
+      </div>
+      <pre><code>&lt;div id="paymesh-checkout"&gt;&lt;/div&gt;
+&lt;script src="https://pay.example.com/checkout/v1/checkout.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  PayMesh.checkout({
+    publishableKey: "pk_test_...",
+    clientSecret: "&lt;client_secret of the checkout session&gt;",
+    container: "#paymesh-checkout",
+    locale: "en-IN",
+    onComplete: ({ paymentId, status }) =&gt; {
+      <span class="c">// status is only a hint: confirm on your server</span>
+      window.location.href = `/order/confirm?payment=${paymentId}`;
+    },
+  });
+&lt;/script&gt;</code></pre>
+
+      <h2>Payment statuses</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 56mm">Status</th>
+            <th>What it means for you</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>created</code></td>
+            <td>The payment exists and nothing has been sent to a provider yet.</td>
+          </tr>
+          <tr>
+            <td><code>requires_customer_action</code></td>
+            <td>The customer must act: approve in the UPI app or pass a card challenge. Show <code>checkout_url</code> or <code>next_action</code>.</td>
+          </tr>
+          <tr>
+            <td><code>requires_review</code></td>
+            <td>A risk rule holds the payment for a person to review.</td>
+          </tr>
+          <tr>
+            <td><code>processing</code></td>
+            <td>The provider is working on it. With <code>outcome_uncertain: true</code>, PayMesh is confirming the result. It is not a failure.</td>
+          </tr>
+          <tr>
+            <td><code>authorized</code></td>
+            <td>The amount is held and waits for your capture (manual capture only).</td>
+          </tr>
+          <tr>
+            <td><code>succeeded</code></td>
+            <td>The money is captured. Fulfil the order.</td>
+          </tr>
+          <tr>
+            <td><code>failed</code>, <code>cancelled</code>, <code>expired</code></td>
+            <td>The payment ended without money. <code>failure_code</code> says why. The customer may try again with a new payment.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Rules that keep the integration safe</h2>
+      <div class="call call--must">
+        <p>
+          <b>The customer returning to your site is not proof of payment.</b> Fulfil an order only when your server receives a
+          <code>payment.succeeded</code> webhook, or when <code>GET /v1/payments/{id}</code> answers <code>succeeded</code>.
+        </p>
+      </div>
+      <ul class="checks">
+        <li>
+          Send an <code>Idempotency-Key</code> with every <code>POST</code>, and reuse the same key when you retry after a
+          timeout. PayMesh then replays the first answer instead of creating a second payment.
+        </li>
+        <li>Send amounts as whole numbers in minor units, and never send card numbers anywhere, including <code>metadata</code>.</li>
+        <li>
+          Treat a decline as a payment result. The answer is <code>201</code> with <code>status: failed</code> and a
+          <code>failure_code</code>. It is not an HTTP error.
+        </li>
+        <li>Do not tell the customer that a <code>processing</code> payment failed. Wait for the webhook.</li>
+        <li>
+          Handle a <code>payment.succeeded</code> event with <code>late_success: true</code>: the payment was reported as failed
+          or expired, and the provider confirmed it later. Fulfil the order or refund it.
+        </li>
+        <li>Ignore fields you do not know, and accept new values in status fields. New ones may be added.</li>
+        <li>Pin the API version with the <code>PayMesh-Version</code> header, or rely on the version pinned for your tenant.</li>
+      </ul>
+
+      <h2>Refunds</h2>
+      <pre><code>curl -X POST http://localhost:8080/v1/refunds \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{ "payment_id": "pay_...", "amount": 50000, "reason": "requested_by_customer" }'</code></pre>
+      <p>
+        A refund always runs on the connection that captured the payment. PayMesh refuses a refund that would exceed what is
+        left to refund, even when two requests arrive at the same time. Listen for <code>refund.succeeded</code> and
+        <code>refund.failed</code>.
+      </p>
+    </section>
+
+    <!-- ═════════════ 06 ═════════════ -->
+    <section class="chapter" id="ch-6">
+      <p class="kicker"><b>06</b>Webhooks</p>
+      <h1 class="title">Webhooks</h1>
+      <p class="lead">
+        PayMesh sends one signed event format for every provider. Your handler verifies the signature, ignores repeats and
+        answers quickly.
+      </p>
+
+      <h2>Two different webhook paths</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 78mm">Address</th>
+            <th style="width: 32mm">Direction</th>
+            <th>What you do</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>/hooks/{provider_code}/{connection_id}</code> on your PayMesh host</td>
+            <td>Provider to PayMesh</td>
+            <td>Copy the <code>webhook_url</code> of each connection into that provider’s dashboard. PayMesh verifies these.</td>
+          </tr>
+          <tr>
+            <td>An address on your server</td>
+            <td>PayMesh to you</td>
+            <td>Register it, store its secret and verify every delivery. This chapter is about this path.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Register an endpoint</h2>
+      <p>
+        In the dashboard, open <b>Webhooks</b> and choose <b>Add endpoint</b>. Or call the API:
+      </p>
+      <pre><code>curl -X POST https://pay.example.com/v1/admin/webhook_endpoints \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://merchant.example/webhooks/paymesh",
+    "events": ["payment.*", "refund.succeeded", "refund.failed"],
+    "api_version": "2026-12-01",
+    "description": "Order service"
+  }'</code></pre>
+      <p>
+        The answer contains <code>secret</code>, which starts with <code>whsec_</code>, once. Store it like a password. In live
+        mode the address must use HTTPS. PayMesh refuses addresses that resolve to private or internal networks and never
+        follows redirects.
+      </p>
+
+      <h2>What a delivery looks like</h2>
+      <pre><code>POST /webhooks/paymesh HTTP/1.1
+Content-Type: application/json
+PayMesh-Event-Id: evt_01JDA7...
+PayMesh-Timestamp: 1764399600
+PayMesh-Signature: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+
+{ "id": "evt_01JDA7...", "type": "payment.succeeded", "livemode": false,
+  "data": { "object": { "id": "pay_...", "order_id": "order_12345", "amount": 250000,
+                        "status": "succeeded", "late_success": false },
+            "previous_attributes": { "status": "requires_customer_action" } },
+  "sequence": 4 }</code></pre>
+
+      <h2>Verify the signature</h2>
+      <p>
+        The signature is <code>v1=</code> followed by the hexadecimal HMAC-SHA256 of the timestamp, a dot and the raw body, keyed
+        with the endpoint secret. Verify in this order:
+      </p>
+      <ol class="steps">
+        <li>Collect every <code>v1=</code> value from <code>PayMesh-Signature</code>. During a secret rotation there are two.</li>
+        <li>Reject the request if <code>PayMesh-Timestamp</code> is more than 300 seconds from the current time.</li>
+        <li>
+          Compute the HMAC over the <b>raw bytes</b> of the body, exactly as received, and compare it with each value in
+          constant time. Parsed and re-written JSON has different bytes and fails.
+        </li>
+        <li>Skip the event if you have already processed its ID.</li>
+      </ol>
+      <p>Every server SDK has a helper that does steps 1 to 3. With Node.js and Express:</p>
+      <pre><code>app.post("/webhooks/paymesh", express.raw({ type: "application/json" }), async (req, res) =&gt; {
+  let event;
+  try {
+    event = paymesh.webhooks.constructEvent(
+      req.body,                               <span class="c">// Buffer: the raw body, not parsed JSON</span>
+      req.header("PayMesh-Signature"),
+      req.header("PayMesh-Timestamp"),
+      process.env.PAYMESH_WEBHOOK_SECRET,
+    );
+  } catch {
+    return res.sendStatus(400);               <span class="c">// verification failed</span>
+  }
+  if (await alreadyProcessed(event.id)) return res.sendStatus(200);
+  await enqueue(event);                       <span class="c">// do the slow work later</span>
+  res.sendStatus(200);
+});</code></pre>
+      <p>
+        <code>docs/guides/webhooks.md</code> has the same handler for Go, Python, PHP and Java, and reference code that verifies
+        without an SDK.
+      </p>
+
+      <h2>Delivery, retries and order</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 40mm">Topic</th>
+            <th>Behaviour</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Success</td>
+            <td>Any <code>2xx</code> answer within 10 seconds. Answer first and do slow work afterwards.</td>
+          </tr>
+          <tr>
+            <td>Retries</td>
+            <td>9 attempts over about 38 hours: at once, then after 1 minute, 5 minutes, 30 minutes, 2 hours, 5 hours and three times 10 hours.</td>
+          </tr>
+          <tr>
+            <td>After the last failure</td>
+            <td>The delivery goes to the dead-letter queue. Redeliver it from the dashboard, or with <code>POST /v1/admin/events/{id}/redeliver</code> and the body <code style="white-space: nowrap">{ "endpoint_id": "whe_..." }</code>.</td>
+          </tr>
+          <tr>
+            <td>Automatic disabling</td>
+            <td>After three days without one successful delivery, the endpoint is disabled and the dashboard shows a warning. Re-enable it, then redeliver.</td>
+          </tr>
+          <tr>
+            <td>Duplicates</td>
+            <td>Delivery is at least once. The same event ID can arrive again. Store processed IDs and skip repeats.</td>
+          </tr>
+          <tr>
+            <td>Order</td>
+            <td>
+              Events are not strictly ordered. Each has a <code>sequence</code> that grows for its object. Ignore an event with a
+              lower sequence than the last one you processed, or fetch the object and act on its current state.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Events you must handle</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 62mm">Event</th>
+            <th>What to do</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>payment.succeeded</code></td>
+            <td>Fulfil the order. If <code>late_success</code> is <code>true</code>, the order may already be cancelled on your side: fulfil it or refund it.</td>
+          </tr>
+          <tr>
+            <td><code>payment.failed</code>, <code>payment.expired</code></td>
+            <td>Release the order and let the customer try again.</td>
+          </tr>
+          <tr>
+            <td><code>payment.processing</code> with <code>outcome_uncertain: true</code></td>
+            <td>Show “we are confirming your payment”. Do not report a failure.</td>
+          </tr>
+          <tr>
+            <td><code>payment.duplicate_detected</code></td>
+            <td>Two attempts of one payment succeeded. Refund one, unless the tenant setting <code>auto_refund_duplicates</code> is on.</td>
+          </tr>
+          <tr>
+            <td><code>refund.succeeded</code>, <code>refund.failed</code></td>
+            <td>Update the order and tell the customer.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>After an outage of your endpoint</h2>
+      <p>
+        Events are kept for 30 days by default. Fetch what you missed and process it with the same handler logic:
+        <code>GET /v1/events?type=payment.succeeded&amp;created[gte]=2026-11-29T00:00:00Z</code>.
+      </p>
+
+      <h2>Rotate an endpoint secret</h2>
+      <p>
+        Call <code>POST /v1/admin/webhook_endpoints/{id}/rotate_secret</code> with <code>{ "overlap_hours": 24 }</code>. For the
+        overlap, PayMesh signs with the new and the old secret, so deliveries keep verifying while you deploy the new one.
+      </p>
+
+      <h2>On a developer machine</h2>
+      <pre><code>export PAYMESH_API_KEY=sk_test_...
+
+<span class="c"># Prints a signing secret that starts with whsec_. Give it to your application.</span>
+paymesh listen --forward-to http://localhost:3000/webhooks/paymesh
+
+<span class="c"># In a second terminal, send a test event. A new terminal needs the key again.</span>
+export PAYMESH_API_KEY=sk_test_...
+paymesh trigger payment.succeeded</code></pre>
+      <p>
+        <code>paymesh listen</code> opens an outbound connection to PayMesh and passes each event to the local address, signed in
+        the same way as a real delivery. No public tunnel is needed.
+      </p>
+    </section>
+
+    <!-- ═════════════ 07 ═════════════ -->
+    <section class="chapter" id="ch-7">
+      <p class="kicker"><b>07</b>Providers and routing</p>
+      <h1 class="title">Providers, routing and failover</h1>
+      <p class="lead">
+        A connection is your account at one provider. A routing policy decides which connection takes each payment. Changing
+        either never needs a change in your application.
+      </p>
+
+      <h2>Add a connection</h2>
+      <ol class="steps">
+        <li>
+          In the dashboard, open <b>Providers</b> and choose <b>Add connection</b>. Select the provider, paste the credentials
+          and choose the methods and currencies. Start in <b>TEST MODE</b> with the provider’s test credentials.
+        </li>
+        <li>
+          Validate the connection. PayMesh checks the credentials with the provider. The API call is
+          <code>POST /v1/admin/connections/{id}/validate</code>.
+        </li>
+        <li>
+          Copy the connection’s <code>webhook_url</code> into the provider’s dashboard. It looks like
+          <code>https://pay.example.com/hooks/razorpay/conn_…</code>. Send a test event from the provider.
+        </li>
+        <li>
+          Check what the connection can do under <b>Capabilities</b>, or with
+          <code>GET /v1/admin/connections/{id}/capabilities</code>.
+        </li>
+        <li>Take a test payment through the provider’s test mode.</li>
+        <li>Repeat all of this in <b>LIVE MODE</b> with live credentials. A live connection is a separate connection.</li>
+      </ol>
+      <p>The same step with the API. Credential fields differ for each provider; <code>GET /v1/admin/adapters</code> lists them.</p>
+      <pre><code>POST /v1/admin/connections
+{
+  "provider": "razorpay",
+  "display_name": "Razorpay primary",
+  "environment": "test",
+  "credentials": { "key_id": "rzp_test_xxx", "key_secret": "xxx", "webhook_secret": "xxx" },
+  "enabled_methods": ["upi", "card", "netbanking", "wallet"],
+  "currencies": ["INR"],
+  "fees": [ { "method": "upi", "percent_bps": 0, "fixed": 0, "currency": "INR" } ]
+}</code></pre>
+      <p>
+        PayMesh never returns credential values. Enter the fee schedule of each connection if you want routing by lowest cost or
+        fee analytics. In live mode, a method is routed only when its maturity on that connection is
+        <code>test_account_verified</code> or <code>production</code>, unless you set <code>allow_experimental: true</code> on
+        purpose.
+      </p>
+
+      <h2 class="brk">Write a routing policy</h2>
+      <p>
+        In the dashboard, open <b>Routing</b>. Rules are checked from top to bottom and the first match wins. A real policy uses
+        full connection IDs.
+      </p>
+      <pre><code>{
+  "name": "default-india",
+  "defaults": {
+    "max_attempts": 3,
+    "failover": {
+      "enabled": true,
+      "on_codes": ["provider_unavailable", "provider_rate_limited", "upi_bank_unavailable"]
+    }
+  },
+  "rules": [
+    {
+      "id": "upi",
+      "when": { "all": [ { "field": "payment_method.type", "op": "eq", "value": "upi" } ] },
+      "strategy": { "type": "priority", "connections": ["conn_cashfree", "conn_razorpay"] }
+    },
+    {
+      "id": "cards",
+      "when": { "all": [ { "field": "payment_method.type", "op": "eq", "value": "card" } ] },
+      "strategy": { "type": "weighted", "weights": { "conn_razorpay": 70, "conn_stripe": 30 } }
+    }
+  ],
+  "fallback": { "type": "lowest_cost", "connections": "all_eligible" }
+}</code></pre>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 38mm">Strategy</th>
+            <th>How it orders the connections</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>priority</code></td>
+            <td>In the order you list them. The first healthy one takes the payment.</td>
+          </tr>
+          <tr>
+            <td><code>weighted</code></td>
+            <td>By the shares you give. Use it to move traffic to a new provider in steps.</td>
+          </tr>
+          <tr>
+            <td><code>lowest_cost</code></td>
+            <td>By the fee schedule you entered for each connection.</td>
+          </tr>
+          <tr>
+            <td><code>best_success_rate</code></td>
+            <td>By measured success rate.</td>
+          </tr>
+          <tr>
+            <td><code>fixed</code></td>
+            <td>Exactly one connection.</td>
+          </tr>
+          <tr>
+            <td><code>hybrid</code></td>
+            <td>A mix of cost and success rate. Enterprise Edition only: the Community Edition rejects it.</td>
+          </tr>
+        </tbody>
+      </table>
+      <ol class="steps">
+        <li>Validate the policy. PayMesh rejects unknown fields, unknown connections and rules that can never match.</li>
+        <li>
+          Simulate it with sample payments for every method and currency you accept: the <b>Simulate</b> tab, or
+          <code>POST /v1/admin/routing/simulate</code>. The answer says which connection is chosen and why.
+        </li>
+        <li>Activate it. Each activation is a new, unchangeable version. Payments in flight keep the version they started with.</li>
+        <li>
+          If it behaves badly, roll back at once with <code>POST /v1/admin/routing_policies/{id}/rollback</code> and the body
+          <code style="white-space: nowrap">{ "version": 3 }</code>, where the number is the version to return to.
+        </li>
+      </ol>
+
+      <h2>How failover stays safe</h2>
+      <p>
+        PayMesh starts a new attempt on another connection only when the first provider provably did not process the payment:
+        for example a connection error before the provider accepted the request, or a definitive “unavailable” answer. When a
+        provider accepts a request and then stops answering, the result is unknown. PayMesh does not try another provider,
+        because that could charge the customer twice. It asks the first provider for the result until it has one.
+      </p>
+      <ul>
+        <li><code>failover.on_codes</code> should contain only the failure codes for which you want another attempt.</li>
+        <li>
+          Leave <code>allow_parallel_on_unknown</code> off, unless you accept the risk of a double charge followed by a refund
+          and have turned on <code>auto_refund_duplicates</code>.
+        </li>
+        <li>
+          When a provider keeps failing, its circuit breaker opens and routing skips it without any action from you. The
+          <code>connection.health_changed</code> event tells you.
+        </li>
+      </ul>
+
+      <h2>Move traffic, or stop a provider</h2>
+      <ul>
+        <li>
+          To move traffic in steps, use a <code>weighted</code> strategy and change the weights, for example 90/10, then 70/30,
+          then 0/100. Compare the connections under <b>Analytics</b> before each step.
+        </li>
+        <li>
+          To take a provider out of use at once, activate a policy without it, or force its breaker open:
+          <code>POST /v1/admin/connections/{id}/health/override</code> with
+          <code>{"method":"upi","state":"forced_open"}</code>. Set it back to <code>auto</code> afterwards.
+        </li>
+        <li>
+          To retire a provider, remove it from the policies, then disable it for new payments with
+          <code>POST /v1/admin/connections/{id}/disable</code>. Refunds, status checks and webhooks for its old payments keep
+          working, so keep its credentials valid for as long as you may need refunds.
+        </li>
+        <li>Saved cards and mandates belong to one provider and do not move. Customers approve them again on the new connection.</li>
+      </ul>
+    </section>
+
+    <!-- ═════════════ 08 ═════════════ -->
+    <section class="chapter" id="ch-8">
+      <p class="kicker"><b>08</b>Test</p>
+      <h1 class="title">Test the failure cases</h1>
+      <p class="lead">
+        Payments fail in ways that are hard to produce with a real provider. The sandbox produces them on demand, so that you
+        can prove your integration handles them before a customer finds out.
+      </p>
+
+      <h2>Where the sandbox runs</h2>
+      <p>
+        The sandbox is on in <code>development</code> mode and off in production. Run these tests on a developer machine or a
+        staging installation (chapter 0, stage 1), not on the production server. Sandbox objects carry
+        <code>livemode: false</code> and <code>simulated: true</code>, and the sandbox can never be used on a live connection.
+      </p>
+
+      <h2>Magic amounts</h2>
+      <p>The last two digits of the amount, in minor units, choose what the sandbox does.</p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 20mm">Amount ends in</th>
+            <th style="width: 62mm">The sandbox does this</th>
+            <th>Your integration must</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>00</code></td>
+            <td>Success after the customer approves.</td>
+            <td>Fulfil on <code>payment.succeeded</code>.</td>
+          </tr>
+          <tr>
+            <td><code>01</code></td>
+            <td>An immediate decline.</td>
+            <td>Show the decline and offer another try. The HTTP answer is still <code>201</code>.</td>
+          </tr>
+          <tr>
+            <td><code>03</code></td>
+            <td>Success by itself after 30 seconds, with no customer step.</td>
+            <td>Treat <code>processing</code> as “not known yet”, then fulfil on <code>payment.succeeded</code>.</td>
+          </tr>
+          <tr>
+            <td><code>05</code></td>
+            <td>A timeout before the provider accepts the request.</td>
+            <td>Nothing special. PayMesh fails over if another connection is eligible.</td>
+          </tr>
+          <tr>
+            <td><code>06</code></td>
+            <td>A timeout after the provider accepted. The result is unknown and later resolves to success.</td>
+            <td>Show “confirming”. Fulfil only when <code>payment.succeeded</code> arrives.</td>
+          </tr>
+          <tr>
+            <td><code>07</code></td>
+            <td>The same, and the result resolves to failure.</td>
+            <td>Show “confirming”, then release the order on <code>payment.failed</code>.</td>
+          </tr>
+          <tr>
+            <td><code>08</code></td>
+            <td>The provider answers 503 and did not process the payment.</td>
+            <td>Nothing special. PayMesh fails over.</td>
+          </tr>
+          <tr>
+            <td><code>10</code></td>
+            <td>The same webhook three times.</td>
+            <td>Fulfil once. Skip the repeats by event ID.</td>
+          </tr>
+          <tr>
+            <td><code>11</code></td>
+            <td>Webhooks out of order: succeeded, then processing.</td>
+            <td>Keep the order paid. Use <code>sequence</code> or fetch the payment.</td>
+          </tr>
+          <tr>
+            <td><code>12</code></td>
+            <td>A failure, then success five minutes later.</td>
+            <td>Handle <code>late_success: true</code>: fulfil or refund.</td>
+          </tr>
+          <tr>
+            <td><code>14</code></td>
+            <td>A provider webhook with a bad signature that claims failure, then the valid one.</td>
+            <td>Nothing. PayMesh rejects the bad one. Check that the payment succeeds.</td>
+          </tr>
+          <tr>
+            <td>Refund <code>06</code></td>
+            <td>A refund that times out after acceptance and later succeeds.</td>
+            <td>Wait for <code>refund.succeeded</code>. Do not send a second refund.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        The full list, including card 3-D Secure cases, manual capture and UPI test addresses, is in
+        <code>docs/guides/sandbox.md</code>.
+      </p>
+      <p class="cap">Example: a timeout after the provider accepted</p>
+      <pre><code>curl -X POST http://localhost:8080/v1/payments \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"amount":250006,"currency":"INR","order_id":"order_t06",
+       "payment_method":{"type":"upi","upi":{"flow":"intent"}},
+       "return_url":"https://merchant.example/r"}'
+<span class="c"># status: processing, outcome_uncertain: true. A few seconds later the status becomes succeeded.</span></code></pre>
+
+      <h2>Move the sandbox clock</h2>
+      <p>
+        Cases with a delay, such as <code>12</code>, use a clock that you move yourself. In the dashboard, open
+        <b>Developers</b>, <b>Sandbox</b> and choose <b>Advance clock</b>. Or advance it with the API, then ask PayMesh to check
+        the payment at once:
+      </p>
+      <pre><code>curl -X POST http://localhost:8080/v1/admin/sandbox/clock/advance \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{ "duration": "10m" }'
+
+curl -X POST http://localhost:8080/v1/payments/pay_.../sync \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY" -H "Idempotency-Key: $(uuidgen)"</code></pre>
+
+      <h2>Then test with each provider’s test mode</h2>
+      <ul class="checks">
+        <li>A successful payment for every method you will accept, through every connection.</li>
+        <li>A declined payment, using the provider’s test data for declines.</li>
+        <li>A full refund and a partial refund.</li>
+        <li>The provider’s webhook arrives at PayMesh, and your endpoint receives the PayMesh event.</li>
+        <li>With the first connection’s breaker forced open, a payment goes to the second connection.</li>
+        <li>The <b>Timeline</b> of a payment in the dashboard shows the attempts and the reason for each routing decision.</li>
+      </ul>
+    </section>
+
+    <!-- ═════════════ 09 ═════════════ -->
+    <section class="chapter" id="ch-9">
+      <p class="kicker"><b>09</b>Go live</p>
+      <h1 class="title">Going-live checklist</h1>
+      <p class="lead">
+        Work through every item before you send live traffic. Print these pages and tick the boxes. A second person should
+        confirm the result.
+      </p>
+
+      <h2>Contracts and providers</h2>
+      <ul class="checks">
+        <li>You have a direct contract and completed onboarding with every provider you will route to. <span class="tag">Legal review</span></li>
+        <li>Each provider’s terms permit your use of an orchestrator that holds its credentials. <span class="tag">Legal review</span></li>
+        <li>Live credentials are entered as live connections, and validation succeeds for each.</li>
+        <li>The <code>webhook_url</code> of every live connection is set at its provider, and a provider test event arrives.</li>
+        <li>Fee schedules are entered for each connection, if you use <code>lowest_cost</code> routing or fee analytics.</li>
+        <li>Every method you route in live has maturity <code>test_account_verified</code> or <code>production</code> on its connection.</li>
+        <li>Mandate and recurring limits come from current provider and regulatory rules, not from examples. <span class="tag">Legal review</span></li>
+      </ul>
+
+      <h2>Integration</h2>
+      <ul class="checks">
+        <li>Your server uses a live secret key (<code>sk_live_…</code>) from a secret manager. It is not in code, in logs or in the browser.</li>
+        <li>Browsers see only publishable keys (<code>pk_live_…</code>) and checkout session <code>client_secret</code> values.</li>
+        <li>Every <code>POST</code> sends an <code>Idempotency-Key</code> that stays the same across your own retries.</li>
+        <li>Orders are fulfilled only from <code>payment.succeeded</code> webhooks or a server-side <code>GET /v1/payments/{id}</code>.</li>
+        <li>Webhook handlers verify the signature over the raw body, enforce the 300-second limit, skip repeated event IDs and answer quickly.</li>
+        <li>You handle <code>late_success: true</code> and <code>payment.duplicate_detected</code>.</li>
+        <li>You treat <code>processing</code> with <code>outcome_uncertain: true</code> as “being confirmed”, not as failed.</li>
+        <li>Declines are handled as payment results, not as HTTP errors.</li>
+        <li>Your client ignores unknown fields and accepts unknown status values.</li>
+        <li>The API version is pinned, and webhook endpoints have an explicit <code>api_version</code>.</li>
+        <li>No card numbers are sent in any request, including <code>metadata</code>.</li>
+        <li>The sandbox cases <code>05</code>, <code>06</code>, <code>07</code>, <code>08</code>, <code>10</code>, <code>11</code>, <code>12</code>, <code>14</code> and refund <code>06</code> pass.</li>
+      </ul>
+
+      <h2>Routing and failover</h2>
+      <ul class="checks">
+        <li>A live routing policy is active, validated and simulated for every method and currency you accept.</li>
+        <li><code>failover.on_codes</code> lists only the codes you want to fail over. <code>max_attempts</code> is a deliberate choice.</li>
+        <li><code>allow_parallel_on_unknown</code> is off, unless you accepted the double-charge risk and turned on <code>auto_refund_duplicates</code>.</li>
+        <li>The tenant settings <code>auto_refund_duplicates</code> and <code>decline_as_error</code> are set on purpose.</li>
+      </ul>
+
+      <h2>Webhooks and operations</h2>
+      <ul class="checks">
+        <li>Live webhook endpoints use HTTPS, are reachable and subscribe to the events you handle.</li>
+        <li>A named person receives alerts for an open breaker, unknown outcomes, the webhook dead-letter queue, invalid credentials and reconciliation discrepancies.</li>
+        <li>Daily reconciliation is scheduled for each live connection, and someone owns the discrepancy queue.</li>
+      </ul>
+
+      <h2>Access</h2>
+      <ul class="checks">
+        <li>Every dashboard user has two-factor authentication and the least-privileged role.</li>
+        <li>Test keys and test users are not used for live work. Unused keys are revoked.</li>
+        <li>Refund permissions and limits match your policy.</li>
+      </ul>
+
+      <h2>The installation</h2>
+      <ul class="checks">
+        <li><code>PAYMESH_ENVIRONMENT_MODE=production</code>, the sandbox is off, and <code>PAYMESH_SECRET_PEPPER</code> is set and backed up.</li>
+        <li>TLS 1.2 or later ends at the proxy with HSTS. <code>PAYMESH_TRUSTED_PROXIES</code> lists only your proxies. <code>PAYMESH_PUBLIC_BASE_URL</code> is the public HTTPS address.</li>
+        <li>The master key is backed up separately from the database backups, and a restore drill that uses both has succeeded.</li>
+        <li>PostgreSQL has WAL archiving or regular dumps, a verified restore and monitoring.</li>
+        <li><code>paymesh doctor</code> passes.</li>
+        <li>NTP runs on every host.</li>
+        <li>Prometheus scrapes <code>/metrics</code>, the load balancer checks <code>/health/ready</code>, and the on-call people know the runbooks.</li>
+        <li>Outbound traffic from PayMesh is restricted to your providers, where your platform allows it.</li>
+      </ul>
+
+      <h2>Compliance</h2>
+      <ul class="checks">
+        <li>Your PCI DSS scope is assessed with PayMesh’s card model in mind: the provider collects card data, and checkout.js runs on your payment page. <span class="tag">Legal review</span></li>
+        <li>You know how long payment and audit records must be kept, and your storage and backups cover that period. The documented periods are 10 years for payments and 7 years for audit events. <span class="tag">Legal review</span></li>
+        <li>Rules about where your payment database may be located are met. <span class="tag">Legal review</span></li>
+      </ul>
+
+      <h2>On the day</h2>
+      <ol class="steps">
+        <li>Take a backup and run <code>paymesh doctor</code>.</li>
+        <li>Deploy your application with the live keys, with payments still switched off for customers.</li>
+        <li>Take one small real payment yourself. Check it in the dashboard in <b>LIVE MODE</b>, in the provider’s dashboard and in your order system. Refund it.</li>
+        <li>Open payments to a small share of customers. Watch success rate, unknown outcomes and webhook deliveries for an hour.</li>
+        <li>Open to everyone. Keep the previous payment path available until the first settlement has reconciled.</li>
+      </ol>
+    </section>
+
+    <!-- ═════════════ 10 ═════════════ -->
+    <section class="chapter" id="ch-10">
+      <p class="kicker"><b>10</b>Operate</p>
+      <h1 class="title">Operate</h1>
+      <p class="lead">
+        A payment system needs four routines: watch it, back it up, upgrade it and rotate its secrets. Give each one an owner.
+      </p>
+
+      <h2>Health and monitoring</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 40mm">Address</th>
+            <th>Use</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>/health/live</code></td>
+            <td>The process runs. Use it for restart decisions.</td>
+          </tr>
+          <tr>
+            <td><code>/health/ready</code></td>
+            <td>The database is reachable, the migrations are at the expected version and the master key is loaded. Use it for the load balancer.</td>
+          </tr>
+          <tr>
+            <td><code>/metrics</code></td>
+            <td>Prometheus metrics. Keep it internal. The metric list is in <code>docs/reference/metrics.md</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Logs are structured JSON with secrets and personal data removed. For traces, set
+        <code>PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT</code> to the HTTP receiver of your collector. With Docker Compose,
+        <code style="white-space: nowrap">--profile observability</code> starts Prometheus, Grafana with a PayMesh dashboard, and Jaeger.
+      </p>
+      <p>
+        Alert rules for Prometheus ship in <code>deploy/compose/observability/prometheus/alerts.yml</code>. Make sure a person
+        receives at least these:
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 76mm">Alert</th>
+            <th>What it tells you</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>PayMeshInstanceDown</code>, <code>PayMeshHigh5xxRate</code></td>
+            <td>The service is down or failing requests.</td>
+          </tr>
+          <tr>
+            <td><code>PayMeshBreakerOpen</code></td>
+            <td>A provider connection is failing and routing skips it.</td>
+          </tr>
+          <tr>
+            <td><code>PayMeshUnknownOutcomesHigh</code></td>
+            <td>Many payments wait for confirmation from a provider.</td>
+          </tr>
+          <tr>
+            <td><code>PayMeshWebhookDLQNotEmpty</code></td>
+            <td>Your endpoint missed events. Fix it, then redeliver.</td>
+          </tr>
+          <tr>
+            <td><code>PayMeshOutboxLagHigh</code>, <code>PayMeshJobsBacklog</code></td>
+            <td>The workers are behind. Add worker replicas or look for a slow dependency.</td>
+          </tr>
+          <tr>
+            <td><code>PayMeshDBPoolSaturated</code></td>
+            <td>The database connection pool is full.</td>
+          </tr>
+          <tr>
+            <td><code>PayMeshReconciliationDiscrepancies</code></td>
+            <td>PayMesh records and a provider report disagree. Someone must review the items.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>Each incident type has a runbook in <code>docs/operations/runbooks/</code>: provider outage, unknown-outcome spike, webhook backlog, suspected double charge, API key leak, database failover and others.</p>
+
+      <h2>Backups</h2>
+      <p>A usable backup needs three things: the database, the master key and the pepper. Keep the last two apart from the first.</p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 46mm">Item</th>
+            <th>How</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>PostgreSQL database</td>
+            <td>
+              Continuous WAL archiving with a daily full backup (pgBackRest or WAL-G). For a small installation, a daily
+              <code>paymesh backup create</code>.
+            </td>
+          </tr>
+          <tr>
+            <td>Master key, and every retired master key that still protects a kept backup</td>
+            <td>A copy in the secret store. Never in the same backup set or bucket as the database.</td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_SECRET_PEPPER</code></td>
+            <td>The same secret store as the master key.</td>
+          </tr>
+          <tr>
+            <td><code>PAYMESH_DATA_DIR</code></td>
+            <td>A file backup or object-storage replication.</td>
+          </tr>
+          <tr>
+            <td>Configuration</td>
+            <td>Version control, without the secrets.</td>
+          </tr>
+        </tbody>
+      </table>
+      <pre><code><span class="c"># An encrypted backup, with a manifest file next to it</span>
+paymesh backup create --output /backups/paymesh-$(date -u +%Y%m%dT%H%M%SZ).dump
+
+<span class="c"># Integrity check: decrypts and authenticates the file, writes nothing</span>
+paymesh backup verify /backups/paymesh-20261204T020000Z.dump
+
+<span class="c"># Restore drill into an EMPTY scratch database. This is what makes a backup valid.</span>
+paymesh backup verify /backups/paymesh-20261204T020000Z.dump \
+  --scratch-database-url postgres://paymesh:...@scratch-db:5432/paymesh_restore_check
+
+<span class="c"># Disaster recovery: restore into an EMPTY database, never over an existing one</span>
+paymesh backup restore /backups/paymesh-20261204T020000Z.dump \
+  --database-url postgres://paymesh:...@new-db:5432/paymesh
+paymesh verify invariants
+paymesh doctor</code></pre>
+      <ul>
+        <li>The backup commands need <code>pg_dump</code> and <code>pg_restore</code> of the same major version as the server.</li>
+        <li>Backups made by <code>paymesh backup create</code> are always encrypted under the master key. A restore needs the master key that was active when the backup was made, and the pepper.</li>
+        <li>Targets to aim for: lose at most 5 minutes of data with WAL archiving, and be back within 30 minutes. With daily dumps only, you can lose a day.</li>
+        <li>Run a restore drill on a schedule, for example every month, and after every change to keys or backup tooling.</li>
+      </ul>
+      <div class="call">
+        <p><b>A backup is not valid until a restore of it has been verified.</b> Details and WAL archiving setups are in <code>docs/operations/backup-restore.md</code>.</p>
+      </div>
+
+      <h2>Upgrades</h2>
+      <ol class="steps">
+        <li>Read the release notes: the minimum version you can upgrade from, and whether a migration needs a special rollback.</li>
+        <li>Verify the release (cosign signature, checksums).</li>
+        <li>Take a backup and verify it. Check that the master key backup is current.</li>
+        <li>Run <code>paymesh doctor</code> with the current version and fix what it reports.</li>
+        <li>Check that there is no backlog, and do not upgrade during a provider incident.</li>
+        <li>Upgrade:</li>
+      </ol>
+      <pre><code><span class="c"># Docker Compose: set the new tag in PAYMESH_IMAGE, then</span>
+docker compose pull &amp;&amp; docker compose up -d     <span class="c"># migrations run before paymesh starts</span>
+docker compose exec paymesh paymesh doctor
+
+<span class="c"># Kubernetes: migrations run as a pre-upgrade Job</span>
+helm upgrade paymesh deploy/helm/paymesh -n paymesh \
+  --reuse-values --set image.tag=&lt;version&gt;
+
+<span class="c"># systemd: run in the folder that holds the new release binary</span>
+sudo install -m 0755 paymesh /usr/local/bin/paymesh.new
+sudo mv /usr/local/bin/paymesh.new /usr/local/bin/paymesh
+sudo systemctl start paymesh-migrate
+sudo systemctl restart paymesh-api paymesh-worker</code></pre>
+      <p>
+        Afterwards, <code>/health/ready</code> answers 200 on every replica, <code>paymesh migrate status</code> shows the expected
+        version, and a test payment succeeds. Migrations only go forward. To go back, restore the backup and deploy the previous
+        version, as described in <code>docs/guides/upgrading.md</code>.
+      </p>
+
+      <h2>Rotate keys and secrets</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 42mm">What</th>
+            <th>How</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Tenant data keys</td>
+            <td><code>paymesh keys rotate-dek --all</code>. Fields are encrypted again and the retired keys are destroyed.</td>
+          </tr>
+          <tr>
+            <td>Master key</td>
+            <td>
+              Configure the new key, then run <code>paymesh keys rewrap --old-master-key-file &lt;previous key&gt;</code>. Keep the
+              previous key in the secret store for as long as you keep backups made under it.
+            </td>
+          </tr>
+          <tr>
+            <td>Provider credentials</td>
+            <td><b>Rotate credentials</b> on the connection in the dashboard, or <code>paymesh connection rotate &lt;conn_…&gt; &lt;credentials.json&gt;</code>.</td>
+          </tr>
+          <tr>
+            <td>Webhook endpoint secret</td>
+            <td><code>POST /v1/admin/webhook_endpoints/{id}/rotate_secret</code>, with an overlap in which both secrets sign.</td>
+          </tr>
+          <tr>
+            <td>API keys</td>
+            <td>Create a new key, deploy it, then revoke the old one in <b>Developers</b>, <b>API keys</b>.</td>
+          </tr>
+          <tr>
+            <td>Pepper</td>
+            <td>Do not rotate it as a routine. Changing it invalidates every API key of every tenant.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Reconciliation</h2>
+      <p>
+        Reconciliation compares PayMesh records with each provider’s reports and settlements. In the dashboard, open
+        <b>Reconciliation</b>. Schedule a daily run for each live connection and name the person who reviews the discrepancies.
+      </p>
+    </section>
+
+    <!-- ═════════════ 11 ═════════════ -->
+    <section class="chapter" id="ch-11">
+      <p class="kicker"><b>11</b>Reference</p>
+      <h1 class="title">Troubleshooting and quick reference</h1>
+
+      <h2>Common problems</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 64mm">Symptom</th>
+            <th>Cause and fix</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>PayMesh restarts with “master key file … permission denied” (Linux, Docker)</td>
+            <td>The container runs as user 65532. Run <code>sudo chown 65532:65532 secrets/master.key</code> and keep mode <code>0400</code>.</td>
+          </tr>
+          <tr>
+            <td>“master key file … must not be readable by group or others”</td>
+            <td>Run <code>chmod 0400</code> on the key file.</td>
+          </tr>
+          <tr>
+            <td>The process exits at start with a configuration message</td>
+            <td>PayMesh refuses to start with a missing or invalid setting. The message names it. Common ones: no <code>PAYMESH_PUBLIC_BASE_URL</code>, no pepper in production, a malformed address range in <code>PAYMESH_TRUSTED_PROXIES</code>.</td>
+          </tr>
+          <tr>
+            <td>The <code>migrate</code> service exits with an error (Docker Compose)</td>
+            <td>Run <code>docker compose logs migrate</code>. Often <code>POSTGRES_PASSWORD</code> was changed after the database volume was created.</td>
+          </tr>
+          <tr>
+            <td><code>/health/ready</code> fails while <code>/health/live</code> works</td>
+            <td>The database is unreachable, the migrations are not at the expected version or the master key did not load. Run <code>paymesh doctor</code>.</td>
+          </tr>
+          <tr>
+            <td>The API answers <code>401</code></td>
+            <td>The key is missing, wrong, revoked or from the other environment. A test key cannot read live objects. If the pepper changed, every key is invalid.</td>
+          </tr>
+          <tr>
+            <td>A payment fails with <code>routing_no_eligible_provider</code></td>
+            <td>No connection can take it. Check that a connection in this environment is enabled for the method and currency, and simulate the payment under <b>Routing</b>.</td>
+          </tr>
+          <tr>
+            <td>Your webhook handler rejects every delivery</td>
+            <td>The handler verifies parsed JSON instead of the raw body, uses the secret of another endpoint, or runs on a host whose clock is wrong.</td>
+          </tr>
+          <tr>
+            <td>Provider webhooks do not arrive at PayMesh</td>
+            <td>The <code>webhook_url</code> is not set at the provider, the proxy blocks <code>/hooks/</code>, or <code>PAYMESH_PUBLIC_BASE_URL</code> changed after you set it.</td>
+          </tr>
+          <tr>
+            <td>A payment stays in <code>processing</code></td>
+            <td>The outcome is unknown and PayMesh is asking the provider. Force a check with <code>POST /v1/payments/{id}/sync</code>. Do not create a second payment for the same order.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Commands</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 78mm">Command</th>
+            <th>Purpose</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>paymesh serve api|worker|all</code></td>
+            <td>Run the server.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh migrate up</code>, <code>migrate status</code></td>
+            <td>Apply or inspect database migrations.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh init</code></td>
+            <td>Create the first tenant, its owner and test keys.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh doctor</code></td>
+            <td>Check database, migrations, keys, clock and configuration.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh backup create|verify|restore</code></td>
+            <td>Encrypted database backups and restore drills.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh verify invariants</code></td>
+            <td>Check the consistency rules of the payment data.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh keys rotate-dek|rewrap</code></td>
+            <td>Rotate data keys or change the master key.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh connection add|list|rotate|validate</code></td>
+            <td>Manage provider connections through the API.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh routing validate|simulate|activate</code></td>
+            <td>Work with routing policies through the API.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh payments get|list|sync</code></td>
+            <td>Inspect payments through the API.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh listen</code>, <code>paymesh trigger</code></td>
+            <td>Pass events to a local address, and send a test event.</td>
+          </tr>
+          <tr>
+            <td><code>paymesh sandbox clock advance &lt;duration&gt; --tenant &lt;ten_…&gt;</code></td>
+            <td>Move the sandbox clock of one tenant.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Commands that call the API read the key from <code>PAYMESH_API_KEY</code> and the server address from
+        <code>PAYMESH_API_BASE</code> (default <code>http://localhost:8080</code>). Run any command with <code>-h</code> to see its flags.
+      </p>
+
+      <h2>Addresses on your PayMesh host</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 78mm">Path</th>
+            <th>What is there</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>/dashboard/</code></td>
+            <td>The dashboard.</td>
+          </tr>
+          <tr>
+            <td><code>/help</code></td>
+            <td>The short setup walkthrough, and this guide.</td>
+          </tr>
+          <tr>
+            <td><code>/v1/…</code></td>
+            <td>The API. Admin calls are under <code>/v1/admin/</code>.</td>
+          </tr>
+          <tr>
+            <td><code>/checkout/v1/checkout.js</code></td>
+            <td>The browser checkout script.</td>
+          </tr>
+          <tr>
+            <td><code>/hooks/{provider_code}/{connection_id}</code></td>
+            <td>Where providers send their webhooks.</td>
+          </tr>
+          <tr>
+            <td><code>/health/live</code>, <code>/health/ready</code></td>
+            <td>Health checks.</td>
+          </tr>
+          <tr>
+            <td><code>/metrics</code></td>
+            <td>Prometheus metrics. Internal only.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2 class="brk">Where to read more</h2>
+      <ul class="refs">
+        <li><code>docs/quickstart.md</code>First sandbox payment, in every SDK.</li>
+        <li><code>docs/guides/self-hosting.md</code>Topologies, deployment options, keys.</li>
+        <li><code>docs/reference/configuration.md</code>Every setting and its default.</li>
+        <li><code>docs/guides/webhooks.md</code>Verification code in every language, the event list.</li>
+        <li><code>docs/guides/routing-rules.md</code>Policy fields and strategies.</li>
+        <li><code>docs/guides/failover-behaviour.md</code>What fails over, and why.</li>
+        <li><code>docs/guides/sandbox.md</code>All magic amounts and scenarios.</li>
+        <li><code>docs/guides/going-live-checklist.md</code>The source of chapter 9.</li>
+        <li><code>docs/operations/backup-restore.md</code>Backup format and WAL archiving.</li>
+        <li><code>docs/guides/upgrading.md</code>Upgrade and rollback.</li>
+        <li><code>docs/operations/runbooks/</code>What to do in each kind of incident.</li>
+        <li><code>api/openapi.yaml</code>The complete API description.</li>
+      </ul>
+
+      <p class="end">
+        PayMesh production setup guide, edition 1, December 2026, for API version 2026-12-01. This guide describes the software.
+        It is not legal, tax or compliance advice.
+      </p>
+    </section>
+  </body>
+</html>

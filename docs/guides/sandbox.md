@@ -81,10 +81,10 @@ Scenarios with delays (`03`, `04`, `12`, `15`, `19`, expiry) use the sandbox clo
 environment:
 
 ```bash
-paymesh sandbox clock advance 10m
+paymesh sandbox clock advance 10m --tenant ten_...   # runs where PayMesh runs: it reads the server configuration
 ```
 
-or over the API:
+or over the API (any machine with a test secret key):
 
 ```http
 GET  /v1/admin/sandbox/clock

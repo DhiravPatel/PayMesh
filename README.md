@@ -152,7 +152,7 @@ examples and local webhook forwarding, is in [docs/quickstart.md](docs/quickstar
 | `internal/` | Core modules; never imported by adapters or SDKs |
 | `migrations/` | Forward-only SQL migrations, embedded in the binary |
 | `api/openapi.yaml` | OpenAPI 3.1 contract; event JSON Schemas in `api/events/` |
-| `web/dashboard/` | React + TypeScript dashboard and the static landing page (served at `/`), embedded in the binary |
+| `web/dashboard/` | React + TypeScript dashboard, the static landing page (served at `/`) and Help page (`/help`, with the production setup guide as a PDF), embedded in the binary |
 | `web/checkout/` | checkout.js, embedded in the binary |
 | `sdks/<lang>/` | Server SDKs: node, go, python, php, java |
 | `ee/` | Enterprise code (separate licence, `-tags enterprise`) |
