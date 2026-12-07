@@ -51,10 +51,12 @@ type Entry struct {
 
 type list struct{ id, name, kind string }
 
-// entryPreparer computes what a hashed entry stores (*risk.PGFacts). Without one (other Facts
-// implementations) entries are stored in clear as before.
+// entryPreparer computes what a hashed entry stores (*risk.PGFacts), PepperID being the
+// pepper_id of the hash. Without one (other Facts implementations) entries are stored in clear
+// as before.
 type entryPreparer interface {
 	PrepareEntry(ctx context.Context, tx db.Tx, sc db.Scope, kind, norm string) ([]byte, string, error)
+	PepperID() string
 }
 
 func listName(r *http.Request) (string, error) {
@@ -93,13 +95,14 @@ func scanEntry(row interface{ Scan(...any) error }, l *list, env string) (Entry,
 }
 
 // valueMatch is the SQL predicate (on alias e) and arguments selecting a list's entries of a
-// normalised value: by lookup hash for hashed kinds (and plaintext entries not converted yet),
-// by value otherwise. next is the number of the first placeholder it may use.
+// normalised value: by lookup hash for hashed kinds (under either pepper during a rotation, and
+// plaintext entries not converted yet), by value otherwise. next is the number of the first
+// placeholder it may use.
 func (s *Service) valueMatch(sc db.Scope, kind, norm string, next int) (string, []any) {
 	p := `$` + strconv.Itoa(next)
 	if h, ok := s.facts.(risk.ListHasher); ok && risk.HashedKind(kind) {
-		return `(e.value_hash = ` + p + ` OR (e.value_hash IS NULL AND e.value = $` + strconv.Itoa(next+1) + `))`,
-			[]any{h.ListValueHash(sc.TenantID, sc.Environment, kind, norm), norm}
+		return `(e.value_hash = ANY(` + p + `) OR (e.value_hash IS NULL AND e.value = $` + strconv.Itoa(next+1) + `))`,
+			[]any{h.ListValueHashes(sc.TenantID, sc.Environment, kind, norm), norm}
 	}
 	return `e.value = ` + p, []any{norm}
 }
@@ -265,17 +268,20 @@ func (s *Service) addEntry(w http.ResponseWriter, r *http.Request) error {
 		// value also restores the display value of an entry erased with its customer.
 		value, conflict := norm, `(list_id, value) WHERE value_hash IS NULL`
 		var hash []byte
+		var pepperID *string // of the hash; NULL for entries stored in clear
 		if p, ok := s.facts.(entryPreparer); ok && risk.HashedKind(l.kind) {
 			if hash, value, err = p.PrepareEntry(r.Context(), tx, sc, l.kind, norm); err != nil {
 				return err
 			}
-			conflict = `(list_id, value_hash) WHERE value_hash IS NOT NULL`
+			id := p.PepperID()
+			pepperID, conflict = &id, `(list_id, value_hash) WHERE value_hash IS NOT NULL`
 		}
 		var inserted bool
-		row := tx.QueryRow(r.Context(), `INSERT INTO blocklist_entries AS e (list_id, tenant_id, environment, value, value_hash, value_cidr, note, expires_at, created_by)
-			VALUES ($1,$2,$3,$4,$5,$6::cidr,NULLIF($7,''),$8,$9)
-			ON CONFLICT `+conflict+` DO UPDATE SET value=EXCLUDED.value, note=coalesce(EXCLUDED.note, e.note), expires_at=EXCLUDED.expires_at
-			RETURNING `+entryCols+`, (xmax = 0)`, l.id, sc.TenantID, sc.Environment, value, hash, cidr, req.Note, req.ExpiresAt, by)
+		row := tx.QueryRow(r.Context(), `INSERT INTO blocklist_entries AS e (list_id, tenant_id, environment, value, value_hash, value_cidr, note, expires_at, created_by, pepper_id)
+			VALUES ($1,$2,$3,$4,$5,$6::cidr,NULLIF($7,''),$8,$9,$10)
+			ON CONFLICT `+conflict+` DO UPDATE SET value=EXCLUDED.value, note=coalesce(EXCLUDED.note, e.note), expires_at=EXCLUDED.expires_at,
+				pepper_id=EXCLUDED.pepper_id
+			RETURNING `+entryCols+`, (xmax = 0)`, l.id, sc.TenantID, sc.Environment, value, hash, cidr, req.Note, req.ExpiresAt, by, pepperID)
 		var n int64
 		e = Entry{Object: "blocklist_entry", List: l.name, Kind: l.kind, Livemode: sc.Environment == "live"}
 		if err := row.Scan(&n, &e.Value, &e.Note, &e.ExpiresAt, &e.CreatedBy, &e.CreatedAt, &inserted); err != nil {

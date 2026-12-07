@@ -174,21 +174,26 @@ func createInvitation(ctx context.Context, tx db.Tx, email string, s invitationS
 	return inv, nil
 }
 
-// AcceptInvite is AcceptInvitation without a second factor.
+// AcceptInvite is AcceptInvitationWith without a second factor.
 func (u *Users) AcceptInvite(ctx context.Context, token, password string) error {
-	return u.AcceptInvitation(ctx, token, password, "")
+	return u.AcceptInvitationWith(ctx, token, password, Factor{})
 }
 
-// AcceptInvitation completes an invitation and creates the membership its token is bound to. A
+// AcceptInvitation is AcceptInvitationWith with an optional TOTP code.
+func (u *Users) AcceptInvitation(ctx context.Context, token, password, totp string) error {
+	return u.AcceptInvitationWith(ctx, token, password, Factor{TOTP: totp})
+}
+
+// AcceptInvitationWith completes an invitation and creates the membership its token is bound to. A
 // token that may choose the password activates the invited account with password, which must
 // pass the password policy (a *PasswordError otherwise); any other token needs password to be
-// the account's current password, and totp a valid code when the account has MFA (an account
+// the account's current password, and f a second factor when the account has one (an account
 // that exists apart from this invitation joins a tenant only with its owner's consent). Every
 // other refusal is ErrInvitationInvalid, ErrWeakPassword for a password no account can have,
-// ErrMFARequired when the code is missing (not counted) or ErrBadMFA when it is wrong. Wrong
-// passwords and codes count against the token and the account's sign-in lockout. Afterwards
+// an *MFAChallenge when the factor is missing (not counted) or ErrBadMFA when it is wrong. Wrong
+// passwords and factors count against the token and the account's sign-in lockout. Afterwards
 // the user's other unused invitations to the same tenant stop working.
-func (u *Users) AcceptInvitation(ctx context.Context, token, password, totp string) error {
+func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string, f Factor) error {
 	// Checked first and alike for both kinds of token, so it tells the holder nothing.
 	if l := len([]rune(password)); l < MinPasswordLength || l > MaxPasswordLength {
 		return ErrWeakPassword
@@ -231,10 +236,8 @@ func (u *Users) AcceptInvitation(ctx context.Context, token, password, totp stri
 		var hash *string
 		var locked *time.Time
 		var mfa bool
-		var mfaEnc []byte
-		var lastStep int64
-		if err := tx.QueryRow(ctx, `SELECT status, password_hash, locked_until, mfa_enabled, mfa_secret_enc, mfa_last_step
-			FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&status, &hash, &locked, &mfa, &mfaEnc, &lastStep); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status, password_hash, locked_until, mfa_enabled
+			FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&status, &hash, &locked, &mfa); err != nil {
 			return err
 		}
 		now := u.now()
@@ -243,7 +246,7 @@ func (u *Users) AcceptInvitation(ctx context.Context, token, password, totp stri
 				return err
 			}
 			if countAccount {
-				if _, err := countFailure(ctx, tx, userID, now); err != nil {
+				if _, err := u.countFailure(ctx, tx, userID, now); err != nil {
 					return err
 				}
 			}
@@ -255,8 +258,8 @@ func (u *Users) AcceptInvitation(ctx context.Context, token, password, totp stri
 			if err != nil {
 				return err
 			}
-			tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, status = 'active', password_changed_at = now()
-				WHERE id = $1 AND status = 'invited' AND password_hash IS NULL`, userID, h)
+			tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, password_pepper_id = $3, status = 'active', password_changed_at = now()
+				WHERE id = $1 AND status = 'invited' AND password_hash IS NULL`, userID, h, u.pepperID())
 			if err != nil {
 				return err
 			}
@@ -274,25 +277,23 @@ func (u *Users) AcceptInvitation(ctx context.Context, token, password, totp stri
 				return refuse(ErrInvitationInvalid, true)
 			}
 			if mfa {
-				// As at sign-in: a missing code is not counted, a wrong one is.
-				if strings.TrimSpace(totp) == "" {
-					return ErrMFARequired
+				// As at sign-in: a missing factor is not counted, a wrong one is.
+				if f.Empty() {
+					chal, err := u.challenge(ctx, tx, userID, purposeInvitation, now)
+					if err != nil {
+						return err
+					}
+					refusal = chal
+					return nil // commit the stored WebAuthn challenge
 				}
-				if u.DecryptMFA == nil {
-					return errors.New("MFA decryption not configured")
-				}
-				secret, err := u.DecryptMFA(ctx, tx, userID, mfaEnc)
-				if err != nil {
+				if _, err := u.verifyFactor(ctx, tx, userID, email, purposeInvitation, f, now); errors.Is(err, ErrBadMFA) {
+					return refuse(ErrBadMFA, true)
+				} else if err != nil {
 					return err
 				}
-				step, ok := VerifyTOTP(string(secret), totp, now, lastStep)
-				if !ok {
-					return refuse(ErrBadMFA, true)
-				}
-				lastStep = step
 			}
-			if _, err := tx.Exec(ctx, `UPDATE users SET mfa_last_step = $2, password_hash = COALESCE(NULLIF($3, ''), password_hash)
-				WHERE id = $1`, userID, lastStep, upgraded); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = COALESCE(NULLIF($2::text, ''), password_hash),
+				password_pepper_id = CASE WHEN $2::text <> '' THEN $3::text ELSE password_pepper_id END WHERE id = $1`, userID, upgraded, u.pepperID()); err != nil {
 				return err
 			}
 		}

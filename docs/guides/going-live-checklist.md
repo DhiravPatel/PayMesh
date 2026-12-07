@@ -66,7 +66,9 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
 
 ## Access control
 
-- [ ] Every dashboard user has MFA enabled and the least-privileged role
+- [ ] "Require two-step verification" (Settings → Account) is on for owners and admins, or for
+      everyone, and each user keeps their recovery codes somewhere safe.
+- [ ] Every dashboard user has the least-privileged role
       (owner, admin, developer, finance, support, read_only, auditor).
 - [ ] Test keys and test-only users are not used for live operations; unused keys are revoked.
 - [ ] Refund permissions and thresholds match your policy.
@@ -74,7 +76,10 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
 ## Self-hosted installations
 
 - [ ] `PAYMESH_ENVIRONMENT_MODE=production`, sandbox disabled, `PAYMESH_SECRET_PEPPER` set and
-      backed up.
+      backed up (change it later only with the [pepper rotation procedure](../operations/pepper-rotation.md)).
+- [ ] A database on another host uses `sslmode=verify-full` with its CA: production refuses to
+      start otherwise. Turn that off (`PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false`) only for a private
+      network you trust ([TLS to PostgreSQL](../operations/database-roles.md#tls-to-postgresql)).
 - [ ] TLS 1.2+ terminates at Caddy/Nginx/ingress with HSTS; `PAYMESH_TRUSTED_PROXIES` lists only
       your proxies; `PAYMESH_PUBLIC_BASE_URL` is the public HTTPS URL.
 - [ ] The master key (or KMS/Vault Transit) is backed up **separately** from database backups, and

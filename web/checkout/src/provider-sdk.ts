@@ -16,10 +16,11 @@
  *    finished, we only use that as a signal to poll PayMesh immediately; the payment status always
  *    comes from PayMesh.
  *
- * Optional integrity: when the next action carries `script_integrity` (an SRI hash pinned by the
- * PayMesh adapter for a versioned provider URL), the script is loaded with `integrity` and
- * `crossorigin="anonymous"`. Evergreen provider URLs (Razorpay, Cashfree, Stripe) do not publish
- * SRI hashes, so they load without it.
+ * Integrity (ASVS V10.3.2, V14.2.3): Adyen's versioned files are pinned below (ADYEN_SDK) and
+ * always load with `integrity` and `crossorigin="anonymous"`, so a file changed at the CDN does
+ * not run. Razorpay, Cashfree and Stripe serve evergreen URLs that change without notice and
+ * publish no SRI hashes, so their scripts load without one, unless the next action carries
+ * `script_integrity` (an SRI hash pinned by the PayMesh adapter for a versioned URL).
  */
 
 export interface HandoffCallbacks {
@@ -35,10 +36,51 @@ type Payload = Record<string, unknown>;
 type AnyFn = (...args: unknown[]) => unknown;
 type ProviderWindow = Window & Record<string, unknown>;
 
-const DEFAULT_ADYEN_VERSION = "5.68.0";
+/**
+ * The Adyen Web version checkout.js loads, with the SRI hashes of its two files. Adyen serves
+ * the same files from every environment (test, live, live-us, live-au, live-apse, live-in);
+ * the hashes were computed from all six CDN hosts and equal the ones Adyen publishes for 5.68.0
+ * (https://docs.adyen.com/online-payments/release-notes/?integration_type=web). To upgrade,
+ * change the version and both hashes together.
+ */
+export const ADYEN_SDK = {
+  version: "5.68.0",
+  js: "sha384-U9GX6Oa3W024049K86PYG36/jHjkvUqsRd8Y9cF1CmB92sm4tnjxDXF/tkdcsk6k",
+  css: "sha384-gpOE6R0K50VgXe6u/pyjzkKl4Kr8hXu93KUCTmC4LqbO9mpoGUYsrmeVLcp2eejn",
+};
+
+const SEMVER = /^\d+\.\d+\.\d+$/;
+
+/** Compares two x.y.z versions numerically: negative, zero or positive. */
+function compareVersions(a: string, b: string): number {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+
+/**
+ * Whether the pinned Adyen version satisfies the next action. Only the pinned version can load
+ * with integrity, so a request for another exact version (`sdk_version`) or a newer minimum
+ * (`sdk_min_version`) is refused rather than loaded unverified. PayMesh's Adyen adapter sends
+ * neither, so today every Adyen payment uses the pinned version.
+ */
+function adyenVersionSupported(payload: Payload, sdkMinVersion?: string): boolean {
+  const exact = payload.sdk_version;
+  if (exact !== undefined && exact !== null && exact !== ADYEN_SDK.version) return false;
+  if (!sdkMinVersion) return true;
+  return SEMVER.test(sdkMinVersion) && compareVersions(sdkMinVersion, ADYEN_SDK.version) <= 0;
+}
+
+export interface ProviderScripts {
+  js: string;
+  css?: string;
+  /** SRI hashes of the files above, for pinned versions. */
+  integrity?: { js: string; css: string };
+}
 
 /** Official script URLs per provider code. */
-export function providerScripts(provider: string, payload: Payload, sdkMinVersion?: string): { js: string; css?: string } | null {
+export function providerScripts(provider: string, payload: Payload, sdkMinVersion?: string): ProviderScripts | null {
   switch (provider) {
     case "razorpay":
       return { js: "https://checkout.razorpay.com/v1/checkout.js" };
@@ -47,13 +89,15 @@ export function providerScripts(provider: string, payload: Payload, sdkMinVersio
     case "stripe":
       return { js: "https://js.stripe.com/v3/" };
     case "adyen": {
-      // Adyen Web Drop-in is versioned; the host encodes the environment
-      // (test, live, live-us, live-au, live-apse, live-in).
+      // The host encodes the environment (test, live, live-us, live-au, live-apse, live-in).
       const env = typeof payload.environment === "string" ? payload.environment : "test";
-      const version = typeof payload.sdk_version === "string" ? payload.sdk_version : sdkMinVersion || DEFAULT_ADYEN_VERSION;
-      if (!/^(test|live(-[a-z]{2,4})?)$/.test(env) || !/^\d+\.\d+\.\d+$/.test(version)) return null;
-      const base = `https://checkoutshopper-${env}.adyen.com/checkoutshopper/sdk/${version}`;
-      return { js: `${base}/adyen.js`, css: `${base}/adyen.css` };
+      if (!/^(test|live(-[a-z]{2,4})?)$/.test(env) || !adyenVersionSupported(payload, sdkMinVersion)) return null;
+      const base = `https://checkoutshopper-${env}.adyen.com/checkoutshopper/sdk/${ADYEN_SDK.version}`;
+      return {
+        js: `${base}/adyen.js`,
+        css: `${base}/adyen.css`,
+        integrity: { js: ADYEN_SDK.js, css: ADYEN_SDK.css },
+      };
     }
     default:
       return null;
@@ -71,8 +115,8 @@ export function loadScript(src: string, integrity?: string): Promise<void> {
     s.src = src;
     s.async = true;
     if (integrity && /^sha(256|384|512)-[A-Za-z0-9+/=]+$/.test(integrity)) {
-      s.integrity = integrity;
-      s.crossOrigin = "anonymous";
+      s.setAttribute("integrity", integrity);
+      s.setAttribute("crossorigin", "anonymous"); // SRI needs a CORS response
     }
     s.onload = () => resolve();
     s.onerror = () => {
@@ -86,11 +130,15 @@ export function loadScript(src: string, integrity?: string): Promise<void> {
   return p;
 }
 
-function loadStylesheet(href: string): void {
+function loadStylesheet(href: string, integrity?: string): void {
   const existing = document.querySelectorAll("link[data-paymesh-provider-css]");
   for (let i = 0; i < existing.length; i++) if (existing[i].getAttribute("data-paymesh-provider-css") === href) return;
   const l = document.createElement("link");
   l.rel = "stylesheet";
+  if (integrity) {
+    l.setAttribute("integrity", integrity);
+    l.setAttribute("crossorigin", "anonymous");
+  }
   l.href = href;
   l.setAttribute("data-paymesh-provider-css", href);
   document.head.appendChild(l);
@@ -113,8 +161,10 @@ export async function runHandoff(
   const payload = (fields.client_payload && typeof fields.client_payload === "object" ? fields.client_payload : {}) as Payload;
   const scripts = providerScripts(provider, payload, typeof fields.sdk_min_version === "string" ? fields.sdk_min_version : undefined);
   if (!scripts) throw new Error(`unsupported provider SDK: ${provider || "(none)"}`);
-  if (scripts.css) loadStylesheet(scripts.css);
-  await loadScript(scripts.js, typeof fields.script_integrity === "string" ? fields.script_integrity : undefined);
+  if (scripts.css) loadStylesheet(scripts.css, scripts.integrity?.css);
+  // A pinned hash always wins over one from the next action.
+  const integrity = scripts.integrity?.js ?? (typeof fields.script_integrity === "string" ? fields.script_integrity : undefined);
+  await loadScript(scripts.js, integrity);
 
   switch (provider) {
     case "razorpay":
@@ -224,14 +274,15 @@ async function stripe(mount: HTMLElement, payload: Payload, cb: HandoffCallbacks
 
 /**
  * Adyen Web Drop-in (v5 global `AdyenCheckout`, or v6 `AdyenWeb`). client_payload:
- * `environment`, `client_key`, `session` ({ id, sessionData }), optional `action` (an Adyen
- * action object to handle instead of the Drop-in), optional `locale`, optional `sdk_version`.
+ * `environment`, `client_key`, `session_id` and `session_data` (or `session`: { id, sessionData }), optional `action` (an Adyen
+ * action object to handle instead of the Drop-in), optional `locale`, optional `sdk_version`
+ * (accepted only when it is the pinned ADYEN_SDK.version).
  */
 async function adyen(mount: HTMLElement, payload: Payload, cb: HandoffCallbacks): Promise<() => void> {
   const config = {
     environment: payload.environment || "test",
     clientKey: payload.client_key,
-    session: payload.session,
+    session: payload.session ?? (payload.session_id ? { id: payload.session_id, sessionData: payload.session_data } : undefined),
     locale: payload.locale,
     onPaymentCompleted: () => cb.onDone(),
     onPaymentFailed: () => cb.onDone(),

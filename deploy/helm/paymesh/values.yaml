@@ -12,7 +12,8 @@
 #
 # Database roles (docs/operations/database-roles.md): `database-url` is the restricted role api and worker pods use
 # (NOSUPERUSER NOBYPASSRLS, not the table owner: row-level security and the audit triggers do not bind a superuser);
-# `migration-database-url` is the schema owner, used only by the migration Job. Database TLS: use sslmode=verify-full.
+# `migration-database-url` is the schema owner, used only by the migration Job. Database TLS: use sslmode=verify-full;
+# in production PayMesh refuses a remote database whose certificate it cannot verify (config.databaseRequireVerifiedTls).
 # sslrootcert=system verifies against the image's public CA bundle; for a private CA (RDS, Cloud SQL, your own) mount
 # the CA with extraVolumes/extraVolumeMounts and point sslrootcert at it. sslmode=require encrypts without verifying
 # the server, and `paymesh doctor` warns about it.
@@ -49,6 +50,11 @@ config:
   # -- PAYMESH_DATABASE_MAX_CONNS: pool size per pod. Size PostgreSQL max_connections for
   # (api replicas + worker replicas + migration job) x this value, or use PgBouncer in transaction mode.
   databaseMaxConns: 20
+  # -- PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS: refuse to start when the database URLs reach a server without verifying its
+  # certificate (sslmode below verify-ca). Empty (default): PayMesh's own default, true with environmentMode production
+  # and false with development. Set false only for an in-cluster database on a network you trust (for example a service
+  # mesh with mutual TLS), and prefer sslmode=verify-full with the server's CA (extraVolumes) instead.
+  databaseRequireVerifiedTls: null
   # -- PAYMESH_KEK_PROVIDER: file (master key Secret, default) | vault_transit | env.
   kekProvider: file
   vault:
@@ -57,6 +63,17 @@ config:
     addr: ""
     # -- PAYMESH_VAULT_TRANSIT_KEY (kekProvider=vault_transit).
     transitKey: ""
+  email:
+    # -- PAYMESH_EMAIL_TRANSPORT: off | smtp. E-mail carries password resets, invitations and security notices.
+    transport: "off"
+    # -- PAYMESH_EMAIL_FROM, e.g. "PayMesh <payments@example.com>" (transport=smtp).
+    from: ""
+    # -- PAYMESH_SMTP_ADDR, host:port (transport=smtp). With networkPolicy on, allow the relay in networkPolicy.egress.extra.
+    smtpAddr: ""
+    # -- PAYMESH_SMTP_TLS: starttls | implicit.
+    smtpTls: starttls
+    # -- PAYMESH_SMTP_USERNAME. When set, the Secret needs the key smtp-password (secrets.smtpPassword).
+    smtpUsername: ""
   # -- PAYMESH_LOG_LEVEL: debug | info | warn | error.
   logLevel: info
   # -- PAYMESH_SANDBOX_ENABLED. Never enable on an installation that serves live traffic only.
@@ -108,7 +125,8 @@ metrics:
 
 secrets:
   # -- Existing Secret with keys `database-url`, `master-key` (32 raw bytes) and `secret-pepper`; optionally
-  # `migration-database-url` (see migrations.databaseUrlKey) and `metrics-token` (see metrics.requireToken).
+  # `migration-database-url` (see migrations.databaseUrlKey), `metrics-token` (see metrics.requireToken) and, only
+  # during a pepper rotation, `secret-pepper-previous` (the old pepper, docs/operations/pepper-rotation.md).
   # Recommended: create it out of band (External Secrets, Sealed Secrets, Vault) so the master key never
   # lives in Helm values or release history.
   existingSecret: ""
@@ -117,14 +135,19 @@ secrets:
   databaseUrl: ""
   # -- Base64 of exactly 32 random bytes (`openssl rand -base64 32`). Stored decoded (raw bytes) in the Secret.
   masterKey: ""
-  # -- Base64 of >= 32 random bytes (`openssl rand -base64 32`). Changing it invalidates every API key. Production refuses
-  # the example values published in this repository (including ci/test-values.yaml).
+  # -- Base64 of >= 32 random bytes (`openssl rand -base64 32`). Changing it without secretPepperPrevious invalidates every
+  # API key. Production refuses the example values published in this repository (including ci/test-values.yaml).
   secretPepper: ""
+  # -- Only during a pepper rotation: the old secretPepper, stored as `secret-pepper-previous`
+  # (docs/operations/pepper-rotation.md).
+  secretPepperPrevious: ""
   # -- Optional DSN of the schema owner, stored as `migration-database-url` and used only by the migration Job; databaseUrl
   # is then the restricted application role (docs/operations/database-roles.md).
   migrationDatabaseUrl: ""
   # -- Token for metrics.requireToken, stored as `metrics-token` (`openssl rand -hex 32`).
   metricsToken: ""
+  # -- SMTP relay password, stored as `smtp-password` (config.email.smtpUsername).
+  smtpPassword: ""
   # -- Enterprise: name of a Secret with key `license` mounted as PAYMESH_LICENSE_FILE.
   licenseSecret: ""
 

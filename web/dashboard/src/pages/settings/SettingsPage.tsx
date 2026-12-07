@@ -3,14 +3,15 @@ import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { audit, auth, exportsApi, license, users } from '../../api/endpoints';
+import { RequireMfaSetting } from './RequireMfaSetting';
+import { SecurityTab } from './SecurityTab';
 import { useCursorList } from '../../api/pagination';
-import type { AuditEvent, AuditVerifyResult, DashboardSession, DataExport, MfaSetupResponse, Tenant, User } from '../../api/types';
+import type { AuditEvent, AuditVerifyResult, DashboardSession, DataExport, Tenant, User } from '../../api/types';
 import { Badge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { CheckboxGroup, SelectField, TextAreaField, TextField } from '../../components/Field';
-import { PasswordField } from '../../components/PasswordField';
-import { Callout, CopyButton, DescriptionList, JsonViewer, Mono, PageHeader, SecretOnceDialog, Section } from '../../components/Misc';
+import { Callout, DescriptionList, JsonViewer, Mono, PageHeader, SecretOnceDialog, Section } from '../../components/Misc';
 import { EmptyState, ErrorState, Loading, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
@@ -86,6 +87,15 @@ function TenantTab() {
   );
 }
 
+function AccountTab() {
+  return (
+    <>
+      <TenantTab />
+      <RequireMfaSetting />
+    </>
+  );
+}
+
 function UsersTab() {
   const { user: me } = useSession();
   const canManage = useCan('users:manage');
@@ -107,7 +117,7 @@ function UsersTab() {
     onSuccess: (u: User) => {
       setInviting(false);
       setInvite({ email: '', role: 'developer' });
-      // PayMesh does not send email: the one-time link must be shared by the inviter.
+      // Shown once, also when the server e-mails it (invite_emailed): the inviter can pass it on.
       if (u.invite_url) setInvited(u);
     },
   });
@@ -225,7 +235,12 @@ function UsersTab() {
         secret={invited?.invite_url}
         description={
           <>
-            Send this link to <strong>{invited?.email}</strong> over a channel you trust. The link lets them join as{' '}
+            {invited?.invite_emailed ? (
+              <>We e-mailed this link to <strong>{invited.email}</strong>. You can also send it yourself over a channel you trust.</>
+            ) : (
+              <>Send this link to <strong>{invited?.email}</strong> over a channel you trust.</>
+            )}{' '}
+            The link lets them join as{' '}
             <strong>{humanize(invited?.role)}</strong>, with a new password, or with their existing PayMesh password if they already have an
             account. It expires in 72 hours.
           </>
@@ -430,78 +445,6 @@ function LicenseTab() {
   );
 }
 
-function SecurityTab() {
-  const { user, establish } = useSession();
-  const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
-  const [setup, setSetup] = useState<MfaSetupResponse | null>(null);
-  const [code, setCode] = useState('');
-  const change = useApiMutation({
-    fn: (b: { current_password: string; new_password: string }) => auth.changePassword(b),
-    successMessage: 'Password changed.',
-    onSuccess: () => setPw({ current: '', next: '', confirm: '' }),
-  });
-  const mfaSetup = useApiMutation({ fn: () => auth.mfaSetup(), onSuccess: (r) => setSetup(r) });
-  const mfaEnable = useApiMutation({
-    fn: (c: string) => auth.mfaEnable(c),
-    successMessage: 'Two-factor authentication enabled. You will need a code at your next sign-in.',
-    onSuccess: () => {
-      setSetup(null);
-      setCode('');
-      // Refresh the session so the UI reflects mfa_enabled.
-      auth.session().then(establish, () => undefined);
-    },
-  });
-  const pwChars = [...pw.next].length;
-  const pwError = pw.next && pwChars < 12 ? 'Use at least 12 characters' : pwChars > 128 ? 'Use at most 128 characters' : pw.confirm && pw.confirm !== pw.next ? 'Passwords do not match' : null;
-  return (
-    <div className="grid-2">
-      <Section title="Change password" id="sec-pw">
-        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!pwError) change.mutate({ current_password: pw.current, new_password: pw.next }); }}>
-          <PasswordField label="Current password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required />
-          <PasswordField label="New password" autoComplete="new-password" meter value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required minLength={12} />
-          <PasswordField label="Confirm new password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required error={pwError} />
-          <div className="form-actions">
-            <Button type="submit" variant="primary" loading={change.isPending} disabled={Boolean(pwError) || !pw.current || !pw.next}>
-              Change password
-            </Button>
-          </div>
-        </form>
-      </Section>
-      <Section title="Two-factor authentication" id="sec-mfa">
-        {user?.mfa_enabled ? (
-          <p><Badge tone="success">Enabled</Badge> Your account requires an authenticator code at sign-in.</p>
-        ) : setup ? (
-          <form className="form" onSubmit={(e) => { e.preventDefault(); mfaEnable.mutate(code); }}>
-            <p>Add this account to your authenticator app using the setup key, then enter the 6-digit code.</p>
-            <div className="secret-box">
-              <Mono>{setup.secret}</Mono>
-              <CopyButton value={setup.secret} label="Copy setup key" />
-            </div>
-            <details>
-              <summary>Show otpauth URL</summary>
-              <p className="mono break small">{setup.otpauth_url}</p>
-            </details>
-            <TextField label="Authenticator code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} required />
-            <div className="form-actions">
-              <Button onClick={() => setSetup(null)}>Cancel</Button>
-              <Button type="submit" variant="primary" loading={mfaEnable.isPending} disabled={code.length !== 6}>
-                Enable 2FA
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <>
-            <p><Badge tone="warning">Off</Badge> Protect your account with a time-based one-time code.</p>
-            <Button variant="primary" onClick={() => mfaSetup.mutate()} loading={mfaSetup.isPending}>
-              Set up 2FA
-            </Button>
-          </>
-        )}
-      </Section>
-    </div>
-  );
-}
-
 /** The signed-in user's own dashboard sessions; any other than this one can be signed out. */
 function ActiveSessions() {
   const q = useQuery({ queryKey: ['auth-sessions'], queryFn: () => auth.sessions() });
@@ -568,7 +511,7 @@ export default function SettingsPage() {
         value={tab}
         onChange={(t) => navigate(`/settings/${t}`)}
         items={[
-          { id: 'tenant', label: 'Account', content: <TenantTab /> },
+          { id: 'tenant', label: 'Account', content: <AccountTab /> },
           { id: 'users', label: 'Users & roles', content: <UsersTab /> },
           { id: 'audit', label: 'Audit log', content: <AuditTab /> },
           { id: 'exports', label: 'Data export', content: <ExportsTab /> },

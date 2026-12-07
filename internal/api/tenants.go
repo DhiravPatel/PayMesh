@@ -101,7 +101,7 @@ var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 var countryRe = regexp.MustCompile(`^[A-Z]{2}$`)
 
 // dangerousSettings may only be changed by owners (tenant:dangerous), REQ-SM-003.
-var dangerousSettings = []string{"auto_refund_duplicates"}
+var dangerousSettings = []string{"auto_refund_duplicates", "require_mfa"}
 
 // mergeSettings applies a JSON merge patch (null deletes a key) to the stored settings and
 // validates the result. It returns the merged document and the names of changed keys.
@@ -207,6 +207,11 @@ func (s *Server) updateTenant(w http.ResponseWriter, r *http.Request) error {
 					if k == d && !p.Can(auth.ScopeTenantDangerous) {
 						return apierr.Param("permission_denied", "settings."+k, "only the account owner can change %s", k)
 					}
+				}
+				// The owner must pass the requirement too, with a factor verified in this session.
+				// Checked for relaxing it as well: a session that only proved a password must not.
+				if k == "require_mfa" && !p.MFAVerified {
+					return apierr.Transition("set up two-step verification for your own account, or confirm it, before you change require_mfa")
 				}
 			}
 			if len(changed) > 0 {

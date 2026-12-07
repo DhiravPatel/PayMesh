@@ -65,7 +65,11 @@ export type Role = Open<'owner' | 'admin' | 'developer' | 'finance' | 'support' 
 export interface SessionUser {
   id: Id;
   email: string;
+  name?: string;
+  /** The account has a second factor (authenticator app or security key). */
   mfa_enabled: boolean;
+  /** The authenticator app (TOTP) is on. */
+  totp_enabled?: boolean;
 }
 
 export interface Membership {
@@ -74,21 +78,106 @@ export interface Membership {
   role: Role;
 }
 
+/** Tenant setting settings.require_mfa: which members must use two-step verification. */
+export type RequireMfa = Open<'off' | 'admins' | 'all'>;
+
 export interface SessionResponse {
   user: SessionUser;
   memberships: Membership[];
   csrf_token: string;
+  tenant_id?: Id;
+  environment?: Environment;
+  role?: Role;
+  /** The session was confirmed with a second factor (at sign-in or by re-authentication). */
+  mfa_verified?: boolean;
+  /** Gate: the user must choose a new password before anything else (e.g. the generated owner password). */
+  password_change_required?: boolean;
+  /** Gate: the session's account requires two-step verification for this member and the session is not verified. */
+  mfa_enrollment_required?: boolean;
+  tenant_require_mfa?: RequireMfa;
 }
 
-export interface LoginRequest {
+/** A second factor kind listed in error.details.mfa_methods of 401 mfa_required. */
+export type MfaMethod = Open<'totp' | 'webauthn' | 'recovery_code'>;
+
+// WebAuthn JSON shapes (WebAuthn Level 3 *JSON types): every binary value is base64url without padding.
+export interface WebAuthnCredentialDescriptorJSON {
+  type: string;
+  id: string;
+  transports?: string[];
+}
+
+/** PublicKeyCredentialRequestOptionsJSON, as sent in error.details.webauthn. */
+export interface WebAuthnRequestOptionsJSON {
+  challenge: string;
+  rpId?: string;
+  timeout?: number;
+  userVerification?: string;
+  allowCredentials?: WebAuthnCredentialDescriptorJSON[];
+}
+
+/** PublicKeyCredentialCreationOptionsJSON (POST /v1/auth/webauthn/register/options → publicKey). */
+export interface WebAuthnCreationOptionsJSON {
+  challenge: string;
+  rp: { id?: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: { type: string; alg: number }[];
+  timeout?: number;
+  excludeCredentials?: WebAuthnCredentialDescriptorJSON[];
+  authenticatorSelection?: { authenticatorAttachment?: string; residentKey?: string; requireResidentKey?: boolean; userVerification?: string };
+  attestation?: string;
+}
+
+/** A new credential (navigator.credentials.create), serialised for POST /v1/auth/webauthn/register. */
+export interface WebAuthnRegistrationJSON {
+  id: string;
+  rawId: string;
+  type: string;
+  response: { clientDataJSON: string; attestationObject: string; transports?: string[] };
+  authenticatorAttachment?: string;
+  clientExtensionResults: Record<string, unknown>;
+}
+
+/** An assertion (navigator.credentials.get), sent as the `webauthn` second factor. */
+export interface WebAuthnAssertionJSON {
+  id: string;
+  rawId: string;
+  type: string;
+  response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle?: string };
+  authenticatorAttachment?: string;
+  clientExtensionResults: Record<string, unknown>;
+}
+
+/** error.details of 401 mfa_required. */
+export interface MfaRequiredDetails {
+  mfa_methods?: MfaMethod[];
+  webauthn?: WebAuthnRequestOptionsJSON;
+}
+
+/** Exactly one of these accompanies a request that needs a second factor. */
+export interface SecondFactor {
+  totp_code?: string;
+  recovery_code?: string;
+  webauthn?: WebAuthnAssertionJSON;
+}
+
+export interface LoginRequest extends SecondFactor {
   email: string;
   password: string;
-  totp_code?: string;
 }
 
-export interface ReauthRequest {
+export interface ReauthRequest extends SecondFactor {
   password: string;
-  totp_code?: string;
+}
+
+export interface AcceptInvitationRequest extends SecondFactor {
+  token: string;
+  password: string;
+}
+
+export interface ResetPasswordRequest extends SecondFactor {
+  token: string;
+  password: string;
 }
 
 export interface ReauthResponse {
@@ -98,6 +187,45 @@ export interface ReauthResponse {
 export interface MfaSetupResponse {
   secret: string;
   otpauth_url: string;
+}
+
+/** POST /v1/auth/mfa/enable: recovery codes when this enrolment created the account's first ones. */
+export interface MfaEnableResponse {
+  recovery_codes?: string[];
+}
+
+export interface RecoveryCodesResponse {
+  recovery_codes: string[];
+}
+
+export interface SecurityKey {
+  id: Id;
+  object: 'security_key';
+  name: string;
+  created_at: Timestamp;
+  last_used_at: Timestamp | null;
+  /** The credential is synced (a passkey backed up by its provider). */
+  backed_up: boolean;
+  transports: string[];
+}
+
+/** GET /v1/auth/mfa */
+export interface MfaStatus {
+  object: 'mfa_status';
+  totp_enabled: boolean;
+  recovery_codes_remaining: number;
+  /** The server has a WebAuthn relying party id (security keys can be used). */
+  webauthn_available: boolean;
+  security_keys: SecurityKey[];
+}
+
+export interface WebAuthnRegisterOptionsResponse {
+  publicKey: WebAuthnCreationOptionsJSON;
+}
+
+export interface WebAuthnRegisterResponse {
+  security_key: SecurityKey;
+  recovery_codes?: string[];
 }
 
 /** One of the signed-in user's own sessions (GET /v1/auth/sessions). */
@@ -966,6 +1094,8 @@ export interface User {
   refund_limit?: number | null;
   /** One-time invitation link, returned only by the request that created the invitation. */
   invite_url?: string;
+  /** The server also e-mails invite_url to the invited address. */
+  invite_emailed?: boolean;
 }
 
 export interface Tenant {

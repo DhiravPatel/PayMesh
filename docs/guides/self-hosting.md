@@ -99,10 +99,11 @@ override `paymesh.yaml`; startup fails closed on invalid configuration.
 | Variable | Production guidance |
 |---|---|
 | `PAYMESH_ENVIRONMENT_MODE` | `production` (default). `development` enables the sandbox by default and permits an `http://` public URL. |
-| `PAYMESH_DATABASE_URL` | PostgreSQL 15+ DSN for the application role (not a superuser, no `BYPASSRLS`; migrations run as a separate owner role, see [database roles](../operations/database-roles.md)), with `sslmode=verify-full` where the network is shared |
+| `PAYMESH_DATABASE_URL` | PostgreSQL 15+ DSN for the application role (not a superuser, no `BYPASSRLS`; migrations run as a separate owner role, see [database roles](../operations/database-roles.md)), with `sslmode=verify-full` unless the database is on the same host. Production refuses an unverified remote connection (`PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS`, see [TLS to PostgreSQL](../operations/database-roles.md#tls-to-postgresql)) |
 | `PAYMESH_PUBLIC_BASE_URL` | External HTTPS URL |
 | `PAYMESH_KEK_PROVIDER` / `PAYMESH_MASTER_KEY_FILE` | `file` with a 32-byte key file, mode `0400`, owned by the service user; or `vault_transit` |
-| `PAYMESH_SECRET_PEPPER` | Required in production. Server pepper for API key verifiers (at least 32 random bytes, base64). Changing it invalidates every API key, so back it up. |
+| `PAYMESH_SECRET_PEPPER` | Required in production. Server pepper for API key verifiers and dashboard passwords (at least 32 random bytes, base64). Back it up, and change it only with `PAYMESH_SECRET_PEPPER_PREVIOUS` ([rotating the secret pepper](../operations/pepper-rotation.md)): without it every API key stops working. |
+| `PAYMESH_EMAIL_TRANSPORT`, `PAYMESH_EMAIL_FROM`, `PAYMESH_SMTP_*` | `smtp` with your relay. Without it nobody can reset a password themselves or hears about changes to their account ([e-mail settings](../reference/configuration.md#e-mail-and-security-keys)) |
 | `PAYMESH_SANDBOX_ENABLED` | `false` in production |
 | `PAYMESH_TRUSTED_PROXIES` | Your proxy CIDRs only |
 | `PAYMESH_SESSION_SECURE_COOKIE` | `true` (automatic when the public URL is HTTPS) |
@@ -129,6 +130,9 @@ key and the audit key. Backups made before the change stay encrypted under the p
 store for as long as you retain those backups (30 days by default), and restore them with
 `paymesh backup restore --old-master-key-file <previous key>`. `paymesh keys reindex-lookups --all --rotate` replaces the keys behind e-mail and phone
 search hashes (see the [threat model](../security/threat-model.md), "Key hierarchy and rotation").
+Replace `PAYMESH_SECRET_PEPPER` with the procedure in
+[rotating the secret pepper](../operations/pepper-rotation.md); `paymesh keys pepper-status` shows
+what still depends on the old one.
 
 ## Operations
 
@@ -158,6 +162,10 @@ search hashes (see the [threat model](../security/threat-model.md), "Key hierarc
   same values (hash and MAC as 16-digit prefixes) every hour, so shipped logs keep one. Save
   either in a file and run `paymesh audit verify --anchor <file>`: the anchored event must still
   be in the chain, unchanged.
+- Locked-out users: with e-mail on, users reset their own password. `paymesh users
+  password-reset-link --email <address>` prints a one-time link for servers without e-mail, and
+  `paymesh users reset-mfa --email <address>` removes every second factor of a user who lost
+  them all. Check who is asking first, over a channel you already trust. Both are audited.
 - Upgrades: [upgrading](upgrading.md).
 - Incidents: [runbooks](../operations/runbooks/README.md). SLO guidance:
   [SLOs](../operations/slo.md).

@@ -114,6 +114,10 @@ optionally with "dbKey" (the Secret key of PAYMESH_DATABASE_URL, default databas
       key: {{ .dbKey | default "database-url" }}
 - name: PAYMESH_DATABASE_MAX_CONNS
   value: {{ $v.config.databaseMaxConns | quote }}
+{{- if not (kindIs "invalid" $v.config.databaseRequireVerifiedTls) }}
+- name: PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS
+  value: {{ $v.config.databaseRequireVerifiedTls | quote }}
+{{- end }}
 - name: PAYMESH_KEK_PROVIDER
   value: {{ $v.config.kekProvider | quote }}
 {{- if eq $v.config.kekProvider "file" }}
@@ -131,6 +135,32 @@ optionally with "dbKey" (the Secret key of PAYMESH_DATABASE_URL, default databas
     secretKeyRef:
       name: {{ include "paymesh.secretName" .ctx }}
       key: secret-pepper
+{{- /* Present only during a pepper rotation (docs/operations/pepper-rotation.md). */}}
+- name: PAYMESH_SECRET_PEPPER_PREVIOUS
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "paymesh.secretName" .ctx }}
+      key: secret-pepper-previous
+      optional: true
+{{- if eq $v.config.email.transport "smtp" }}
+- name: PAYMESH_EMAIL_TRANSPORT
+  value: smtp
+- name: PAYMESH_EMAIL_FROM
+  value: {{ $v.config.email.from | quote }}
+- name: PAYMESH_SMTP_ADDR
+  value: {{ $v.config.email.smtpAddr | quote }}
+- name: PAYMESH_SMTP_TLS
+  value: {{ $v.config.email.smtpTls | quote }}
+{{- if $v.config.email.smtpUsername }}
+- name: PAYMESH_SMTP_USERNAME
+  value: {{ $v.config.email.smtpUsername | quote }}
+- name: PAYMESH_SMTP_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "paymesh.secretName" .ctx }}
+      key: smtp-password
+{{- end }}
+{{- end }}
 - name: PAYMESH_DATA_DIR
   value: /var/lib/paymesh
 - name: PAYMESH_LOG_LEVEL
@@ -280,6 +310,9 @@ lifecycle:
 {{- $sum := printf "%s|%s|%s" .Values.secrets.databaseUrl .Values.secrets.masterKey .Values.secrets.secretPepper }}
 {{- if or .Values.secrets.migrationDatabaseUrl .Values.secrets.metricsToken }}
 {{- $sum = printf "%s|%s|%s" $sum .Values.secrets.migrationDatabaseUrl .Values.secrets.metricsToken }}
+{{- end }}
+{{- with .Values.secrets.secretPepperPrevious }}
+{{- $sum = printf "%s|previous-pepper|%s" $sum . }}
 {{- end }}
 checksum/secret: {{ $sum | sha256sum }}
 {{- end }}

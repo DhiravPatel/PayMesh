@@ -36,7 +36,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 ## How to fix
 
-- Call `POST /v1/auth/reauth` with `{password, totp_code?}` and retry the original request. The dashboard does this automatically.
+- Call `POST /v1/auth/reauth` with the password (and a second factor when the account has one) and retry the original request. The dashboard does this automatically.
 
 ## Related codes
 

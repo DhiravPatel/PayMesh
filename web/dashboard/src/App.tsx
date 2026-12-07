@@ -11,6 +11,10 @@ import { AppShell } from './layout/AppShell';
 
 const Login = lazy(() => import('./pages/Login'));
 const AcceptInvite = lazy(() => import('./pages/AcceptInvite'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const PasswordChangeGate = lazy(() => import('./pages/Gates').then((m) => ({ default: m.PasswordChangeGate })));
+const MfaGate = lazy(() => import('./pages/Gates').then((m) => ({ default: m.MfaGate })));
 const Home = lazy(() => import('./pages/Home'));
 const PaymentsList = lazy(() => import('./pages/payments/PaymentsList'));
 const PaymentDetail = lazy(() => import('./pages/payments/PaymentDetail'));
@@ -64,12 +68,16 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * The signed-in app. While the session must pass a gate (choose a new password, then set up
+ * two-step verification) the gate screen replaces the dashboard on every route.
+ */
 function AuthedShell() {
-  const { user } = useSession();
+  const { passwordChangeRequired, mfaEnrollmentRequired } = useSession();
   return (
     <RequireAuth>
-      <ReauthProvider mfaEnabled={user?.mfa_enabled ?? false}>
-        <AppShell />
+      <ReauthProvider>
+        {passwordChangeRequired ? <PasswordChangeGate /> : mfaEnrollmentRequired ? <MfaGate /> : <AppShell />}
       </ReauthProvider>
     </RequireAuth>
   );
@@ -90,6 +98,8 @@ export function AppRoutes() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/accept-invite" element={<AcceptInvite />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route element={<AuthedShell />}>
           <Route index element={<Home />} />
           <Route path="payments" element={<PaymentsList />} />

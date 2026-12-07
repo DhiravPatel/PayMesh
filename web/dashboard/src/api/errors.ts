@@ -1,4 +1,4 @@
-import type { ApiErrorBody, ProviderErrorInfo } from './types';
+import type { ApiErrorBody, MfaMethod, ProviderErrorInfo, WebAuthnRequestOptionsJSON } from './types';
 
 /**
  * Error raised for every non-2xx response (and for network failures, with
@@ -39,6 +39,32 @@ export class ApiError extends Error {
   get isUnauthenticated(): boolean {
     return this.status === 401;
   }
+
+  /** 403 password_change_required / mfa_enrollment_required: the session must pass a gate first. */
+  get isSessionGate(): boolean {
+    return this.status === 403 && (this.code === 'password_change_required' || this.code === 'mfa_enrollment_required');
+  }
+}
+
+/** What a 401 mfa_required asks for: the account's methods and, for security keys, a single-use challenge. */
+export interface MfaChallenge {
+  methods: MfaMethod[];
+  webauthn: WebAuthnRequestOptionsJSON | null;
+}
+
+/**
+ * Reads error.details of a 401 mfa_required (mfa_methods, webauthn). Returns null for any other
+ * error. A server that sends no details is treated as authenticator-app only (the API before
+ * security keys and recovery codes).
+ */
+export function mfaChallengeOf(e: unknown): MfaChallenge | null {
+  if (!isApiError(e) || e.code !== 'mfa_required') return null;
+  const d = e.details ?? {};
+  const raw = Array.isArray(d.mfa_methods) ? d.mfa_methods.filter((m): m is string => typeof m === 'string') : [];
+  const w = d.webauthn;
+  const webauthn =
+    w && typeof w === 'object' && typeof (w as { challenge?: unknown }).challenge === 'string' ? (w as WebAuthnRequestOptionsJSON) : null;
+  return { methods: raw.length ? raw : ['totp'], webauthn };
 }
 
 export function isApiError(e: unknown): e is ApiError {

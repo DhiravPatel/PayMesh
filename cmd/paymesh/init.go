@@ -21,7 +21,11 @@ import (
 // provider points at a missing file, applies migrations, and creates the first organization,
 // tenant, owner user and test API keys. Secrets are printed once and never stored in clear.
 // Running it again is safe: an existing tenant with the same name is reused.
-func cmdInit(ctx context.Context, args []string) error {
+func cmdInit(ctx context.Context, args []string) error { return runInit(ctx, args, true) }
+
+// runInit is cmdInit. With changeGenerated the owner must replace a generated password at the
+// first sign-in, because it was printed to a terminal or a deployment log (ASVS V2.3.1).
+func runInit(ctx context.Context, args []string, changeGenerated bool) error {
 	fs := newFlags("init", "--admin-email <email> [flags]")
 	file := fs.String("config", "", "config file")
 	tenantName := fs.String("tenant-name", "Default", "name of the first tenant")
@@ -114,6 +118,11 @@ func cmdInit(ctx context.Context, args []string) error {
 			if owner, err = auth.CreateUser(ctx, tx, *adminEmail, "", pw, tenantID, "owner"); err != nil {
 				return err
 			}
+			if generated && changeGenerated {
+				if _, err := tx.Exec(ctx, `UPDATE users SET must_change_password = true WHERE id = $1`, owner.ID); err != nil {
+					return err
+				}
+			}
 		default:
 			return err
 		}
@@ -148,7 +157,11 @@ func cmdInit(ctx context.Context, args []string) error {
 	if owner != nil {
 		stdout("  Owner user:           %s\n", owner.Email)
 		if generated {
-			stdout("  Owner password:       %s   (shown once — change it after the first login)\n", pw)
+			hint := "shown once"
+			if changeGenerated {
+				hint = "shown once — you choose a new one at the first sign-in"
+			}
+			stdout("  Owner password:       %s   (%s)\n", pw, hint)
 		}
 	} else {
 		stdout("  Owner user:           %s (existing user; password unchanged)\n", strings.ToLower(*adminEmail))

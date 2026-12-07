@@ -37,7 +37,12 @@ func (s *Server) route(pattern string, pol RoutePolicy, h http.Handler) http.Han
 			return
 		}
 
+		// Security notices name the browser and address a change came from.
+		r = r.WithContext(auth.WithClient(r.Context(), auth.Client{IP: httpx.ClientIP(r).String(), UserAgent: truncate(r.UserAgent(), 512)}))
 		p, err := s.authenticate(r, pol)
+		if err == nil {
+			err = sessionGate(p, pattern)
+		}
 		if err != nil {
 			httpx.Error(w, r, err)
 			return

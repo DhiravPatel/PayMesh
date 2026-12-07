@@ -18,7 +18,9 @@ if (!process.env.PAYMESH_E2E_LOCAL_DIR) {
   const port = process.env.PAYMESH_E2E_PORT ?? String(20000 + Math.floor(Math.random() * 20000));
   process.env.PAYMESH_E2E_PORT = port;
   // The existing live smoke test (e2e/smoke.spec.ts) runs against the local server too.
-  process.env.PAYMESH_E2E_URL = `http://127.0.0.1:${port}`;
+  // localhost, not 127.0.0.1: a WebAuthn relying party id cannot be an IP address. The server
+  // itself still listens on 127.0.0.1 only.
+  process.env.PAYMESH_E2E_URL = `http://localhost:${port}`;
   process.env.PAYMESH_E2E_EMAIL = LOCAL_OWNER_EMAIL;
   process.env.PAYMESH_E2E_PASSWORD = LOCAL_PASSWORD;
 }

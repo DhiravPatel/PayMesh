@@ -33,24 +33,24 @@ access control, cryptography or a public endpoint. The
 
 | Status | Before fixes | Now |
 |---|---|---|
-| Pass | 119 | 170 |
-| Partial | 69 | 40 |
-| Fail | 25 | 3 |
-| N/A | 37 | 37 |
+| Pass | 119 | 187 |
+| Partial | 69 | 31 |
+| Fail | 25 | 0 |
+| N/A | 37 | 32 |
 | Process | 9 | 9 |
 | **Total** | 259 | 259 |
 
 | Chapter | Pass | Partial | Fail | N/A | Process |
 |---|---|---|---|---|---|
-| V1 Architecture, Design and Threat Modeling | 28 | 4 | 0 | 0 | 6 |
-| V2 Authentication | 26 | 3 | 3 | 20 | 1 |
+| V1 Architecture, Design and Threat Modeling | 32 | 0 | 0 | 0 | 6 |
+| V2 Authentication | 35 | 1 | 0 | 16 | 1 |
 | V3 Session Management | 14 | 1 | 0 | 3 | 0 |
-| V4 Access Control | 7 | 2 | 0 | 0 | 0 |
-| V5 Validation, Sanitization and Encoding | 21 | 4 | 0 | 5 | 0 |
+| V4 Access Control | 8 | 1 | 0 | 0 | 0 |
+| V5 Validation, Sanitization and Encoding | 22 | 4 | 0 | 4 | 0 |
 | V6 Stored Cryptography | 11 | 1 | 0 | 1 | 0 |
 | V7 Error Handling and Logging | 11 | 1 | 0 | 0 | 0 |
 | V8 Data Protection | 9 | 5 | 0 | 0 | 1 |
-| V9 Communication | 1 | 6 | 0 | 0 | 0 |
+| V9 Communication | 3 | 4 | 0 | 0 | 0 |
 | V10 Malicious Code | 1 | 1 | 0 | 2 | 1 |
 | V11 Business Logic | 5 | 3 | 0 | 0 | 0 |
 | V12 Files and Resources | 13 | 1 | 0 | 1 | 0 |
@@ -78,7 +78,7 @@ both findings. Fix details are in [implementation notes §10.14](../dev/IMPLEMEN
 | A-11 | Low | Account enumeration: login timing and invitations revealed which addresses had accounts | Fixed | A dummy Argon2id hash runs on every failure path; inviting an existing address answers exactly like a new one and adds no membership until the user accepts | TestLoginFailuresTakeComparableTime, TestInviteExistingAccountRevealsNothingAndWaitsForConsent, TestInvitationAnswersAlikeAndAdoptsAbandonedAccounts |
 | A-12 | Low | Rolling an already-rolled key extended the old key's life | Fixed | A key can be rolled once (409 `state_transition_invalid` after that); the old key's expiry can only shrink | TestRollOnceNeverExtendsOldKey, TestRollAPIKeyTwiceRefused |
 | A-13 | Info | `GET /v1/admin/tenant` was open to restricted keys | Fixed | The route uses the admin access check; restricted keys get 403 | TestRBACRouteEnforcement |
-| A-14 | Info | Level 2 authentication requirements not met (not exploitable) | Partly fixed (see open gaps) | Maximum length 128; common-password list and optional breached-password check; peppered password hashes; show-password toggle and strength meter; REQ-SEC-004 parameter test; TOTP required when accepting an invitation to an MFA account. Not done: WebAuthn, notifications of security changes, MFA recovery codes | TestPasswordLengthLimits, TestArgon2idParametersMeetREQSEC004, TestPasswordPolicy, TestHIBPBreachCheck, TestPepperedPasswordHash, TestInvitationAcceptancePolicyAndMFA, PasswordField.test.tsx |
+| A-14 | Info | Level 2 authentication requirements not met (not exploitable) | Fixed | Maximum length 128; common-password list and optional breached-password check; peppered password hashes; show-password toggle and strength meter; REQ-SEC-004 parameter test; TOTP required when accepting an invitation to an MFA account; security keys, recovery codes, required MFA, self-service reset and e-mailed security notices (implementation notes §10.15) | TestPasswordLengthLimits, TestArgon2idParametersMeetREQSEC004, TestPasswordPolicy, TestHIBPBreachCheck, TestPepperedPasswordHash, TestInvitationAcceptancePolicyAndMFA, PasswordField.test.tsx |
 | B-1 | Medium | Anonymous checkout callers shared the merchant's Idempotency-Key namespace (key squatting, key-existence oracle) | Fixed | Keys sent with a checkout client secret are stored as `cs:<session>:<key>`; client secrets and secret URL queries are removed from stored responses | TestCheckoutIdempotencyNamespace, TestScrubStoredCheckoutSecret |
 | B-2 | Medium | Content-Type was not enforced, so a non-JSON media type bypassed the card-number filter (REQ-PCI-001) | Fixed | A non-empty API body must be `application/json` (415 `unsupported_media_type`); the card-number filter scans every non-multipart body | TestAPIBodiesMustBeJSON, TestFindPAN |
 | B-3 | Low | Login CSRF and forced logout through cross-site `text/plain` bodies | Fixed | Same fix as A-10 | TestCookieRoutesRefuseCrossSite |
@@ -114,18 +114,8 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 
 | Requirement | Status | Why |
 |---|---|---|
-| V1.6.1 | Partial | KEK, DEK, lookup and audit keys have a defined lifecycle. The secret pepper has none: changing it invalidates API keys, peppered dashboard passwords, page and CSRF tokens and blocklist hashes, and there is no dual-pepper path. |
-| V1.6.3 | Partial | KEK, DEK, lookup and audit keys are replaceable online. The pepper is not (see V1.6.1). |
-| V1.9.1 | Partial | A remote database without certificate verification is a doctor warning and a startup warning in production, not refused (C-10). Compose keeps `sslmode=disable` on its private bridge network. |
-| V1.9.2 | Partial | `sslmode=verify-full` is documented and checked by doctor, but `require` is still accepted (C-10). |
-| V2.2.3 | Fail | PayMesh has no e-mail or other notification channel, so users are not told about security-relevant changes; the changes are audited (A-14, open). |
-| V2.3.1 | Partial | Unused invitation tokens of the same tenant are deleted when one is accepted, and a token never resets an active account's password (A-2 fixed). The owner password generated by `init`/`sandbox start` still never expires. |
-| V2.3.2 | Fail | No WebAuthn or FIDO authenticator (A-14, open). |
-| V2.5.1 | Partial | PayMesh has no delivery channel; the admin forwards the link. |
-| V2.5.5 | Fail | No notification when a password or MFA setting changes: there is no notification channel (A-14, open). |
 | V2.8.5 | Partial | Reuse is neither logged as such nor notified. |
 | V3.7.1 | Partial | Test keys can no longer manage users or the tenant (A-1). Live secret keys, minted only by owners and admins, still do so without step-up: keys are machine credentials (spec 04 §4.11). |
-| V4.3.1 | Partial | MFA is optional; owners/admins cannot be required to use it; no WebAuthn (A-14). |
 | V4.3.3 | Partial | Refund limits are rolling 24 h totals and cannot be split (A-7 fixed). Four-eyes approval is an Enterprise feature that does not exist yet; API keys are exempt from step-up by design. |
 | V5.1.3 | Partial | Content-Type is enforced and NUL refused (B-2, B-6). Free-text fields (descriptions, names, addresses) still accept any other code point; they are stored and output-encoded, not allow-listed. |
 | V5.1.4 | Partial | NUL is refused everywhere. There is no allowed-character definition for free text. |
@@ -140,11 +130,9 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V8.3.8 | Partial | Customer records are kept until the merchant erases them; there is no automatic age-based purge of customers or payment details. |
 | V9.1.1 | Partial | The app listener is plain HTTP by design (TLS at the proxy). Helm `ingress.tls: []` by default (deploy/helm/paymesh/values.yaml), so a Helm install serves plain HTTP unless the operator adds TLS. Compose defaults to http://localhost (development). |
 | V9.1.2 | Partial | Configuration review only: no TLS scanner was available or run. Helm ingress ciphers depend on the operator's controller. |
-| V9.2.1 | Partial | Outbound HTTPS is verified. Database connections with `sslmode=require` are accepted with a warning (C-10). |
 | V9.2.2 | Partial | Plaintext remains possible for the database (warned), the OTLP exporter (`http://` accepted) and the app listener behind the proxy. |
-| V9.2.3 | Partial | Database connections are server-authenticated only with `verify-full`/`verify-ca`; other modes are warned about (C-10). |
 | V9.2.4 | Partial | Go outbound clients (providers, merchant webhooks, OTLP) do no revocation checking (crypto/tls has none). |
-| V10.3.2 | Partial | checkout.js loads provider SDKs from provider CDNs without SRI; no adapter sets `script_integrity` (C-11). There is no plugin host, so plugin signing does not apply yet. |
+| V10.3.2 | Partial | Adyen's versioned SDK is pinned with SRI. Razorpay, Cashfree and Stripe publish unversioned files that cannot be pinned (C-11). There is no plugin host, so plugin signing does not apply yet. |
 | V11.1.6 | Partial | When a link reaches `max_uses` its other open sessions are expired and Pay is refused on a used-up or inactive link (C-5). Payments already in flight when the link completes can still finish (known limitation). Mandate execution checks status without a lock (not reproduced). |
 | V11.1.7 | Partial | Nothing detects refund bursts, limit splitting by one user, replayed-webhook volume per connection, or repeated return-landing inquiries. |
 | V11.1.8 | Partial | No rule for rate-limit (429) or authentication-failure spikes, though `paymesh_http_requests_total` carries the status. |
@@ -152,7 +140,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V13.1.3 | Partial | Checkout client secrets travel in URLs: the hosted page and payment-link redirect use `?client_secret=`, the public checkout-session endpoints accept `client_secret` as a query parameter, and the payment page uses `?token=`. They are short-lived and session-scoped. |
 | V14.1.4 | Partial | docs/operations/known-limitations.md: Helm chart, Compose stack and goreleaser not executed end to end. |
 | V14.2.2 | Partial | The Compose stack defaults to development mode with the sandbox on, which the README documents; production refuses the example pepper (C-7 fixed). |
-| V14.2.3 | Partial | Provider SDKs load from provider CDNs without SRI; Razorpay/Cashfree/Stripe do not publish SRI, but Adyen's versioned SDK could be pinned and is not (C-11). |
+| V14.2.3 | Partial | Adyen's versioned SDK is pinned with SRI; Razorpay, Cashfree and Stripe do not publish files that can be (C-11). |
 | V14.2.6 | Partial | Adapters run in-process with full privileges; the egress allowlist is cooperative (enforced by the SDK client, not the OS). There is no out-of-process plugin host (C-11). |
 | V14.4.2 | Partial | JSON API responses carry no Content-Disposition; compensated by `Content-Security-Policy: default-src 'none'` and `nosniff` (internal/api/middleware.go). |
 | V14.5.1 | Partial | 405s are not logged or alerted distinctly. |
@@ -182,16 +170,16 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V1.5.2 | Input and Output Architecture | Pass | internal/httpx/httpx.go (encoding/json into typed structs, unknown fields rejected) | No native/gob deserialisation of client data. |
 | V1.5.3 | Input and Output Architecture | Pass | internal/httpx/httpx.go; domain validation in internal/payments/create.go, internal/customers/customers.go |  |
 | V1.5.4 | Input and Output Architecture | Pass | html/template in internal/checkout/pages.go and internal/api/sandbox.go; React escaping in web/dashboard; pgx parameters (ADR 0005) |  |
-| V1.6.1 | Cryptographic Architecture | Partial | docs/security/threat-model.md (key hierarchy and rotation); internal/config/security.go published-pepper denylist | KEK, DEK, lookup and audit keys have a defined lifecycle. The secret pepper has none: changing it invalidates API keys, peppered dashboard passwords, page and CSRF tokens and blocklist hashes, and there is no dual-pepper path. |
+| V1.6.1 | Cryptographic Architecture | Pass | docs/operations/pepper-rotation.md; internal/auth/pepper_rotation_test.go, internal/risk/pepper_rotation_test.go, TestKeysPepperStatusCLI | KEK, DEK, lookup and audit keys and the secret pepper have a defined lifecycle with a replacement procedure. |
 | V1.6.2 | Cryptographic Architecture | Pass | internal/vault (key file 0400/0600, Vault Transit over HTTPS); internal/config/security.go; TestProductionRefusesPublishedPepper, TestPublishedPeppersAreDenied | Production refuses the peppers published in the repository and a plain-HTTP Vault address (C-7, D-6). The pepper itself is an environment secret, which the configuration reference tells operators to take from a secret store. |
-| V1.6.3 | Cryptographic Architecture | Partial | internal/vault RotateDEK, ReencryptFields, DestroyRetired, RewrapAll; `paymesh keys rotate-dek`, `rewrap`, `reindex-lookups` | KEK, DEK, lookup and audit keys are replaceable online. The pepper is not (see V1.6.1). |
+| V1.6.3 | Cryptographic Architecture | Pass | docs/operations/pepper-rotation.md; internal/auth/pepper_rotation_test.go, internal/risk/pepper_rotation_test.go, TestKeysPepperStatusCLI | Every key is replaceable. Values keyed by the old pepper are accepted during a rotation and re-keyed when used; `paymesh keys pepper-status` tells when it can go. |
 | V1.6.4 | Cryptographic Architecture | Pass | web/dashboard/src/lib/session.tsx (CSRF only in memory); publishable keys only in checkout.js; checkout client secret is a per-session capability (internal/checkout/session.go) |  |
 | V1.7.1 | Errors, Logging and Auditing Architecture | Pass | cmd/paymesh/common.go (single slog JSON handler, UTC ts); internal/api/middleware.go observe |  |
 | V1.7.2 | Errors, Logging and Auditing Architecture | Process | Logs go to stderr as JSON for an external collector (common.go); deploy/caddy/Caddyfile stdout JSON | No log shipping is configured in the repo (compose observability has only Prometheus/Grafana). The operator is responsible. |
 | V1.8.1 | Data Protection and Privacy Architecture | Pass | docs/dev/IMPLEMENTATION_NOTES.md §10.14 (personal data and its copies); spec §9.6 | Derived copies are classified and protected: idempotency responses are encrypted, blocklist identifiers are HMACs with a mask, client secrets are not stored in replays (D-3, D-10). |
 | V1.8.2 | Data Protection and Privacy Architecture | Pass | idempotency_records.response_enc (vault EncryptField); blocklist_entries.value_hash; TestSealedReplay, TestBlocklistHashMatchingBackfillAndErasure | Every copy now has the protection of its source. |
-| V1.9.1 | Communications Architecture | Partial | proxy configs (TLS, HSTS); docs/operations/database-roles.md (TLS to PostgreSQL); `paymesh doctor` database TLS check; TestDatabaseTLSProblem | A remote database without certificate verification is a doctor warning and a startup warning in production, not refused (C-10). Compose keeps `sslmode=disable` on its private bridge network. |
-| V1.9.2 | Communications Architecture | Partial | see V1.9.1 | `sslmode=verify-full` is documented and checked by doctor, but `require` is still accepted (C-10). |
+| V1.9.1 | Communications Architecture | Pass | PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS; TestDatabaseTLSProblem, TestReportDatabaseTLS; docs/operations/database-roles.md | Production refuses a remote database connection that does not verify the server (C-10 fixed). An operator can turn that off for a private network, as the Compose stack needs for its bundled database. |
+| V1.9.2 | Communications Architecture | Pass | PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS; TestDatabaseTLSProblem, TestReportDatabaseTLS; docs/operations/database-roles.md | Production refuses `sslmode` below `verify-ca` for a remote database (C-10 fixed). |
 | V1.10.1 | Malicious Software Architecture | Process | git; CI on pull requests (.github/workflows/ci.yml) | No CODEOWNERS or branch-protection config in the repo. |
 | V1.11.1 | Business Logic Architecture | Pass | docs/dev/IMPLEMENTATION_NOTES.md; docs/adr/0001-0005; threat-model.md |  |
 | V1.11.2 | Business Logic Architecture | Pass | internal/audit/audit.go (advisory lock on chain); internal/vault/rotation_race_test.go TestDEKRotationWaitsForInFlightWriters; internal/vault/lookup_test.go TestReindexLookupsKeepsConcurrentAnonymisation | Scope checked: vault, audit and idempotency flows. |
@@ -221,25 +209,25 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V2.1.12 | Password Security | Pass | web/dashboard/src/components/PasswordField.tsx (Show/Hide toggle with aria-pressed); PasswordField.test.tsx | Login, re-authentication, change password and invitation acceptance let the user view the password (A-14). |
 | V2.2.1 | General Authenticator Security | Pass | internal/auth/users.go; internal/api/authapi.go; TestSecondFactorFailuresLockAccount, TestReauthAndMFAFailuresCountTowardsLockout | Ten failures of any check (password, TOTP at login, re-auth password or code, current password at change, MFA enable code) lock the account for 15 minutes; login is also limited per IP and per address (A-6). |
 | V2.2.2 | General Authenticator Security | N/A | no SMS/e-mail authenticators |  |
-| V2.2.3 | General Authenticator Security | Fail | audit events for password and MFA changes (internal/api/authapi.go) | PayMesh has no e-mail or other notification channel, so users are not told about security-relevant changes; the changes are audited (A-14, open). |
-| V2.3.1 | Authenticator Lifecycle | Partial | invitation token 256-bit, 72 h, single use, bound to one membership (internal/auth/invitations.go); TestStaleInvitationCannotResetActivePassword | Unused invitation tokens of the same tenant are deleted when one is accepted, and a token never resets an active account's password (A-2 fixed). The owner password generated by `init`/`sandbox start` still never expires. |
-| V2.3.2 | Authenticator Lifecycle | Fail | TOTP only (internal/auth/users.go) | No WebAuthn or FIDO authenticator (A-14, open). |
+| V2.2.3 | General Authenticator Security | Pass | internal/notify; internal/auth `notice`; TestSecondFactorsOverHTTP | Users are e-mailed about password, second-factor and recovery-code changes, lockouts and sign-ins from a new browser. Needs `PAYMESH_EMAIL_TRANSPORT=smtp`, which is off by default. |
+| V2.3.1 | Authenticator Lifecycle | Pass | cmd/paymesh/init.go; internal/api/mfaapi.go sessionGate; TestInitPasswordAndUsersCLI, TestPasswordChangeGate | A generated owner password can only be used to choose a new one. Local `sandbox start` installs are exempt. Unused invitations end after 72 hours (A-2 fixed). |
+| V2.3.2 | Authenticator Lifecycle | Pass | internal/webauthn; internal/auth/mfa.go; TestSecondFactorsOverHTTP; web/dashboard/e2e/account-security.spec.ts | Users can register their own FIDO2 security keys and passkeys as a second factor. |
 | V2.3.3 | Authenticator Lifecycle | N/A | no time-bound authenticators needing renewal |  |
 | V2.4.1 | Credential Storage | Pass | internal/auth/users.go Argon2id m=64 MiB, t=3, p=2; TestArgon2idParametersMeetREQSEC004 | REQ-SEC-004 is asserted by a unit test (A-14). |
 | V2.4.2 | Credential Storage | Pass | users.go (16-byte crypto/rand salt per hash) |  |
 | V2.4.3 | Credential Storage | N/A | PBKDF2 not used |  |
 | V2.4.4 | Credential Storage | N/A | bcrypt not used |  |
 | V2.4.5 | Credential Storage | Pass | internal/auth/password.go (HMAC-SHA256 under a key derived from PAYMESH_SECRET_PEPPER over the Argon2id output; legacy hashes upgraded at sign-in); TestPepperedPasswordHash, TestLegacyPasswordHashUpgrade, TestPepperUpgradeOnLoginAndPasswordChange, TestPasswordVerificationTimingParity | With a pepper configured, a database dump alone is not enough to test password guesses. Hashes made without a pepper (development) keep the legacy format and are upgraded on the next sign-in once a pepper is set (A-14). |
-| V2.5.1 | Credential Recovery | Partial | api/users.go (invite_url returned once to the inviting admin, token in fragment, no-store); idempotency scrubs `invite_url` (IMPLEMENTATION_NOTES §10.8) | PayMesh has no delivery channel; the admin forwards the link. |
+| V2.5.1 | Credential Recovery | Pass | internal/auth/reset.go; TestPasswordResetOverHTTP | Reset links hold a random single-use token valid 30 minutes; queued messages are encrypted. Invitation links are e-mailed too when e-mail is on. |
 | V2.5.2 | Credential Recovery | Pass | no hints / KBA |  |
 | V2.5.3 | Credential Recovery | Pass | no recovery flow reveals passwords |  |
 | V2.5.4 | Credential Recovery | Pass | cmd/paymesh `init --admin-email` required; serve.go (`admin@localhost` only in `sandbox start`, development mode, random password) |  |
-| V2.5.5 | Credential Recovery | Fail | audit events only | No notification when a password or MFA setting changes: there is no notification channel (A-14, open). |
-| V2.5.6 | Credential Recovery | N/A | no forgotten-password or recovery path exists | A lost password needs operator DB action. |
+| V2.5.5 | Credential Recovery | Pass | internal/auth `notice`; TestSecondFactorsOverHTTP | A change of any factor is e-mailed to the account's address when e-mail is configured. |
+| V2.5.6 | Credential Recovery | Pass | internal/auth/reset.go; TestPasswordResetOverHTTP | Self-service reset by e-mailed link; the second factor is still required. |
 | V2.5.7 | Credential Recovery | N/A | MFA cannot be reset or disabled (users.go) | Lost TOTP device needs operator DB action. |
-| V2.6.1 | Look-up Secret Verifier | N/A | no look-up secrets (recovery codes) |  |
-| V2.6.2 | Look-up Secret Verifier | N/A | no look-up secrets |  |
-| V2.6.3 | Look-up Secret Verifier | N/A | no look-up secrets |  |
+| V2.6.1 | Look-up Secret Verifier | Pass | internal/auth/factors.go; TestSecondFactorsOverHTTP | Each recovery code works once. |
+| V2.6.2 | Look-up Secret Verifier | Pass | internal/auth/factors.go | Recovery codes are random 16-character base32 values (80 bits). |
+| V2.6.3 | Look-up Secret Verifier | Pass | internal/auth/factors.go | Recovery codes are random, not derived from anything predictable. |
 | V2.7.1 | Out of Band Verifier | N/A | no out-of-band authenticators |  |
 | V2.7.2 | Out of Band Verifier | N/A | no OOB |  |
 | V2.7.3 | Out of Band Verifier | N/A | no OOB |  |
@@ -294,7 +282,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V4.1.5 | General Access Control Design | Pass | internal/auth/keys.go, internal/api/requestlogs.go (environment predicate in every statement); internal/testdb tenant guard; TestKeyStatementsFilterEnvironmentWithoutRLS, TestTenantGuardRejectsUnscopedStatements | Environment isolation of API keys and request logs no longer depends on RLS: the statements filter on environment themselves, and the test hook rejects statements that omit it (A-3). |
 | V4.2.1 | Operation Level Access Control | Pass | TestTenantIsolationTestPlan (TST-TEN-001..009); TestKeyAndRequestLogQueriesFilterEnvironment; TestListEnvironment, TestAuditEventsEnvironmentScope | Cross-tenant and cross-environment reads are refused, including under a database role that bypasses RLS (A-3, A-4 fixed). |
 | V4.2.2 | Operation Level Access Control | Pass | internal/api/route.go crossSite and the SameOrigin policy on login, logout and invitation acceptance; X-CSRF-Token on cookie requests; TestCookieRoutesRefuseCrossSite, TestDashboardCSRF | Cookie-issuing endpoints refuse cross-site requests (Sec-Fetch-Site, then Origin) and accept JSON bodies only (A-10, B-3). |
-| V4.3.1 | Other Access Control Considerations | Partial | authapi.go TOTP available | MFA is optional; owners/admins cannot be required to use it; no WebAuthn (A-14). |
+| V4.3.1 | Other Access Control Considerations | Pass | internal/api/mfaapi.go sessionGate; TestTenantRequiresMFA, TestMFARequirementFollowsTheSelectedTenant | An owner can require a second factor for owners and admins or for everyone (`require_mfa`). It is off by default; the going-live checklist turns it on. |
 | V4.3.2 | Other Access Control Considerations | Pass | internal/api/static.go (SPA fallback, missing files with extension → 404); black-box `/.git/config` 404, `/dashboard/.DS_Store` 404, `/dashboard/.git/config` → index.html |  |
 | V4.3.3 | Other Access Control Considerations | Partial | step-up re-auth (see V3.7.1); refund_approval_threshold; rolling 24 h refund caps per support user and per API key (internal/payments/refunds.go); TestActorRefundLimitIsRolling24Hours, TestAPIKeyDailyRefundLimit | Refund limits are rolling 24 h totals and cannot be split (A-7 fixed). Four-eyes approval is an Enterprise feature that does not exist yet; API keys are exempt from step-up by design. |
 
@@ -309,7 +297,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V5.1.5 | Input Validation | Partial | Redirect targets are stored, validated values only: return_url https (or http://localhost in test) (create.go, session.go ValidURL); `/checkout/return` (pages.go → payments/observe.go); provider redirects https-only (pages.go); UPI deep links scheme allow-list (pages.go); simulator link path-only (pages.go); hosted result page shows the return link with a visible 5 s countdown and "Stay on this page" (page.html, page.js) | No per-tenant allow-list of return domains: any tenant or sub-tenant can make the PayMesh domain 303 to any https host via `/checkout/return/{att}` (tenant-controlled, not an anonymous open redirect). |
 | V5.2.1 | Sanitization and Sandboxing | N/A | — | No WYSIWYG/HTML input is accepted anywhere. |
 | V5.2.2 | Sanitization and Sandboxing | Partial | internal/httpx/httpx.go DecodeBytes; output encoding in hosted pages (html/template) | NUL is refused; other characters in free text are accepted and encoded on output. |
-| V5.2.3 | Sanitization and Sandboxing | N/A | docs/operations/known-limitations.md ("PayMesh has no e-mail sender"); checkout/links.go `customer_notify` stored only | No mail system. |
+| V5.2.3 | Sanitization and Sandboxing | Pass | internal/notify/message.go; internal/notify/notify_test.go | Recipients must be one plain address; control characters are removed from every value put in a message, so no header can be injected. |
 | V5.2.4 | Sanitization and Sandboxing | Pass | No `eval`/`new Function` in Go, web/dashboard/src, web/checkout/src (dom.ts), internal/checkout/assets/page.js (grep); dashboard CSP `script-src 'self'` (api/middleware.go); hosted pages nonce-only (checkout/pages.go) |  |
 | V5.2.5 | Sanitization and Sandboxing | Pass | Templates are compile-time constants: checkout/pages.go (embedded `templates/*.html`), api/sandbox.go; no user-supplied template text |  |
 | V5.2.6 | Sanitization and Sandboxing | Pass | Webhook URLs: validateURL (webhooks/ssrf.go), every resolved address checked (119-145, 73-107), dial pinned to the checked IP (150-172), no proxy, no redirects (241-262); adapters: manifest egress allow-list (adapters/sdk/transport.go). Tests TestCheckAddr, TestDNSRebindingBlockedAtDial, TestValidateURL; black-box: 127.0.0.1, [::ffff.0.0.1], 169.254.169.254, [::ffff:a9fe:a9fe], 0.0.0.0, [64:ff9b::a9fe:a9fe], localhost, *.localhost, credentials all rejected | IPv4-compatible (`::a.b.c.d`), local-use NAT64 (64:ff9b:1::/48) and Teredo literals are accepted. |
@@ -395,9 +383,9 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V9.1.1 | Client Communication Security | Partial | internal/config/config.go (production refuses an http public URL); deploy/nginx/paymesh.conf (80 -> 443 redirect); deploy/caddy/Caddyfile (automatic HTTPS); internal/api/middleware.go (HSTS when served over https) | The app listener is plain HTTP by design (TLS at the proxy). Helm `ingress.tls: []` by default (deploy/helm/paymesh/values.yaml), so a Helm install serves plain HTTP unless the operator adds TLS. Compose defaults to http://localhost (development). |
 | V9.1.2 | Client Communication Security | Partial | deploy/nginx/paymesh.conf (ECDHE + AEAD only, Mozilla intermediate); Caddy defaults | Configuration review only: no TLS scanner was available or run. Helm ingress ciphers depend on the operator's controller. |
 | V9.1.3 | Client Communication Security | Pass | deploy/nginx/paymesh.conf `ssl_protocols TLSv1.2 TLSv1.3`; Caddy default TLS 1.2+; outbound clients `MinVersion: tls.VersionTLS12` internal/webhooks/ssrf.go, adapters/sdk/transport.go |  |
-| V9.2.1 | Server Communication Security | Partial | no InsecureSkipVerify anywhere; provider and webhook clients use system roots; database TLS check in doctor (TestDatabaseTLSProblem) | Outbound HTTPS is verified. Database connections with `sslmode=require` are accepted with a warning (C-10). |
+| V9.2.1 | Server Communication Security | Pass | PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS; TestDatabaseTLSProblem, TestReportDatabaseTLS; docs/operations/database-roles.md | Outbound HTTPS and SMTP verify the server certificate; production refuses an unverified remote database connection (C-10 fixed). |
 | V9.2.2 | Server Communication Security | Partial | live merchant webhooks https only; provider base URLs https; Vault address https (TestVaultTransitAddressNeedsHTTPS) | Plaintext remains possible for the database (warned), the OTLP exporter (`http://` accepted) and the app listener behind the proxy. |
-| V9.2.3 | Server Communication Security | Partial | provider calls over verified TLS; merchant webhooks HMAC-signed; doctor database TLS check | Database connections are server-authenticated only with `verify-full`/`verify-ca`; other modes are warned about (C-10). |
+| V9.2.3 | Server Communication Security | Pass | PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS; TestDatabaseTLSProblem, TestReportDatabaseTLS; docs/operations/database-roles.md | Database and SMTP connections are server-authenticated in production. |
 | V9.2.4 | Server Communication Security | Partial | deploy/nginx/paymesh.conf `ssl_stapling on` + `ssl_stapling_verify on`; Caddy staples OCSP by default | Go outbound clients (providers, merchant webhooks, OTLP) do no revocation checking (crypto/tls has none). |
 
 ### V10 Malicious Code
@@ -407,7 +395,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V10.2.1 | Malicious Code Search | Pass | `PAYMESH_TELEMETRY` is parsed (internal/config/config.go) but nothing reads `Config.Telemetry` (grep over internal/, cmd/, ee/); compose pins it off (docker-compose.yml `PAYMESH_TELEMETRY: "off"`); OTLP export only when `PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT` is set | No phone-home code found. |
 | V10.2.2 | Malicious Code Search | N/A | Server application; hosted pages send `Permissions-Policy: camera=, microphone=, geolocation=, payment=` (internal/checkout/pages.go, observed on /checkout and /pay responses) | No device permissions requested. |
 | V10.3.1 | Application Integrity | N/A | No auto-update feature in the binary, dashboard or SDKs (grep) | Releases are cosign-signed for operators (.github/workflows/release.yml,.goreleaser.yaml). |
-| V10.3.2 | Application Integrity | Partial | cosign keyless signatures + SLSA provenance; actions pinned by SHA; hosted pages load no third-party code (nonce CSP) | checkout.js loads provider SDKs from provider CDNs without SRI; no adapter sets `script_integrity` (C-11). There is no plugin host, so plugin signing does not apply yet. |
+| V10.3.2 | Application Integrity | Partial | web/checkout/src/provider-sdk.ts; web/checkout/test/next-actions.test.ts | Adyen's versioned SDK is pinned with SRI. Razorpay, Cashfree and Stripe publish unversioned files that cannot be pinned (C-11). There is no plugin host, so plugin signing does not apply yet. |
 | V10.3.3 | Application Integrity | Process | No runtime dependency on DNS names other than provider API hosts and the operator's own domain; error responses link `doc_url` to docs.paymesh.dev (observed) | No documented process in the repo for monitoring expiry/ownership of paymesh.dev or ghcr.io/paymesh names; organisational. |
 
 ### V11 Business Logic
@@ -471,7 +459,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V14.1.4 | Build and Deploy | Partial | deploy/helm, deploy/compose, deploy/systemd; docs/operations/backup-restore.md and runbooks; `paymesh doctor` | docs/operations/known-limitations.md: Helm chart, Compose stack and goreleaser not executed end to end. |
 | V14.2.1 | Dependency | Pass | govulncheck, npm-audit job, Trivy, Dependabot (.github/dependabot.yml) | Go, JavaScript and image dependencies are checked on every PR (C-9, D-9). |
 | V14.2.2 | Dependency | Partial | deploy/compose/.env.example, deploy/compose/README.md; production refuses published peppers (TestProductionRefusesPublishedPepper) | The Compose stack defaults to development mode with the sandbox on, which the README documents; production refuses the example pepper (C-7 fixed). |
-| V14.2.3 | Dependency | Partial | Dashboard, hosted pages and checkout.js are self-hosted (CSP `'self'`/nonce; no external assets observed) | Provider SDKs load from provider CDNs without SRI; Razorpay/Cashfree/Stripe do not publish SRI, but Adyen's versioned SDK could be pinned and is not (C-11). |
+| V14.2.3 | Dependency | Partial | web/checkout/src/provider-sdk.ts; web/checkout/test/next-actions.test.ts | Adyen's versioned SDK is pinned with SRI; Razorpay, Cashfree and Stripe do not publish files that can be (C-11). |
 | V14.2.4 | Dependency | Pass | every GitHub Action pinned by commit SHA (slsa-github-generator by tag, as its documentation requires); Dockerfile base images pinned by digest | Compose service images (postgres, caddy, observability) are still pinned by tag only. |
 | V14.2.5 | Dependency | Pass | CycloneDX SBOM per archive (.goreleaser.yaml) and signed SBOM attestation for the image (release.yml "CycloneDX SBOM attestation") |  |
 | V14.2.6 | Dependency | Partial | adapters use the core HTTP client with a per-manifest egress allowlist and no redirects; depguard module boundaries; Helm NetworkPolicy | Adapters run in-process with full privileges; the egress allowlist is cooperative (enforced by the SDK client, not the OS). There is no out-of-process plugin host (C-11). |

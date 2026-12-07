@@ -140,10 +140,15 @@ password and every query. Whenever the database is not on the same host (a Unix 
   Azure publish theirs). With Helm, mount the CA with `extraVolumes` and `extraVolumeMounts`.
 
 `verify-ca` checks the chain but not the host name; prefer `verify-full`. `PGSSLMODE` and
-`PGSSLROOTCERT` apply when the URL does not set the parameters. `paymesh doctor` warns when a
-remote database connection does not verify the certificate, and in production `paymesh serve`
-logs the same warning at startup. Neither refuses to start: some private networks rely on other
-controls (for example a service mesh with mutual TLS).
+`PGSSLROOTCERT` apply when the URL does not set the parameters.
+
+In production PayMesh refuses to start, and `paymesh doctor` fails, when a remote database
+connection does not verify the certificate (`PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS`, default `true`
+in production and `false` in development, where it is only a warning). `paymesh migrate` still
+runs. Set it to `false` only for a private network protected by other controls (for example a
+service mesh with mutual TLS); doctor and the startup log then warn instead.
 
 The Compose stack connects to its own `postgres` container on the internal network with
-`sslmode=disable`; do not publish its port beyond `127.0.0.1`.
+`sslmode=disable`; do not publish its port beyond `127.0.0.1`. Switching that stack to production
+mode with the bundled database needs `PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false`
+([Compose README](../../deploy/compose/README.md#going-beyond-the-sandbox)).

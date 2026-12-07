@@ -15,7 +15,7 @@ taken, the backup cannot even be opened. Spec references: 15 §15.6 (procedure),
 |---|---|---|
 | PostgreSQL database | Continuous WAL archiving (pgBackRest or WAL-G) + daily full backup; or daily `pg_dump` for small installs | — |
 | Master key (`PAYMESH_MASTER_KEY_FILE`, or the KMS/Vault key), **and every retired master key** still protecting a retained backup | Copy to a separate secret store (password manager, HSM, sealed offline media), access-controlled | **Not in the same backup set or bucket as the database.** A thief with both can open the backup and decrypt every provider credential. |
-| `PAYMESH_SECRET_PEPPER` | Same secret store as the master key | Not in the database backup |
+| `PAYMESH_SECRET_PEPPER`, **and every replaced pepper** until the backups taken before its [rotation](pepper-rotation.md) ended are gone | Same secret store as the master key | Not in the database backup |
 | `PAYMESH_DATA_DIR` (uploaded reconciliation files, exports) | File backup or object storage replication | — |
 | Configuration (`paymesh.yaml`, env files, Helm values) | Version control (without secrets) | — |
 | Enterprise licence file | With configuration | — |
@@ -223,7 +223,9 @@ brings the schema up to date and `db-roles` grants the application role
 2. Restore PostgreSQL into an **empty** cluster (point in time if available).
 3. Install the master key and pepper that were active at the backup time (with `paymesh backup
    restore`, pass a master key replaced since with `--old-master-key-file`, then run `paymesh keys
-   rewrap --old-master-key-file` on the restored database before step 4).
+   rewrap --old-master-key-file` on the restored database before step 4). If the pepper was
+   replaced since, keep the current one and set the one of the backup time as
+   `PAYMESH_SECRET_PEPPER_PREVIOUS` ([rotating the secret pepper](pepper-rotation.md)).
 4. Start one process and check `paymesh migrate status` and `/health/ready`
    (ready requires DB, migration version and master key).
 5. `paymesh verify invariants` must pass.
@@ -295,5 +297,5 @@ long deleted data persists.
 | Lost | Effect | Recovery |
 |---|---|---|
 | Master key | Stored provider credentials and webhook secrets cannot be decrypted, and `paymesh backup` files encrypted under it cannot be opened at all | Live database: re-enter credentials for every connection (`rotate_credentials`) and rotate every webhook endpoint secret; payments data is unaffected. Backups under that key are lost: take a new backup with the current key and verify it |
-| Pepper | Every API key fails verification | Issue new API keys for every tenant |
+| Pepper | Every API key and dashboard password keyed by it fails verification | Issue new API keys for every tenant; users reset their passwords. A pepper replaced by a [rotation](pepper-rotation.md) is needed again when you restore a backup from before it |
 | Database | Everything | Restore from backup; reconcile from the restore point |

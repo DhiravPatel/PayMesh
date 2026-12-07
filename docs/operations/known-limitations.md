@@ -46,11 +46,12 @@ updated with every release.
   key: keep every retired master key for as long as backups wrapped by it are retained.
   `--old-master-key-file` accepts a local master key file; a backup wrapped by a different Vault
   Transit key needs that key configured as the KEK.
-- **Auto-disabled webhook endpoints are announced in the dashboard, not by e-mail.** PayMesh has
-  no e-mail sender. When an endpoint is disabled after 72 hours of failures, the dashboard home
-  shows a warning to every user of the account, and the endpoint page shows the reason and a
-  Re-enable action. For out-of-band alerts, alert on the warning log line
-  `webhook endpoint disabled automatically` (fields `tenant_id`, `endpoint_id`, `reason`).
+- **E-mail is plain text, in English, over SMTP.** There is no SMS or push channel. With
+  `PAYMESH_EMAIL_TRANSPORT=off` (the production default) nothing is sent: alert on the warning
+  log line `webhook endpoint disabled automatically` instead. A message that cannot be delivered
+  is retried for about a day and then stays, encrypted, as a failed job (`jobs_dead`).
+- **Payment links are e-mailed once, in live mode, at creation.** There are no reminders, and
+  `customer_notify.phone` is only stored.
 - **Tracing exports OTLP over HTTP with JSON only.** gRPC and protobuf are not supported. Webhook
   delivery spans are parented on the event's trace rather than linked; job spans start new
   traces; no trace headers are sent to providers or merchant endpoints.
@@ -62,16 +63,19 @@ updated with every release.
 The [ASVS Level 2 checklist](../security/asvs-l2.md) lists the requirements still open. In
 addition:
 
-- **No notification channel.** Users are not told about new sign-ins, password or MFA changes;
-  these are in the audit log only. There is no WebAuthn, MFA cannot be required for owners and
-  admins, and there are no MFA recovery codes.
+- **Security keys are a second factor only.** There is no passwordless sign-in, and attestation
+  is not used to restrict which keys are accepted. Changing the public domain makes registered
+  keys unusable (`PAYMESH_WEBAUTHN_RP_ID`); recovery codes still work.
 - **Lockout can be caused by others.** Anyone who knows a user's address can lock the account
   for 15 minutes with ten wrong passwords. Failed sign-ins are audited only in the user's
   default tenant.
-- **The secret pepper cannot be rotated.** Changing `PAYMESH_SECRET_PEPPER` invalidates every API
-  key, every peppered dashboard password, payment-page and CSRF tokens, and blocklist hashes
-  (re-add email, phone and VPA entries). Dashboard accounts created before a pepper was set, or by
-  `paymesh init`, keep the older hash format until their next sign-in.
+- **A pepper rotation leaves unused values behind.** API keys, dashboard passwords and blocklist
+  entries move to a new `PAYMESH_SECRET_PEPPER` only when they are used, because the values they
+  were computed from are not stored ([rotating the secret pepper](pepper-rotation.md)). When the
+  previous pepper is removed, the rest must be replaced (keys rolled, passwords reset, email,
+  phone and VPA blocklist entries added again), and payment links sent before the rotation stop
+  working. Dashboard accounts created before a pepper was set, or by `paymesh init`, keep the
+  older unpeppered hash format until their next sign-in.
 - **The breached-password check fails open.** With `PAYMESH_PASSWORD_BREACH_CHECK=hibp`, a
   timeout or error of the lookup service accepts the password (with a warning log). It needs
   outbound HTTPS to that service.

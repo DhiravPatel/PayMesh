@@ -25,21 +25,33 @@ function list<R>(path: string, query?: ListQuery, signal?: AbortSignal) {
 // ---------------------------------------------------------------------------
 // Auth
 // ---------------------------------------------------------------------------
+/** Calls made without a session (or that must not end one): no sign-in redirect, no re-auth dialog. */
+const anonymous: RequestOptions = { skipAuthRedirect: true, skipReauth: true };
+
 export const auth = {
   session: () => api.get<T.SessionResponse>('/v1/auth/session', { skipAuthRedirect: true }),
-  login: (body: T.LoginRequest) =>
-    api.post<T.SessionResponse>('/v1/auth/login', body, { skipAuthRedirect: true, skipReauth: true }),
-  logout: () => api.post<void>('/v1/auth/logout', undefined, { skipAuthRedirect: true, skipReauth: true }),
-  reauth: (body: T.ReauthRequest) =>
-    api.post<T.ReauthResponse>('/v1/auth/reauth', body, { skipAuthRedirect: true, skipReauth: true }),
+  login: (body: T.LoginRequest) => api.post<T.SessionResponse>('/v1/auth/login', body, anonymous),
+  logout: () => api.post<void>('/v1/auth/logout', undefined, anonymous),
+  reauth: (body: T.ReauthRequest) => api.post<T.ReauthResponse>('/v1/auth/reauth', body, anonymous),
   changePassword: (body: { current_password: string; new_password: string }) =>
     api.post<void>('/v1/auth/password', body),
+  /** Always 202 when e-mail is configured (no account enumeration); 503 when it is not; 429 when rate limited. */
+  forgotPassword: (email: string) => api.post<Record<string, never>>('/v1/auth/password/forgot', { email }, anonymous),
+  resetPassword: (body: T.ResetPasswordRequest) => api.post<void>('/v1/auth/password/reset', body, anonymous),
+  mfaStatus: () => api.get<T.MfaStatus>('/v1/auth/mfa'),
   mfaSetup: () => api.post<T.MfaSetupResponse>('/v1/auth/mfa/setup'),
-  mfaEnable: (totp_code: string) => api.post<void>('/v1/auth/mfa/enable', { totp_code }),
+  mfaEnable: (totp_code: string) => api.post<T.MfaEnableResponse | undefined>('/v1/auth/mfa/enable', { totp_code }),
+  /** Turns the authenticator app off (recent re-authentication required). */
+  mfaDisable: () => api.post<void>('/v1/auth/mfa/disable', {}),
+  /** Replaces every earlier recovery code (recent re-authentication required). */
+  regenerateRecoveryCodes: () => api.post<T.RecoveryCodesResponse>('/v1/auth/mfa/recovery-codes', {}),
+  webauthnRegisterOptions: () => api.post<T.WebAuthnRegisterOptionsResponse>('/v1/auth/webauthn/register/options', {}),
+  webauthnRegister: (body: { name: string; credential: T.WebAuthnRegistrationJSON }) =>
+    api.post<T.WebAuthnRegisterResponse>('/v1/auth/webauthn/register', body),
+  deleteSecurityKey: (id: string) => api.delete<void>(`/v1/auth/webauthn/credentials/${enc(id)}`),
   sessions: () => api.get<T.ListResponse<T.DashboardSession>>('/v1/auth/sessions'),
   revokeSession: (id: string) => api.delete<void>(`/v1/auth/sessions/${enc(id)}`),
-  acceptInvitation: (body: { token: string; password: string; totp_code?: string }) =>
-    api.post<void>('/v1/auth/invitations/accept', body, { skipAuthRedirect: true, skipReauth: true }),
+  acceptInvitation: (body: T.AcceptInvitationRequest) => api.post<void>('/v1/auth/invitations/accept', body, anonymous),
 };
 
 // ---------------------------------------------------------------------------

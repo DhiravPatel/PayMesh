@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/pepper"
 )
 
 // Key kinds and their prefixes.
@@ -39,6 +41,13 @@ var (
 type Keys struct {
 	DB     *db.DB
 	Pepper []byte
+	// Previous is the pepper being rotated away from (PAYMESH_SECRET_PEPPER_PREVIOUS). A key whose
+	// verifier it keyed still authenticates, and its verifier is then rewritten under Pepper
+	// (lazy re-keying, ASVS V1.6.3), so `paymesh keys pepper-status` can tell when no active
+	// key depends on it any more.
+	Previous []byte
+	// Log receives re-keying failures (nil: slog.Default()).
+	Log *slog.Logger
 
 	mu       sync.Mutex
 	lastUsed map[string]time.Time
@@ -79,8 +88,10 @@ func ParseKey(raw string) (ParsedKey, bool) {
 	return ParsedKey{Kind: kind, Environment: parts[1], LookupID: parts[2][:lookupLen]}, true
 }
 
-func (k *Keys) verifier(raw string) []byte {
-	m := hmac.New(sha256.New, k.Pepper)
+func (k *Keys) verifier(raw string) []byte { return keyVerifier(k.Pepper, raw) }
+
+func keyVerifier(pep []byte, raw string) []byte {
+	m := hmac.New(sha256.New, pep)
 	m.Write([]byte("paymesh-api-key-v1\x00"))
 	m.Write([]byte(raw))
 	return m.Sum(nil)
@@ -161,10 +172,10 @@ func (k *Keys) Create(ctx context.Context, tx db.Tx, s NewKeySpec) (*APIKey, err
 	}
 	var createdAt time.Time
 	err := tx.QueryRow(ctx, `INSERT INTO api_keys (id, lookup_id, tenant_id, environment, kind, name, display, verifier, scopes, ip_allowlist,
-			expires_at, created_by, daily_refund_limit)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13) RETURNING created_at`,
+			expires_at, created_by, daily_refund_limit, pepper_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14) RETURNING created_at`,
 		id, lookup, s.TenantID, s.Environment, s.Kind, s.Name, display, k.verifier(raw), s.Scopes, nilIfEmpty(cidrs), s.ExpiresAt, s.CreatedBy,
-		s.DailyRefundLimit).Scan(&createdAt)
+		s.DailyRefundLimit, pepper.ID(k.Pepper)).Scan(&createdAt)
 	if err != nil {
 		return nil, err
 	}
@@ -203,16 +214,30 @@ func (k *Keys) Authenticate(ctx context.Context, raw string, ip netip.Addr) (*Pr
 			FROM api_keys k JOIN tenants t ON t.id = k.tenant_id WHERE k.lookup_id = $1`, pk.LookupID).
 			Scan(&id, &tenant, &env, &kind, &verifier, &scopes, &allow, &expires, &revoked, &tenantStatus)
 	})
+	// Both verifiers are computed and compared whenever a previous pepper is set, found or not,
+	// so the response time does not tell which pepper keyed a key.
 	want := k.verifier(raw)
+	var wantPrev []byte
+	if len(k.Previous) > 0 {
+		wantPrev = keyVerifier(k.Previous, raw)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		hmac.Equal(want, want) // constant work on miss
+		if wantPrev != nil {
+			hmac.Equal(wantPrev, wantPrev)
+		}
 		return nil, ErrInvalidKey
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !hmac.Equal(want, verifier) || kind != pk.Kind || env != pk.Environment {
+	current := hmac.Equal(want, verifier)
+	previous := wantPrev != nil && hmac.Equal(wantPrev, verifier)
+	if !current && !previous || kind != pk.Kind || env != pk.Environment {
 		return nil, ErrInvalidKey
+	}
+	if previous && !current {
+		k.rekey(ctx, id, verifier, want)
 	}
 	now := time.Now()
 	if revoked != nil && !revoked.After(now) || expires != nil && !expires.After(now) || tenantStatus != "active" {
@@ -232,6 +257,26 @@ func (k *Keys) Authenticate(ctx context.Context, raw string, ip netip.Addr) (*Pr
 	}
 	k.touch(ctx, id)
 	return &Principal{Kind: KindAPIKey, TenantID: tenant, Environment: env, KeyID: id, KeyKind: kind, Scopes: scopes}, nil
+}
+
+// rekey rewrites a verifier keyed by the previous pepper under the current one. The caller
+// proved the key, so the new verifier is computed from it; nothing else changes. The guard on
+// the old verifier makes concurrent requests with the same key harmless. A failure leaves the
+// old verifier, which keeps working while the previous pepper is configured: it is logged and
+// never fails the request.
+func (k *Keys) rekey(ctx context.Context, id string, old, verifier []byte) {
+	err := k.DB.System(ctx, func(tx db.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE api_keys SET verifier = $2, pepper_id = $3 WHERE id = $1 AND verifier = $4`,
+			id, verifier, pepper.ID(k.Pepper), old)
+		return err
+	})
+	if err != nil {
+		log := k.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Warn("API key verifier not re-keyed to the current pepper", "component", "auth", "key_id", id, "error", err)
+	}
 }
 
 // DailyRefundLimit returns the daily_refund_limit of the key with id (nil: no limit). It reads

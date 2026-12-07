@@ -873,7 +873,7 @@
           <tr>
             <td>Pepper<br /><code>PAYMESH_SECRET_PEPPER</code></td>
             <td>Protects the stored form of every API key and every dashboard password.</td>
-            <td>Every API key and every dashboard password stops working. The same happens if you change it.</td>
+            <td>Every API key and every dashboard password stops working. The same happens if you change it without <code>PAYMESH_SECRET_PEPPER_PREVIOUS</code>.</td>
           </tr>
           <tr>
             <td>Database passwords</td>
@@ -1106,6 +1106,13 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'<
             <td>At least 32 random bytes in base64: <code>openssl rand -base64 32</code>. Never change it casually.</td>
           </tr>
           <tr>
+            <td><code>PAYMESH_EMAIL_TRANSPORT</code><br /><code>PAYMESH_EMAIL_FROM</code><br /><code>PAYMESH_SMTP_ADDR</code></td>
+            <td>
+              <code>smtp</code>, the sender and your mail relay (<code>host:port</code>). Password resets, invitations and security
+              notices are sent through it. Without it, no e-mail is sent.
+            </td>
+          </tr>
+          <tr>
             <td><code>PAYMESH_SANDBOX_ENABLED</code></td>
             <td><code>false</code>.</td>
           </tr>
@@ -1243,7 +1250,7 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; \
           <tr>
             <td>Owner password</td>
             <td>
-              A generated password for the address you gave, shown once. Change it after the first sign-in. For automated installs, set
+              A generated password for the address you gave, shown once. The dashboard asks for a new one at the first sign-in. For automated installs, set
               <code>PAYMESH_INIT_ADMIN_PASSWORD</code> instead.
             </td>
           </tr>
@@ -1253,10 +1260,14 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; \
       <h2>Secure the dashboard</h2>
       <ol class="steps">
         <li>Sign in at <code>/dashboard/</code> with the owner address and password.</li>
-        <li>Open <b>Settings</b> and turn on <b>Two-factor authentication</b>. You need an authenticator app.</li>
+        <li>
+          Open <b>Settings</b>, then <b>Security</b>, and set up an authenticator app or a security key. Store the recovery codes
+          you are shown.
+        </li>
+        <li>Under <b>Settings</b>, then <b>Account</b>, turn on <b>Require two-step verification</b> for your colleagues.</li>
         <li>
           Under <b>Settings</b>, use <b>Invite user</b> for each colleague and give each person the smallest role that lets them
-          do their work. Ask every user to turn on two-factor authentication.
+          do their work.
         </li>
       </ol>
       <table>

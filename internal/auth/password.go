@@ -27,17 +27,33 @@ import (
 // derivation and fixes the Argon2id output at 32 bytes. Legacy $argon2id$ hashes still verify
 // and are rewritten in the peppered format at the next successful sign-in; without a pepper
 // (tests, tools) new hashes keep the legacy format.
+//
+// Pepper rotation (ASVS V1.6.1, V1.6.3): while PAYMESH_SECRET_PEPPER_PREVIOUS is set, a hash
+// keyed by the previous pepper still verifies, and the same keyed step makes the re-keyed hash
+// from the Argon2id output already computed: the user's next sign-in moves it to the current
+// pepper without a second Argon2id run and without the password ever being stored.
 const (
 	pepperedID     = "argon2id-hmac1"
 	pepperedKeyLen = 32
 )
 
 // passwordKey derives the password-hashing key from the pepper (nil without one).
-func (u *Users) passwordKey() []byte {
+func (u *Users) passwordKey() []byte { return passwordKeyFor(u.Pepper) }
+
+// previousPasswordKey is the key of the pepper being rotated away from: nil outside a rotation,
+// and nil without a current pepper (a hash it verified could not be re-keyed).
+func (u *Users) previousPasswordKey() []byte {
 	if len(u.Pepper) == 0 {
 		return nil
 	}
-	m := hmac.New(sha256.New, u.Pepper)
+	return passwordKeyFor(u.PepperPrevious)
+}
+
+func passwordKeyFor(pepper []byte) []byte {
+	if len(pepper) == 0 {
+		return nil
+	}
+	m := hmac.New(sha256.New, pepper)
 	m.Write([]byte("paymesh-password-v1"))
 	return m.Sum(nil)
 }
@@ -104,24 +120,34 @@ func (u *Users) HashPassword(pw string) (string, error) {
 }
 
 // verifyPassword checks pw against a stored hash of either format. When a legacy hash verifies
-// while a pepper is configured, upgraded is the same hash in the peppered format (same salt and
-// parameters) for the caller to store. A peppered hash never verifies without the right pepper.
+// while a pepper is configured, or a peppered hash verifies with the previous pepper during a
+// rotation, upgraded is the same hash in the peppered format under the current pepper (same salt
+// and parameters) for the caller to store, with password_pepper_id = pepper.ID(u.Pepper). A
+// peppered hash never verifies without the right pepper.
 func (u *Users) verifyPassword(stored, pw string) (ok bool, upgraded string) {
-	key := u.passwordKey()
+	key, prevKey := u.passwordKey(), u.previousPasswordKey()
 	h, valid := parsePHC(stored)
 	if !valid {
 		h, _ = parsePHC(dummyHash)
 	}
 	out := argon2.IDKey([]byte(pw), h.salt, h.t, h.m, h.p, h.keyLen)
-	var mac []byte
+	var mac, prevMAC []byte
 	if key != nil {
 		mac = pepperMAC(key, out) // also for legacy hashes: both formats cost the same
+	}
+	if prevKey != nil {
+		prevMAC = pepperMAC(prevKey, out) // whatever the hash: constant work while rotating
 	}
 	switch {
 	case !valid:
 		return false, ""
 	case h.id == pepperedID:
-		return key != nil && hmac.Equal(mac, h.value), ""
+		current := key != nil && hmac.Equal(mac, h.value)
+		previous := prevKey != nil && hmac.Equal(prevMAC, h.value)
+		if previous && !current {
+			return true, encodePHC(pepperedID, h.m, h.t, h.p, h.salt, mac)
+		}
+		return current, ""
 	case subtle.ConstantTimeCompare(out, h.value) != 1:
 		return false, ""
 	case key != nil && len(out) == pepperedKeyLen:

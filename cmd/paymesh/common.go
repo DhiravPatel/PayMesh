@@ -18,7 +18,11 @@ import (
 
 // loadConfig reads configuration and prints every problem (startup fails closed, 15.3).
 func loadConfig(file string, dbOnly bool) (*config.Config, error) {
-	c, err := config.Load(config.Options{File: file, RequireDatabaseOnly: dbOnly})
+	return loadConfigWith(config.Options{File: file, RequireDatabaseOnly: dbOnly})
+}
+
+func loadConfigWith(o config.Options) (*config.Config, error) {
+	c, err := config.Load(o)
 	if err != nil {
 		var ce *config.Error
 		if errors.As(err, &ce) {

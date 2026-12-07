@@ -159,9 +159,10 @@ func (s *Server) authSession(r *http.Request) (*auth.Principal, error) {
 		}
 		var role string
 		var limit *int64
+		var require string
 		err := s.cfg.DB.System(r.Context(), func(tx db.Tx) error {
-			return tx.QueryRow(r.Context(), `SELECT m.role, m.refund_limit FROM memberships m JOIN tenants t ON t.id = m.tenant_id
-				WHERE m.user_id = $1 AND m.tenant_id = $2 AND t.status = 'active'`, p.UserID, t).Scan(&role, &limit)
+			return tx.QueryRow(r.Context(), `SELECT m.role, m.refund_limit, coalesce(t.settings->>'require_mfa', '') FROM memberships m JOIN tenants t ON t.id = m.tenant_id
+				WHERE m.user_id = $1 AND m.tenant_id = $2 AND t.status = 'active'`, p.UserID, t).Scan(&role, &limit, &require)
 		})
 		if errors.Is(db.NotFound(err), db.ErrNotFound) {
 			return nil, apierr.Param("permission_denied", HeaderTenant, "you are not a member of tenant %s", t)
@@ -169,7 +170,7 @@ func (s *Server) authSession(r *http.Request) (*auth.Principal, error) {
 		if err != nil {
 			return nil, apierr.Internal(err)
 		}
-		p.TenantID, p.Role, p.RefundLimit = t, role, limit
+		p.TenantID, p.Role, p.RefundLimit, p.TenantRequireMFA = t, role, limit, require
 	}
 	return p, nil
 }

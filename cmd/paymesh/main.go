@@ -11,7 +11,8 @@
 //	paymesh listen --forward-to <url>     relay events to a local URL (07 §7.3)
 //	paymesh trigger <event-type>          emit a test event
 //	paymesh connection|routing|payments   API helpers (use PAYMESH_API_KEY)
-//	paymesh keys rotate-dek|rewrap|reindex-lookups   vault key rotation
+//	paymesh keys rotate-dek|rewrap|reindex-lookups|pepper-status   key rotation
+//	paymesh users reset-mfa|password-reset-link      account recovery by the operator
 //	paymesh license show|install          Enterprise licence
 //	paymesh audit verify|anchor           verify the audit log (chain, MACs, anchor); print an anchor
 //	paymesh verify invariants             domain invariant checks (15.6)
@@ -69,7 +70,8 @@ func commands() []command {
 		{"connection", "Manage provider connections through the API", cmdConnection},
 		{"routing", "Validate, simulate, activate and replay routing policies", cmdRouting},
 		{"payments", "Inspect payments through the API", cmdPayments},
-		{"keys", "Vault key rotation", cmdKeys},
+		{"keys", "Vault key rotation and secret pepper status", cmdKeys},
+		{"users", "Recover dashboard accounts: remove second factors, create a password reset link", cmdUsers},
 		{"license", "Show or install the Enterprise licence", cmdLicense},
 		{"audit", "Verify the audit log or print an anchor of its head", cmdAudit},
 		{"verify", "Verify domain invariants", cmdVerify},

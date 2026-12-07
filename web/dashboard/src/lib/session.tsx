@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { auth } from '../api/endpoints';
 import { isApiError } from '../api/errors';
-import type { Environment, Membership, Role, SessionResponse, SessionUser } from '../api/types';
+import type { Environment, Membership, RequireMfa, Role, SessionResponse, SessionUser } from '../api/types';
 
 export type SessionStatus = 'loading' | 'anonymous' | 'authenticated' | 'error';
 
@@ -16,13 +16,31 @@ export interface SessionContextValue {
   environment: Environment;
   role: Role | null;
   loadError: string | null;
+  /** Gate: the user must choose a new password before using the dashboard. */
+  passwordChangeRequired: boolean;
+  /** Gate: the account requires two-step verification and this session has not passed it. */
+  mfaEnrollmentRequired: boolean;
+  /** The session was confirmed with a second factor. */
+  mfaVerified: boolean;
+  tenantRequireMfa: RequireMfa;
   /** Applies a login/session response (stores the CSRF token in memory only). */
   establish: (s: SessionResponse) => void;
+  /** Re-reads the session (after a password or factor change, or when the server names a gate). */
+  refresh: () => Promise<void>;
   logout: () => Promise<void>;
   switchTenant: (tenantId: string) => void;
   setEnvironment: (env: Environment) => void;
   retryLoad: () => void;
 }
+
+interface SessionFlags {
+  passwordChangeRequired: boolean;
+  mfaEnrollmentRequired: boolean;
+  mfaVerified: boolean;
+  tenantRequireMfa: RequireMfa;
+}
+
+const NO_FLAGS: SessionFlags = { passwordChangeRequired: false, mfaEnrollmentRequired: false, mfaVerified: false, tenantRequireMfa: 'off' };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
@@ -35,7 +53,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [environment, setEnv] = useState<Environment>('test');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [flags, setFlags] = useState<SessionFlags>(NO_FLAGS);
   const tenantRef = useRef<string | null>(null);
+  const refreshing = useRef<Promise<void> | null>(null);
 
   const resetCache = useCallback(async () => {
     await queryClient.cancelQueries();
@@ -53,6 +73,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setUser(s.user);
     setMemberships(s.memberships);
     setTenantId(t);
+    setFlags({
+      passwordChangeRequired: s.password_change_required === true,
+      mfaEnrollmentRequired: s.mfa_enrollment_required === true,
+      mfaVerified: s.mfa_verified === true,
+      tenantRequireMfa: s.tenant_require_mfa ?? 'off',
+    });
     setLoadError(null);
     setStatus('authenticated');
   }, []);
@@ -64,6 +90,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setMemberships([]);
     setTenantId(null);
     setEnv('test');
+    setFlags(NO_FLAGS);
     setStatus('anonymous');
     queryClient.clear();
   }, [queryClient]);
@@ -98,6 +125,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [becomeAnonymous]);
 
+  const refresh = useCallback(() => {
+    // Concurrent callers (several requests refused by the same gate) share one request.
+    if (!refreshing.current) {
+      refreshing.current = auth
+        .session()
+        .then(establish, (e: unknown) => {
+          if (isApiError(e) && e.status === 401) becomeAnonymous();
+        })
+        .finally(() => {
+          refreshing.current = null;
+        });
+    }
+    return refreshing.current;
+  }, [establish, becomeAnonymous]);
+
+  // A request refused with 403 password_change_required / mfa_enrollment_required: the session
+  // changed under us (e.g. the account now requires two-step verification). Re-read it so the
+  // gate screen appears.
+  useEffect(() => {
+    api.onSessionGate = () => void refresh();
+    return () => {
+      api.onSessionGate = null;
+    };
+  }, [refresh]);
+
   const logout = useCallback(async () => {
     try {
       await auth.logout();
@@ -114,8 +166,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       api.setContext({ tenantId: id });
       setTenantId(id);
       void resetCache();
+      // The two-step verification requirement is per account: re-read the gates for this one.
+      void refresh();
     },
-    [resetCache],
+    [resetCache, refresh],
   );
 
   const setEnvironment = useCallback(
@@ -139,7 +193,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       environment,
       role,
       loadError,
+      ...flags,
       establish,
+      refresh,
       logout,
       switchTenant,
       setEnvironment,
@@ -148,7 +204,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setAttempt((a) => a + 1);
       },
     }),
-    [status, user, memberships, tenantId, environment, role, loadError, establish, logout, switchTenant, setEnvironment],
+    [status, user, memberships, tenantId, environment, role, loadError, flags, establish, refresh, logout, switchTenant, setEnvironment],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

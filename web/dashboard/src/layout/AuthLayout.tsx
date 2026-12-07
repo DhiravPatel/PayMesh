@@ -9,13 +9,26 @@ const POINTS: { icon: GlyphName; title: string; text: string }[] = [
 ];
 
 /**
- * Layout of the signed-out pages (sign in, accept invitation): the form card, and on wide screens
- * a brand panel beside it. The form comes first in the document so it is first for keyboard and
- * screen-reader users; the panel is moved to the left visually.
+ * Layout of the signed-out pages (sign in, accept invitation, forgot / reset password): the form
+ * card, and on wide screens a brand panel beside it. The form comes first in the document so it is
+ * first for keyboard and screen-reader users; the panel is moved to the left visually. The gate
+ * screens (change password, set up two-step verification) use the card alone (aside={false}).
  */
-export function AuthLayout({ title, lead, children, footer }: { title: string; lead?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+export function AuthLayout({
+  title,
+  lead,
+  children,
+  footer,
+  aside = true,
+}: {
+  title: string;
+  lead?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  aside?: boolean;
+}) {
   return (
-    <div className="login">
+    <div className={aside ? 'login' : 'login login--single'}>
       <main className="login__main" id="main">
         <div className="login__card">
           <p className="brand brand--dark">
@@ -25,33 +38,35 @@ export function AuthLayout({ title, lead, children, footer }: { title: string; l
           <h1>{title}</h1>
           {lead && <p className="login__lead">{lead}</p>}
           {children}
-          {footer && <p className="login__foot">{footer}</p>}
+          {footer && <div className="login__foot">{footer}</div>}
         </div>
       </main>
-      <aside className="login__aside" aria-label="About PayMesh">
-        <span className="brand">
-          <LogoMark size={34} />
-          <span>PayMesh</span>
-        </span>
-        <div className="login__pitch">
-          <p className="login__headline">Run every payment provider through one API.</p>
-          <p>
-            PayMesh routes each payment to the best connection, fails over when a provider is down, and keeps one record of
-            what happened.
-          </p>
-        </div>
-        <ul className="login__points">
-          {POINTS.map((p) => (
-            <li key={p.title}>
-              <Glyph name={p.icon} size={20} />
-              <span>
-                <strong>{p.title}</strong>
-                {p.text}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </aside>
+      {aside && (
+        <aside className="login__aside" aria-label="About PayMesh">
+          <span className="brand">
+            <LogoMark size={34} />
+            <span>PayMesh</span>
+          </span>
+          <div className="login__pitch">
+            <p className="login__headline">Run every payment provider through one API.</p>
+            <p>
+              PayMesh routes each payment to the best connection, fails over when a provider is down, and keeps one record of
+              what happened.
+            </p>
+          </div>
+          <ul className="login__points">
+            {POINTS.map((p) => (
+              <li key={p.title}>
+                <Glyph name={p.icon} size={20} />
+                <span>
+                  <strong>{p.title}</strong>
+                  {p.text}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </aside>
+      )}
     </div>
   );
 }

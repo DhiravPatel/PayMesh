@@ -402,7 +402,7 @@ self-contradictory. Each names the module that owns it.
   are outside the budget.
 - An endpoint that has failed for 72 h without a success is disabled automatically; its
   outstanding deliveries are dead-lettered, and resuming it clears the state. The owner is
-  notified in the dashboard (07 "owner notified by email/dashboard"; there is no e-mail sender):
+  notified in the dashboard (07 "owner notified by email/dashboard") and, when e-mail is on, by e-mail (§10.15):
   the home overview's `webhook_health.disabled_endpoints` drives a warning on the home page, the
   endpoint page shows `disabled_reason`/`failing_since` and offers Re-enable (`resume`). Only the
   automatic disable sets `disabled` (pausing is `paused`), so the count needs no extra column.
@@ -1319,3 +1319,35 @@ policy parser, the reconciliation CSV parser, every adapter's webhook parser, an
   Dockerfile no longer takes `GO_VERSION` or `NODE_VERSION`.
 - Blocklist entries' `value` is deprecated (use `value_masked`); Adyen notifications with more
   than one item are refused.
+
+### 10.15 Account security and notifications
+
+Migration 0016. Closes the ASVS L2 findings that need code rather than an operator.
+
+- **E-mail** (`internal/notify`): the change and its message commit together as a `notify.email`
+  job whose payload is sealed with `vault.SealGlobal`, so a database reader cannot use a queued
+  reset link. An address that cannot receive mail never blocks a security change.
+- **Second factors**: `users.mfa_enabled` means "has an authenticator app or a security key".
+  Sign-in, re-authentication, invitation acceptance and password reset take one of `totp_code`,
+  `recovery_code` and `webauthn`. Changing factors needs a recent re-authentication done with the
+  factor. Ten recovery codes are created with the first factor and stored hashed.
+- **WebAuthn** (`internal/webauthn`): standard library only; ES256, EdDSA and RS256. Challenges are
+  deleted before verification, so each works once, also after a failure. A signature counter that
+  does not increase is refused.
+- **Password reset**: the request only queues a job, so its answer and timing do not depend on the
+  account. Links last 30 minutes, at most one is e-mailed every two minutes per account, and a
+  reset never replaces the second factor. It ends every session and forgets known browsers.
+- **Gates** (`sessionGate`): a generated owner password must be changed first; then a tenant's
+  `require_mfa` (`off`, `admins`, `all`) must be met. API keys are not affected. Only an owner
+  whose session verified a factor can change the setting, in either direction.
+- **Pepper rotation, database TLS, Adyen script integrity**:
+  [rotating the secret pepper](../operations/pepper-rotation.md),
+  [database roles](../operations/database-roles.md#tls-to-postgresql).
+
+**Changes clients and operators notice**
+
+- `POST /v1/auth/mfa/enable` answers `200` (it may carry recovery codes) instead of `204`.
+- Production refuses a remote database connection that does not verify the server certificate,
+  unless `PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false`.
+- With e-mail on, live payment links with `customer_notify.email` are sent to the customer, at
+  most 500 an hour per tenant.

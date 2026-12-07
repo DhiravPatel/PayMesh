@@ -14,6 +14,7 @@ import (
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/jobs"
+	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/tenant"
@@ -31,6 +32,8 @@ type Config struct {
 	Tenants  *tenant.Cache
 	// Vault encrypts customer prefill data and payment-link notification contacts.
 	Vault *vault.Vault
+	// Mail sends live payment links to customer_notify.email (optional).
+	Mail *notify.Mailer
 	// BaseURL is the public base URL of hosted pages (defaults to Engine.BaseURL).
 	BaseURL string
 	// Now is the clock (tests).
@@ -49,6 +52,7 @@ type Service struct {
 	health   *health.Monitor
 	tenants  *tenant.Cache
 	vault    *vault.Vault
+	mail     *notify.Mailer
 	baseURL  string
 	nowFn    func() time.Time
 	log      *slog.Logger
@@ -65,7 +69,7 @@ func New(cfg Config) (*Service, error) {
 		return nil, errors.New("checkout: DB and Engine are required")
 	}
 	s := &Service{db: cfg.DB, engine: cfg.Engine, registry: cfg.Registry, health: cfg.Health, tenants: cfg.Tenants,
-		vault: cfg.Vault, baseURL: strings.TrimRight(cfg.BaseURL, "/"), nowFn: cfg.Now, log: cfg.Log, eligTTL: cfg.EligibleCacheTTL,
+		vault: cfg.Vault, mail: cfg.Mail, baseURL: strings.TrimRight(cfg.BaseURL, "/"), nowFn: cfg.Now, log: cfg.Log, eligTTL: cfg.EligibleCacheTTL,
 		elig: map[string]eligEntry{}}
 	if s.registry == nil {
 		s.registry = cfg.Engine.Registry

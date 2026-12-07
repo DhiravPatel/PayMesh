@@ -39,6 +39,8 @@ const (
 	Request         = "req_"
 	BlocklistEntry  = "ble_"
 	Session         = "ses_"
+	// SecurityKey is a registered WebAuthn credential (security key or passkey).
+	SecurityKey = "wac_"
 )
 
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"

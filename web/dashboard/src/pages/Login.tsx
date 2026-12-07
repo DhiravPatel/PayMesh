@@ -1,22 +1,34 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { auth } from '../api/endpoints';
-import { describeError, isApiError } from '../api/errors';
+import { describeError, isApiError, mfaChallengeOf } from '../api/errors';
+import type { MfaChallenge } from '../api/errors';
 import { useSession } from '../lib/session';
 import { Button } from '../components/Button';
 import { TextField } from '../components/Field';
 import { PasswordField } from '../components/PasswordField';
+import { SecondFactorForm } from '../components/SecondFactor';
 import { AuthLayout } from '../layout/AuthLayout';
 
+interface LoginState {
+  from?: string;
+  /** Confirmation shown above the form, e.g. after a password reset. */
+  notice?: string;
+}
+
+/**
+ * Sign-in: email and password, then (when the server answers 401 mfa_required) the second
+ * factor. The password stays in memory for the second request and is cleared once signed in.
+ */
 export default function Login() {
   const { status, establish } = useSession();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? '/';
+  const state = (location.state as LoginState | null) ?? {};
+  const from = state.from ?? '/';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [totp, setTotp] = useState('');
-  const [mfaRequired, setMfaRequired] = useState(false);
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -27,22 +39,59 @@ export default function Login() {
     setBusy(true);
     setError(null);
     try {
-      const s = await auth.login({ email, password, ...(mfaRequired && totp ? { totp_code: totp } : {}) });
+      const s = await auth.login({ email, password });
       setPassword('');
       establish(s);
     } catch (err) {
-      if (isApiError(err) && err.code === 'mfa_required') {
-        setMfaRequired(true);
-        setError(mfaRequired ? 'Enter the 6-digit code from your authenticator app.' : null);
-      } else if (isApiError(err) && err.code === 'authentication_failed') {
-        setError(mfaRequired ? 'Incorrect email, password or authenticator code.' : 'Incorrect email or password.');
-      } else {
-        setError(describeError(err));
-      }
+      const c = mfaChallengeOf(err);
+      if (c) setChallenge(c);
+      else if (isApiError(err) && err.code === 'authentication_failed') setError('Incorrect email or password.');
+      else setError(describeError(err));
     } finally {
       setBusy(false);
     }
   };
+
+  if (challenge) {
+    return (
+      <AuthLayout title="Confirm it's you" lead={<>Two-step verification is on for <strong>{email}</strong>.</>}>
+        <SecondFactorForm
+          challenge={challenge}
+          submitLabel="Verify and sign in"
+          onSubmit={async (factor) => {
+            const s = await auth.login({ email, password, ...factor });
+            setPassword('');
+            establish(s);
+          }}
+          onRefreshChallenge={async () => {
+            try {
+              const s = await auth.login({ email, password });
+              setPassword('');
+              establish(s);
+              return null;
+            } catch (err) {
+              const c = mfaChallengeOf(err);
+              if (c) return c;
+              throw err;
+            }
+          }}
+          footer={
+            <Button
+              variant="ghost"
+              className="btn--block"
+              onClick={() => {
+                setChallenge(null);
+                setPassword('');
+                setError(null);
+              }}
+            >
+              Back to sign in
+            </Button>
+          }
+        />
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout
@@ -54,6 +103,11 @@ export default function Login() {
         </>
       }
     >
+      {state.notice && (
+        <p className="callout" role="status">
+          {state.notice}
+        </p>
+      )}
       <form onSubmit={submit} className="form" noValidate={false}>
         <TextField
           label="Email"
@@ -71,28 +125,18 @@ export default function Login() {
           onChange={(e) => setPassword(e.target.value)}
           required
         />
-        {mfaRequired && (
-          <TextField
-            label="Authenticator code"
-            hint="Two-factor authentication is enabled for this account."
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            maxLength={6}
-            value={totp}
-            onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
-            required
-            autoFocus
-          />
-        )}
         {error && (
           <p className="form-error" role="alert">
             {error}
           </p>
         )}
         <Button type="submit" variant="primary" loading={busy} className="btn--block">
-          {mfaRequired ? 'Verify and sign in' : 'Sign in'}
+          Sign in
         </Button>
+        {/* After the button, so Tab from the password still goes straight to Sign in. */}
+        <p className="login__links">
+          <Link to="/forgot-password">Forgot your password?</Link>
+        </p>
       </form>
     </AuthLayout>
   );

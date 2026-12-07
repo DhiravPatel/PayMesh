@@ -71,9 +71,23 @@ export type GlyphName =
   | 'menu'
   | 'inbox'
   | 'arrow'
-  | 'logout';
+  | 'logout'
+  | 'phone'
+  | 'key';
 
 const GLYPHS: Record<GlyphName, ReactElement> = {
+  phone: (
+    <>
+      <rect x="6" y="2" width="12" height="20" rx="2.5" />
+      <path d="M11 18.5h2" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="7.5" cy="15.5" r="4.5" />
+      <path d="m10.7 12.3 9.3-9.3M16 7l3 3M18.5 4.5l1.5 1.5" />
+    </>
+  ),
   home: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z" />,
   payments: (
     <>

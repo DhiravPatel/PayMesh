@@ -48,6 +48,10 @@ type Engine struct {
 	BaseURL string
 	// TokenKey signs payment-page tokens (derived from the secret pepper).
 	TokenKey []byte
+	// PreviousTokenKey is TokenKey derived from the pepper being rotated away from
+	// (PAYMESH_SECRET_PEPPER_PREVIOUS). Page tokens never expire and are already in customers'
+	// hands (checkout URLs, e-mails), so they keep verifying with it while it is configured.
+	PreviousTokenKey []byte
 	// SessionHook links checkout sessions (set by the checkout package).
 	SessionHook SessionHook
 	// Now is the clock (tests).
@@ -76,15 +80,22 @@ func (e *Engine) now() time.Time {
 }
 
 // PageToken authorises the hosted payment page for one payment (no database state).
-func (e *Engine) PageToken(paymentID string) string {
-	m := hmac.New(sha256.New, e.TokenKey)
+func (e *Engine) PageToken(paymentID string) string { return pageToken(e.TokenKey, paymentID) }
+
+func pageToken(key []byte, paymentID string) string {
+	m := hmac.New(sha256.New, key)
 	m.Write([]byte("paymesh-payment-page\x00" + paymentID))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))[:32]
 }
 
-// CheckPageToken verifies a hosted payment page token in constant time.
+// CheckPageToken verifies a hosted payment page token in constant time: one signed with
+// TokenKey or, during a pepper rotation, with PreviousTokenKey (both are always compared then).
 func (e *Engine) CheckPageToken(paymentID, token string) bool {
-	return hmac.Equal([]byte(e.PageToken(paymentID)), []byte(token))
+	ok := hmac.Equal([]byte(e.PageToken(paymentID)), []byte(token))
+	if len(e.PreviousTokenKey) > 0 {
+		ok = hmac.Equal([]byte(pageToken(e.PreviousTokenKey, paymentID)), []byte(token)) || ok
+	}
+	return ok
 }
 
 // ---------------- Rendering ----------------

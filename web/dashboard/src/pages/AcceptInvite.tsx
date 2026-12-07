@@ -2,19 +2,14 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { auth } from '../api/endpoints';
-import { describeError, isApiError } from '../api/errors';
+import { describeError, isApiError, mfaChallengeOf } from '../api/errors';
+import type { MfaChallenge } from '../api/errors';
+import type { SecondFactor } from '../api/types';
 import { Button } from '../components/Button';
-import { TextField } from '../components/Field';
 import { PasswordField } from '../components/PasswordField';
+import { SecondFactorForm } from '../components/SecondFactor';
 import { AuthLayout } from '../layout/AuthLayout';
-
-/** Reads the one-time token from "#token=..." and removes it from the address bar. */
-function takeToken(): string {
-  const hash = window.location.hash.replace(/^#/, '');
-  const token = new URLSearchParams(hash).get('token') ?? '';
-  if (hash) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-  return token;
-}
+import { takeFragmentToken } from '../lib/fragmentToken';
 
 /** What the invitee does: choose a password for a new account, or confirm with an existing one. */
 type Mode = 'new' | 'existing';
@@ -27,17 +22,16 @@ const RETRY_HINT: Record<Mode, string> = {
 /**
  * Completes an invitation (POST /v1/auth/invitations/accept). A new invitee chooses a password;
  * someone who already has a PayMesh account confirms with its current password, which does not
- * change; when that account has two-factor authentication the server asks for a code too
- * (mfa_required). The server decides which applies and answers both the same way, so the page asks.
+ * change; when that account has two-step verification the server asks for the second factor too
+ * (401 mfa_required). The server decides which applies and answers both the same way, so the page asks.
  * The invitation link is /dashboard/accept-invite#token=...
  */
 export default function AcceptInvite() {
-  const [token] = useState(takeToken);
+  const [token] = useState(takeFragmentToken);
   const [mode, setMode] = useState<Mode>('new');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [totp, setTotp] = useState('');
-  const [mfaRequired, setMfaRequired] = useState(false);
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [mismatch, setMismatch] = useState<string | null>(null);
@@ -48,11 +42,24 @@ export default function AcceptInvite() {
     setMode(next);
     setPassword('');
     setConfirm('');
-    setTotp('');
-    setMfaRequired(false);
+    setChallenge(null);
     setError(null);
     setHint(null);
     setMismatch(null);
+  };
+
+  const send = (factor: SecondFactor = {}) => auth.acceptInvitation({ token, password, ...factor });
+
+  const accepted = () => {
+    setPassword('');
+    setConfirm('');
+    setChallenge(null);
+    setDone(true);
+  };
+
+  const refused = (err: unknown) => {
+    setError(isApiError(err) && err.code === 'invalid_request' ? err.message : describeError(err));
+    if (isApiError(err) && err.code === 'invalid_request' && err.param === 'token') setHint(RETRY_HINT[mode]);
   };
 
   const submit = async (e: FormEvent) => {
@@ -66,23 +73,57 @@ export default function AcceptInvite() {
     setMismatch(null);
     setBusy(true);
     try {
-      await auth.acceptInvitation({ token, password, ...(mfaRequired && totp ? { totp_code: totp } : {}) });
-      setPassword('');
-      setConfirm('');
-      setTotp('');
-      setDone(true);
+      await send();
+      accepted();
     } catch (err) {
-      if (isApiError(err) && err.code === 'mfa_required') {
-        setMfaRequired(true);
-        setError(mfaRequired ? 'Enter the 6-digit code from your authenticator app.' : null);
-        return;
-      }
-      setError(isApiError(err) && err.code === 'invalid_request' ? err.message : describeError(err));
-      if (isApiError(err) && err.code === 'invalid_request' && err.param === 'token') setHint(RETRY_HINT[mode]);
+      const c = mfaChallengeOf(err);
+      if (c) setChallenge(c);
+      else refused(err);
     } finally {
       setBusy(false);
     }
   };
+
+  if (challenge && !done) {
+    return (
+      <AuthLayout title="Confirm it's you" lead="Your PayMesh account has two-step verification. Confirm with it to accept the invitation.">
+        <SecondFactorForm
+          challenge={challenge}
+          submitLabel="Accept invitation"
+          onSubmit={async (factor) => {
+            try {
+              await send(factor);
+            } catch (err) {
+              // The invitation itself was refused: back to the password step, which explains it.
+              if (isApiError(err) && err.code === 'invalid_request' && err.param === 'token') {
+                setChallenge(null);
+                refused(err);
+                return;
+              }
+              throw err;
+            }
+            accepted();
+          }}
+          onRefreshChallenge={async () => {
+            try {
+              await send();
+            } catch (err) {
+              const c = mfaChallengeOf(err);
+              if (c) return c;
+              throw err;
+            }
+            accepted();
+            return null;
+          }}
+          footer={
+            <Button variant="ghost" className="btn--block" onClick={() => setChallenge(null)}>
+              Back
+            </Button>
+          }
+        />
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout
@@ -138,20 +179,6 @@ export default function AcceptInvite() {
                 required
                 autoFocus
               />
-              {mfaRequired && (
-                <TextField
-                  label="Authenticator code"
-                  hint="Two-factor authentication is enabled for this account."
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  value={totp}
-                  onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
-                  required
-                  autoFocus
-                />
-              )}
             </>
           )}
           {error && (

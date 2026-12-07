@@ -14,6 +14,7 @@ import (
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
+	"github.com/paymesh/paymesh/internal/notify"
 )
 
 // InvitationTTL is how long an invitation link stays valid.
@@ -47,6 +48,8 @@ type userOut struct {
 	CreatedAt   Time   `json:"created_at"`
 	// InviteURL is returned once, by the request that created the invitation.
 	InviteURL string `json:"invite_url,omitempty"`
+	// InviteEmailed: the server also e-mails InviteURL to the invited address.
+	InviteEmailed bool `json:"invite_emailed,omitempty"`
 
 	// userID is the account behind the row: ID, except for a pending invitation, whose ID is
 	// the invitation's own (auth.Invitation.PublicID).
@@ -246,6 +249,8 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 		return apierr.Param("permission_denied", "role", "only owners can add owners")
 	}
 	var inv *auth.Invitation
+	var link string
+	mail := s.cfg.Users.Mail
 	err = s.cfg.DB.System(r.Context(), func(tx db.Tx) error {
 		ctx := r.Context()
 		var err error
@@ -257,6 +262,22 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		// The token travels in the fragment: it never reaches server logs or Referer headers.
+		link = s.cfg.BaseURL + "/dashboard/accept-invite#token=" + url.QueryEscape(inv.Token)
+		if mail.Enabled() {
+			var tenantName string
+			if err := tx.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1`, p.TenantID).Scan(&tenantName); err != nil {
+				return err
+			}
+			err := mail.Invitation(ctx, tx, notify.Invitation{To: inv.Email, Tenant: tenantName, Role: inv.Role, InvitedBy: p.Email,
+				Link: link, ExpiresAt: inv.ExpiresAt})
+			if errors.Is(err, notify.ErrRecipient) {
+				return apierr.Invalid("email", "a valid email address is required")
+			}
+			if err != nil {
+				return err
+			}
+		}
 		// No "new account" detail: the audit log is readable by the tenant.
 		return auditTx(ctx, tx, r, "user.invited", "user", inv.PublicID, map[string]any{"role": req.Role})
 	})
@@ -264,9 +285,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	u := &userOut{ID: inv.PublicID, Object: "user", Email: inv.Email, Name: inv.Name, Role: inv.Role, Status: "invited",
-		CreatedAt: Time(inv.CreatedAt),
-		// The token travels in the fragment: it never reaches server logs or Referer headers.
-		InviteURL: s.cfg.BaseURL + "/dashboard/accept-invite#token=" + url.QueryEscape(inv.Token)}
+		CreatedAt: Time(inv.CreatedAt), InviteURL: link, InviteEmailed: mail.Enabled()}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.Created(w, u)
 	return nil

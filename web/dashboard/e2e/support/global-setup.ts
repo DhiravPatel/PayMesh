@@ -17,7 +17,8 @@ import type { LocalState, Role } from './constants';
  *  3. a scratch database owned by the non-superuser role paymesh_test_app, created through the
  *     admin DSN in PAYMESH_TEST_DATABASE_URL (same convention as internal/testdb; needs psql,
  *     override with PAYMESH_PSQL);
- *  4. `paymesh sandbox start` (init + serve all) on 127.0.0.1:PAYMESH_E2E_PORT;
+ *  4. `paymesh sandbox start` (init + serve all) listening on 127.0.0.1:PAYMESH_E2E_PORT,
+ *     opened as http://localhost:PAYMESH_E2E_PORT, with e-mail written to <dir>/mail;
  *  5. one dashboard user per role (invited by the owner and accepted through the API) and a
  *     saved session per role.
  *
@@ -125,7 +126,7 @@ function storageState(dir: string, role: Role, s: Session): string {
     file,
     JSON.stringify({
       cookies: [
-        { name: 'paymesh_session', value: s.cookie, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' },
+        { name: 'paymesh_session', value: s.cookie, domain: 'localhost', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' },
       ],
       origins: [],
     }),
@@ -210,6 +211,7 @@ export default async function globalSetup() {
       PAYMESH_TRUSTED_PROXIES: '127.0.0.1/32,::1/128',
       PAYMESH_LOG_LEVEL: process.env.PAYMESH_E2E_LOG_LEVEL ?? 'warn',
       PAYMESH_DATA_DIR: dir,
+      PAYMESH_EMAIL_FILE_DIR: join(dir, 'mail'), // read by support/mail.ts
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

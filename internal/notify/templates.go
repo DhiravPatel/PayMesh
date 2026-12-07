@@ -1,0 +1,199 @@
+package notify
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/paymesh/paymesh/internal/db"
+)
+
+// The messages are plain text with fixed English wording. Values that come from users or
+// tenants (names, descriptions, user agents) pass through cleanLine: no control characters,
+// bounded length.
+
+func stamp(t time.Time) string { return t.UTC().Format("2 Jan 2006 15:04 MST") }
+
+// Invitation is an invitation to join a tenant.
+type Invitation struct {
+	To        string
+	Tenant    string // tenant name
+	Role      string
+	InvitedBy string // the inviter's name or e-mail address; empty for an API key
+	Link      string // accept link (token in the fragment)
+	ExpiresAt time.Time
+}
+
+// Invitation queues an invitation e-mail.
+func (m *Mailer) Invitation(ctx context.Context, tx db.Tx, in Invitation) error {
+	who := "An administrator"
+	if in.InvitedBy != "" {
+		who = cleanLine(in.InvitedBy, 120)
+	}
+	tenant := cleanLine(in.Tenant, 100)
+	text := fmt.Sprintf(`Hello,
+
+%s invited you to join "%s" on PayMesh with the %s role.
+
+Accept the invitation:
+%s
+
+The link works once and expires on %s. If you were not expecting this invitation, ignore this e-mail.
+`, who, tenant, cleanLine(in.Role, 40), in.Link, stamp(in.ExpiresAt))
+	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "invitation", Subject: fmt.Sprintf("You are invited to %s on PayMesh", tenant), Text: text})
+}
+
+// PasswordReset is a self-service password reset link.
+type PasswordReset struct {
+	To        string
+	Link      string
+	ExpiresAt time.Time
+	IP        string // requesting client, when known
+}
+
+// PasswordReset queues the reset e-mail.
+func (m *Mailer) PasswordReset(ctx context.Context, tx db.Tx, in PasswordReset) error {
+	from := ""
+	if in.IP != "" {
+		from = " from IP address " + cleanLine(in.IP, 60)
+	}
+	text := fmt.Sprintf(`Hello,
+
+Someone asked to reset the password of the PayMesh account %s%s.
+
+Choose a new password:
+%s
+
+The link works once and expires on %s. If you did not ask for this, ignore this e-mail: your password stays the same.
+`, in.To, from, in.Link, stamp(in.ExpiresAt))
+	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "password_reset", Subject: "Reset your PayMesh password", Text: text})
+}
+
+// Security events reported to the account owner (ASVS V2.2.3, V2.5.5).
+const (
+	EventPasswordChanged        = "password_changed"
+	EventPasswordReset          = "password_reset"
+	EventTOTPEnabled            = "totp_enabled"
+	EventTOTPDisabled           = "totp_disabled"
+	EventSecurityKeyAdded       = "security_key_added"
+	EventSecurityKeyRemoved     = "security_key_removed"
+	EventRecoveryCodesGenerated = "recovery_codes_generated"
+	EventRecoveryCodeUsed       = "recovery_code_used"
+	EventAccountLocked          = "account_locked"
+	EventNewDevice              = "new_device_sign_in"
+	EventMFAReset               = "mfa_reset"
+)
+
+// SecurityNotice describes one security-relevant change of a user's account.
+type SecurityNotice struct {
+	To        string
+	Event     string
+	At        time.Time
+	IP        string
+	UserAgent string
+	// Detail is event specific: the security key's name, or the recovery codes left.
+	Detail string
+}
+
+func (n SecurityNotice) sentence() (subject, text string) {
+	d := cleanLine(n.Detail, 100)
+	switch n.Event {
+	case EventPasswordChanged:
+		return "Your password was changed", "The password of your PayMesh account was changed. Your other sessions were signed out."
+	case EventPasswordReset:
+		return "Your password was reset", "The password of your PayMesh account was reset with an e-mailed link. Every session was signed out."
+	case EventTOTPEnabled:
+		return "An authenticator app was added", "An authenticator app was set up for two-step verification on your PayMesh account."
+	case EventTOTPDisabled:
+		return "Your authenticator app was turned off", "The authenticator app was removed from two-step verification on your PayMesh account."
+	case EventSecurityKeyAdded:
+		return "A security key was added", fmt.Sprintf("The security key %q was added to your PayMesh account.", d)
+	case EventSecurityKeyRemoved:
+		return "A security key was removed", fmt.Sprintf("The security key %q was removed from your PayMesh account.", d)
+	case EventRecoveryCodesGenerated:
+		return "New recovery codes were created", "New recovery codes were created for your PayMesh account. The earlier codes no longer work."
+	case EventRecoveryCodeUsed:
+		return "A recovery code was used", fmt.Sprintf("A recovery code was used for two-step verification on your PayMesh account. Recovery codes left: %s. Create new codes in Settings → Security when few are left.", d)
+	case EventAccountLocked:
+		return "Your account was locked", "Your PayMesh account was locked for 15 minutes after 10 failed sign-in attempts (wrong passwords or codes)."
+	case EventNewDevice:
+		return "New sign-in to your account", "Your PayMesh account was signed in to from a browser PayMesh does not recognise."
+	case EventMFAReset:
+		return "Two-step verification was reset", "An operator of this PayMesh server removed every two-step verification method from your account and signed out every session. Set up two-step verification again in Settings → Security."
+	}
+	return "Security change", "A security setting of your PayMesh account changed."
+}
+
+// Security queues a security notice. The footer tells the user what to do if it was not them.
+func (m *Mailer) Security(ctx context.Context, tx db.Tx, n SecurityNotice) error {
+	if !m.Enabled() {
+		return nil
+	}
+	subject, sentence := n.sentence()
+	var b strings.Builder
+	fmt.Fprintf(&b, "Hello,\n\n%s\n\nAccount: %s\nWhen: %s\n", sentence, n.To, stamp(n.At))
+	if n.IP != "" {
+		fmt.Fprintf(&b, "IP address: %s\n", cleanLine(n.IP, 60))
+	}
+	if n.UserAgent != "" {
+		fmt.Fprintf(&b, "Browser: %s\n", cleanLine(n.UserAgent, 200))
+	}
+	fmt.Fprintf(&b, "\nIf this was you, there is nothing to do. If it was not, reset your password now (%s), "+
+		"check two-step verification and your signed-in sessions in Settings → Security, and tell an administrator of your account.\n",
+		m.Link("/dashboard/forgot-password"))
+	return m.Enqueue(ctx, tx, Message{To: n.To, Kind: "security_notice", Subject: "PayMesh security notice: " + subject, Text: b.String()})
+}
+
+// WebhookEndpointDisabled tells a tenant owner that an endpoint was disabled automatically.
+type WebhookEndpointDisabled struct {
+	To          string
+	Tenant      string
+	Environment string
+	EndpointID  string
+	URL         string
+	Reason      string
+}
+
+// WebhookEndpointDisabled queues the notice (spec 07 §7.2.3 "owner notified by email").
+func (m *Mailer) WebhookEndpointDisabled(ctx context.Context, tx db.Tx, in WebhookEndpointDisabled) error {
+	text := fmt.Sprintf(`Hello,
+
+PayMesh disabled the %s webhook endpoint
+%s
+of "%s" because there was %s.
+
+Events are no longer sent to it, and its pending deliveries were moved to the dead-letter queue.
+Fix the endpoint, enable it again and redeliver the failed events:
+%s
+`, cleanLine(in.Environment, 10), cleanLine(in.URL, 500), cleanLine(in.Tenant, 100), cleanLine(in.Reason, 200),
+		m.Link("/dashboard/webhooks/"+in.EndpointID))
+	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "webhook_endpoint_disabled",
+		Subject: "Webhook endpoint disabled for " + cleanLine(in.Tenant, 100), Text: text})
+}
+
+// PaymentLink asks a customer to pay through a payment link (customer_notify.email).
+type PaymentLink struct {
+	To          string
+	Tenant      string
+	Amount      string // formatted, e.g. "INR 1,250.00"
+	Description string
+	URL         string
+	ExpiresAt   *time.Time
+}
+
+// PaymentLink queues the payment request.
+func (m *Mailer) PaymentLink(ctx context.Context, tx db.Tx, in PaymentLink) error {
+	tenant := cleanLine(in.Tenant, 100)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Hello,\n\n%s asks you to pay %s", tenant, cleanLine(in.Amount, 60))
+	if d := cleanLine(in.Description, 300); d != "" {
+		fmt.Fprintf(&b, " for: %s", d)
+	}
+	fmt.Fprintf(&b, ".\n\nPay securely:\n%s\n\n", in.URL)
+	if in.ExpiresAt != nil {
+		fmt.Fprintf(&b, "The link expires on %s.\n", stamp(*in.ExpiresAt))
+	}
+	b.WriteString("If you do not recognise this request, do not pay it and contact the sender.\n")
+	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "payment_link", Subject: tenant + " sent you a payment request", Text: b.String()})
+}

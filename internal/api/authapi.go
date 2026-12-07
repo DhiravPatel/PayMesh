@@ -32,13 +32,23 @@ func (s *Server) authRoutes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/auth/mfa/setup", s.mfaSetup)
 	httpx.Route(m, "POST /v1/auth/mfa/enable", s.mfaEnable)
 	httpx.Route(m, "POST /v1/auth/invitations/accept", s.acceptInvitation)
+	httpx.Route(m, "POST /v1/auth/password/forgot", s.forgotPassword)
+	httpx.Route(m, "POST /v1/auth/password/reset", s.resetPassword)
+	httpx.Route(m, "GET /v1/auth/mfa", s.mfaStatus)
+	httpx.Route(m, "POST /v1/auth/mfa/disable", s.mfaDisable)
+	httpx.Route(m, "POST /v1/auth/mfa/recovery-codes", s.recoveryCodes)
+	httpx.Route(m, "POST /v1/auth/webauthn/register/options", s.webauthnOptions)
+	httpx.Route(m, "POST /v1/auth/webauthn/register", s.webauthnRegister)
+	httpx.Route(m, "DELETE /v1/auth/webauthn/credentials/{id}", s.webauthnDelete)
 }
 
 type sessionUser struct {
-	ID         string `json:"id"`
-	Email      string `json:"email"`
-	Name       string `json:"name,omitempty"`
-	MFAEnabled bool   `json:"mfa_enabled"`
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Name  string `json:"name,omitempty"`
+	// MFAEnabled: the account has a second factor (an authenticator app or a security key).
+	MFAEnabled  bool `json:"mfa_enabled"`
+	TOTPEnabled bool `json:"totp_enabled"`
 }
 
 type membership struct {
@@ -58,6 +68,10 @@ type sessionOut struct {
 	MFAVerified       bool         `json:"mfa_verified"`
 	ReauthenticatedAt *Time        `json:"reauthenticated_at,omitempty"`
 	ExpiresAt         *Time        `json:"expires_at,omitempty"`
+	// Gates (sessionGate): what the session must do before it may use the rest of the API.
+	PasswordChangeRequired bool   `json:"password_change_required"`
+	MFAEnrollmentRequired  bool   `json:"mfa_enrollment_required"`
+	TenantRequireMFA       string `json:"tenant_require_mfa"`
 }
 
 // csrfFor derives the CSRF token of a session: HMAC(page key, session hash). The stored
@@ -83,18 +97,19 @@ func (s *Server) bindCSRF(r *http.Request, sessionHash []byte) (string, error) {
 	return tok, err
 }
 
-func (s *Server) sessionView(r *http.Request, userID, csrf string) (*sessionOut, error) {
-	out := &sessionOut{CSRFToken: csrf, Memberships: []membership{}}
+// sessionView renders a user's session in tenantID; mfaVerified is the session's state.
+func (s *Server) sessionView(r *http.Request, userID, tenantID, csrf string, mfaVerified bool) (*sessionOut, error) {
+	out := &sessionOut{CSRFToken: csrf, Memberships: []membership{}, TenantID: tenantID, MFAVerified: mfaVerified, TenantRequireMFA: "off"}
 	err := s.cfg.DB.System(r.Context(), func(tx db.Tx) error {
 		var name *string
-		if err := tx.QueryRow(r.Context(), `SELECT id, email, name, mfa_enabled FROM users WHERE id = $1`, userID).
-			Scan(&out.User.ID, &out.User.Email, &name, &out.User.MFAEnabled); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT id, email, name, mfa_enabled, totp_enabled, must_change_password FROM users WHERE id = $1`, userID).
+			Scan(&out.User.ID, &out.User.Email, &name, &out.User.MFAEnabled, &out.User.TOTPEnabled, &out.PasswordChangeRequired); err != nil {
 			return err
 		}
 		if name != nil {
 			out.User.Name = *name
 		}
-		rows, err := tx.Query(r.Context(), `SELECT m.tenant_id, t.name, m.role FROM memberships m JOIN tenants t ON t.id = m.tenant_id
+		rows, err := tx.Query(r.Context(), `SELECT m.tenant_id, t.name, m.role, coalesce(t.settings->>'require_mfa', 'off') FROM memberships m JOIN tenants t ON t.id = m.tenant_id
 			WHERE m.user_id = $1 AND t.status = 'active' ORDER BY m.created_at, m.tenant_id`, userID)
 		if err != nil {
 			return err
@@ -102,8 +117,13 @@ func (s *Server) sessionView(r *http.Request, userID, csrf string) (*sessionOut,
 		defer rows.Close()
 		for rows.Next() {
 			var m membership
-			if err := rows.Scan(&m.TenantID, &m.TenantName, &m.Role); err != nil {
+			var require string
+			if err := rows.Scan(&m.TenantID, &m.TenantName, &m.Role, &require); err != nil {
 				return err
+			}
+			if m.TenantID == tenantID {
+				out.Role, out.TenantRequireMFA = m.Role, require
+				out.MFAEnrollmentRequired = !mfaVerified && auth.RequiresMFA(require, m.Role)
 			}
 			out.Memberships = append(out.Memberships, m)
 		}
@@ -145,6 +165,20 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token 
 		http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
 			Secure: true, MaxAge: -1, Expires: time.Unix(0, 0)})
 	}
+}
+
+// deviceCookieName is the device cookie's name on this request (auth/devices.go).
+func (s *Server) deviceCookieName(r *http.Request) string {
+	if s.secureCookies(r) {
+		return auth.SecureDeviceCookieName
+	}
+	return auth.DeviceCookieName
+}
+
+func (s *Server) setDeviceCookie(w http.ResponseWriter, r *http.Request, token string) {
+	//nolint:gosec // G124: HttpOnly and SameSite are always set; Secure follows the session cookie (plain-http development only)
+	http.SetCookie(w, &http.Cookie{Name: s.deviceCookieName(r), Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Secure: s.secureCookies(r), MaxAge: int(auth.DeviceCookieMaxAge.Seconds())})
 }
 
 // errAccountLocked answers a signed-in caller whose account is locked after repeated failed
@@ -198,7 +232,7 @@ func (s *Server) auditAuthFailure(r *http.Request, action string, err error, ema
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
-	TOTPCode string `json:"totp_code"`
+	factorFields
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
@@ -220,14 +254,23 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := s.limitLogin(w, "email|"+strings.ToLower(strings.TrimSpace(req.Email))); err != nil {
 		return err
 	}
-	res, err := s.cfg.Users.Login(r.Context(), req.Email, req.Password, req.TOTPCode, ip, truncate(r.UserAgent(), 512))
+	f, err := req.factor()
+	if err != nil {
+		return err
+	}
+	device := ""
+	if c, err := r.Cookie(s.deviceCookieName(r)); err == nil {
+		device = c.Value
+	}
+	res, err := s.cfg.Users.SignIn(r.Context(), auth.SignIn{Email: req.Email, Password: req.Password, Factor: f, IP: ip,
+		UserAgent: truncate(r.UserAgent(), 512), Device: device})
 	s.auditAuthFailure(r, "user.login_failed", err, req.Email, "")
 	switch {
 	case err == nil:
 	case errors.Is(err, auth.ErrMFARequired):
-		return apierr.Param("mfa_required", "totp_code", "enter the code from your authenticator app")
+		return mfaRequired(err)
 	case errors.Is(err, auth.ErrBadMFA):
-		return apierr.Param("authentication_failed", "totp_code", "invalid authentication code")
+		return apierr.Param("authentication_failed", req.param(), "%s", req.wrongFactor())
 	case errors.Is(err, auth.ErrBadCredentials), errors.Is(err, auth.ErrLocked):
 		// Lockout is reported like a bad password so the response does not reveal which
 		// accounts exist or are being attacked.
@@ -240,25 +283,26 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out, err := s.sessionView(r, res.User.ID, csrf)
+	out, err := s.sessionView(r, res.User.ID, res.Session.TenantID, csrf, res.Session.MFAVerified)
 	if err != nil {
 		return err
 	}
-	out.TenantID, out.Environment, out.MFAVerified = res.Session.TenantID, res.Session.Environment, res.Session.MFAVerified
-	for _, m := range out.Memberships {
-		if m.TenantID == out.TenantID {
-			out.Role = m.Role
-		}
-	}
+	out.Environment = res.Session.Environment
 	exp := Time(res.Session.ExpiresAt)
 	out.ExpiresAt = &exp
 	now := Time(s.cfg.Now())
 	out.ReauthenticatedAt = &now
 	s.setSessionCookie(w, r, res.Session.Token, res.Session.ExpiresAt)
+	s.setDeviceCookie(w, r, res.DeviceToken)
 	w.Header().Set("Cache-Control", "no-store")
-	e := auditEvent(r, "user.login", "user", res.User.ID, map[string]any{"mfa": res.Session.MFAVerified})
+	e := auditEvent(r, "user.login", "user", res.User.ID, map[string]any{"mfa": res.Session.MFAVerified,
+		"method": res.Method, "new_device": res.NewDevice})
 	e.TenantID, e.Environment, e.ActorType, e.ActorID = res.Session.TenantID, "", audit.ActorUser, res.User.ID
 	s.writeAudit(r, e)
+	if res.Method == auth.MethodRecoveryCode {
+		e.Action, e.Details = "user.recovery_code_used", map[string]any{"via": "login"}
+		s.writeAudit(r, e)
+	}
 	httpx.OK(w, out)
 	return nil
 }
@@ -300,11 +344,11 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out, err := s.sessionView(r, p.UserID, csrf)
+	out, err := s.sessionView(r, p.UserID, p.TenantID, csrf, p.MFAVerified)
 	if err != nil {
 		return err
 	}
-	out.TenantID, out.Environment, out.Role, out.MFAVerified = p.TenantID, p.Environment, p.Role, p.MFAVerified
+	out.Environment, out.Role = p.Environment, p.Role
 	out.ReauthenticatedAt = tptr(p.ReauthAt)
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.OK(w, out)
@@ -379,7 +423,7 @@ func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request) error {
 
 type reauthRequest struct {
 	Password string `json:"password"`
-	TOTPCode string `json:"totp_code"`
+	factorFields
 }
 
 func (s *Server) reauth(w http.ResponseWriter, r *http.Request) error {
@@ -397,22 +441,29 @@ func (s *Server) reauth(w http.ResponseWriter, r *http.Request) error {
 	if req.Password == "" {
 		return apierr.Invalid("password", "password is required")
 	}
-	err = s.cfg.Users.Reauthenticate(r.Context(), p, req.Password, req.TOTPCode)
+	f, err := req.factor()
+	if err != nil {
+		return err
+	}
+	method, err := s.cfg.Users.ReauthenticateWith(r.Context(), p, req.Password, f)
 	s.auditAuthFailure(r, "user.reauth_failed", err, "", "")
 	switch {
 	case err == nil:
 	case errors.Is(err, auth.ErrLocked):
 		return errAccountLocked()
 	case errors.Is(err, auth.ErrMFARequired):
-		return apierr.Param("mfa_required", "totp_code", "enter the code from your authenticator app")
+		return mfaRequired(err)
 	case errors.Is(err, auth.ErrBadCredentials):
 		return apierr.Param("authentication_failed", "password", "incorrect password")
 	case errors.Is(err, auth.ErrBadMFA):
-		return apierr.Param("authentication_failed", "totp_code", "invalid authentication code")
+		return apierr.Param("authentication_failed", req.param(), "%s", req.wrongFactor())
 	default:
 		return err
 	}
-	s.audit(r, "user.reauthenticated", "user", p.UserID, nil)
+	s.audit(r, "user.reauthenticated", "user", p.UserID, map[string]any{"method": method})
+	if method == auth.MethodRecoveryCode {
+		s.audit(r, "user.recovery_code_used", "user", p.UserID, map[string]any{"via": "reauth"})
+	}
 	httpx.OK(w, map[string]any{"reauthenticated_at": Time(s.cfg.Now())})
 	return nil
 }
@@ -454,16 +505,13 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) mfaSetup(w http.ResponseWriter, r *http.Request) error {
-	p, err := principal(r)
-	if err != nil {
-		return err
-	}
 	if s.cfg.Users.EncryptMFA == nil || s.cfg.Users.DecryptMFA == nil {
 		return apierr.New("service_unavailable", "MFA is not configured on this server")
 	}
 	// Enrolling a second factor on a hijacked session would lock the owner out: require a
 	// fresh password confirmation.
-	if err := httpx.RequireReauth(r, s.cfg.Now()); err != nil {
+	p, err := s.requireFactorReauth(r)
+	if err != nil {
 		return err
 	}
 	if err := httpx.Decode(w, r, &struct{}{}); err != nil {
@@ -503,7 +551,7 @@ func (s *Server) mfaEnable(w http.ResponseWriter, r *http.Request) error {
 	if strings.TrimSpace(req.TOTPCode) == "" {
 		return apierr.Invalid("totp_code", "totp_code is required")
 	}
-	err = s.cfg.Users.EnableMFA(r.Context(), p, req.TOTPCode)
+	codes, err := s.cfg.Users.EnableTOTP(r.Context(), p, req.TOTPCode)
 	s.auditAuthFailure(r, "user.mfa_failed", err, "", "mfa_enable")
 	switch {
 	case err == nil:
@@ -513,11 +561,16 @@ func (s *Server) mfaEnable(w http.ResponseWriter, r *http.Request) error {
 		return apierr.Invalid("totp_code", "invalid authentication code")
 	case strings.Contains(err.Error(), "setup first"):
 		return apierr.Transition("start MFA setup first (POST /v1/auth/mfa/setup)")
+	case strings.Contains(err.Error(), "already enabled"):
+		return apierr.Transition("MFA is already enabled for this account")
 	default:
 		return err
 	}
-	s.audit(r, "user.mfa_enabled", "user", p.UserID, nil)
-	httpx.NoContent(w)
+	s.audit(r, "user.mfa_enabled", "user", p.UserID, map[string]any{"method": auth.MethodTOTP})
+	if len(codes) > 0 {
+		s.audit(r, "user.recovery_codes_generated", "user", p.UserID, nil)
+	}
+	httpx.OK(w, recoveryCodesOut(w, map[string]any{}, codes))
 	return nil
 }
 
@@ -534,13 +587,13 @@ func passwordRefused(err error, param string) error {
 type acceptInvitationRequest struct {
 	Token    string `json:"token"`
 	Password string `json:"password"`
-	TOTPCode string `json:"totp_code"`
+	factorFields
 }
 
 // acceptInvitation completes an invitation; the token comes from the invitation link. An
 // invitation is bound to one (user, tenant, role) membership. Its token sets the password only
 // on a never-activated account that the inviting tenant created; for any other account,
-// accepting needs the account's current password (and a TOTP code when it has MFA). Not in the
+// accepting needs the account's current password (and a second factor when it has one). Not in the
 // OpenAPI contract: invitations need an unauthenticated completion step.
 func (s *Server) acceptInvitation(w http.ResponseWriter, r *http.Request) error {
 	if err := s.limitLogin(w, "ip|"+httpx.ClientIP(r).String()); err != nil {
@@ -558,7 +611,11 @@ func (s *Server) acceptInvitation(w http.ResponseWriter, r *http.Request) error 
 	_ = s.cfg.DB.System(r.Context(), func(tx db.Tx) error {
 		return tx.QueryRow(r.Context(), `SELECT user_id, tenant_id FROM user_invitations WHERE token_hash = $1`, sum[:]).Scan(&userID, &tenantID)
 	})
-	err := s.cfg.Users.AcceptInvitation(r.Context(), req.Token, req.Password, req.TOTPCode)
+	f, err := req.factor()
+	if err != nil {
+		return err
+	}
+	err = s.cfg.Users.AcceptInvitationWith(r.Context(), req.Token, req.Password, f)
 	switch {
 	case err == nil:
 	case errors.Is(err, auth.ErrInvitationInvalid):
@@ -566,9 +623,9 @@ func (s *Server) acceptInvitation(w http.ResponseWriter, r *http.Request) error 
 	case errors.Is(err, auth.ErrWeakPassword):
 		return passwordRefused(err, "password")
 	case errors.Is(err, auth.ErrMFARequired):
-		return apierr.Param("mfa_required", "totp_code", "enter the code from your authenticator app")
+		return mfaRequired(err)
 	case errors.Is(err, auth.ErrBadMFA):
-		return apierr.Invalid("totp_code", "invalid authentication code")
+		return apierr.Invalid(req.param(), "%s", req.wrongFactor())
 	default:
 		return err
 	}

@@ -146,9 +146,15 @@ func builtinPolicies() map[string]RoutePolicy {
 	// token, so they refuse cross-site requests (and non-JSON bodies, like every /v1 route).
 	m[normalizePattern("POST /v1/auth/login")] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
 	m[normalizePattern("POST /v1/auth/invitations/accept")] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
+	// Password reset works without a session; like sign-in it refuses cross-site requests.
+	for _, p := range []string{"POST /v1/auth/password/forgot", "POST /v1/auth/password/reset"} {
+		m[normalizePattern(p)] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
+	}
 	m[normalizePattern("POST /v1/auth/logout")] = RoutePolicy{Auth: AuthOptional, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
 	for _, p := range []string{"GET /v1/auth/session", "POST /v1/auth/reauth", "POST /v1/auth/password",
-		"POST /v1/auth/mfa/setup", "POST /v1/auth/mfa/enable", "GET /v1/auth/sessions", "DELETE /v1/auth/sessions/{id}"} {
+		"POST /v1/auth/mfa/setup", "POST /v1/auth/mfa/enable", "GET /v1/auth/sessions", "DELETE /v1/auth/sessions/{id}",
+		"GET /v1/auth/mfa", "POST /v1/auth/mfa/disable", "POST /v1/auth/mfa/recovery-codes", "POST /v1/auth/webauthn/register/options",
+		"POST /v1/auth/webauthn/register", "DELETE /v1/auth/webauthn/credentials/{id}"} {
 		m[normalizePattern(p)] = RoutePolicy{Auth: AuthSession, Idempotency: IdemNone, NoRateLimit: true}
 	}
 	// Provider webhooks: public, provider-authored bodies with their own 1 MiB limit.

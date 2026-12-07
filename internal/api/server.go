@@ -138,6 +138,10 @@ type Config struct {
 	// PageKey signs simulator page tokens. Derive it from the secret pepper so every replica
 	// accepts every page; empty uses a random per-process key.
 	PageKey []byte
+	// PreviousPageKey is PageKey derived from the pepper being rotated away from
+	// (PAYMESH_SECRET_PEPPER_PREVIOUS): simulator pages rendered before the rotation still
+	// submit. Only PageKey signs. CSRF tokens and audit identifier hashes use PageKey alone.
+	PreviousPageKey []byte
 
 	// Health.
 	Version string
@@ -203,6 +207,7 @@ type Server struct {
 	versions      map[string]bool
 	latest        string
 	pageKey       []byte
+	prevPageKey   []byte
 	httpm         metrics.HTTP
 	limiter       *bucketLimiter
 	loginLimiter  *bucketLimiter
@@ -281,7 +286,7 @@ func New(cfg Config) (*Server, error) {
 	for p, pol := range cfg.RoutePolicies {
 		s.policies[normalizePattern(p)] = pol
 	}
-	s.pageKey = cfg.PageKey
+	s.pageKey, s.prevPageKey = cfg.PageKey, cfg.PreviousPageKey
 	if len(s.pageKey) == 0 {
 		s.pageKey = make([]byte, 32)
 		if _, err := rand.Read(s.pageKey); err != nil {

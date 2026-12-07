@@ -55,6 +55,9 @@ type Settings struct {
 	// ReconciliationLocalTime is when scheduled reconciliation runs, tenant-local "HH:MM"
 	// (default 06:00).
 	ReconciliationLocalTime string `json:"reconciliation_local_time,omitempty"`
+	// RequireMFA names the members who must use a second factor in the dashboard (ASVS V4.3.1;
+	// owner only, audited): off (default), admins (owners and admins) or all.
+	RequireMFA string `json:"require_mfa,omitempty"`
 }
 
 // Tenant is a tenant record.
@@ -130,6 +133,11 @@ func ParseSettings(b []byte) (Settings, error) {
 	}
 	if s.RiskFailMode != "" && s.RiskFailMode != "open" && s.RiskFailMode != "closed" {
 		return s, errors.New("tenant settings: risk_fail_mode must be open or closed")
+	}
+	switch s.RequireMFA {
+	case "", "off", "admins", "all":
+	default:
+		return s, errors.New("tenant settings: require_mfa must be off, admins or all")
 	}
 	if t := s.ReconciliationLocalTime; t != "" {
 		if _, err := time.Parse("15:04", t); err != nil || len(t) != 5 {

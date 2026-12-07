@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderNextAction, NEXT_ACTION_TYPES, type ActionContext } from "../src/next-actions";
 import { translator } from "../src/i18n";
 import { nav } from "../src/nav";
-import { providerScripts } from "../src/provider-sdk";
+import { ADYEN_SDK, loadScript, providerScripts } from "../src/provider-sdk";
 import type { NextAction } from "../src/types";
 
 const ANDROID = { android: true, ios: false, mobile: true };
@@ -215,8 +215,63 @@ describe("renderNextAction", () => {
     expect(providerScripts("adyen", { environment: "live-in" }, "5.68.0")).toEqual({
       js: "https://checkoutshopper-live-in.adyen.com/checkoutshopper/sdk/5.68.0/adyen.js",
       css: "https://checkoutshopper-live-in.adyen.com/checkoutshopper/sdk/5.68.0/adyen.css",
+      integrity: { js: ADYEN_SDK.js, css: ADYEN_SDK.css },
     });
     expect(providerScripts("adyen", { environment: "evil.com/x" })).toBeNull();
+  });
+
+  // ASVS V10.3.2 / V14.2.3: only the pinned Adyen version, the one with known hashes, loads.
+  it("loads only the pinned Adyen version", () => {
+    expect(ADYEN_SDK.js).toMatch(/^sha384-[A-Za-z0-9+/]{64}$/);
+    expect(ADYEN_SDK.css).toMatch(/^sha384-[A-Za-z0-9+/]{64}$/);
+    const js = providerScripts("adyen", {})!.js;
+    expect(js).toBe(`https://checkoutshopper-test.adyen.com/checkoutshopper/sdk/${ADYEN_SDK.version}/adyen.js`);
+    expect(providerScripts("adyen", { sdk_version: ADYEN_SDK.version })!.js).toBe(js);
+    for (const min of ["5.0.0", "5.9.12", "5.68.0"]) expect(providerScripts("adyen", {}, min)!.js).toBe(js);
+    for (const min of ["5.68.1", "5.100.0", "6.0.0", "latest"]) expect(providerScripts("adyen", {}, min)).toBeNull();
+    for (const version of ["5.67.0", "6.1.0", "", 5]) expect(providerScripts("adyen", { sdk_version: version })).toBeNull();
+  });
+
+  it("loads the Adyen script and stylesheet with the pinned integrity, never the one from the API", async () => {
+    const ctx = makeCtx();
+    const create = vi.fn(() => ({ mount: vi.fn() }));
+    const AdyenCheckout = vi.fn(async () => ({ create }));
+    (window as unknown as Record<string, unknown>).AdyenCheckout = AdyenCheckout;
+    mount(
+      {
+        type: "sdk_handoff",
+        sdk_handoff: {
+          provider: "adyen",
+          client_payload: { environment: "live-au", client_key: "live_X", session_id: "CS1", session_data: "x" }, // as adapters/adyen sends it
+          script_integrity: "sha384-" + "A".repeat(64),
+        },
+      },
+      ctx,
+    );
+    const base = `https://checkoutshopper-live-au.adyen.com/checkoutshopper/sdk/${ADYEN_SDK.version}`;
+    const script = document.head.querySelector<HTMLScriptElement>(`script[src="${base}/adyen.js"]`)!;
+    const link = document.head.querySelector<HTMLLinkElement>(`link[href="${base}/adyen.css"]`)!;
+    expect(script.getAttribute("integrity")).toBe(ADYEN_SDK.js);
+    expect(script.getAttribute("crossorigin")).toBe("anonymous");
+    expect(link.getAttribute("integrity")).toBe(ADYEN_SDK.css);
+    expect(link.getAttribute("crossorigin")).toBe("anonymous");
+    script.dispatchEvent(new Event("load"));
+    await vi.waitFor(() => expect(create).toHaveBeenCalledWith("dropin"));
+    expect(AdyenCheckout).toHaveBeenCalledWith(expect.objectContaining({ session: { id: "CS1", sessionData: "x" } }));
+    delete (window as unknown as Record<string, unknown>).AdyenCheckout;
+  });
+
+  it("loads evergreen provider scripts without integrity unless the adapter pins one", async () => {
+    const integrity = "sha384-" + "B".repeat(64);
+    const loads = () => document.head.querySelector<HTMLScriptElement>('script[src="https://js.stripe.com/v3/"]');
+    void loadScript("https://js.stripe.com/v3/").catch(() => undefined);
+    expect(loads()!.hasAttribute("integrity")).toBe(false);
+    expect(loads()!.hasAttribute("crossorigin")).toBe(false);
+    loads()!.dispatchEvent(new Event("error")); // drop it from the cache
+    await vi.waitFor(() => expect(loads()).toBeNull());
+    void loadScript("https://js.stripe.com/v3/", integrity).catch(() => undefined);
+    expect(loads()!.getAttribute("integrity")).toBe(integrity);
+    expect(loads()!.getAttribute("crossorigin")).toBe("anonymous");
   });
 
   it("display_bank_transfer lists account details as text", () => {

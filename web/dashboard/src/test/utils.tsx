@@ -77,3 +77,103 @@ export function renderWithProviders(ui: ReactElement, route = '/') {
     </Providers>,
   );
 }
+
+/** Encodes text as the ArrayBuffer browsers put in WebAuthn responses. */
+export function buf(text: string): ArrayBuffer {
+  const bytes = new TextEncoder().encode(text);
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+/** base64url of a text, as the API sends and receives binary WebAuthn values. */
+export function b64u(text: string): string {
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** A navigator.credentials.get() result of an old browser (no toJSON). */
+export const ASSERTION_CREDENTIAL = {
+  id: b64u('cred-1'),
+  rawId: buf('cred-1'),
+  type: 'public-key',
+  authenticatorAttachment: 'cross-platform',
+  response: { clientDataJSON: buf('{"type":"webauthn.get"}'), authenticatorData: buf('auth-data'), signature: buf('sig'), userHandle: null },
+  getClientExtensionResults: () => ({}),
+};
+
+/** ASSERTION_CREDENTIAL as the API receives it. */
+export const ASSERTION_JSON = {
+  id: b64u('cred-1'),
+  rawId: b64u('cred-1'),
+  type: 'public-key',
+  authenticatorAttachment: 'cross-platform',
+  response: { clientDataJSON: b64u('{"type":"webauthn.get"}'), authenticatorData: b64u('auth-data'), signature: b64u('sig') },
+  clientExtensionResults: {},
+};
+
+/** A navigator.credentials.create() result of an old browser (no toJSON). */
+export const REGISTRATION_CREDENTIAL = {
+  id: b64u('cred-new'),
+  rawId: buf('cred-new'),
+  type: 'public-key',
+  authenticatorAttachment: 'platform',
+  response: { clientDataJSON: buf('{"type":"webauthn.create"}'), attestationObject: buf('attestation'), getTransports: () => ['internal', 'hybrid'] },
+  getClientExtensionResults: () => ({}),
+};
+
+export const REGISTRATION_JSON = {
+  id: b64u('cred-new'),
+  rawId: b64u('cred-new'),
+  type: 'public-key',
+  authenticatorAttachment: 'platform',
+  response: { clientDataJSON: b64u('{"type":"webauthn.create"}'), attestationObject: b64u('attestation'), transports: ['internal', 'hybrid'] },
+  clientExtensionResults: {},
+};
+
+/** Gives jsdom the WebAuthn API. Returns the navigator.credentials mocks. */
+export function mockWebAuthn(impl: { get?: () => Promise<unknown>; create?: () => Promise<unknown> } = {}) {
+  const get = vi.fn(impl.get ?? (async () => ASSERTION_CREDENTIAL));
+  const create = vi.fn(impl.create ?? (async () => REGISTRATION_CREDENTIAL));
+  vi.stubGlobal('PublicKeyCredential', class PublicKeyCredential {});
+  Object.defineProperty(window.navigator, 'credentials', { configurable: true, value: { get, create } });
+  return { get, create };
+}
+
+/** Takes the WebAuthn API away again (a browser without security keys). */
+export function unmockWebAuthn(): void {
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(window.navigator, 'credentials');
+}
+
+/** A 401 mfa_required response for an account with the given methods. */
+export function mfaRequired(methods: string[], webauthn?: unknown): MockResponse {
+  return {
+    status: 401,
+    body: {
+      error: {
+        type: 'authentication_error',
+        code: 'mfa_required',
+        param: 'totp_code',
+        message: 'enter your second factor',
+        details: { mfa_methods: methods, ...(webauthn ? { webauthn } : {}) },
+      },
+    },
+  };
+}
+
+/** error.details.webauthn of a 401 mfa_required. */
+export function requestOptions(challenge: string) {
+  return {
+    challenge: b64u(challenge),
+    rpId: 'localhost',
+    timeout: 300000,
+    userVerification: 'preferred',
+    allowCredentials: [{ type: 'public-key', id: b64u('cred-1'), transports: ['usb'] }],
+  };
+}
+
+/** The challenges a navigator.credentials.get mock was asked to sign, as base64url. */
+export function base64OfChallenge(get: { mock: { calls: unknown[][] } }): string[] {
+  return get.mock.calls.map((c) => {
+    const { publicKey } = c[0] as { publicKey: { challenge: ArrayBuffer } };
+    return b64u(new TextDecoder().decode(publicKey.challenge));
+  });
+}

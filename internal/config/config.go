@@ -4,12 +4,16 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +35,12 @@ type Config struct {
 	DatabaseURL      string
 	DatabaseMaxConns int32
 	// DatabaseTLSProblem is non-empty when the connection to a remote PostgreSQL does not verify
-	// the server certificate (sslmode below verify-ca). It is a warning, never a refusal.
+	// the server certificate (sslmode below verify-ca).
 	DatabaseTLSProblem string
+	// DatabaseRequireVerifiedTLS refuses to start with such a connection (ASVS V9.2.1/V9.2.3).
+	// Default true in production, false in development; turn it off only for a private network
+	// the operator trusts (PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false).
+	DatabaseRequireVerifiedTLS bool
 
 	KEKProvider     string
 	MasterKeyFile   string
@@ -41,8 +49,28 @@ type Config struct {
 	VaultTransitKey string
 	VaultToken      string
 	SecretPepper    []byte
+	// SecretPepperPrevious is the pepper being rotated away from (PAYMESH_SECRET_PEPPER_PREVIOUS):
+	// values it keyed (API key verifiers, password hashes, page tokens, blocklist hashes) are
+	// still accepted and rewritten under SecretPepper when used.
+	SecretPepperPrevious []byte
 
 	SessionSecureCookie bool
+	// WebAuthnRPID is the relying-party id of security keys (PAYMESH_WEBAUTHN_RP_ID; default the
+	// host of PAYMESH_PUBLIC_BASE_URL). Empty when that host is an IP address, which browsers do
+	// not accept as an RP id: security keys are then unavailable.
+	WebAuthnRPID string
+
+	// Email delivery (notifications, password reset, invitations). EmailTransport is "off",
+	// "smtp" or "file" (development only: one .eml file per message in EmailFileDir).
+	EmailTransport string
+	EmailFrom      string
+	EmailFileDir   string
+	SMTPAddr       string // host:port
+	SMTPUsername   string
+	SMTPPassword   string
+	// SMTPTLS is "starttls" (required STARTTLS), "implicit" (TLS from the first byte, port 465)
+	// or "none" (loopback relays only).
+	SMTPTLS string
 	// SessionIdleTimeout ends a dashboard session unused for this long; SessionMaxAge ends any
 	// session this long after sign-in (ASVS V3.3.2).
 	SessionIdleTimeout time.Duration
@@ -100,6 +128,9 @@ type Options struct {
 	// RequireDatabaseOnly relaxes validation for commands that only need the database
 	// (migrate, doctor partial checks).
 	RequireDatabaseOnly bool
+	// ReportDatabaseTLS keeps DatabaseTLSProblem for the caller to report instead of refusing to
+	// load when verified TLS is required (doctor, which then still runs its other checks).
+	ReportDatabaseTLS bool
 }
 
 type loader struct {
@@ -236,6 +267,7 @@ func Load(o Options) (*Config, error) {
 	}
 	c.DatabaseMaxConns = int32(l.integer("DATABASE_MAX_CONNS", 20, 2, 1000))
 	c.DatabaseTLSProblem = databaseTLSProblem(c.DatabaseURL, getenv)
+	c.DatabaseRequireVerifiedTLS = l.boolean("DATABASE_REQUIRE_VERIFIED_TLS", c.EnvironmentMode == "production")
 
 	if !o.RequireDatabaseOnly {
 		base := l.get("PUBLIC_BASE_URL", "")
@@ -300,6 +332,19 @@ func Load(o Options) (*Config, error) {
 		} else if c.EnvironmentMode == "production" {
 			l.fail("PAYMESH_SECRET_PEPPER is required in production (openssl rand -base64 32)")
 		}
+		if prev := l.get("SECRET_PEPPER_PREVIOUS", ""); prev != "" {
+			b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(prev))
+			switch {
+			case err != nil || len(b) < 32:
+				l.fail("PAYMESH_SECRET_PEPPER_PREVIOUS: must be base64 of at least 32 bytes")
+			case len(c.SecretPepper) == 0:
+				l.fail("PAYMESH_SECRET_PEPPER_PREVIOUS needs PAYMESH_SECRET_PEPPER (the new pepper)")
+			case bytes.Equal(b, c.SecretPepper):
+				l.fail("PAYMESH_SECRET_PEPPER_PREVIOUS: must differ from PAYMESH_SECRET_PEPPER")
+			default:
+				c.SecretPepperPrevious = b
+			}
+		}
 
 		secureDefault := c.PublicBaseURL != nil && c.PublicBaseURL.Scheme == "https"
 		c.SessionSecureCookie = l.boolean("SESSION_SECURE_COOKIE", secureDefault)
@@ -315,6 +360,23 @@ func Load(o Options) (*Config, error) {
 		if c.SessionIdleTimeout > c.SessionMaxAge {
 			l.fail("PAYMESH_SESSION_IDLE_TIMEOUT: must not exceed PAYMESH_SESSION_MAX_AGE")
 		}
+		c.WebAuthnRPID = strings.ToLower(strings.TrimSpace(l.get("WEBAUTHN_RP_ID", "")))
+		if c.PublicBaseURL != nil {
+			host := strings.ToLower(c.PublicBaseURL.Hostname())
+			switch {
+			case c.WebAuthnRPID == "":
+				if _, err := netip.ParseAddr(host); err != nil {
+					c.WebAuthnRPID = host
+				}
+			case host != c.WebAuthnRPID && !strings.HasSuffix(host, "."+c.WebAuthnRPID):
+				// WebAuthn: the RP id is the origin's host or a registrable suffix of it.
+				l.fail("PAYMESH_WEBAUTHN_RP_ID: must be the host of PAYMESH_PUBLIC_BASE_URL (%s) or a parent domain of it", host)
+			}
+		}
+		if _, err := netip.ParseAddr(c.WebAuthnRPID); err == nil {
+			l.fail("PAYMESH_WEBAUTHN_RP_ID: must be a domain name, not an IP address")
+		}
+		l.email(c)
 		c.PasswordBreachCheck = strings.ToLower(l.get("PASSWORD_BREACH_CHECK", "off"))
 		if c.PasswordBreachCheck != "off" && c.PasswordBreachCheck != "hibp" {
 			l.fail("PAYMESH_PASSWORD_BREACH_CHECK: must be off or hibp, got %q", c.PasswordBreachCheck)
@@ -361,11 +423,72 @@ func Load(o Options) (*Config, error) {
 			l.fail("PAYMESH_METRICS_TOKEN: use at least 16 random characters (openssl rand -hex 32)")
 		}
 	}
+	if !o.RequireDatabaseOnly && !o.ReportDatabaseTLS && c.DatabaseRequireVerifiedTLS && c.DatabaseTLSProblem != "" {
+		l.fail("PAYMESH_DATABASE_URL: %s. Set PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false only for a private network you trust", c.DatabaseTLSProblem)
+	}
 	if len(l.errs) > 0 {
 		return nil, &Error{Problems: l.errs}
 	}
 	return c, nil
 }
+
+// email reads the e-mail delivery settings. The file transport (messages written to disk,
+// reset links included) is for development only.
+func (l *loader) email(c *Config) {
+	def := "off"
+	if c.Development() {
+		def = "file"
+	}
+	c.EmailTransport = strings.ToLower(l.get("EMAIL_TRANSPORT", def))
+	fromDef := ""
+	if c.EmailTransport == "file" {
+		fromDef = "PayMesh <no-reply@localhost>"
+	}
+	c.EmailFrom = strings.TrimSpace(l.get("EMAIL_FROM", fromDef))
+	switch c.EmailTransport {
+	case "off":
+		return
+	case "file":
+		if !c.Development() {
+			l.fail("PAYMESH_EMAIL_TRANSPORT=file is for development only (messages, reset links included, are written to disk)")
+		}
+		c.EmailFileDir = l.get("EMAIL_FILE_DIR", filepath.Join(c.DataDir, "mail"))
+	case "smtp":
+		c.SMTPAddr = strings.TrimSpace(l.get("SMTP_ADDR", ""))
+		c.SMTPUsername = l.get("SMTP_USERNAME", "")
+		c.SMTPPassword = l.get("SMTP_PASSWORD", "")
+		c.SMTPTLS = strings.ToLower(l.get("SMTP_TLS", "starttls"))
+		host, port, err := net.SplitHostPort(c.SMTPAddr)
+		if err != nil || host == "" || port == "" {
+			l.fail("PAYMESH_SMTP_ADDR: must be host:port, got %q", c.SMTPAddr)
+		}
+		switch c.SMTPTLS {
+		case "starttls", "implicit":
+		case "none":
+			if err == nil && !isLocalHost(host) {
+				l.fail("PAYMESH_SMTP_TLS=none is accepted only for a relay on localhost: credentials and reset links would cross the network in clear")
+			}
+		default:
+			l.fail("PAYMESH_SMTP_TLS: must be starttls, implicit or none, got %q", c.SMTPTLS)
+		}
+		if (c.SMTPUsername == "") != (c.SMTPPassword == "") {
+			l.fail("PAYMESH_SMTP_USERNAME and PAYMESH_SMTP_PASSWORD: set both or neither")
+		}
+	default:
+		l.fail("PAYMESH_EMAIL_TRANSPORT: must be off, smtp or file, got %q", c.EmailTransport)
+		return
+	}
+	if c.EmailFrom == "" {
+		l.fail("PAYMESH_EMAIL_FROM is required when PAYMESH_EMAIL_TRANSPORT is %s (for example PayMesh <no-reply@example.com>)", c.EmailTransport)
+	} else if a, err := mail.ParseAddress(c.EmailFrom); err != nil || strings.ContainsAny(c.EmailFrom, "\r\n") {
+		l.fail("PAYMESH_EMAIL_FROM: not a valid address: %q", c.EmailFrom)
+	} else {
+		c.EmailFrom = a.String()
+	}
+}
+
+// EmailEnabled reports whether e-mail can be delivered.
+func (c *Config) EmailEnabled() bool { return c.EmailTransport == "smtp" || c.EmailTransport == "file" }
 
 // Error lists every configuration problem.
 type Error struct{ Problems []string }
@@ -407,7 +530,12 @@ func (c *Config) Redacted() map[string]string {
 		"DATABASE_URL": dbURL, "DATABASE_MAX_CONNS": strconv.Itoa(int(c.DatabaseMaxConns)),
 		"KEK_PROVIDER": c.KEKProvider, "MASTER_KEY_FILE": c.MasterKeyFile, "MASTER_KEY": red(len(c.MasterKey) > 0),
 		"VAULT_ADDR": c.VaultAddr, "VAULT_TRANSIT_KEY": c.VaultTransitKey, "VAULT_TOKEN": red(c.VaultToken != ""),
-		"SECRET_PEPPER": red(len(c.SecretPepper) > 0), "SESSION_SECURE_COOKIE": strconv.FormatBool(c.SessionSecureCookie),
+		"SECRET_PEPPER": red(len(c.SecretPepper) > 0), "SECRET_PEPPER_PREVIOUS": red(len(c.SecretPepperPrevious) > 0),
+		"SESSION_SECURE_COOKIE":         strconv.FormatBool(c.SessionSecureCookie),
+		"DATABASE_REQUIRE_VERIFIED_TLS": strconv.FormatBool(c.DatabaseRequireVerifiedTLS),
+		"WEBAUTHN_RP_ID":                c.WebAuthnRPID,
+		"EMAIL_TRANSPORT":               c.EmailTransport, "EMAIL_FROM": c.EmailFrom, "EMAIL_FILE_DIR": c.EmailFileDir,
+		"SMTP_ADDR": c.SMTPAddr, "SMTP_USERNAME": c.SMTPUsername, "SMTP_PASSWORD": red(c.SMTPPassword != ""), "SMTP_TLS": c.SMTPTLS,
 		"SESSION_IDLE_TIMEOUT": c.SessionIdleTimeout.String(), "SESSION_MAX_AGE": c.SessionMaxAge.String(),
 		"PASSWORD_BREACH_CHECK": c.PasswordBreachCheck, "REDIS_URL": red(c.RedisURL != ""), "RABBITMQ_URL": red(c.RabbitMQURL != ""),
 		"WORKER_CONCURRENCY": strconv.Itoa(c.WorkerConcurrency), "WEBHOOK_MAX_ATTEMPTS": strconv.Itoa(c.WebhookMaxAttempts),

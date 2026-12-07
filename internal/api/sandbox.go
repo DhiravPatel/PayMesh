@@ -121,10 +121,23 @@ var simIDRe = regexp.MustCompile(`^sbx_[a-z]+_[0-9a-f]{8,64}$`)
 // simToken binds a page's forms to the object: HMAC(page key, kind|id). Forms rendered by this
 // server carry it; a cross-site page cannot compute it, so it works as the CSRF token of the
 // (cookie-less) simulator pages.
-func (s *Server) simToken(kind, id string) string {
-	m := hmac.New(sha256.New, s.pageKey)
+func (s *Server) simToken(kind, id string) string { return simTokenWith(s.pageKey, kind, id) }
+
+func simTokenWith(key []byte, kind, id string) string {
+	m := hmac.New(sha256.New, key)
 	m.Write([]byte("paymesh-sim\x00" + kind + "\x00" + id))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// checkSimToken accepts a token signed with the page key or, during a pepper rotation, the
+// previous one (a page rendered before the rotation). Both are compared whenever a previous key
+// is set.
+func (s *Server) checkSimToken(kind, id, token string) bool {
+	ok := hmac.Equal([]byte(token), []byte(s.simToken(kind, id)))
+	if len(s.prevPageKey) > 0 {
+		ok = hmac.Equal([]byte(token), []byte(simTokenWith(s.prevPageKey, kind, id))) || ok
+	}
+	return ok
 }
 
 type simView struct {
@@ -293,8 +306,7 @@ func (s *Server) simAction(w http.ResponseWriter, r *http.Request) {
 		s.renderSim(w, http.StatusBadRequest, v)
 		return
 	}
-	want := s.simToken(kind, o.ID)
-	if !hmac.Equal([]byte(r.PostForm.Get("token")), []byte(want)) {
+	if !s.checkSimToken(kind, o.ID, r.PostForm.Get("token")) {
 		v := s.simView(kind, o)
 		v.Message, v.Error = "This page has expired; reload it and try again.", true
 		s.renderSim(w, http.StatusForbidden, v)

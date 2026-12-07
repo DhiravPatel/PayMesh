@@ -28,9 +28,21 @@ x-paymesh-env: &paymesh-env
   # for an external database (sslmode=verify-full).
   PAYMESH_DATABASE_URL: postgres://${POSTGRES_APP_USER:-paymesh_app}:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env (see deploy/compose/README.md, Upgrading)}@postgres:5432/${POSTGRES_DB:-paymesh}?sslmode=disable
   PAYMESH_DATABASE_MAX_CONNS: ${PAYMESH_DATABASE_MAX_CONNS:-20}
+  # Empty means the default: production refuses a database connection without verified TLS. With the bundled
+  # postgres container (private network, no TLS) set it to false in .env when you switch to production.
+  PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS: ${PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS:-}
   PAYMESH_KEK_PROVIDER: file
   PAYMESH_MASTER_KEY_FILE: /run/secrets/paymesh_master_key
   PAYMESH_SECRET_PEPPER: ${PAYMESH_SECRET_PEPPER:?set PAYMESH_SECRET_PEPPER in .env}
+  # Only during a pepper rotation: the old pepper (docs/operations/pepper-rotation.md).
+  PAYMESH_SECRET_PEPPER_PREVIOUS: ${PAYMESH_SECRET_PEPPER_PREVIOUS:-}
+  # E-mail (docs/reference/configuration.md). Empty means the default: files in development, off in production.
+  PAYMESH_EMAIL_TRANSPORT: ${PAYMESH_EMAIL_TRANSPORT:-}
+  PAYMESH_EMAIL_FROM: ${PAYMESH_EMAIL_FROM:-}
+  PAYMESH_SMTP_ADDR: ${PAYMESH_SMTP_ADDR:-}
+  PAYMESH_SMTP_USERNAME: ${PAYMESH_SMTP_USERNAME:-}
+  PAYMESH_SMTP_PASSWORD: ${PAYMESH_SMTP_PASSWORD:-}
+  PAYMESH_SMTP_TLS: ${PAYMESH_SMTP_TLS:-}
   PAYMESH_DATA_DIR: /var/lib/paymesh
   PAYMESH_SANDBOX_ENABLED: ${PAYMESH_SANDBOX_ENABLED:-true}
   # Empty means the default: Secure when PAYMESH_PUBLIC_BASE_URL is https:// (the caddy profile).

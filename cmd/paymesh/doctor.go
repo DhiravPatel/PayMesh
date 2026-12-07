@@ -138,8 +138,12 @@ func configChecks(c *config.Config, check checkFunc) {
 	err = nil
 	if c.DatabaseTLSProblem != "" {
 		err = errors.New(c.DatabaseTLSProblem)
+		if !c.DatabaseRequireVerifiedTLS && !c.Development() {
+			err = fmt.Errorf("%w (accepted because PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false)", err)
+		}
 	}
-	check("database connection verifies the server certificate", err, true)
+	// `paymesh serve` refuses such a connection when it is enforced (the default in production).
+	check("database connection verifies the server certificate", err, !c.DatabaseRequireVerifiedTLS)
 }
 
 // cookieProblem reports a dashboard session cookie without Secure on an https installation.
@@ -151,8 +155,9 @@ func cookieProblem(c *config.Config) error {
 }
 
 // warnDatabaseSecurity logs, once at startup, the database problems doctor reports: a role that
-// bypasses row-level security (ERROR in production, A-3) and a connection that does not verify
-// the server certificate (C-10). Neither stops the process, so existing installations keep running.
+// bypasses row-level security (ERROR in production, A-3) and, where verified TLS is not enforced
+// (PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false; the configuration refuses it otherwise), a
+// connection that does not verify the server certificate (C-10). Neither stops the process.
 func warnDatabaseSecurity(ctx context.Context, c *config.Config, d *db.DB, log *slog.Logger) {
 	if c.DatabaseTLSProblem != "" && !c.Development() {
 		log.Warn("database TLS: " + c.DatabaseTLSProblem)

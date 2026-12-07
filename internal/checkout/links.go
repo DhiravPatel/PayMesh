@@ -19,6 +19,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/notify"
 )
 
 // Payment link states (IMPLEMENTATION_NOTES §8).
@@ -87,7 +88,8 @@ func linkClosed(ctx context.Context, tx db.Tx, cs *session, now time.Time) (bool
 }
 
 // NotifyInput is customer_notify: contacts the link is meant for. The stored and returned copy
-// is masked; the original is encrypted (customer_notify_enc) for a future notifier.
+// is masked; the original is encrypted (customer_notify_enc). A live link is e-mailed to Email when
+// the server sends e-mail (notifyCustomer); Phone is only stored.
 type NotifyInput struct {
 	Email string `json:"email,omitempty"`
 	Phone string `json:"phone,omitempty"`
@@ -253,13 +255,45 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 			l.ReturnURL, mustJSON(l.Metadata), l.ExpiresAt, l.CreatedAt); err != nil {
 			return err
 		}
-		return writeAudit(ctx, tx, actor, "payment_link.create", l.ID, map[string]any{"amount": l.Amount, "currency": l.Currency})
+		notified, err := s.notifyCustomer(ctx, tx, t.Name, l, p.CustomerNotify)
+		if err != nil {
+			return err
+		}
+		return writeAudit(ctx, tx, actor, "payment_link.create", l.ID, map[string]any{"amount": l.Amount, "currency": l.Currency,
+			"customer_notified": notified})
 	})
 	if err != nil {
 		return nil, err
 	}
 	o := s.renderLink(l)
 	return &o, nil
+}
+
+// maxLinkEmailsPerHour bounds the customer e-mails of one tenant, so a leaked API key cannot use
+// the installation's mail server to send spam.
+const maxLinkEmailsPerHour = 500
+
+// notifyCustomer queues the e-mail of a new link to its customer_notify.email, in the link's own
+// transaction. Test links are never sent: their addresses are often made up.
+func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName string, l *link, n *NotifyInput) (bool, error) {
+	if n == nil || n.Email == "" || l.Environment != "live" || !s.mail.Enabled() {
+		return false, nil
+	}
+	var recent int // includes l
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM payment_links WHERE tenant_id = $1 AND environment = $2
+		AND created_at > $3 AND customer_notify ? 'email'`, l.TenantID, l.Environment, l.CreatedAt.Add(-time.Hour)).Scan(&recent); err != nil {
+		return false, err
+	}
+	if recent > maxLinkEmailsPerHour {
+		return false, apierr.Param("rate_limited", "customer_notify.email",
+			"at most %d payment links an hour can be e-mailed to customers; try later, or create the link without customer_notify.email", maxLinkEmailsPerHour)
+	}
+	err := s.mail.PaymentLink(ctx, tx, notify.PaymentLink{To: n.Email, Tenant: tenantName, Amount: formatAmount(l.Amount, l.Currency),
+		Description: l.Description, URL: s.baseURL + "/pay/" + l.Token, ExpiresAt: l.ExpiresAt})
+	if errors.Is(err, notify.ErrRecipient) {
+		return false, apierr.Invalid("customer_notify.email", "a valid email address is required")
+	}
+	return err == nil, err
 }
 
 func writeAudit(ctx context.Context, tx db.Tx, actor *audit.Event, action, id string, details map[string]any) error {

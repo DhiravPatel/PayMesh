@@ -7,7 +7,9 @@
 | Retryable | no |
 | Source | Implementation notes §3 |
 
-The user has TOTP enabled and `totp_code` was missing on `POST /v1/auth/login` (or `/v1/auth/reauth`).
+The account has a second factor and none was sent on `POST /v1/auth/login`, `/v1/auth/reauth`,
+`/v1/auth/invitations/accept` or `/v1/auth/password/reset`. `details.mfa_methods` lists the factors the account
+has; `details.webauthn` holds the security-key challenge, valid once within five minutes.
 
 ## Example response
 
@@ -22,10 +24,11 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
   "error": {
     "type": "authentication_error",
     "code": "mfa_required",
-    "message": "a TOTP code is required",
+    "message": "two-step verification is required for this account",
     "param": "totp_code",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
+    "details": { "mfa_methods": ["totp", "recovery_code"] },
     "doc_url": "https://docs.paymesh.example/errors#mfa_required"
   }
 }
@@ -33,11 +36,11 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 ## Common causes
 
-- Login without `totp_code` for an MFA-enabled user.
+- Sign-in with only the password for an account with two-step verification.
 
 ## How to fix
 
-- Resend the request with `totp_code` from the authenticator app.
+- Resend the request with exactly one of `totp_code`, `recovery_code` or `webauthn`.
 
 ## Related codes
 

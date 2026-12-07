@@ -157,6 +157,17 @@ var (
 	velocityWindows    = map[string]time.Duration{"10m": 10 * time.Minute, "1h": time.Hour, "24h": 24 * time.Hour}
 )
 
+// MaxVelocityWindow is the longest window a velocity rule may use. During a pepper rotation the
+// previous pepper must stay configured at least this long, or counters lose the events
+// recorded under it (PGFacts.PreviousPepper).
+func MaxVelocityWindow() time.Duration {
+	var longest time.Duration
+	for _, w := range velocityWindows {
+		longest = max(longest, w)
+	}
+	return longest
+}
+
 // VelocityField is a parsed velocity.<metric>.<dimension>.<window> field.
 type VelocityField struct {
 	Metric    string

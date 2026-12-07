@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -23,6 +24,9 @@ import (
 
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/notify"
+	"github.com/paymesh/paymesh/internal/pepper"
+	"github.com/paymesh/paymesh/internal/webauthn"
 )
 
 // Argon2id parameters (REQ-SEC-004: memory ≥ 64 MiB, iterations ≥ 3).
@@ -215,8 +219,33 @@ type Users struct {
 	// Pepper (PAYMESH_SECRET_PEPPER) keys new password hashes; see password.go. Without one,
 	// hashes keep the unpeppered format.
 	Pepper []byte
+	// PepperPrevious (PAYMESH_SECRET_PEPPER_PREVIOUS) still verifies password hashes keyed by the
+	// pepper being rotated away from; they are rewritten under Pepper at the next sign-in.
+	PepperPrevious []byte
 	// Breach, when set, refuses new passwords found in a breach corpus (CheckNewPassword).
 	Breach BreachChecker
+	// Mail queues security notices and password reset links. With a nil or disabled Mailer
+	// nothing is sent and password reset by e-mail is unavailable.
+	Mail *notify.Mailer
+	// WebAuthn is the relying party for security keys; nil when the server has no RP id.
+	WebAuthn *webauthn.RelyingParty
+	Log      *slog.Logger
+}
+
+func (u *Users) log() *slog.Logger {
+	if u.Log != nil {
+		return u.Log
+	}
+	return slog.Default()
+}
+
+// pepperID is the fingerprint stored in users.password_pepper_id next to a password hash
+// written now (NULL without a pepper: the hash is then unpeppered).
+func (u *Users) pepperID() any {
+	if len(u.Pepper) == 0 {
+		return nil
+	}
+	return pepper.ID(u.Pepper)
 }
 
 func (u *Users) now() time.Time {
@@ -285,11 +314,20 @@ func countFailure(ctx context.Context, tx db.Tx, userID string, now time.Time) (
 	return err == nil, err
 }
 
+// countFailure is the package function plus the lockout notice to the account owner.
+func (u *Users) countFailure(ctx context.Context, tx db.Tx, userID string, now time.Time) (bool, error) {
+	locked, err := countFailure(ctx, tx, userID, now)
+	if err == nil && locked {
+		err = u.notice(ctx, tx, userID, "", notify.EventAccountLocked, "")
+	}
+	return locked, err
+}
+
 // failure builds the AuthFailure for userID, counting it towards the lockout when count is set.
-func failure(ctx context.Context, tx db.Tx, err error, reason, userID, tenantID string, count bool, now time.Time) (*AuthFailure, error) {
+func (u *Users) failure(ctx context.Context, tx db.Tx, err error, reason, userID, tenantID string, count bool, now time.Time) (*AuthFailure, error) {
 	f := &AuthFailure{Err: err, Reason: reason, UserID: userID, TenantID: tenantID}
 	if count {
-		locked, err := countFailure(ctx, tx, userID, now)
+		locked, err := u.countFailure(ctx, tx, userID, now)
 		if err != nil {
 			return nil, err
 		}
@@ -347,35 +385,56 @@ func CreateUser(ctx context.Context, tx db.Tx, email, name, password, tenantID, 
 	return &User{ID: id, Object: "user", Email: email, Name: name, Role: role, Status: status, CreatedAt: created}, nil
 }
 
-// LoginResult is returned by Login.
+// SignIn is a sign-in attempt.
+type SignIn struct {
+	Email, Password string
+	Factor          Factor
+	IP              netip.Addr
+	UserAgent       string
+	// Device is the long-lived device cookie the browser sent (devices.go); empty when none.
+	Device string
+}
+
+// LoginResult is returned by SignIn.
 type LoginResult struct {
 	Session *Session
 	User    *User
+	// Method is the second factor used (MethodTOTP, MethodWebAuthn, MethodRecoveryCode) or "".
+	Method string
+	// NewDevice reports a browser the account was not used from before (the owner is notified).
+	NewDevice bool
+	// DeviceToken is the device cookie the caller must set.
+	DeviceToken string
 }
 
-// Login verifies credentials (and TOTP when enabled) and creates a session in the user's oldest
-// active tenant. A missing code for an MFA user returns ErrMFARequired without creating a
-// session. Every other failure is an *AuthFailure wrapping ErrBadCredentials, ErrLocked or
-// ErrBadMFA; a user with no active tenant gets ErrBadCredentials like a wrong password.
+// Login is SignIn with an optional TOTP code.
 func (u *Users) Login(ctx context.Context, email, password, totp string, ip netip.Addr, ua string) (*LoginResult, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	var (
-		id, status string
-		hash       *string
-		mfaEnabled bool
-		mfaEnc     []byte
-		lastStep   int64
-		locked     *time.Time
-		name       *string
-		created    time.Time
-	)
+	return u.SignIn(ctx, SignIn{Email: email, Password: password, Factor: Factor{TOTP: totp}, IP: ip, UserAgent: ua})
+}
+
+// SignIn verifies credentials (and a second factor when the account has one) and creates a
+// session in the user's oldest active tenant. A missing factor returns an *MFAChallenge
+// (ErrMFARequired) without creating a session. Every other failure is an *AuthFailure wrapping
+// ErrBadCredentials, ErrLocked or ErrBadMFA; a user with no active tenant gets
+// ErrBadCredentials like a wrong password.
+func (u *Users) SignIn(ctx context.Context, in SignIn) (*LoginResult, error) {
+	email := strings.ToLower(strings.TrimSpace(in.Email))
 	var res *LoginResult
 	var fail *AuthFailure
+	var chal *MFAChallenge
 	err := u.DB.System(ctx, func(tx db.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT id, status, password_hash, mfa_enabled, mfa_secret_enc, mfa_last_step, locked_until, name, created_at
-			FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&id, &status, &hash, &mfaEnabled, &mfaEnc, &lastStep, &locked, &name, &created)
+		var (
+			id, status string
+			hash, name *string
+			mfaEnabled bool
+			locked     *time.Time
+			lastLogin  *time.Time
+			created    time.Time
+		)
+		err := tx.QueryRow(ctx, `SELECT id, status, password_hash, mfa_enabled, locked_until, name, created_at, last_login_at
+			FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&id, &status, &hash, &mfaEnabled, &locked, &name, &created, &lastLogin)
 		if errors.Is(err, pgx.ErrNoRows) {
-			u.dummyVerify(password)
+			u.dummyVerify(in.Password)
 			fail = &AuthFailure{Err: ErrBadCredentials, Reason: FailBadCredentials}
 			return nil
 		}
@@ -388,21 +447,21 @@ func (u *Users) Login(ctx context.Context, email, password, totp string, ip neti
 			return err
 		}
 		fails := func(e error, reason string, count bool) error {
-			f, ferr := failure(ctx, tx, e, reason, id, tenantID, count, now)
+			f, ferr := u.failure(ctx, tx, e, reason, id, tenantID, count, now)
 			fail = f
 			return ferr // nil commits the failure counter
 		}
 		// Every failure path runs one Argon2id verification, so the response time does not tell
 		// an unknown address from a locked, invited or disabled account.
 		if locked != nil && locked.After(now) {
-			u.dummyVerify(password)
+			u.dummyVerify(in.Password)
 			return fails(ErrLocked, FailLocked, false)
 		}
 		if status != "active" || hash == nil {
-			u.dummyVerify(password)
+			u.dummyVerify(in.Password)
 			return fails(ErrBadCredentials, FailBadCredentials, true)
 		}
-		ok, upgraded := u.verifyPassword(*hash, password)
+		ok, upgraded := u.verifyPassword(*hash, in.Password)
 		if !ok {
 			return fails(ErrBadCredentials, FailBadCredentials, true)
 		}
@@ -410,43 +469,54 @@ func (u *Users) Login(ctx context.Context, email, password, totp string, ip neti
 			// Suspended or closed tenants: no dashboard access, like their API keys.
 			return fails(ErrBadCredentials, FailTenantInactive, false)
 		}
+		out := &LoginResult{}
 		if mfaEnabled {
-			if strings.TrimSpace(totp) == "" {
-				return ErrMFARequired
+			if in.Factor.Empty() {
+				chal, err = u.challenge(ctx, tx, id, purposeLogin, now)
+				return err // nil commits the stored WebAuthn challenge
 			}
-			if u.DecryptMFA == nil {
-				return errors.New("MFA decryption not configured")
+			method, err := u.verifyFactor(ctx, tx, id, email, purposeLogin, in.Factor, now)
+			if errors.Is(err, ErrBadMFA) {
+				return fails(ErrBadMFA, FailMFA, true)
 			}
-			secret, err := u.DecryptMFA(ctx, tx, id, mfaEnc)
 			if err != nil {
 				return err
 			}
-			step, ok := VerifyTOTP(string(secret), totp, now, lastStep)
-			if !ok {
-				return fails(ErrBadMFA, FailMFA, true)
+			out.Method = method
+		}
+		if out.Session, err = u.createSession(ctx, tx, id, tenantID, "test", mfaEnabled, in.IP, in.UserAgent, now); err != nil {
+			return err
+		}
+		// A hash that is unpeppered or keyed by the previous pepper is rewritten (password.go).
+		if _, err := tx.Exec(ctx, `UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now(),
+			password_hash = COALESCE(NULLIF($2::text, ''), password_hash),
+			password_pepper_id = CASE WHEN $2::text <> '' THEN $3::text ELSE password_pepper_id END WHERE id = $1`, id, upgraded, u.pepperID()); err != nil {
+			return err
+		}
+		if out.DeviceToken, out.NewDevice, err = recordDevice(ctx, tx, id, in.Device, lastLogin != nil, now); err != nil {
+			return err
+		}
+		if out.NewDevice {
+			if err := u.notice(ctx, tx, id, email, notify.EventNewDevice, ""); err != nil {
+				return err
 			}
-			lastStep = step
 		}
-		s, err := u.createSession(ctx, tx, id, tenantID, "test", mfaEnabled, ip, ua, now)
-		if err != nil {
-			return err
-		}
-		// A legacy hash is rewritten in the peppered format (password.go).
-		if _, err := tx.Exec(ctx, `UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now(), mfa_last_step = $2,
-			password_hash = COALESCE(NULLIF($3, ''), password_hash) WHERE id = $1`, id, lastStep, upgraded); err != nil {
-			return err
-		}
-		usr := &User{ID: id, Object: "user", Email: email, Status: status, MFAEnabled: mfaEnabled, CreatedAt: created}
+		out.User = &User{ID: id, Object: "user", Email: email, Status: status, MFAEnabled: mfaEnabled, CreatedAt: created}
 		if name != nil {
-			usr.Name = *name
+			out.User.Name = *name
 		}
-		res = &LoginResult{Session: s, User: usr}
+		res = out
 		return nil
 	})
-	if err == nil && fail != nil {
+	switch {
+	case err != nil:
+		return nil, err
+	case fail != nil:
 		return nil, fail
+	case chal != nil:
+		return nil, chal
 	}
-	return res, err
+	return res, nil
 }
 
 func (u *Users) createSession(ctx context.Context, tx db.Tx, userID, tenantID, env string, mfa bool, ip netip.Addr, ua string, now time.Time) (*Session, error) {
@@ -480,12 +550,14 @@ func (u *Users) Authenticate(ctx context.Context, token, csrf string, unsafe boo
 	var created, lastSeen, expires time.Time
 	err := u.DB.System(ctx, func(tx db.Tx) error {
 		return tx.QueryRow(ctx, `SELECT s.user_id, u.email, s.tenant_id, s.environment, s.csrf_hash, s.mfa_verified, s.reauth_at,
-				s.created_at, s.last_seen_at, s.expires_at, m.role, m.refund_limit
+				s.created_at, s.last_seen_at, s.expires_at, m.role, m.refund_limit,
+				u.must_change_password, u.mfa_enabled, coalesce(t.settings->>'require_mfa', '')
 			FROM user_sessions s JOIN users u ON u.id = s.user_id
 			JOIN memberships m ON m.user_id = s.user_id AND m.tenant_id = s.tenant_id
 			JOIN tenants t ON t.id = s.tenant_id
 			WHERE s.id_hash = $1 AND s.revoked_at IS NULL AND u.status = 'active' AND t.status = 'active'`, hashToken(token)).
-			Scan(&p.UserID, &p.Email, &p.TenantID, &p.Environment, &csrfHash, &p.MFAVerified, &p.ReauthAt, &created, &lastSeen, &expires, &p.Role, &p.RefundLimit)
+			Scan(&p.UserID, &p.Email, &p.TenantID, &p.Environment, &csrfHash, &p.MFAVerified, &p.ReauthAt, &created, &lastSeen, &expires, &p.Role, &p.RefundLimit,
+				&p.PasswordChangeRequired, &p.HasMFA, &p.TenantRequireMFA)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoSession
@@ -618,25 +690,33 @@ func (u *Users) SwitchContext(ctx context.Context, p *Principal, tenantID, env s
 	})
 }
 
-// Reauthenticate confirms the password (and TOTP) and stamps reauth_at. Wrong passwords and
-// codes count towards the lockout like failed sign-ins (an *AuthFailure is returned), and a
-// locked account cannot re-authenticate. A missing code for an MFA user returns ErrMFARequired
-// and is not counted.
+// Reauthenticate is ReauthenticateWith with an optional TOTP code.
 func (u *Users) Reauthenticate(ctx context.Context, p *Principal, password, totp string) error {
+	_, err := u.ReauthenticateWith(ctx, p, password, Factor{TOTP: totp})
+	return err
+}
+
+// ReauthenticateWith confirms the password (and a second factor when the account has one),
+// stamps reauth_at and returns the factor method used ("" for none). A verified factor also
+// marks the session mfa_verified: that is how a session older than the account's factor passes
+// a tenant's MFA requirement. Wrong passwords and factors count towards the lockout like failed
+// sign-ins (an *AuthFailure is returned), and a locked account cannot re-authenticate. A missing
+// factor returns an *MFAChallenge and is not counted.
+func (u *Users) ReauthenticateWith(ctx context.Context, p *Principal, password string, f Factor) (string, error) {
 	var fail *AuthFailure
+	var chal *MFAChallenge
+	method := ""
 	err := u.DB.System(ctx, func(tx db.Tx) error {
 		var hash *string
 		var mfa bool
-		var enc []byte
-		var last int64
 		var locked *time.Time
-		if err := tx.QueryRow(ctx, `SELECT password_hash, mfa_enabled, mfa_secret_enc, mfa_last_step, locked_until FROM users WHERE id = $1 FOR UPDATE`, p.UserID).
-			Scan(&hash, &mfa, &enc, &last, &locked); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT password_hash, mfa_enabled, locked_until FROM users WHERE id = $1 FOR UPDATE`, p.UserID).
+			Scan(&hash, &mfa, &locked); err != nil {
 			return err
 		}
 		now := u.now()
 		fails := func(e error, reason string, count bool) error {
-			f, ferr := failure(ctx, tx, e, reason, p.UserID, p.TenantID, count, now)
+			f, ferr := u.failure(ctx, tx, e, reason, p.UserID, p.TenantID, count, now)
 			fail = f
 			return ferr // nil commits the failure counter
 		}
@@ -652,33 +732,33 @@ func (u *Users) Reauthenticate(ctx context.Context, p *Principal, password, totp
 			return fails(ErrBadCredentials, FailBadCredentials, true)
 		}
 		if mfa {
-			if strings.TrimSpace(totp) == "" {
-				return ErrMFARequired
+			var err error
+			if f.Empty() {
+				chal, err = u.challenge(ctx, tx, p.UserID, purposeReauth, now)
+				return err // nil commits the stored WebAuthn challenge
 			}
-			if u.DecryptMFA == nil {
-				return errors.New("MFA decryption not configured")
-			}
-			secret, err := u.DecryptMFA(ctx, tx, p.UserID, enc)
-			if err != nil {
+			if method, err = u.verifyFactor(ctx, tx, p.UserID, p.Email, purposeReauth, f, now); errors.Is(err, ErrBadMFA) {
+				return fails(ErrBadMFA, FailMFA, true)
+			} else if err != nil {
 				return err
 			}
-			step, ok := VerifyTOTP(string(secret), totp, now, last)
-			if !ok {
-				return fails(ErrBadMFA, FailMFA, true)
-			}
-			last = step
 		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET failed_logins = 0, mfa_last_step = $2, password_hash = COALESCE(NULLIF($3, ''), password_hash)
-			WHERE id = $1`, p.UserID, last, upgraded); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE users SET failed_logins = 0, password_hash = COALESCE(NULLIF($2::text, ''), password_hash),
+			password_pepper_id = CASE WHEN $2::text <> '' THEN $3::text ELSE password_pepper_id END WHERE id = $1`, p.UserID, upgraded, u.pepperID()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE user_sessions SET reauth_at = now() WHERE id_hash = $1`, p.SessionHash)
+		_, err := tx.Exec(ctx, `UPDATE user_sessions SET reauth_at = now(), mfa_verified = mfa_verified OR $2 WHERE id_hash = $1`, p.SessionHash, method != "")
 		return err
 	})
-	if err == nil && fail != nil {
-		return fail
+	switch {
+	case err != nil:
+		return "", err
+	case fail != nil:
+		return "", fail
+	case chal != nil:
+		return "", chal
 	}
-	return err
+	return method, nil
 }
 
 // ChangePassword sets a new password (requires the current one) and revokes other sessions. A
@@ -710,15 +790,23 @@ func (u *Users) ChangePassword(ctx context.Context, p *Principal, current, next 
 			stored = *hash
 		}
 		if ok, _ := u.verifyPassword(stored, current); !ok || hash == nil {
-			f, ferr := failure(ctx, tx, ErrBadCredentials, FailBadCredentials, p.UserID, p.TenantID, true, now)
+			f, ferr := u.failure(ctx, tx, ErrBadCredentials, FailBadCredentials, p.UserID, p.TenantID, true, now)
 			fail = f
 			return ferr // nil commits the failure counter
 		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1`, p.UserID, newHash); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, password_pepper_id = $3, password_changed_at = now(),
+			must_change_password = false WHERE id = $1`, p.UserID, newHash, u.pepperID()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND id_hash <> $2 AND revoked_at IS NULL`, p.UserID, p.SessionHash)
-		return err
+		if _, err := tx.Exec(ctx, `UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND id_hash <> $2 AND revoked_at IS NULL`,
+			p.UserID, p.SessionHash); err != nil {
+			return err
+		}
+		// Reset links issued before the change must not undo it.
+		if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1 AND used_at IS NULL`, p.UserID); err != nil {
+			return err
+		}
+		return u.notice(ctx, tx, p.UserID, p.Email, notify.EventPasswordChanged, "")
 	})
 	if err == nil && fail != nil {
 		return fail
@@ -726,12 +814,13 @@ func (u *Users) ChangePassword(ctx context.Context, p *Principal, current, next 
 	return err
 }
 
-// SetupMFA generates and stores a pending TOTP secret (enabled only after EnableMFA).
+// SetupMFA generates and stores a pending TOTP secret (enabled only after EnableTOTP).
+// An account with security keys may add an authenticator app too.
 func (u *Users) SetupMFA(ctx context.Context, p *Principal) (secret, uri string, err error) {
 	secret = NewTOTPSecret()
 	err = u.DB.System(ctx, func(tx db.Tx) error {
 		var enabled bool
-		if err := tx.QueryRow(ctx, `SELECT mfa_enabled FROM users WHERE id = $1 FOR UPDATE`, p.UserID).Scan(&enabled); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT totp_enabled FROM users WHERE id = $1 FOR UPDATE`, p.UserID).Scan(&enabled); err != nil {
 			return err
 		}
 		if enabled {
@@ -747,21 +836,35 @@ func (u *Users) SetupMFA(ctx context.Context, p *Principal) (secret, uri string,
 	return secret, TOTPURI(secret, p.Email, "PayMesh"), err
 }
 
-// EnableMFA confirms a code for the pending secret and enables MFA. A wrong code counts towards
-// the lockout (an *AuthFailure is returned); a locked account cannot enable MFA.
+// EnableMFA is EnableTOTP without returning the recovery codes.
 func (u *Users) EnableMFA(ctx context.Context, p *Principal, code string) error {
+	_, err := u.EnableTOTP(ctx, p, code)
+	return err
+}
+
+// EnableTOTP confirms a code for the pending secret and turns the authenticator app on. With
+// the account's first factor, recovery codes are created and returned (shown once). The session
+// becomes mfa_verified. A wrong code counts towards the lockout (an *AuthFailure is returned);
+// a locked account cannot enable MFA.
+func (u *Users) EnableTOTP(ctx context.Context, p *Principal, code string) ([]string, error) {
 	var fail *AuthFailure
+	var codes []string
 	err := u.DB.System(ctx, func(tx db.Tx) error {
 		var enc []byte
 		var last int64
 		var locked *time.Time
-		if err := tx.QueryRow(ctx, `SELECT mfa_secret_enc, mfa_last_step, locked_until FROM users WHERE id = $1 FOR UPDATE`, p.UserID).Scan(&enc, &last, &locked); err != nil {
+		var on bool
+		if err := tx.QueryRow(ctx, `SELECT mfa_secret_enc, mfa_last_step, locked_until, totp_enabled FROM users WHERE id = $1 FOR UPDATE`, p.UserID).
+			Scan(&enc, &last, &locked, &on); err != nil {
 			return err
 		}
 		now := u.now()
 		if locked != nil && locked.After(now) {
 			fail = &AuthFailure{Err: ErrLocked, Reason: FailLocked, UserID: p.UserID, TenantID: p.TenantID}
 			return nil
+		}
+		if on {
+			return errors.New("MFA is already enabled")
 		}
 		if enc == nil {
 			return errors.New("call MFA setup first")
@@ -772,29 +875,37 @@ func (u *Users) EnableMFA(ctx context.Context, p *Principal, code string) error 
 		}
 		step, ok := VerifyTOTP(string(secret), code, now, last)
 		if !ok {
-			f, ferr := failure(ctx, tx, ErrBadMFA, FailMFA, p.UserID, p.TenantID, true, now)
+			f, ferr := u.failure(ctx, tx, ErrBadMFA, FailMFA, p.UserID, p.TenantID, true, now)
 			fail = f
 			return ferr // nil commits the failure counter
 		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET mfa_enabled = true, mfa_last_step = $2 WHERE id = $1`, p.UserID, step); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE users SET totp_enabled = true, mfa_enabled = true, mfa_last_step = $2 WHERE id = $1`, p.UserID, step); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE user_sessions SET mfa_verified = true WHERE id_hash = $1`, p.SessionHash)
-		return err
+		if codes, err = u.factorAdded(ctx, tx, p); err != nil {
+			return err
+		}
+		return u.notice(ctx, tx, p.UserID, p.Email, notify.EventTOTPEnabled, "")
 	})
-	if err == nil && fail != nil {
-		return fail
+	if err != nil {
+		return nil, err
 	}
-	return err
+	if fail != nil {
+		return nil, fail
+	}
+	return codes, nil
 }
 
 // Invite and AcceptInvite: see invitations.go.
 
-// PurgeSessions deletes expired sessions (maintenance).
+// PurgeSessions deletes expired sessions, WebAuthn challenges and password reset tokens
+// (maintenance).
 func PurgeSessions(ctx context.Context, d *db.DB) error {
 	return d.System(ctx, func(tx db.Tx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM user_sessions WHERE expires_at < now() - interval '1 day' OR revoked_at < now() - interval '1 day'`)
-		return err
+		if _, err := tx.Exec(ctx, `DELETE FROM user_sessions WHERE expires_at < now() - interval '1 day' OR revoked_at < now() - interval '1 day'`); err != nil {
+			return err
+		}
+		return purgeRecovery(ctx, tx)
 	})
 }
 

@@ -129,14 +129,33 @@ func TestDatabaseTLSProblem(t *testing.T) {
 			t.Errorf("%s: the problem text contains the password", tc.dsn)
 		}
 	}
+	// Production refuses an unverified remote connection unless the operator opts out; the
+	// problem is recorded either way (doctor reports it). Commands that only need the database
+	// (migrate, doctor) still load.
 	e := valid()
 	e["PAYMESH_DATABASE_URL"] = "postgres://u:p@db.example.com/paymesh?sslmode=require"
+	if _, err := Load(Options{Getenv: envOf(e)}); err == nil || !strings.Contains(err.Error(), "PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false") {
+		t.Fatalf("production accepted an unverified database connection: %v", err)
+	} else if strings.Contains(err.Error(), ":p@") {
+		t.Fatal("the refusal shows the database password")
+	}
+	if c, err := Load(Options{Getenv: envOf(e), RequireDatabaseOnly: true}); err != nil || c.DatabaseTLSProblem == "" {
+		t.Fatalf("database-only load: %v", err)
+	}
+	e["PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS"] = "false"
 	c, err := Load(Options{Getenv: envOf(e)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(c.DatabaseTLSProblem, "verify-full") {
+	if !strings.Contains(c.DatabaseTLSProblem, "verify-full") || c.DatabaseRequireVerifiedTLS {
 		t.Fatalf("Load did not record the problem: %q", c.DatabaseTLSProblem)
+	}
+	// Development warns only.
+	dev := valid()
+	dev["PAYMESH_ENVIRONMENT_MODE"] = "development"
+	dev["PAYMESH_DATABASE_URL"] = e["PAYMESH_DATABASE_URL"]
+	if c, err := Load(Options{Getenv: envOf(dev)}); err != nil || c.DatabaseRequireVerifiedTLS || c.DatabaseTLSProblem == "" {
+		t.Fatalf("development: %v", err)
 	}
 }
 

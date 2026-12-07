@@ -142,6 +142,11 @@ func TestCreateCardSessionSDK(t *testing.T) {
 		p["client_key"] != testClientKey || p["environment"] != "test" {
 		t.Fatalf("handoff %+v", p)
 	}
+	// checkout.js loads one pinned Adyen Web version with Subresource Integrity (ADYEN_SDK in
+	// web/checkout/src/provider-sdk.ts); asking for another version would make it refuse.
+	if p["sdk_version"] != nil || obs.NextAction.SDKHandoff.SDKMinVersion != "" {
+		t.Fatalf("handoff asks for an Adyen Web version: %+v", obs.NextAction.SDKHandoff)
+	}
 	c := lastCall(t, ps)
 	b := jsonBody(t, c)
 	amt := b["amount"].(map[string]any)

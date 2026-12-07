@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/paymesh/paymesh/internal/audit"
+	"github.com/paymesh/paymesh/internal/config"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/vault"
 	"github.com/paymesh/paymesh/migrations"
@@ -79,7 +80,9 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		}
 	}
 	stdout("paymesh doctor (%s)\n", version)
-	c, err := loadConfig(*file, false)
+	// A database connection without verified TLS is reported by its own check (a failure when it
+	// is enforced), so the remaining checks still run.
+	c, err := loadConfigWith(config.Options{File: *file, ReportDatabaseTLS: true})
 	if err != nil {
 		check("configuration", err)
 		return &exitError{code: 1}
@@ -143,6 +146,9 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		}
 		return nil
 	}(), true)
+	if len(c.SecretPepperPrevious) > 0 {
+		check("secret pepper rotation finished", pepperRotationProblem(ctx, c, d), true)
+	}
 	check("webhook delivery to private networks disabled", func() error {
 		if c.WebhookAllowPrivateNetworks {
 			return errors.New("PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true (self-hosted development only)")
@@ -155,12 +161,13 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	return nil
 }
 
-// cmdKeys rotates vault keys (09 §9.1.4).
+// cmdKeys rotates vault keys (09 §9.1.4) and reports secret pepper rotation (pepper.go).
 func cmdKeys(ctx context.Context, args []string) error {
 	return subcommand(ctx, "keys", args, map[string]func(context.Context, []string) error{
 		"rotate-dek":      keysRotateDEK,
 		"rewrap":          keysRewrap,
 		"reindex-lookups": keysReindexLookups,
+		"pepper-status":   keysPepperStatus,
 	})
 }
 

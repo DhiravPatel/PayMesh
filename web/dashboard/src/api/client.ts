@@ -67,12 +67,16 @@ export function buildQueryString(query?: Query): string {
  * - 403 reauthentication_required → re-auth dialog → retry with the same key.
  * - 403 csrf_token_invalid → refresh session → retry once.
  * - 401 → global unauthorized handler (redirect to login).
+ * - 403 password_change_required / mfa_enrollment_required → session gate handler (re-reads the
+ *   session so the gate screen appears).
  */
 export class ApiClient {
   csrfToken: string | null = null;
   tenantId: string | null = null;
   environment: Environment = 'test';
   onUnauthorized: (() => void) | null = null;
+  /** Called when a request is refused because the session must pass a gate first. */
+  onSessionGate: ((code: string) => void) | null = null;
   reauthHandler: ReauthHandler | null = null;
 
   constructor(
@@ -133,6 +137,10 @@ export class ApiClient {
       if (err.status === 403 && err.code === 'csrf_token_invalid' && !csrfRetried && mutating) {
         csrfRetried = true;
         if (await this.refreshCsrf()) continue;
+        throw err;
+      }
+      if (err.isSessionGate) {
+        this.onSessionGate?.(err.code);
         throw err;
       }
       if (err.isReauthRequired && !opts.skipReauth && !reauthRetried && this.reauthHandler) {

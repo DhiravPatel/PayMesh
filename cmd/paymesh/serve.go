@@ -36,6 +36,7 @@ import (
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/metrics"
+	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/ratelimit"
 	"github.com/paymesh/paymesh/internal/recon"
@@ -98,7 +99,8 @@ func cmdSandboxStart(ctx context.Context, args []string) error {
 		initArgs = append(initArgs, "-config", *file)
 	}
 	// init is idempotent: on later starts it reuses the tenant and creates nothing new.
-	if err := cmdInit(ctx, initArgs); err != nil {
+	// The generated password does not have to be changed: this is a local sandbox.
+	if err := runInit(ctx, initArgs, false); err != nil {
 		return fmt.Errorf("sandbox start: %w", err)
 	}
 	serveArgs := []string{"all"}
@@ -149,6 +151,8 @@ type stack struct {
 	retain   *retention.Service
 	conns    *connections.Service
 	admin    *admin.Service
+	mail     *notify.Mailer
+	users    *auth.Users
 }
 
 func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, error) {
@@ -179,13 +183,16 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	if s.ed, err = loadEdition(ctx, c, d); err != nil {
 		return fail(fmt.Errorf("licence: %w", err))
 	}
-	pep := pepper(c, s.kek)
+	peps := peppers(c, s.kek) // with the previous pepper during a rotation (pepper.go)
 	if len(c.SecretPepper) == 0 {
 		if !c.Development() {
 			return fail(errors.New("PAYMESH_SECRET_PEPPER is required in production (API keys, risk counters and page tokens are keyed by it)"))
 		}
 		log.Warn("PAYMESH_SECRET_PEPPER is not set: using a development pepper derived from the KEK id")
 	}
+	backfillPepperIDs(ctx, c, d, peps, log)
+	s.mail = newMailer(c, s.v, log)
+	s.users = newUsers(c, d, s.v, s.mail, log)
 
 	providers := all.Providers()
 	if c.SandboxEnabled {
@@ -197,12 +204,13 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	}
 	s.reg.Lookup = s.lookup
 	s.mon = health.New(health.Config{}, nil)
-	facts := &risk.PGFacts{DB: d, Pepper: pep}
+	facts := &risk.PGFacts{DB: d, Pepper: peps.Current, PreviousPepper: peps.Previous, Log: log}
 	s.tenants = &tenant.Cache{DB: s.lookup, TTL: 10 * time.Second}
 	enterprise := edition.Func(s.ed, edition.FeatureAdvancedRouting)
 
 	s.eng = payments.New(d, s.v, s.reg, s.mon, &risk.Engine{Facts: facts}, facts, s.tenants, c.BaseURL(),
-		deriveKey(pep, "payment-page-token"), log)
+		deriveKey(peps.Current, "payment-page-token"), log)
+	s.eng.PreviousTokenKey = previousKey(peps, "payment-page-token") // links already sent keep working
 	s.eng.Enterprise = enterprise
 
 	s.files = files.New(d, s.v)
@@ -221,15 +229,16 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 		MaxAttempts:       c.WebhookMaxAttempts,
 		InboundRetention:  c.InboundPayloadRetention,
 		DefaultAPIVersion: api.CurrentAPIVersion,
-		OnEndpointDisabled: func(_ context.Context, sc db.Scope, endpointID, url, reason string) {
-			// The owner is notified in the dashboard (home warning from the overview's
-			// webhook_health.disabled_endpoints; reason and Re-enable on the endpoint page).
-			// There is no e-mail sender; this log line alerts operators.
-			log.Warn("webhook endpoint disabled automatically", "tenant_id", sc.TenantID, "environment", sc.Environment,
-				"endpoint_id", endpointID, "url", url, "reason", reason)
+		// The owners also see it in the dashboard (home warning from the overview's
+		// webhook_health.disabled_endpoints; reason and Re-enable on the endpoint page).
+		OnEndpointDisabled: func(ctx context.Context, sc db.Scope, endpointID, url, reason string) {
+			if err := mailEndpointDisabled(ctx, d, s.mail, sc, endpointID, url, reason); err != nil {
+				log.Error("could not e-mail the owners about a disabled webhook endpoint", "tenant_id", sc.TenantID,
+					"endpoint_id", endpointID, "error", err)
+			}
 		},
 	})
-	if s.checkout, err = checkout.New(checkout.Config{DB: d, Engine: s.eng, Health: s.mon, Log: log}); err != nil {
+	if s.checkout, err = checkout.New(checkout.Config{DB: d, Engine: s.eng, Health: s.mon, Mail: s.mail, Log: log}); err != nil {
 		return fail(err)
 	}
 	s.eng.SessionHook = s.checkout.Hook()
@@ -330,13 +339,12 @@ func (p *cachedProbe) check(ctx context.Context) error {
 
 func (s *stack) apiServer() (*api.Server, error) {
 	d := s.d
-	pep := pepper(s.c, s.kek)
-	enc, dec := mfaCrypto(s.v)
+	peps := peppers(s.c, s.kek)
 	probe := &cachedProbe{k: s.kek}
 	cfg := api.Config{
 		DB:          d,
-		Keys:        auth.NewKeys(d, pep),
-		Users:       &auth.Users{DB: d, EncryptMFA: enc, DecryptMFA: dec, IdleTimeout: s.c.SessionIdleTimeout, MaxAge: s.c.SessionMaxAge, Pepper: s.c.SecretPepper, Breach: auth.NewBreachChecker(s.c.PasswordBreachCheck, s.log)},
+		Keys:        newKeys(d, peps, s.log),
+		Users:       s.users,
 		Idempotency: &idempotency.Store{DB: d, Retention: s.c.IdempotencyRetention, Sealer: s.v},
 		Payments:    s.eng,
 		Tenants:     s.tenants,
@@ -348,7 +356,9 @@ func (s *stack) apiServer() (*api.Server, error) {
 			s.analytic, s.exports, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
-		PageKey: deriveKey(pep, "api-page-key"),
+		PageKey: deriveKey(peps.Current, "api-page-key"),
+		// Simulator pages rendered before a pepper rotation still submit.
+		PreviousPageKey: previousKey(peps, "api-page-key"),
 		ReadyChecks: map[string]func(ctx context.Context) error{
 			"kek": probe.check,
 		},
@@ -402,12 +412,14 @@ func (s *stack) worker() *jobs.Runner {
 	s.analytic.Register(r)
 	s.exports.Register(r)
 	s.retain.Register(r)
+	s.mail.Register(r)
+	s.users.Register(r) // password reset requests
 	// Idle rows of the shared rate-limit store (PAYMESH_RATE_LIMIT_STORE=postgres), every minute.
 	ratelimit.Register(r, s.d, s.log)
 	audit.Register(r, s.d, s.log) // hourly "audit anchor" log line: an off-database anchor (09 §9.4)
 	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
 	// hashes plus a mask, hourly until none is left.
-	risk.Register(r, s.d, pepper(s.c, s.kek), s.log)
+	risk.Register(r, s.d, peppers(s.c, s.kek), s.log)
 	// Previous secret versions (credential and webhook-secret rotation overlap) are destroyed
 	// once their overlap ends (09 §9.1.4).
 	r.Handle("vault.expire_previous", time.Minute, func(ctx context.Context, _ *jobs.Job) error {
@@ -439,7 +451,8 @@ func serve(ctx context.Context, c *config.Config) error {
 	defer s.lookup.Close()
 	st := s.ed.Status()
 	log.Info("starting PayMesh", "edition", editionName, "license_state", st.State,
-		"sandbox", c.SandboxEnabled, "base_url", c.BaseURL(), "addr", c.HTTPAddr, "rate_limit_store", c.RateLimitStore)
+		"sandbox", c.SandboxEnabled, "base_url", c.BaseURL(), "addr", c.HTTPAddr, "rate_limit_store", c.RateLimitStore,
+		"email", c.EmailTransport, "webauthn_rp_id", c.WebAuthnRPID)
 	if st.Problem != "" {
 		log.Warn("licence problem", "problem", st.Problem)
 	}

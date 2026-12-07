@@ -47,7 +47,7 @@ docker compose exec paymesh paymesh init --tenant-name "Demo Store" --admin-emai
 `paymesh init` prints the tenant ID (`ten_...`), a test secret key (`sk_test_...`), a test
 publishable key (`pk_test_...`), the dashboard URL (<http://localhost:8080/dashboard/>) and a
 generated password for the admin e-mail address. The secret key and the password are shown once;
-store them now, and change the password after you first sign in. Run `paymesh init --help` for
+store them now. The dashboard asks for a new password at the first sign-in. Run `paymesh init --help` for
 all options.
 
 The server's root URL (<http://localhost:8080/>) is a public landing page that introduces PayMesh.

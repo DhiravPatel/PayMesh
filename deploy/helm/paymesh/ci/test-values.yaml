@@ -1,6 +1,8 @@
 # Values used by `helm lint` / `helm template` in CI (make helm-lint). Not for production.
 config:
   publicBaseUrl: https://pay.example.com
+  # The CI database URLs below use sslmode=disable (a throwaway in-cluster PostgreSQL), which production refuses by default.
+  databaseRequireVerifiedTls: false
 secrets:
   databaseUrl: postgres://paymesh:ci-only@postgres:5432/paymesh?sslmode=disable
   # base64 of 32 bytes; CI only.

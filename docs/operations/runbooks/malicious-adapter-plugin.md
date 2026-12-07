@@ -54,9 +54,9 @@ Assume everything the process could read has leaked:
    (`paymesh keys rotate-dek --all`) and lookup keys (`paymesh keys reindex-lookups --all --rotate`).
 2. Rotate the credentials of **every** connection, at the provider and in PayMesh
    (`POST /v1/admin/connections/{id}/rotate_credentials`, `overlap_hours: 0`).
-3. Change the database password, `PAYMESH_METRICS_TOKEN` and the Vault token. Changing
-   `PAYMESH_SECRET_PEPPER` invalidates every API key: do it only if API keys must be reissued
-   anyway ([API key leak](api-key-leak.md)).
+3. Change the database password, `PAYMESH_METRICS_TOKEN`, the Vault token and the secret pepper
+   ([rotating the secret pepper](../pepper-rotation.md), "When the pepper leaked": every API key
+   is rolled and every dashboard password changed).
 4. Re-enable connections after `POST /v1/admin/connections/{id}/validate`.
 5. Re-verify payment state: run status sync (`POST /v1/payments/{id}/sync`) on payments decided
    through the adapter during the window.

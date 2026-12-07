@@ -78,7 +78,7 @@ func TestBlocklistHashMatchingBackfillAndErasure(t *testing.T) {
 		t.Fatal("plaintext entries must match until the backfill converts them")
 	}
 
-	n, err := BackfillListHashes(ctx, d, p.Pepper)
+	n, err := BackfillListHashes(ctx, d, p.peppers())
 	if err != nil || n != 3 {
 		t.Fatalf("backfill: %d %v", n, err)
 	}
@@ -94,12 +94,12 @@ func TestBlocklistHashMatchingBackfillAndErasure(t *testing.T) {
 	if !in("emails", "fraud@example.com") || !in("phones", "+919999988888") || !in("vpas", "mule@okbank") || in("emails", "fraud2@example.com") {
 		t.Fatal("hashed entries must match their value and nothing else")
 	}
-	if n, err := BackfillListHashes(ctx, d, p.Pepper); err != nil || n != 0 {
+	if n, err := BackfillListHashes(ctx, d, p.peppers()); err != nil || n != 0 {
 		t.Fatalf("second backfill: %d %v", n, err)
 	}
 	// A plaintext duplicate of a hashed entry (e.g. restored from an old backup) is merged.
 	sys(`INSERT INTO blocklist_entries (list_id, tenant_id, environment, value) VALUES ('bl_emails', $1, $2, 'fraud@example.com')`, sc.TenantID, sc.Environment)
-	if n, err := BackfillListHashes(ctx, d, p.Pepper); err != nil || n != 1 || count(`SELECT count(*) FROM blocklist_entries WHERE list_id = 'bl_emails'`) != 1 {
+	if n, err := BackfillListHashes(ctx, d, p.peppers()); err != nil || n != 1 || count(`SELECT count(*) FROM blocklist_entries WHERE list_id = 'bl_emails'`) != 1 {
 		t.Fatalf("duplicate backfill: %d %v", n, err)
 	}
 

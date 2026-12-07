@@ -43,9 +43,11 @@ info:
     | `idempotency_key_reused` | 422 | `invalid_request_error` | no | Same key, different request (method, path, query or body). |
     | `idempotency_request_in_progress` | 409 | `invalid_request_error` | yes | Wait (`Retry-After: 1`) and retry with the same key. |
     | `authentication_failed` | 401 | `authentication_error` | no | Bad, expired or revoked key or credentials. |
-    | `mfa_required` | 401 | `authentication_error` | no | Dashboard login: TOTP is enabled and `totp_code` is missing. |
+    | `mfa_required` | 401 | `authentication_error` | no | The account has a second factor and none was sent; `details.mfa_methods` lists what it has. |
     | `permission_denied` | 403 | `permission_error` | no | Key lacks scope or user lacks role. |
     | `reauthentication_required` | 403 | `permission_error` | no | Sensitive dashboard action; last (re)authentication older than 10 minutes. Call `POST /v1/auth/reauth` and retry. |
+    | `password_change_required` | 403 | `permission_error` | no | The session must choose a new password first (`POST /v1/auth/password`). |
+    | `mfa_enrollment_required` | 403 | `permission_error` | no | The tenant requires two-step verification: set it up, or re-authenticate with it. |
     | `csrf_token_invalid` | 403 | `permission_error` | no | Dashboard non-GET request without a valid `X-CSRF-Token`. |
     | `resource_missing` | 404 | `invalid_request_error` | no | Not found (or belongs to another tenant/environment). |
     | `payload_too_large` | 413 | `invalid_request_error` | no | Body larger than 256 KiB (API) or 1 MiB (provider webhooks). |
@@ -6660,7 +6662,8 @@ paths:
         both environments. Always answers with an invitation (`status` `invited`, a one-time `invite_url` valid 72
         hours), whether or not the address already has a PayMesh account. A new address gets an account whose password
         the invitee chooses on the invitation page; an existing account joins only when its owner accepts with the
-        account's current password. Nothing about an existing account is returned.
+        account's current password. Nothing about an existing account is returned. `invite_emailed` is true when the
+        server also e-mails the link.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -7630,7 +7633,8 @@ paths:
       description: Returns the session and a CSRF token; sets the session cookie (`__Host-paymesh_session` over HTTPS,
         `paymesh_session` on plain-http development). The session opens in the user's oldest active tenant. `401
         authentication_failed` for a wrong password or code, a locked account (10 consecutive failed passwords or codes
-        lock it for 15 minutes) or a user with no active tenant; `401 mfa_required` when TOTP is enabled and missing.
+        lock it for 15 minutes) or a user with no active tenant; `401 mfa_required` when the account has a second factor
+        and none was sent. Send at most one of `totp_code`, `recovery_code` and `webauthn`.
         Failures are audited as `user.login_failed`.
       security: []
       requestBody:
@@ -7956,8 +7960,8 @@ paths:
             schema:
               $ref: '#/components/schemas/MfaEnableRequest'
       responses:
-        '204':
-          description: No content.
+        '200':
+          description: OK. `recovery_codes` is present when these are the account's first recovery codes.
           headers:
             PayMesh-Request-Id:
               $ref: '#/components/headers/PayMesh-Request-Id'
@@ -7969,6 +7973,10 @@ paths:
               $ref: '#/components/headers/RateLimit-Remaining'
             RateLimit-Reset:
               $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryCodes'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -7977,6 +7985,375 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/password/forgot:
+    post:
+      operationId: forgotPassword
+      summary: Request a password reset
+      tags:
+      - Dashboard authentication
+      description: >-
+        E-mails a one-time reset link, valid 30 minutes, when the address has an active account. Answers `202`
+        either way. `503 service_unavailable` when the server sends no e-mail (`PAYMESH_EMAIL_TRANSPORT=off`).
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordForgotRequest'
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyObject'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/auth/password/reset:
+    post:
+      operationId: resetPassword
+      summary: Reset the password
+      tags:
+      - Dashboard authentication
+      description: >-
+        Sets a new password with the token of a reset link. An account with a second factor must send it too:
+        without one the answer is `401 mfa_required`. Success ends every session of the account, lifts a lockout
+        and e-mails a notice. `400 invalid_request` with param `token` when the link is unknown, used or
+        expired. Audited as `user.password_reset`.
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '204':
+          description: No content.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/invitations/accept:
+    post:
+      operationId: acceptInvitation
+      summary: Accept an invitation
+      tags:
+      - Dashboard authentication
+      description: >-
+        Joins the inviting tenant with the token of an invitation link. A new account chooses its password; an
+        existing one sends its current password and, when it has one, a second factor.
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationAcceptRequest'
+      responses:
+        '204':
+          description: No content.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/mfa:
+    get:
+      operationId: getMfaStatus
+      summary: Second factors of the account
+      tags:
+      - Dashboard authentication
+      description: >-
+        The caller's authenticator app, security keys and number of unused recovery codes.
+      security:
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/mfa/disable:
+    post:
+      operationId: disableMfa
+      summary: Turn off the authenticator app
+      tags:
+      - Dashboard authentication
+      description: >-
+        Needs a recent re-authentication, with the second factor when the account has one (`403
+        reauthentication_required`). `409 state_transition_invalid` when no app is set up, or when it is the
+        last factor and a tenant of the user requires one. Audited as `user.mfa_disabled`.
+      security:
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyObject'
+      responses:
+        '204':
+          description: No content.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/mfa/recovery-codes:
+    post:
+      operationId: createRecoveryCodes
+      summary: Create new recovery codes
+      tags:
+      - Dashboard authentication
+      description: >-
+        Needs a recent re-authentication, with the second factor when the account has one (`403
+        reauthentication_required`). Returns ten single-use codes, shown once; earlier codes stop working. `409
+        state_transition_invalid` without a second factor.
+      security:
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyObject'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryCodes'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/webauthn/register/options:
+    post:
+      operationId: securityKeyOptions
+      summary: Start adding a security key
+      tags:
+      - Dashboard authentication
+      description: >-
+        Needs a recent re-authentication, with the second factor when the account has one (`403
+        reauthentication_required`). Returns the options of `navigator.credentials.create`; the challenge works
+        once, within five minutes. `503 service_unavailable` when the server has no WebAuthn relying party id
+        (its public address is an IP address).
+      security:
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyObject'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityKeyOptions'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/auth/webauthn/register:
+    post:
+      operationId: registerSecurityKey
+      summary: Add a security key
+      tags:
+      - Dashboard authentication
+      description: >-
+        Needs a recent re-authentication, with the second factor when the account has one (`403
+        reauthentication_required`). `recovery_codes` is present when the key is the account's first second
+        factor. Audited as `user.security_key_added`.
+      security:
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityKeyRegisterRequest'
+      responses:
+        '201':
+          description: Created
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityKeyRegistered'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/auth/webauthn/credentials/{id}:
+    delete:
+      operationId: removeSecurityKey
+      summary: Remove a security key
+      tags:
+      - Dashboard authentication
+      description: >-
+        Needs a recent re-authentication, with the second factor when the account has one (`403
+        reauthentication_required`). `409 state_transition_invalid` when it is the last factor and a tenant of
+        the user requires one. Audited as `user.security_key_removed`.
+      security:
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^wac_[0-9A-Za-z]+$
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '204':
+          description: No content.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
   /hooks/{provider_code}/{connection_id}:
@@ -10561,6 +10938,8 @@ components:
       - mfa_required
       - permission_denied
       - reauthentication_required
+      - password_change_required
+      - mfa_enrollment_required
       - csrf_token_invalid
       - resource_missing
       - payload_too_large
@@ -10664,6 +11043,19 @@ components:
                 reason:
                   type: string
                   description: Extra machine-readable reason, e.g. `disputed` for `payment_not_refundable`.
+                mfa_methods:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                    - totp
+                    - webauthn
+                    - recovery_code
+                  description: 'For `mfa_required`: the second factors the account has.'
+                webauthn:
+                  type: object
+                  description: 'For `mfa_required` with security keys: the options of `navigator.credentials.get`
+                    (PublicKeyCredentialRequestOptionsJSON). The challenge works once, within five minutes.'
     PaymentMethodInput:
       description: Payment method (04 §4.3.2). Either a shorthand string such as `"upi"` or a typed object.
       oneOf:
@@ -12027,7 +12419,8 @@ components:
           description: '`true` for objects in the live environment, `false` in test.'
     CustomerNotify:
       type: object
-      description: Contact details to notify with the link URL.
+      description: Contact details for the link. A live link is e-mailed to `email` when the server sends e-mail (at most
+        500 an hour per account, then `429 rate_limited`); `phone` is only stored.
       properties:
         email:
           type: string
@@ -14489,6 +14882,15 @@ components:
           type: integer
           format: int64
           minimum: 0
+        require_mfa:
+          type: string
+          enum:
+          - 'off'
+          - admins
+          - all
+          default: 'off'
+          description: Members who must use two-step verification in the dashboard (`admins` = owners and admins). Only
+            an owner whose own session verified a second factor can change it.
       additionalProperties: true
     Tenant:
       type: object
@@ -14937,6 +15339,9 @@ components:
               format: email
             mfa_enabled:
               type: boolean
+              description: The account has a second factor (authenticator app or security key).
+            totp_enabled:
+              type: boolean
         memberships:
           type: array
           items:
@@ -14956,6 +15361,21 @@ components:
         csrf_token:
           type: string
           description: Send as `X-CSRF-Token` on every non-GET dashboard request.
+        mfa_verified:
+          type: boolean
+          description: This session verified a second factor.
+        password_change_required:
+          type: boolean
+          description: The session may only change its password (`403 password_change_required` elsewhere).
+        mfa_enrollment_required:
+          type: boolean
+          description: The session may only set up or verify a second factor (`403 mfa_enrollment_required` elsewhere).
+        tenant_require_mfa:
+          type: string
+          enum:
+          - 'off'
+          - admins
+          - all
     DashboardSession:
       type: object
       description: One of the caller's own active dashboard sessions.
@@ -15031,6 +15451,13 @@ components:
         totp_code:
           type: string
           pattern: ^[0-9]{6}$
+        recovery_code:
+          type: string
+          maxLength: 64
+          description: One of the account's single-use recovery codes; case, spaces and hyphens are ignored.
+        webauthn:
+          type: object
+          description: The assertion of `navigator.credentials.get` in its `toJSON()` form.
       additionalProperties: false
     ReauthRequest:
       type: object
@@ -15044,6 +15471,13 @@ components:
         totp_code:
           type: string
           pattern: ^[0-9]{6}$
+        recovery_code:
+          type: string
+          maxLength: 64
+          description: One of the account's single-use recovery codes; case, spaces and hyphens are ignored.
+        webauthn:
+          type: object
+          description: The assertion of `navigator.credentials.get` in its `toJSON()` form.
       additionalProperties: false
     Reauthenticated:
       type: object
@@ -15092,6 +15526,157 @@ components:
           type: string
           pattern: ^[0-9]{6}$
       additionalProperties: false
+    EmptyObject:
+      type: object
+      additionalProperties: false
+    PasswordForgotRequest:
+      type: object
+      required:
+      - email
+      properties:
+        email:
+          type: string
+          format: email
+      additionalProperties: false
+    PasswordResetRequest:
+      type: object
+      required:
+      - token
+      - password
+      properties:
+        token:
+          type: string
+          maxLength: 256
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        totp_code:
+          type: string
+          pattern: ^[0-9]{6}$
+        recovery_code:
+          type: string
+          maxLength: 64
+          description: One of the account's single-use recovery codes; case, spaces and hyphens are ignored.
+        webauthn:
+          type: object
+          description: The assertion of `navigator.credentials.get` in its `toJSON()` form.
+      additionalProperties: false
+    InvitationAcceptRequest:
+      type: object
+      required:
+      - token
+      - password
+      properties:
+        token:
+          type: string
+        password:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        totp_code:
+          type: string
+          pattern: ^[0-9]{6}$
+        recovery_code:
+          type: string
+          maxLength: 64
+          description: One of the account's single-use recovery codes; case, spaces and hyphens are ignored.
+        webauthn:
+          type: object
+          description: The assertion of `navigator.credentials.get` in its `toJSON()` form.
+      additionalProperties: false
+    RecoveryCodes:
+      type: object
+      properties:
+        recovery_codes:
+          type: array
+          items:
+            type: string
+          description: Ten single-use codes, shown once.
+    SecurityKey:
+      type: object
+      required:
+      - id
+      - object
+      - name
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^wac_[0-9A-Za-z]+$
+        object:
+          const: security_key
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        backed_up:
+          type: boolean
+          description: A passkey synced by its provider.
+        transports:
+          type: array
+          items:
+            type: string
+    MfaStatus:
+      type: object
+      required:
+      - object
+      - totp_enabled
+      - recovery_codes_remaining
+      - webauthn_available
+      - security_keys
+      properties:
+        object:
+          const: mfa_status
+        totp_enabled:
+          type: boolean
+        recovery_codes_remaining:
+          type: integer
+        webauthn_available:
+          type: boolean
+        security_keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityKey'
+    SecurityKeyOptions:
+      type: object
+      required:
+      - publicKey
+      properties:
+        publicKey:
+          type: object
+          description: PublicKeyCredentialCreationOptionsJSON.
+    SecurityKeyRegisterRequest:
+      type: object
+      required:
+      - name
+      - credential
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        credential:
+          type: object
+          description: The result of `navigator.credentials.create` in its `toJSON()` form.
+      additionalProperties: false
+    SecurityKeyRegistered:
+      type: object
+      required:
+      - security_key
+      properties:
+        security_key:
+          $ref: '#/components/schemas/SecurityKey'
+        recovery_codes:
+          type: array
+          items:
+            type: string
     HealthStatus:
       type: object
       required:

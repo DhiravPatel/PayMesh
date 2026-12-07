@@ -42,6 +42,8 @@ var Catalogue = map[string]Spec{
 	"mfa_required":                     {401, TypeAuthentication, false},
 	"reauthentication_required":        {403, TypePermission, false},
 	"csrf_invalid":                     {403, TypePermission, false},
+	"password_change_required":         {403, TypePermission, false},
+	"mfa_enrollment_required":          {403, TypePermission, false},
 	"permission_denied":                {403, TypePermission, false},
 	"resource_missing":                 {404, TypeInvalidRequest, false},
 	"method_not_allowed":               {405, TypeInvalidRequest, false},

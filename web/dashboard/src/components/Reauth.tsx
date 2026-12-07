@@ -2,12 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { FormEvent, ReactNode } from 'react';
 import { api } from '../api/client';
 import type { ApiClient } from '../api/client';
-import type { ReauthRequest, ReauthResponse } from '../api/types';
-import { describeError } from '../api/errors';
+import type { ReauthRequest, ReauthResponse, SecondFactor } from '../api/types';
+import { describeError, isApiError, mfaChallengeOf } from '../api/errors';
+import type { MfaChallenge } from '../api/errors';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
-import { TextField } from './Field';
 import { PasswordField } from './PasswordField';
+import { SecondFactorForm } from './SecondFactor';
 
 const ReauthContext = createContext<(() => Promise<boolean>) | null>(null);
 
@@ -23,18 +24,10 @@ export function useReauth(): () => Promise<boolean> {
 
 /**
  * Registers the client's re-auth handler. When an API call returns
- * `403 reauthentication_required`, this asks for the password (and TOTP when the user has MFA)
- * and lets the client retry the original request with the same Idempotency-Key.
+ * `403 reauthentication_required`, this asks for the password (then, when the account has one,
+ * the second factor) and lets the client retry the original request with the same Idempotency-Key.
  */
-export function ReauthProvider({
-  children,
-  client = api,
-  mfaEnabled = false,
-}: {
-  children: ReactNode;
-  client?: ApiClient;
-  mfaEnabled?: boolean;
-}) {
+export function ReauthProvider({ children, client = api }: { children: ReactNode; client?: ApiClient }) {
   const [open, setOpen] = useState(false);
   const pending = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null);
 
@@ -66,86 +59,123 @@ export function ReauthProvider({
   return (
     <ReauthContext.Provider value={request}>
       {children}
-      <ReauthDialog client={client} open={open} mfaEnabled={mfaEnabled} onDone={finish} />
+      <Dialog open={open} onClose={() => finish(false)} title="Confirm it's you" size="sm">
+        <ReauthForm
+          client={client}
+          intro="This is a sensitive action. Enter your password to continue; the action will then be retried automatically."
+          onDone={() => finish(true)}
+          onCancel={() => finish(false)}
+        />
+      </Dialog>
     </ReauthContext.Provider>
   );
 }
 
-function ReauthDialog({
-  client,
-  open,
-  mfaEnabled,
+/**
+ * Re-authentication (POST /v1/auth/reauth): the password, then the second factor when the
+ * server asks for one (401 mfa_required). A re-authentication with a second factor also marks the
+ * session as verified with it, which is how the two-step verification gate is passed by someone
+ * who already has a factor.
+ */
+export function ReauthForm({
+  client = api,
+  intro,
+  submitLabel = 'Confirm and continue',
   onDone,
+  onCancel,
+  cancelLabel = 'Cancel',
 }: {
-  client: ApiClient;
-  open: boolean;
-  mfaEnabled: boolean;
-  onDone: (ok: boolean) => void;
+  client?: ApiClient;
+  intro?: ReactNode;
+  submitLabel?: string;
+  onDone: () => void;
+  onCancel?: () => void;
+  cancelLabel?: string;
 }) {
   const [password, setPassword] = useState('');
-  const [totp, setTotp] = useState('');
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!open) {
-      setPassword('');
-      setTotp('');
-      setError(null);
-    }
-  }, [open]);
+  const send = (factor: SecondFactor = {}) => reauthWith(client, { password, ...factor });
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await reauthWith(client, { password, ...(totp ? { totp_code: totp } : {}) });
-      onDone(true);
+      await send();
+      setPassword('');
+      onDone();
     } catch (err) {
-      setError(describeError(err));
+      const c = mfaChallengeOf(err);
+      if (c) setChallenge(c);
+      else if (isApiError(err) && err.code === 'authentication_failed' && err.param === 'password') setError('Incorrect password.');
+      else setError(describeError(err));
     } finally {
       setBusy(false);
     }
   };
 
+  const cancel = onCancel && (
+    <Button className="btn--block" variant="ghost" onClick={onCancel} disabled={busy}>
+      {cancelLabel}
+    </Button>
+  );
+
+  if (challenge) {
+    return (
+      <SecondFactorForm
+        challenge={challenge}
+        submitLabel={submitLabel}
+        onSubmit={async (factor) => {
+          await send(factor);
+          setPassword('');
+          onDone();
+        }}
+        onRefreshChallenge={async () => {
+          try {
+            await send();
+          } catch (err) {
+            const c = mfaChallengeOf(err);
+            if (c) return c;
+            throw err;
+          }
+          onDone();
+          return null;
+        }}
+        footer={cancel}
+      />
+    );
+  }
+
   return (
-    <Dialog open={open} onClose={() => onDone(false)} title="Confirm it's you" size="sm" busy={busy}>
-      <form onSubmit={submit} className="form">
-        <p>This is a sensitive action. Enter your password to continue; the action will then be retried automatically.</p>
-        <PasswordField
-          label="Password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-          autoFocus
-        />
-        <TextField
-          label={mfaEnabled ? 'Authenticator code' : 'Authenticator code (if enabled)'}
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          pattern="[0-9]{6}"
-          maxLength={6}
-          value={totp}
-          onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
-          required={mfaEnabled}
-        />
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
+    <form onSubmit={submit} className="form">
+      {intro && <p>{intro}</p>}
+      <PasswordField
+        label="Password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        required
+        autoFocus
+      />
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form-actions">
+        {onCancel && (
+          <Button onClick={onCancel} disabled={busy}>
+            {cancelLabel}
+          </Button>
         )}
-        <div className="form-actions">
-          <Button onClick={() => onDone(false)} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" loading={busy}>
-            Confirm and continue
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+        <Button type="submit" variant="primary" loading={busy}>
+          {submitLabel}
+        </Button>
+      </div>
+    </form>
   );
 }
 

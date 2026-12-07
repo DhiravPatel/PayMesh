@@ -109,9 +109,15 @@ Before you accept real payments on a Compose install, work through
 
 - Set `PAYMESH_ENVIRONMENT_MODE=production` and `PAYMESH_SANDBOX_ENABLED=false`, and use HTTPS (`--profile caddy` or
   your own proxy, [../nginx/paymesh.conf](../nginx/paymesh.conf)).
+- Production mode refuses a database connection that does not verify the server certificate. The bundled `postgres`
+  container is reached without TLS, on the private Compose network only: either set
+  `PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false` in `.env`, or point `PAYMESH_DATABASE_URL` (in `docker-compose.yml`) at an
+  external database with `sslmode=verify-full`
+  ([TLS to PostgreSQL](../../docs/operations/database-roles.md#tls-to-postgresql)).
 - Replace `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `RABBITMQ_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` and the public
   development `PAYMESH_SECRET_PEPPER` (`openssl rand -base64 32`; production mode refuses to start with the published
-  value). Change the pepper before you create API keys, because changing it later invalidates every key.
+  value). Change the pepper before you create API keys: replacing it later needs a
+  [rotation](../../docs/operations/pepper-rotation.md) with the old value in `PAYMESH_SECRET_PEPPER_PREVIOUS`.
 - Back up `secrets/master.key` and the pepper separately from database backups. Without the master key, stored
   provider credentials and webhook secrets cannot be recovered. See
   [docs/operations/backup-restore.md](../../docs/operations/backup-restore.md).
