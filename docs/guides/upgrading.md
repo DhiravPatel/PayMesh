@@ -26,6 +26,33 @@
 5. Check that there is no large outbox or job backlog (`paymesh_outbox_lag_seconds`,
    `paymesh_jobs_pending`), and avoid upgrading during a provider incident.
 
+## Migrations that build indexes
+
+A migration that builds an index blocks writes to that table until it finishes: well under a second
+on small tables, possibly minutes with tens of millions of payments. Migration 0018 builds indexes
+on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens` and
+`reconciliation_items`. On a large installation, either upgrade in a quiet period or build them
+beforehand, as the table owner, with `psql` (not inside a transaction). Payments continue meanwhile:
+
+```sql
+SET lock_timeout = '3s';  -- repeat a statement that times out
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS guest_erased_at timestamptz;
+CREATE INDEX CONCURRENTLY customers_retention ON customers (tenant_id, environment, updated_at, id) WHERE anonymised_at IS NULL;
+CREATE INDEX CONCURRENTLY checkout_sessions_customer ON checkout_sessions (tenant_id, environment, customer_id) WHERE customer_id IS NOT NULL;
+CREATE INDEX CONCURRENTLY payment_method_tokens_customer ON payment_method_tokens (tenant_id, environment, customer_id) WHERE customer_id IS NOT NULL;
+CREATE INDEX CONCURRENTLY reconciliation_items_open_object ON reconciliation_items (tenant_id, environment, paymesh_object_id)
+  WHERE status = 'open' AND paymesh_object_id IS NOT NULL;
+
+-- payments is partitioned: build each partition's index first.
+SELECT format('CREATE INDEX CONCURRENTLY %I ON %s (tenant_id, environment, token_id) WHERE token_id IS NOT NULL',
+  inhrelid::regclass || '_token', inhrelid::regclass) FROM pg_inherits WHERE inhparent = 'payments'::regclass \gexec
+SELECT format('CREATE INDEX CONCURRENTLY %I ON %s (tenant_id, environment, created_at, id) WHERE customer_id IS NULL AND guest_erased_at IS NULL',
+  inhrelid::regclass || '_guest', inhrelid::regclass) FROM pg_inherits WHERE inhparent = 'payments'::regclass \gexec
+```
+
+The migration then skips the first four and adopts the partition indexes, which takes moments. If a
+`CONCURRENTLY` build fails, drop the invalid index it leaves before you repeat it.
+
 ## Upgrade procedure
 
 ### Docker Compose

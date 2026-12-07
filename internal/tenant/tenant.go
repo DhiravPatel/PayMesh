@@ -9,6 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +62,46 @@ type Settings struct {
 	// RequireMFA names the members who must use a second factor in the dashboard (ASVS V4.3.1;
 	// owner only, audited): off (default), admins (owners and admins) or all.
 	RequireMFA string `json:"require_mfa,omitempty"`
+	// ReturnURLDomains limits return_url to these hosts (ASVS V5.1.5; owner only, audited):
+	// "shop.example.com", or "*.example.com" for every subdomain. Empty: any https host.
+	// Loopback hosts stay allowed in the test environment.
+	ReturnURLDomains []string `json:"return_url_domains,omitempty"`
+	// CustomerRetentionDays erases customers with no activity for this many days (ASVS V8.3.8;
+	// owner only, audited). 0 keeps them until the merchant erases them.
+	CustomerRetentionDays int `json:"customer_retention_days,omitempty"`
+}
+
+// Bounds of CustomerRetentionDays and ReturnURLDomains.
+const (
+	MinCustomerRetentionDays = 30
+	MaxCustomerRetentionDays = 3650
+	maxReturnURLDomains      = 50
+)
+
+var domainRe = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
+
+// AllowsReturnURL reports whether raw, an already validated absolute URL, points to a host the
+// tenant allows.
+func (s Settings) AllowsReturnURL(raw, env string) bool {
+	if len(s.ReturnURLDomains) == 0 {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if env == string(sdk.EnvTest) {
+		if ip, err := netip.ParseAddr(host); host == "localhost" || (err == nil && ip.IsLoopback()) {
+			return true
+		}
+	}
+	for _, d := range s.ReturnURLDomains {
+		if parent, ok := strings.CutPrefix(d, "*"); host == d || (ok && strings.HasSuffix(host, parent)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Tenant is a tenant record.
@@ -138,6 +182,17 @@ func ParseSettings(b []byte) (Settings, error) {
 	case "", "off", "admins", "all":
 	default:
 		return s, errors.New("tenant settings: require_mfa must be off, admins or all")
+	}
+	if len(s.ReturnURLDomains) > maxReturnURLDomains {
+		return s, fmt.Errorf("tenant settings: return_url_domains may list at most %d domains", maxReturnURLDomains)
+	}
+	for _, d := range s.ReturnURLDomains {
+		if len(d) > 253 || !domainRe.MatchString(d) {
+			return s, fmt.Errorf("tenant settings: return_url_domains: %q is not a lower-case domain such as shop.example.com or *.example.com", d)
+		}
+	}
+	if n := s.CustomerRetentionDays; n != 0 && (n < MinCustomerRetentionDays || n > MaxCustomerRetentionDays) {
+		return s, fmt.Errorf("tenant settings: customer_retention_days must be 0 or %d to %d", MinCustomerRetentionDays, MaxCustomerRetentionDays)
 	}
 	if t := s.ReconciliationLocalTime; t != "" {
 		if _, err := time.Parse("15:04", t); err != nil || len(t) != 5 {

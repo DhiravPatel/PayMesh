@@ -150,11 +150,12 @@ func (s *Server) rateLimit(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	}
 	key := p.TenantID + "|" + p.Environment + "|" + class
 	if p.Kind == auth.KindCheckout {
-		key = "cs|" + p.CheckoutSessionID + "|" + class
+		key, class = "cs|"+p.CheckoutSessionID+"|"+class, "checkout"
 	}
 	d := s.limiter.take(r.Context(), key, lim)
 	setRateHeaders(w, d)
 	if !d.allowed {
+		s.sec.limited.With(class).Inc()
 		e := apierr.New("rate_limited", "too many requests; retry after the indicated delay")
 		e.RetryAfter = max(1, ceilSeconds(d.retryAfter))
 		return e
@@ -192,6 +193,7 @@ func (s *Server) publicLimit(w http.ResponseWriter, r *http.Request, route strin
 		}
 		d := s.publicLimiter.take(r.Context(), route+"|"+l.By+"|"+v, l.Limit)
 		if !d.allowed {
+			s.sec.limited.With("public").Inc()
 			setRateHeaders(w, d)
 			e := apierr.New("rate_limited", "too many requests; retry after the indicated delay")
 			e.RetryAfter = max(1, ceilSeconds(d.retryAfter))
@@ -206,6 +208,7 @@ func (s *Server) publicLimit(w http.ResponseWriter, r *http.Request, route strin
 func (s *Server) limitLogin(w http.ResponseWriter, key string) error {
 	d := s.loginLimiter.take(context.Background(), "login|"+key, s.cfg.RateLimits.Login)
 	if !d.allowed {
+		s.sec.limited.With("login").Inc()
 		setRateHeaders(w, d)
 		e := apierr.New("rate_limited", "too many sign-in attempts; try again later")
 		e.RetryAfter = max(1, ceilSeconds(d.retryAfter))

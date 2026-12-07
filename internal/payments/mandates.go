@@ -413,6 +413,16 @@ func (e *Engine) CreateMandate(ctx context.Context, s db.Scope, p CreateMandateP
 	if err := p.validate(s.Environment); err != nil {
 		return nil, err
 	}
+	if p.ReturnURL != "" {
+		t, err := e.Tenants.Get(ctx, s.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		// The provider gets this URL and sends the customer there itself, so there is no later check.
+		if err := CheckReturnDomain(t, p.ReturnURL, s.Environment); err != nil {
+			return nil, err
+		}
+	}
 	var opID, mandateID string
 	err := e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 		// FOR SHARE: an erasure running at the same time waits for this
@@ -572,10 +582,15 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 	mp, isMP := conn.Adapter.Provider.(sdk.MandateProvider)
 	var obs sdk.MandateObservation
 	var callErr error
+	callOp := "create_mandate"
+	if kind == opMandateRevoke {
+		callOp = "revoke_mandate"
+	}
+	sctx, call := startAdapterCall(ctx, conn, callOp)
 	if !isMP {
 		callErr = &sdk.AdapterError{Class: sdk.ErrUnsupported, ReachedProvider: sdk.ReachNo}
 	} else {
-		cctx, cancel := context.WithTimeout(ctx, deadline)
+		cctx, cancel := context.WithTimeout(sctx, deadline)
 		sc := e.Registry.SDKConn(conn)
 		if kind == opMandateCreate {
 			obs, callErr = mp.CreateMandate(cctx, sc, *create)
@@ -584,6 +599,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 		}
 		cancel()
 	}
+	call.end(callErr)
 	if obs.Source == "" {
 		obs.Source = sdk.SourceSyncResponse
 	}
@@ -971,9 +987,11 @@ func (e *Engine) InquireMandate(ctx context.Context, s db.Scope, id string) erro
 	var obs sdk.MandateObservation
 	var callErr error
 	if mp, ok := adapterMandates(conn); ok {
-		cctx, cancel := context.WithTimeout(ctx, e.InquiryDeadline)
+		sctx, call := startAdapterCall(ctx, conn, "get_mandate")
+		cctx, cancel := context.WithTimeout(sctx, e.InquiryDeadline)
 		obs, callErr = mp.GetMandate(cctx, e.Registry.SDKConn(conn), ref)
 		cancel()
+		call.end(callErr)
 	} else {
 		callErr = errNoInfo
 	}

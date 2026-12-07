@@ -7,7 +7,8 @@ promotion). PostgreSQL is the only component required for correctness.
 
 - `/health/ready` returns 503 (DB unreachable); `/health/live` stays 200 (TST-OPS-002).
 - Alerts `PayMeshInstanceDown`, `PayMeshHigh5xxRate` (`service_unavailable`),
-  `PayMeshDBPoolSaturated`.
+  `PayMeshDBPoolSaturated`, `PayMeshBacklogMetricsFailing` (the backlog gauges cannot be read; look for
+  locks and slow statements in `pg_stat_activity` when the database is otherwise up).
 - Database HA tooling alerts.
 
 ## Severity

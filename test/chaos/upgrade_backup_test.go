@@ -97,7 +97,7 @@ func TestUpgradeFromNMinus2(t *testing.T) {
 
 	c := newCluster(t, dst, dst.HostPort()).withKeys(cs)
 	prod := newCluster(t, dst, dst.HostPort()).withKeys(cs)
-	prod.extraEnv = []string{"PAYMESH_ENVIRONMENT_MODE=production"}
+	prod.extraEnv = []string{"PAYMESH_ENVIRONMENT_MODE=production", "PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE=false"}
 	refused := prod.Start("serve-before-migrate", "", "serve", "api")
 	select {
 	case <-refused.exited:

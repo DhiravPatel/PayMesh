@@ -311,7 +311,9 @@ func (s *Service) ingestAPI(ctx context.Context, run *Run, conn *registry.Conn, 
 	from, to = from.AddDate(0, 0, -1), to.AddDate(0, 0, 1)
 	cp := &run.Checkpoint
 	for cp.Phase == phaseTransactions {
+		start := time.Now()
 		page, err := lister.ListTransactions(ctx, sconn, sdk.TxnQuery{From: from, To: to, Cursor: cp.TxnCursor})
+		registry.ObserveCall(conn.AdapterCode, "list_transactions", start, err)
 		if err != nil {
 			return classifyAdapterError(err)
 		}
@@ -348,7 +350,9 @@ func (s *Service) ingestAPI(ctx context.Context, run *Run, conn *registry.Conn, 
 		return nil
 	}
 	for cp.Phase == phaseSettlements {
+		start := time.Now()
 		page, err := reporter.ListSettlements(ctx, sconn, sdk.SettlementQuery{From: from, To: to, Cursor: cp.SettlementCursor})
+		registry.ObserveCall(conn.AdapterCode, "list_settlements", start, err)
 		if err != nil {
 			return classifyAdapterError(err)
 		}
@@ -1024,6 +1028,7 @@ func (s *Service) complete(ctx context.Context, run *Run, sum *Summary) error {
 		return err
 	}
 	return s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		countItems(tx, sum)
 		done, err := scanRun(tx.QueryRow(ctx, `UPDATE reconciliation_runs SET status='completed', summary=$2, completed_at=now(), error=NULL
 			WHERE id=$1 AND tenant_id=$3 RETURNING `+runCols, run.ID, sumJSON, sc.TenantID))
 		if err != nil {

@@ -94,6 +94,9 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		check("public base URL uses https", nil)
 	}
 	configChecks(c, check)
+	if c.ClamAVAddr != "" {
+		check("ClamAV scans uploads", clamAVProblem(ctx, c.ClamAVAddr))
+	}
 	if c.KEKProvider == "file" && runtime.GOOS != "windows" {
 		st, err := os.Stat(c.MasterKeyFile)
 		if err == nil && st.Mode().Perm()&0o077 != 0 {

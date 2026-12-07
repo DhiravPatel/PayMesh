@@ -7,7 +7,7 @@ Outbound merchant webhooks are delayed: the outbox is not drained or deliveries 
 - Alert `PayMeshOutboxLagHigh` (`paymesh_outbox_lag_seconds > 60` for 5 min; delivery SLO is
   99.5% within 60 s to healthy endpoints).
 - Alert `PayMeshWebhookDLQNotEmpty` (`paymesh_webhook_dlq_size > 0`).
-- Alert `PayMeshJobsBacklog` (`paymesh_jobs_pending` growing).
+- Alert `PayMeshJobsBacklog` (`paymesh_jobs_pending`, the due jobs of a kind, growing).
 - `paymesh_webhook_deliveries_total{outcome="failed"}` rising; dashboard Webhooks page; endpoint
   auto-disabled after 3 days without success.
 

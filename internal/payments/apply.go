@@ -321,7 +321,7 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 		return out, nil
 	}
 
-	prevStatus := a.Status
+	prevStatus, unknownSince := a.Status, a.unknownSince()
 	a.Status = in.Res.State
 	mergeObservation(a, in.Obs)
 	if in.Source != sdk.SourceSyncResponse || in.Res.Err == nil {
@@ -387,6 +387,7 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 	if err := saveAttempt(ctx, tx, a); err != nil {
 		return out, err
 	}
+	countAttemptChange(tx, a, prevStatus, unknownSince, now, in.Source, in.Res.Failure)
 	if in.Source == sdk.SourceWebhook && a.ProviderPaymentID == "" && caps.Status.ByProviderReference &&
 		(a.Status == sdk.AttemptSucceeded || a.Status == sdk.AttemptAuthorized) {
 		// The webhook proved the outcome but carried no trustworthy provider payment id (PayU's
@@ -465,6 +466,9 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 		}
 		if err := e.parallelOnUnknown(ctx, tx, t, c, atts, a, in, op, idem, others, &out); err != nil {
 			return out, err
+		}
+		if out.NewAttempt == "" && op == failover.OpCreatePayment {
+			countFailoverBlocked(tx, a, blockedByUnknown)
 		}
 	case sdk.AttemptFailed, sdk.AttemptExpired, sdk.AttemptCancelled:
 		// With another attempt still unknown (a parallel attempt) the payment cannot expire or
@@ -642,6 +646,7 @@ func (e *Engine) onDefinitiveFailure(ctx context.Context, tx db.Tx, t *tenant.Te
 	}
 	out.Decision = &d
 	e.Log.Info("failover decision", "payment_id", p.ID, "attempt_id", a.ID, "outcome", d.Outcome, "reason", d.Reason, "step", d.Step)
+	countFailoverBlocked(tx, a, blockedReason(a, d))
 	switch d.Outcome {
 	case failover.FailoverTo:
 		conn, err := e.Registry.Get(ctx, p.Scope(), d.Connection)
@@ -662,6 +667,7 @@ func (e *Engine) onDefinitiveFailure(ctx context.Context, tx db.Tx, t *tenant.Te
 			return err
 		}
 		out.NewAttempt = na.ID
+		countFailover(tx, a, conn, d)
 		p.FailureCode, p.FailureMessage = "", ""
 		// P11 / P18 / P3-with-failover all emit payment.attempt_failed (with data.attempt).
 		if err := c.move(sm.PaymentProcessing, sm.PaymentGuard{Failover: true}); err != nil {
@@ -750,6 +756,7 @@ func (e *Engine) parallelOnUnknown(ctx context.Context, tx db.Tx, t *tenant.Tena
 	}
 	e.Log.Warn("parallel attempt started while an attempt is unknown", "payment_id", p.ID, "unknown_attempt", a.ID, "attempt_id", na.ID)
 	out.NewAttempt, out.Decision = na.ID, &d
+	countFailover(tx, a, conn, d)
 	return nil
 }
 

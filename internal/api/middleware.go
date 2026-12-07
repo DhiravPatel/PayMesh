@@ -51,6 +51,10 @@ type reqState struct {
 	idemKey   string
 	replayed  bool
 	version   string
+	// caller is who the credential belongs to, also when the request was then refused and
+	// principal is not set; denial says why (denials.go).
+	caller *auth.Principal
+	denial string
 }
 
 func stateOf(ctx context.Context) *reqState {
@@ -341,7 +345,7 @@ func (s *Server) observe(next http.Handler) http.Handler {
 		if st.route != "" {
 			_, route = splitPattern(st.route)
 		}
-		s.httpm.Requests.With(route, r.Method, metrics.StatusClass(status)).Inc()
+		s.httpm.Requests.With(route, metrics.MethodLabel(r.Method), metrics.StatusClass(status)).Inc()
 		s.httpm.Duration.With(route).Observe(dur.Seconds())
 
 		var errCode string
@@ -377,6 +381,12 @@ func (s *Server) observe(next http.Handler) http.Handler {
 			}
 		}
 		log := httpx.Logger(r.Context())
+		switch status {
+		case http.StatusForbidden:
+			s.accessDenied(log, st, errCode)
+		case http.StatusMethodNotAllowed:
+			s.sec.methods.With(metrics.MethodLabel(r.Method)).Inc()
+		}
 		switch {
 		case status >= 500:
 			log.Warn("http request", attrs...)

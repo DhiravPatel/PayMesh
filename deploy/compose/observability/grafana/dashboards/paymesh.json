@@ -82,7 +82,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(paymesh_attempts_unknown)"
+          "expr": "sum(max by (provider) (paymesh_attempts_unknown))"
         }
       ],
       "description": "Attempts whose provider outcome is not yet known. Never guessed; resolved by inquiry, webhook or reconciliation."
@@ -464,7 +464,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (provider) (rate(paymesh_attempts_total{outcome=\"succeeded\"}[$__rate_interval])) / sum by (provider) (rate(paymesh_attempts_total[$__rate_interval]))",
+          "expr": "sum by (provider) (rate(paymesh_attempts_total{outcome=\"succeeded\"}[$__rate_interval])) / sum by (provider) (rate(paymesh_attempts_total{outcome!=\"unknown\"}[$__rate_interval]))",
           "legendFormat": "{{provider}}"
         }
       ],
@@ -645,7 +645,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (provider) (paymesh_attempts_unknown)",
+          "expr": "max by (provider) (paymesh_attempts_unknown)",
           "legendFormat": "{{provider}}"
         }
       ]
@@ -1037,7 +1037,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (kind) (paymesh_jobs_pending)",
+          "expr": "max by (kind) (paymesh_jobs_pending)",
           "legendFormat": "{{kind}}"
         }
       ]

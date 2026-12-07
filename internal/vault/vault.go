@@ -617,6 +617,9 @@ func (v *Vault) ReencryptFields(ctx context.Context, tenant string) (int, error)
 				if err := lockDEKShared(ctx, tx, tenant); err != nil {
 					return err
 				}
+				if err := db.KeepUpdatedAt(ctx, tx); err != nil {
+					return err
+				}
 				var active int
 				if err := tx.QueryRow(ctx, `SELECT version FROM data_keys WHERE tenant_id = $1 AND status = 'active'`, tenant).Scan(&active); err != nil {
 					return db.NotFound(err)
@@ -642,6 +645,9 @@ func (v *Vault) ReencryptFields(ctx context.Context, tenant string) (int, error)
 					recs = append(recs, r)
 				}
 				rows.Close()
+				if err := rows.Err(); err != nil {
+					return err
+				}
 				for _, r := range recs {
 					s := db.Scope{TenantID: tenant, Environment: r.env}
 					pt, err := v.DecryptField(ctx, tx, s, table, r.id, col, r.blob)
@@ -652,8 +658,9 @@ func (v *Vault) ReencryptFields(ctx context.Context, tenant string) (int, error)
 					if err != nil {
 						return err
 					}
-					if _, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s = $2 WHERE %s::text = $1 AND tenant_id = $3 AND environment = $4`, table, col, idCol),
-						r.id, nb, tenant, r.env); err != nil {
+					// Compare-and-set on the old value: data erased or changed meanwhile must not come back.
+					if _, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s = $2 WHERE %s::text = $1 AND tenant_id = $3 AND environment = $4 AND %s = $5`,
+						table, col, idCol, col), r.id, nb, tenant, r.env, r.blob); err != nil {
 						return err
 					}
 				}

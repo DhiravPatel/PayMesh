@@ -206,6 +206,7 @@ func (r *Runner) Handle(kind string, timeout time.Duration, h Handler) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.handlers[kind] = h
+	tenantMismatchTotal.With(kind) // at 0: Prometheus sees no increase in a series that starts at 1
 	if timeout <= 0 {
 		timeout = time.Minute
 	}

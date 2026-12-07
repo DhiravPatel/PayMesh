@@ -101,7 +101,7 @@ var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 var countryRe = regexp.MustCompile(`^[A-Z]{2}$`)
 
 // dangerousSettings may only be changed by owners (tenant:dangerous), REQ-SM-003.
-var dangerousSettings = []string{"auto_refund_duplicates", "require_mfa"}
+var dangerousSettings = []string{"auto_refund_duplicates", "require_mfa", "return_url_domains", "customer_retention_days"}
 
 // mergeSettings applies a JSON merge patch (null deletes a key) to the stored settings and
 // validates the result. It returns the merged document and the names of changed keys.

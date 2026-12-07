@@ -27,6 +27,11 @@ func TestInboundReplayIsDeduplicated(t *testing.T) {
 	rows := func() int {
 		return h.count(`SELECT count(*) FROM inbound_webhooks WHERE connection_id = $1`, conn)
 	}
+	counted := func(outcome string) float64 { return inboundTotal.With("razorpay", outcome).Value() }
+	before := map[string]float64{}
+	for _, o := range []string{"ok", "duplicate", "stale", "invalid_signature"} {
+		before[o] = counted(o)
+	}
 	jobsQueued := func() int {
 		return h.count(`SELECT count(*) FROM jobs WHERE kind = $1 AND tenant_id = $2`, JobInboundProcess, h.sc.TenantID)
 	}
@@ -85,6 +90,14 @@ func TestInboundReplayIsDeduplicated(t *testing.T) {
 	stale := razorpayBody(h.now().Add(-tombstoneRetention - 24*time.Hour))
 	if code := h.hook(razorpayHook(conn, "evt_old", stale, secret)); code != http.StatusOK || rows() != 1 {
 		t.Fatalf("stale event: %d, %d rows", code, rows())
+	}
+	if code := h.hook(razorpayHook(conn, "evt_forged", fresh, "not-the-secret")); code != http.StatusUnauthorized {
+		t.Fatalf("forged event: %d", code)
+	}
+	for o, want := range map[string]float64{"ok": 2, "duplicate": 5, "stale": 1, "invalid_signature": 1} {
+		if n := counted(o) - before[o]; n != want {
+			t.Errorf("%s counted %v times, want %v", o, n, want)
+		}
 	}
 
 	// Tombstones expire after the horizon.

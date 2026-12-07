@@ -530,10 +530,21 @@ type ResolvedToken struct {
 
 // ResolveToken loads and decrypts an active token.
 func (s *Store) ResolveToken(ctx context.Context, tx db.Tx, sc db.Scope, id string) (*ResolvedToken, error) {
+	return s.resolveToken(ctx, tx, sc, id, "")
+}
+
+// ResolveTokenForShare is ResolveToken with the token row locked: an erasure of its customer
+// running at the same time either waits for the payment being created or has committed, and
+// then the token is gone. Not for read-only transactions.
+func (s *Store) ResolveTokenForShare(ctx context.Context, tx db.Tx, sc db.Scope, id string) (*ResolvedToken, error) {
+	return s.resolveToken(ctx, tx, sc, id, " FOR SHARE")
+}
+
+func (s *Store) resolveToken(ctx context.Context, tx db.Tx, sc db.Scope, id, lock string) (*ResolvedToken, error) {
 	var r ResolvedToken
 	var enc, disp []byte
 	err := tx.QueryRow(ctx, `SELECT id, coalesce(customer_id,''), connection_id, type, portable, provider_token_enc, display FROM payment_method_tokens
-		WHERE id=$1 AND tenant_id=$2 AND environment=$3 AND status='active'`, id, sc.TenantID, sc.Environment).
+		WHERE id=$1 AND tenant_id=$2 AND environment=$3 AND status='active'`+lock, id, sc.TenantID, sc.Environment).
 		Scan(&r.ID, &r.CustomerID, &r.ConnectionID, &r.Type, &r.Portable, &enc, &disp)
 	if errors.Is(db.NotFound(err), db.ErrNotFound) {
 		return nil, ErrNotFound

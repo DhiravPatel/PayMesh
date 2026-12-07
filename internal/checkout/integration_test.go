@@ -307,7 +307,7 @@ func TestSessionPayUPIComplete(t *testing.T) {
 	}
 
 	// Hosted page shows the UPI step with a QR code.
-	w = h.do("GET", "/checkout/"+cs.ID+"?client_secret="+url.QueryEscape(cs.ClientSecret), nil, nil)
+	w = h.open("/checkout/" + cs.ID + "?client_secret=" + url.QueryEscape(cs.ClientSecret))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Approve in your UPI app") || !strings.Contains(w.Body.String(), "pm-qr-svg") {
 		t.Fatalf("page: %d %s", w.Code, w.Body)
 	}
@@ -330,7 +330,7 @@ func TestSessionPayUPIComplete(t *testing.T) {
 	if ev := h.events(cs.ID); !slices.Equal(ev, []string{EvSessionCompleted}) {
 		t.Fatalf("events %v", ev)
 	}
-	w = h.do("GET", "/checkout/"+cs.ID+"?client_secret="+url.QueryEscape(cs.ClientSecret), nil, nil)
+	w = h.open("/checkout/" + cs.ID + "?client_secret=" + url.QueryEscape(cs.ClientSecret))
 	if !strings.Contains(w.Body.String(), "Payment successful") ||
 		!strings.Contains(w.Body.String(), "https://shop.example/return?checkout_session_id="+cs.ID) {
 		t.Fatalf("success page: %s", w.Body)
@@ -344,7 +344,7 @@ func TestSessionPayUPIComplete(t *testing.T) {
 		t.Fatalf("expire after complete: %v", err)
 	}
 	// The payment page of the session payment shows the result too.
-	w = h.do("GET", "/checkout/pay/"+payID+"?token="+url.QueryEscape(h.e.PageToken(payID)), nil, nil)
+	w = h.open("/checkout/pay/" + payID + "?token=" + url.QueryEscape(h.e.PageToken(payID)))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Payment successful") {
 		t.Fatalf("payment page: %d %s", w.Code, w.Body)
 	}
@@ -377,7 +377,7 @@ func TestSessionDeclineThenRetry(t *testing.T) {
 		t.Fatalf("after decline: %+v", got)
 	}
 	// The page offers the methods again with the reason.
-	w := h.do("GET", "/checkout/"+cs.ID+"?client_secret="+url.QueryEscape(cs.ClientSecret), nil, nil)
+	w := h.open("/checkout/" + cs.ID + "?client_secret=" + url.QueryEscape(cs.ClientSecret))
 	if !strings.Contains(w.Body.String(), "Choose how to pay") || !strings.Contains(w.Body.String(), "role=\"alert\"") {
 		t.Fatalf("retry page: %s", w.Body)
 	}
@@ -394,7 +394,7 @@ func TestSessionDeclineThenRetry(t *testing.T) {
 		t.Fatalf("no new payment: %+v", got)
 	}
 	second := got.PaymentID
-	w = h.do("GET", w.Header().Get("Location"), nil, nil)
+	w = h.open(w.Header().Get("Location"))
 	if !strings.Contains(w.Body.String(), "Scan to pay with UPI") {
 		t.Fatalf("qr page: %s", w.Body)
 	}
@@ -482,7 +482,7 @@ func TestSessionExpiry(t *testing.T) {
 	if o, err := h.svc.ExpireSession(h.ctx, h.s, idle.ID); err != nil || o.Status != StatusExpired {
 		t.Fatalf("expire again: %v %+v", err, o)
 	}
-	w := h.do("GET", "/checkout/"+idle.ID+"?client_secret="+url.QueryEscape(idle.ClientSecret), nil, nil)
+	w := h.open("/checkout/" + idle.ID + "?client_secret=" + url.QueryEscape(idle.ClientSecret))
 	if !strings.Contains(w.Body.String(), "This payment session has expired") {
 		t.Fatalf("expired page: %s", w.Body)
 	}

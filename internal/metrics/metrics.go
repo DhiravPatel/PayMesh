@@ -330,6 +330,41 @@ func (g *gaugeFunc) write(w *bufio.Writer) {
 	writeSample(w, g.name, nil, nil, "", "", fn())
 }
 
+// gaugeSetFunc is a labelled gauge whose whole set of series is computed at scrape time.
+type gaugeSetFunc struct {
+	desc
+	mu sync.Mutex
+	fn func(emit func(v float64, values ...string))
+}
+
+// NewGaugeSetFunc declares a labelled gauge whose series are what fn emits on each scrape. A label
+// combination that fn no longer emits disappears, unlike a GaugeVec series, which keeps its last
+// value. fn must be fast and must not block. Re-declaring the name replaces the function.
+func (r *Registry) NewGaugeSetFunc(name, help string, fn func(emit func(v float64, values ...string)), labels ...string) {
+	g := registerAs[*gaugeSetFunc](r, name, typeGauge, labels, func() family {
+		return &gaugeSetFunc{desc: desc{name, help, typeGauge, labels}}
+	})
+	g.mu.Lock()
+	g.fn = fn
+	g.mu.Unlock()
+}
+
+func (g *gaugeSetFunc) write(w *bufio.Writer) {
+	g.mu.Lock()
+	fn := g.fn
+	g.mu.Unlock()
+	writeHeader(w, &g.desc)
+	n := 0
+	fn(func(v float64, values ...string) {
+		if len(values) != len(g.labels) {
+			panic(fmt.Sprintf("metrics: %s takes %d label values, got %d", g.name, len(g.labels), len(values)))
+		}
+		if n++; n <= MaxSeriesPerFamily {
+			writeSample(w, g.name, g.labels, values, "", "", v)
+		}
+	})
+}
+
 // ---------------------------------------------------------------- histograms
 
 // Histogram is one histogram series.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -341,6 +342,15 @@ func (u *Users) verifyFactor(ctx context.Context, tx db.Tx, userID, email, purpo
 			return "", err
 		}
 		step, ok := VerifyTOTP(string(secret), f.TOTP, now, st.lastStep)
+		if !ok && totpReused(string(secret), f.TOTP, now, st.lastStep) {
+			// Someone else may hold the code: the owner is told (ASVS V2.8.5). Every caller counts
+			// the failure towards the lockout, which bounds the notices.
+			u.log().Warn("authentication code used again", "user_id", userID, "purpose", purpose)
+			if err := u.notice(ctx, tx, userID, email, notify.EventTOTPReused, ""); err != nil {
+				return "", err
+			}
+			return "", errTOTPReused
+		}
 		if !ok {
 			return "", ErrBadMFA
 		}
@@ -349,6 +359,36 @@ func (u *Users) verifyFactor(ctx context.Context, tx db.Tx, userID, email, purpo
 		}
 		return MethodTOTP, nil
 	}
+}
+
+// FailTOTPReused is the failure reason of an authentication code whose time step was already
+// used (ASVS V2.8.5).
+const FailTOTPReused = "totp_reused"
+
+// errTOTPReused is the ErrBadMFA verifyFactor returns for a reused code.
+var errTOTPReused = fmt.Errorf("%w: the code was already used", ErrBadMFA)
+
+// MFAFailReason is the audit reason of an ErrBadMFA error: FailTOTPReused or FailMFA.
+func MFAFailReason(err error) string {
+	if errors.Is(err, errTOTPReused) {
+		return FailTOTPReused
+	}
+	return FailMFA
+}
+
+// totpReused reports a code VerifyTOTP refused that is right for a step at or before lastStep,
+// the newest one used. An older step may never have been used itself; it is reported too, because
+// only the newest is stored.
+func totpReused(secret, code string, now time.Time, lastStep int64) bool {
+	code = strings.TrimSpace(code)
+	cur := now.Unix() / 30
+	for s := cur - 1; s <= min(cur+1, lastStep); s++ {
+		want, err := totpAt(secret, s)
+		if err == nil && subtle.ConstantTimeCompare([]byte(want), []byte(code)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func (u *Users) verifyAssertion(ctx context.Context, tx db.Tx, userID string, st *factorState, purpose string, resp *webauthn.AssertionResponse,
@@ -418,10 +458,11 @@ func (u *Users) notice(ctx context.Context, tx db.Tx, userID, email, event, deta
 	return err
 }
 
-// Client describes the browser a request comes from, for security notices.
+// Client describes the browser a request comes from, for security notices and the lockout.
 type Client struct {
 	IP        string
 	UserAgent string
+	Device    string // device cookie (devices.go)
 }
 
 type clientKey struct{}

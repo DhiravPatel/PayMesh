@@ -55,6 +55,12 @@ config:
   # and false with development. Set false only for an in-cluster database on a network you trust (for example a service
   # mesh with mutual TLS), and prefer sslmode=verify-full with the server's CA (extraVolumes) instead.
   databaseRequireVerifiedTls: null
+  # -- PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE: refuse to serve with a superuser or BYPASSRLS database role. Empty
+  # (default): true with environmentMode production, false with development.
+  databaseRequireRestrictedRole: null
+  # -- PAYMESH_CLAMAV_ADDR: clamd (host:port) that scans uploads. With networkPolicy on, allow it in
+  # networkPolicy.egress.extra.
+  clamavAddr: ""
   # -- PAYMESH_KEK_PROVIDER: file (master key Secret, default) | vault_transit | env.
   kekProvider: file
   vault:
@@ -239,8 +245,8 @@ worker:
     minReplicas: 2
     maxReplicas: 10
     targetCPUUtilizationPercentage: 70
-    # -- Scale on queue depth too. Placeholder: requires prometheus-adapter (or KEDA) to expose the
-    # gauge paymesh_jobs_pending as an External metric.
+    # -- Scale on queue depth (due jobs) too. Requires prometheus-adapter (or KEDA) to expose
+    # sum(max by (kind) (paymesh_jobs_pending)) as an External metric (templates/hpa.yaml).
     queueDepth:
       enabled: false
       metricName: paymesh_jobs_pending
@@ -279,7 +285,7 @@ ingress:
   enabled: false
   className: ""
   # Suggested for ingress-nginx:
-  #   nginx.ingress.kubernetes.io/proxy-body-size: "1m"          # /hooks needs 1 MiB; PayMesh limits the API to 256 KiB itself
+  #   nginx.ingress.kubernetes.io/proxy-body-size: "1100k"       # /hooks and file uploads need 1 MiB; PayMesh limits the API to 256 KiB itself
   #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"     # /v1/events/stream (SSE)
   #   nginx.ingress.kubernetes.io/proxy-buffering: "off"         # SSE; PayMesh also sends X-Accel-Buffering: no
   annotations: {}

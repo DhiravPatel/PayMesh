@@ -5,7 +5,9 @@ A payment provider (or one method at a provider, for example UPI at Cashfree) is
 ## Detection
 
 - Alert `PayMeshBreakerOpen` (`paymesh_breaker_state == 2` for a `connection_id_hash`/`method`).
-- Alerts `PayMeshFailoverBlockedSpike`, `PayMeshCreateLatencyHigh`; dashboard success-rate drop
+  The hash of a connection: `printf %s conn_... | sha256sum | cut -c1-12`. A breaker that an operator
+  forced open alerts too.
+- Alerts `PayMeshFailoverBlockedSpike` (its `reason` says why payments fail without failover), `PayMeshCreateLatencyHigh`; dashboard success-rate drop
   (method SR below 7-day same-hour baseline by > 10 points for 15 min with n >= 200, 14 §14.3.3).
 - `paymesh_provider_errors_total{provider, class}` rising (`timeout`, `connect`,
   `provider_unavailable`, `rate_limited`); `paymesh_provider_request_duration_seconds` p99 up.

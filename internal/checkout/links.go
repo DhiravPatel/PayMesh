@@ -20,6 +20,7 @@ import (
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/notify"
+	"github.com/paymesh/paymesh/internal/payments"
 )
 
 // Payment link states (IMPLEMENTATION_NOTES §8).
@@ -222,6 +223,9 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 	if err := validateLink(&p, sc.Environment, t.Settings.AllowedCurrencies, now); err != nil {
 		return nil, err
 	}
+	if err := payments.CheckReturnDomain(t, p.ReturnURL, sc.Environment); err != nil {
+		return nil, err
+	}
 	l := &link{ID: ids.New(ids.PaymentLink), TenantID: sc.TenantID, Environment: sc.Environment, Token: ids.Random(linkTokenLen),
 		Status: LinkActive, Amount: p.Amount, Currency: p.Currency, Description: p.Description, AllowedMethods: p.AllowedMethods,
 		MaxUses: p.MaxUses, ReturnURL: p.ReturnURL, Metadata: p.Metadata, ExpiresAt: p.ExpiresAt, CreatedAt: now}
@@ -409,12 +413,20 @@ func (s *Service) linkByToken(ctx context.Context, token string) (*link, error) 
 // so max_uses can be overshot by the payments in flight at that moment. Unpaid sessions are
 // purged 30 days after they expire (internal/retention).
 func (s *Service) StartLinkCheckout(ctx context.Context, token string) (string, error) {
-	l, err := s.linkByToken(ctx, token)
+	o, err := s.startLinkSession(ctx, token)
 	if err != nil {
 		return "", err
 	}
+	return o.URL, nil
+}
+
+func (s *Service) startLinkSession(ctx context.Context, token string) (*SessionObject, error) {
+	l, err := s.linkByToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
 	if st := l.effectiveStatus(s.now()); st != LinkActive {
-		return "", &pageError{status: http.StatusGone, heading: "This payment link is no longer available", message: linkClosedText(st)}
+		return nil, &pageError{status: http.StatusGone, heading: "This payment link is no longer available", message: linkClosedText(st)}
 	}
 	ttl := linkSessionTTL
 	if l.ExpiresAt != nil && l.ExpiresAt.Sub(s.now()) < ttl {
@@ -425,13 +437,9 @@ func (s *Service) StartLinkCheckout(ctx context.Context, token string) (string, 
 		meta[k] = v
 	}
 	meta["payment_link_id"] = l.ID
-	o, err := s.CreateSession(ctx, l.scope(), CreateSessionParams{Amount: l.Amount, Currency: l.Currency,
+	return s.CreateSession(ctx, l.scope(), CreateSessionParams{Amount: l.Amount, Currency: l.Currency,
 		OrderID: l.ID + "_" + ids.Random(10), AllowedMethods: l.AllowedMethods, ReturnURL: l.ReturnURL, Description: l.Description,
 		ExpiresIn: int(ttl / time.Second), Metadata: meta, paymentLinkID: l.ID})
-	if err != nil {
-		return "", err
-	}
-	return o.URL, nil
 }
 
 func linkClosedText(status string) string {

@@ -265,7 +265,7 @@ func captureFromWebhook(conn sdk.Connection, it notificationItem) sdk.CaptureMet
 
 func refundFailure(it notificationItem) *sdk.Failure {
 	if it.Reason == "" {
-		return sdk.NewFailure(sdk.FailUnknown, it.EventCode, "refund failed")
+		return sdk.NewFailure(sdk.FailUnknown, "", "refund failed") // no reason given: not an unmapped code
 	}
 	f, _ := refusalReasons.Map(it.Reason, sdk.RedactPANs(truncate(it.Reason, 200)))
 	return f

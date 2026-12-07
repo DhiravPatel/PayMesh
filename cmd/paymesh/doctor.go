@@ -154,11 +154,12 @@ func cookieProblem(c *config.Config) error {
 	return nil
 }
 
-// warnDatabaseSecurity logs, once at startup, the database problems doctor reports: a role that
-// bypasses row-level security (ERROR in production, A-3) and, where verified TLS is not enforced
-// (PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false; the configuration refuses it otherwise), a
-// connection that does not verify the server certificate (C-10). Neither stops the process.
-func warnDatabaseSecurity(ctx context.Context, c *config.Config, d *db.DB, log *slog.Logger) {
+// checkDatabaseSecurity handles, once at startup, the database problems doctor reports. A role
+// that bypasses row-level security stops the process with
+// PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE (the default in production, A-3) and is logged
+// otherwise. A connection that does not verify the server certificate is logged: the
+// configuration already refused it unless PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false (C-10).
+func checkDatabaseSecurity(ctx context.Context, c *config.Config, d *db.DB, log *slog.Logger) error {
 	if c.DatabaseTLSProblem != "" && !c.Development() {
 		log.Warn("database TLS: " + c.DatabaseTLSProblem)
 	}
@@ -167,9 +168,12 @@ func warnDatabaseSecurity(ctx context.Context, c *config.Config, d *db.DB, log *
 	case err == nil:
 	case !errors.Is(err, errPrivilegedRole):
 		log.Warn("database role check failed", "error", err)
+	case c.DatabaseRequireRestrictedRole:
+		return &exitError{code: 78, msg: err.Error() + ". Set PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE=false to start anyway"}
 	case c.Development():
 		log.Warn(err.Error())
 	default:
 		log.Error(err.Error())
 	}
+	return nil
 }

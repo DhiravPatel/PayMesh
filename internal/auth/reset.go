@@ -220,6 +220,9 @@ func (u *Users) ResetPassword(ctx context.Context, token, password string, f Fac
 		if res.TenantID, _, err = loginTenant(ctx, tx, res.UserID); err != nil {
 			return err
 		}
+		if locked, err = lockedUntil(ctx, tx, res.UserID, locked); err != nil {
+			return err
+		}
 		if mfa {
 			if f.Empty() {
 				chal, err = u.challenge(ctx, tx, res.UserID, purposeReset, now)
@@ -234,7 +237,7 @@ func (u *Users) ResetPassword(ctx context.Context, token, password string, f Fac
 				if _, err := tx.Exec(ctx, `UPDATE password_resets SET failed_attempts = failed_attempts + 1 WHERE token_hash = $1`, th); err != nil {
 					return err
 				}
-				fail, err = u.failure(ctx, tx, ErrBadMFA, FailMFA, res.UserID, res.TenantID, true, now)
+				fail, err = u.failure(ctx, tx, ErrBadMFA, MFAFailReason(err), res.UserID, res.TenantID, true, now)
 				return err // nil commits the counters
 			} else if err != nil {
 				return err

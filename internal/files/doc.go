@@ -12,5 +12,9 @@
 // which makes re-importing a settlement report a no-op (08 §8.5). Generated export files are
 // written with a streaming Writer and are not deduplicated.
 //
+// With Service.Scan set (ClamAV, PAYMESH_CLAMAV_ADDR) every upload is scanned before anything is
+// stored; a file that cannot be scanned is refused. The handler is the only way uploads enter
+// the store: Put and Writer, which do not scan, are otherwise used for generated files.
+//
 // Other packages read files with Get, Open (streaming) and ReadAll.
 package files

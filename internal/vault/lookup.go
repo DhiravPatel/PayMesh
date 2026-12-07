@@ -290,6 +290,9 @@ func (v *Vault) reindexBatch(ctx context.Context, tenant string, c [4]string, li
 	table, hashCol, encCol, purpose := c[0], c[1], c[2], c[3]
 	selected, rewritten := 0, 0
 	err := v.db.System(ctx, func(tx db.Tx) error {
+		if err := db.KeepUpdatedAt(ctx, tx); err != nil {
+			return err
+		}
 		var active int
 		if err := tx.QueryRow(ctx, `SELECT coalesce(max(version) FILTER (WHERE status = 'active'), 0) FROM lookup_keys WHERE tenant_id = $1`,
 			tenant).Scan(&active); err != nil {

@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -103,11 +105,8 @@ func (s *Service) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if s.Scan != nil {
-		if err := s.Scan(r.Context(), purpose, ct, form.data); err != nil {
-			httpx.Logger(r.Context()).Warn("upload refused by the content scanner", "purpose", purpose, "error", err)
-			return apierr.Invalid("file", "the file was refused by the content scanner")
-		}
+	if err := s.scan(r, purpose, ct, form); err != nil {
+		return err
 	}
 	sc := httpx.Scope(r)
 	if err := s.checkQuota(r.Context(), sc, int64(len(form.data))); err != nil {
@@ -119,15 +118,8 @@ func (s *Service) handleUpload(w http.ResponseWriter, r *http.Request) error {
 		pp.ExpiresAt = &exp
 	}
 	pp.OnStore = func(ctx context.Context, tx db.Tx, f *File, created bool) error {
-		ip := ""
-		if a := httpx.ClientIP(r); a.IsValid() {
-			ip = a.String()
-		}
-		_, err := audit.Write(ctx, tx, audit.Event{TenantID: sc.TenantID, Environment: sc.Environment, ActorType: p.ActorType(),
-			ActorID: p.ActorID(), Action: "file.uploaded", ObjectType: "file", ObjectID: f.ID, IP: ip, RequestID: httpx.RequestID(ctx),
-			Details: map[string]any{"purpose": APIPurpose(f.Purpose), "size": f.Size, "sha256": hex.EncodeToString(f.SHA256),
-				"filename": f.Filename, "deduplicated": !created}})
-		return err
+		return auditFile(ctx, tx, r, "file.uploaded", f.ID, map[string]any{"purpose": APIPurpose(f.Purpose), "size": f.Size,
+			"sha256": hex.EncodeToString(f.SHA256), "filename": f.Filename, "deduplicated": !created})
 	}
 	f, _, err := s.Put(r.Context(), sc, pp, form.data)
 	if err != nil {
@@ -135,6 +127,47 @@ func (s *Service) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.Created(w, f.Render())
 	return nil
+}
+
+// auditFile writes an audit event about a file, attributed to the request's principal.
+func auditFile(ctx context.Context, tx db.Tx, r *http.Request, action, id string, details map[string]any) error {
+	p, sc := httpx.Principal(r), httpx.Scope(r)
+	e := audit.Event{TenantID: sc.TenantID, Environment: sc.Environment, ActorType: p.ActorType(), ActorID: p.ActorID(),
+		Action: action, ObjectType: "file", ObjectID: id, RequestID: httpx.RequestID(ctx), Details: details}
+	if a := httpx.ClientIP(r); a.IsValid() {
+		e.IP = a.String()
+	}
+	_, err := audit.Write(ctx, tx, e)
+	return err
+}
+
+// scan runs the Scan hook on an upload (ASVS V12.4.2). Nothing is stored unless it passes.
+func (s *Service) scan(r *http.Request, purpose, contentType string, form *uploadForm) error {
+	if s.Scan == nil {
+		return nil
+	}
+	err := s.Scan(r.Context(), purpose, contentType, form.data)
+	if err == nil {
+		return nil
+	}
+	log := httpx.Logger(r.Context())
+	var rej *RejectedError
+	if !errors.As(err, &rej) {
+		log.Error("upload refused: it could not be scanned", "purpose", purpose, "size", len(form.data), "error", err)
+		return apierr.New("service_unavailable", "the file could not be scanned; try again later").Wrap(err)
+	}
+	log.Warn("upload refused by the scanner", "purpose", purpose, "signature", rej.Signature)
+	sum := sha256.Sum256(form.data)
+	// The client may already be gone; the event is written anyway.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	if err := s.DB.Tenant(ctx, httpx.Scope(r), func(tx db.Tx) error {
+		return auditFile(ctx, tx, r, "file.rejected", "", map[string]any{"purpose": APIPurpose(purpose), "size": len(form.data),
+			"sha256": hex.EncodeToString(sum[:]), "filename": sanitizeFilename(form.filename), "malware": rej.Signature})
+	}); err != nil {
+		log.Error("audit write failed", "action", "file.rejected", "error", err)
+	}
+	return apierr.Invalid("file", "the file was refused by the malware scanner")
 }
 
 // evidenceTypes are the dispute evidence formats payment providers accept.

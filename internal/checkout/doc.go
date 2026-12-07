@@ -41,14 +41,18 @@
 //
 // Hosted pages carry their own capability and need no API authentication:
 //
-//	GET  /checkout/{cs_id}?client_secret=        session page (method choice, next step, result)
+//	GET  /checkout/{cs_id}[?client_secret=]      session page (method choice, next step, result)
 //	POST /checkout/{cs_id}/pay                   method form (client_secret in the form body)
-//	GET  /checkout/pay/{payment_id}?token=       payment page (engine page token)
-//	GET  /checkout/pay/{payment_id}/status?token= status JSON polled by the payment page
+//	GET  /checkout/pay/{payment_id}[?token=]     payment page (engine page token)
+//	GET  /checkout/pay/{payment_id}/status       status JSON polled by the payment page (token in PayMesh-Client-Secret)
 //	GET  /checkout/return/{attempt_id}           provider return → 303 (engine.Return)
 //	GET  /checkout/assets/{file}                 embedded CSS/JS
 //	GET  /pay/{token}                            payment link landing (410 when closed)
 //	POST /pay/{token}                            opens a session for the link → 303
+//
+// A link with the secret in its query moves it to a cookie and redirects to the clean URL, so it
+// does not stay in the address bar or the history; browsers without cookies keep the old URL
+// (access.go). The cookie opens the page but never authorises a payment.
 //
 // # Sessions and payments
 //

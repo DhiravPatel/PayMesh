@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
@@ -160,8 +161,8 @@ func DecodeBytes(body []byte, v any) error {
 	if len(bytes.TrimSpace(body)) == 0 {
 		body = []byte("{}")
 	}
-	if hasNULEscape(body) {
-		return apierr.New("invalid_request", `strings must not contain the NUL character (\u0000)`)
+	if err := checkText(body); err != nil {
+		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
@@ -178,18 +179,53 @@ func DecodeBytes(body []byte, v any) error {
 	return nil
 }
 
-// hasNULEscape reports a \u0000 escape in a JSON text. PostgreSQL text and jsonb cannot hold
-// NUL, so a decoded string with one would fail at the database and surface as a 500; raw control
-// bytes are already invalid JSON. An escaped backslash ("\\u0000", the text \u0000) is not one.
-func hasNULEscape(b []byte) bool {
-	for i := 0; i+1 < len(b); i++ {
-		if b[i] != '\\' {
-			continue
+// checkText applies the allowed-character rule of API strings (ASVS V5.1.3, V5.1.4, V5.2.2) to a
+// JSON text: valid UTF-8 without control characters (tab, line feed and carriage return are
+// fine), Unicode noncharacters or bidirectional embeddings and overrides, which can make a
+// description read differently from what it says. Joiners, marks and isolates stay allowed:
+// Indic, Arabic and Hebrew text and emoji need them. NUL would also fail at the database.
+// Malformed JSON is left to the decoder.
+func checkText(b []byte) error {
+	for i := 0; i < len(b); {
+		r, n := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && n == 1 {
+			return apierr.New("invalid_request", "the request body must be valid UTF-8")
 		}
-		if b[i+1] == 'u' && i+6 <= len(b) && string(b[i+2:i+6]) == "0000" {
-			return true
+		if r == '\\' && i+1 < len(b) {
+			n = 2
+			switch b[i+1] {
+			case 'b', 'f':
+				return errCharacter(map[byte]rune{'b': '\b', 'f': '\f'}[b[i+1]])
+			case 'u':
+				if i+6 <= len(b) {
+					if v, err := strconv.ParseUint(string(b[i+2:i+6]), 16, 16); err == nil {
+						r, n = rune(v), 6
+					}
+				}
+			}
 		}
-		i++ // the escaped character
+		if refusedRune(r) {
+			return errCharacter(r)
+		}
+		i += n
+	}
+	return nil
+}
+
+func errCharacter(r rune) error {
+	return apierr.New("invalid_request", "strings must not contain control or text-direction override characters (found U+%04X)", r)
+}
+
+func refusedRune(r rune) bool {
+	switch {
+	case r == '\t', r == '\n', r == '\r':
+		return false
+	case r < 0x20, r >= 0x7F && r <= 0x9F: // C0, DEL, C1
+		return true
+	case r >= 0x202A && r <= 0x202E: // LRE, RLE, PDF, LRO, RLO
+		return true
+	case r >= 0xFDD0 && r <= 0xFDEF, r&0xFFFE == 0xFFFE: // noncharacters
+		return true
 	}
 	return false
 }

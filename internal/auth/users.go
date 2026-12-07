@@ -83,7 +83,7 @@ const (
 // what the audit log records about the attempt (09 §9.3).
 type AuthFailure struct {
 	Err      error
-	Reason   string // FailBadCredentials, FailLocked, FailMFA or FailTenantInactive
+	Reason   string // FailBadCredentials, FailLocked, FailMFA, FailTOTPReused or FailTenantInactive
 	UserID   string // empty when the e-mail matches no user
 	TenantID string // tenant whose audit log records the attempt; may be empty
 	// LockedNow reports that this failure started a lockout.
@@ -302,8 +302,18 @@ func SessionID(sessionHash []byte) string {
 // countFailure records a failed password or second-factor check. maxFailedLogins consecutive
 // failures lock the account whichever factor failed: a correct password alone must not leave
 // the 6-digit code open to unlimited guessing. It reports whether this failure started a lockout.
+// A browser the account signed in from before has its own counter and lockout (lockedUntil).
 func countFailure(ctx context.Context, tx db.Tx, userID string, now time.Time) (bool, error) {
 	var n int
+	if cookie := clientOf(ctx).Device; cookie != "" {
+		var locked bool
+		err := tx.QueryRow(ctx, `UPDATE user_known_devices SET failed_logins = CASE WHEN failed_logins + 1 >= $3 THEN 0 ELSE failed_logins + 1 END,
+				locked_until = CASE WHEN failed_logins + 1 >= $3 THEN $4 ELSE locked_until END
+			WHERE user_id = $1 AND device_hash = $2 RETURNING failed_logins = 0`, userID, deviceHash(cookie), maxFailedLogins, now.Add(LockoutDuration)).Scan(&locked)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return locked, err
+		}
+	}
 	if err := tx.QueryRow(ctx, `UPDATE users SET failed_logins = failed_logins + 1 WHERE id = $1 RETURNING failed_logins`, userID).Scan(&n); err != nil {
 		return false, err
 	}
@@ -419,6 +429,9 @@ func (u *Users) Login(ctx context.Context, email, password, totp string, ip neti
 // ErrBadCredentials like a wrong password.
 func (u *Users) SignIn(ctx context.Context, in SignIn) (*LoginResult, error) {
 	email := strings.ToLower(strings.TrimSpace(in.Email))
+	client := clientOf(ctx)
+	client.Device = in.Device
+	ctx = WithClient(ctx, client)
 	var res *LoginResult
 	var fail *AuthFailure
 	var chal *MFAChallenge
@@ -442,6 +455,9 @@ func (u *Users) SignIn(ctx context.Context, in SignIn) (*LoginResult, error) {
 			return err
 		}
 		now := u.now()
+		if locked, err = lockedUntil(ctx, tx, id, locked); err != nil {
+			return err
+		}
 		tenantID, tenantActive, err := loginTenant(ctx, tx, id)
 		if err != nil {
 			return err
@@ -477,7 +493,7 @@ func (u *Users) SignIn(ctx context.Context, in SignIn) (*LoginResult, error) {
 			}
 			method, err := u.verifyFactor(ctx, tx, id, email, purposeLogin, in.Factor, now)
 			if errors.Is(err, ErrBadMFA) {
-				return fails(ErrBadMFA, FailMFA, true)
+				return fails(ErrBadMFA, MFAFailReason(err), true)
 			}
 			if err != nil {
 				return err
@@ -488,9 +504,12 @@ func (u *Users) SignIn(ctx context.Context, in SignIn) (*LoginResult, error) {
 			return err
 		}
 		// A hash that is unpeppered or keyed by the previous pepper is rewritten (password.go).
-		if _, err := tx.Exec(ctx, `UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now(),
+		if _, err := tx.Exec(ctx, `UPDATE users SET last_login_at = now(),
 			password_hash = COALESCE(NULLIF($2::text, ''), password_hash),
 			password_pepper_id = CASE WHEN $2::text <> '' THEN $3::text ELSE password_pepper_id END WHERE id = $1`, id, upgraded, u.pepperID()); err != nil {
+			return err
+		}
+		if err := clearFailures(ctx, tx, id); err != nil {
 			return err
 		}
 		if out.DeviceToken, out.NewDevice, err = recordDevice(ctx, tx, id, in.Device, lastLogin != nil, now); err != nil {
@@ -715,6 +734,10 @@ func (u *Users) ReauthenticateWith(ctx context.Context, p *Principal, password s
 			return err
 		}
 		now := u.now()
+		locked, err := lockedUntil(ctx, tx, p.UserID, locked)
+		if err != nil {
+			return err
+		}
 		fails := func(e error, reason string, count bool) error {
 			f, ferr := u.failure(ctx, tx, e, reason, p.UserID, p.TenantID, count, now)
 			fail = f
@@ -738,16 +761,19 @@ func (u *Users) ReauthenticateWith(ctx context.Context, p *Principal, password s
 				return err // nil commits the stored WebAuthn challenge
 			}
 			if method, err = u.verifyFactor(ctx, tx, p.UserID, p.Email, purposeReauth, f, now); errors.Is(err, ErrBadMFA) {
-				return fails(ErrBadMFA, FailMFA, true)
+				return fails(ErrBadMFA, MFAFailReason(err), true)
 			} else if err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET failed_logins = 0, password_hash = COALESCE(NULLIF($2::text, ''), password_hash),
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = COALESCE(NULLIF($2::text, ''), password_hash),
 			password_pepper_id = CASE WHEN $2::text <> '' THEN $3::text ELSE password_pepper_id END WHERE id = $1`, p.UserID, upgraded, u.pepperID()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE user_sessions SET reauth_at = now(), mfa_verified = mfa_verified OR $2 WHERE id_hash = $1`, p.SessionHash, method != "")
+		if err := clearFailures(ctx, tx, p.UserID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE user_sessions SET reauth_at = now(), mfa_verified = mfa_verified OR $2 WHERE id_hash = $1`, p.SessionHash, method != "")
 		return err
 	})
 	switch {
@@ -781,6 +807,10 @@ func (u *Users) ChangePassword(ctx context.Context, p *Principal, current, next 
 			return err
 		}
 		now := u.now()
+		locked, err := lockedUntil(ctx, tx, p.UserID, locked)
+		if err != nil {
+			return err
+		}
 		if locked != nil && locked.After(now) {
 			fail = &AuthFailure{Err: ErrLocked, Reason: FailLocked, UserID: p.UserID, TenantID: p.TenantID}
 			return nil
@@ -859,6 +889,10 @@ func (u *Users) EnableTOTP(ctx context.Context, p *Principal, code string) ([]st
 			return err
 		}
 		now := u.now()
+		locked, err := lockedUntil(ctx, tx, p.UserID, locked)
+		if err != nil {
+			return err
+		}
 		if locked != nil && locked.After(now) {
 			fail = &AuthFailure{Err: ErrLocked, Reason: FailLocked, UserID: p.UserID, TenantID: p.TenantID}
 			return nil

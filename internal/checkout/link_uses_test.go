@@ -106,7 +106,7 @@ func TestPaymentLinkMaxUsesClosesEarlierSessions(t *testing.T) {
 	if ps, err := h.svc.PublicSession(h.ctx, h.s, s2); err != nil || len(ps.EligibleMethods) != 0 {
 		t.Fatalf("public session of a deactivated link: %+v %v", ps, err)
 	}
-	page := h.do("GET", "/checkout/"+s2+"?client_secret="+url.QueryEscape(secret2), nil, nil)
+	page := h.open("/checkout/" + s2 + "?client_secret=" + url.QueryEscape(secret2))
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "This payment session has expired") {
 		t.Fatalf("page of a deactivated link session: %d", page.Code)
 	}

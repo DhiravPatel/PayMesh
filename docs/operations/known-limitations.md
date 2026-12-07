@@ -66,9 +66,10 @@ addition:
 - **Security keys are a second factor only.** There is no passwordless sign-in, and attestation
   is not used to restrict which keys are accepted. Changing the public domain makes registered
   keys unusable (`PAYMESH_WEBAUTHN_RP_ID`); recovery codes still work.
-- **Lockout can be caused by others.** Anyone who knows a user's address can lock the account
-  for 15 minutes with ten wrong passwords. Failed sign-ins are audited only in the user's
-  default tenant.
+- **Lockout can be caused by others, for new browsers.** Anyone who knows a user's address can
+  lock the account for 15 minutes with ten wrong passwords. Browsers the user signed in from
+  before keep working: they have a lockout of their own. Failed sign-ins are audited only in the
+  user's default tenant.
 - **A pepper rotation leaves unused values behind.** API keys, dashboard passwords and blocklist
   entries move to a new `PAYMESH_SECRET_PEPPER` only when they are used, because the values they
   were computed from are not stored ([rotating the secret pepper](pepper-rotation.md)). When the
@@ -86,10 +87,10 @@ addition:
 - **Invitations without e-mail.** A tenant can invite an address nobody uses yet and so create
   its account; a later invitation from another tenant then needs that account's password. This
   cannot take over memberships, but the address is claimed.
-- **Database protections are warnings.** A role that is a superuser or has `BYPASSRLS` makes
-  `paymesh doctor` fail, but `paymesh serve` only logs it. A remote database connection without
-  certificate verification is a warning. The Compose stack keeps plaintext on its private
-  network.
+- **Database protections can be turned off.** Production refuses a superuser or `BYPASSRLS` role
+  and an unverified remote database connection, but both refusals have a setting to turn them
+  off. A role that owns the tables is only a `paymesh doctor` warning. The Compose stack keeps
+  plaintext on its private network.
 - **Audit log deletion.** Deleting the newest audit rows is detected only against an anchor kept
   outside the database (`paymesh audit anchor`, the hourly `audit anchor` log line), so detection
   is bounded by the anchor interval. Losing the audit key makes the rows signed with it
@@ -103,19 +104,28 @@ addition:
   PayU's failure code and mode fields are not covered by its hash and are still read.
 - **Payment links.** Payments already in flight when a link reaches `max_uses` can still
   complete, so `uses` can exceed `max_uses` by those payments.
-- **Uploads are not scanned for malware.** Types are checked by content, but no scanner ships;
-  `files.Service.Scan` is a code hook only. The upload quota can be overshot by uploads in
+- **Uploads are scanned only with ClamAV configured.** Without `PAYMESH_CLAMAV_ADDR` types are
+  checked by content only. Files stored before it was set are not scanned later. It was tested
+  against a simulated daemon, not a real one. The upload quota can be overshot by uploads in
   flight.
-- **What erasure keeps.** `DELETE /v1/customers/{id}` does not remove: payment data given inline
-  without a customer object, dispute evidence, exports until they expire (7 days), the masked
+- **What erasure keeps.** `DELETE /v1/customers/{id}` and the customer retention job do not
+  remove: dispute evidence, exports until they expire (7 days), the masked
   method details of payment attempts, data held by providers (or the sandbox provider), the VPA
   of mandate set-ups still pending, IP blocklist entries (kept in clear for CIDR matching),
   request-log IPs of merchant servers, and the unsalted SHA-256 request hashes of idempotency
-  records. Payments in flight lose the customer data failover would need. A very large erasure
-  stops after 10 minutes; repeat the DELETE to finish it.
-- **Client secrets in URLs.** Hosted checkout pages and payment-link redirects carry the client
-  secret in the query, so it stays in browser history for the session's lifetime. App and
-  shipped proxy logs drop it.
+  records. Payments in flight lose the customer data failover would need. Payment data given
+  inline without a customer object is removed only by the retention period, not by a DELETE.
+  An erasure that is interrupted is completed in the background.
+- **Customer retention counts from the last change.** Editing a customer or a payment starts the
+  period again. Free text (`description`, `metadata`) is not searched for personal data.
+- **Client secrets in checkout links.** A hosted page moves the secret from its link to a cookie,
+  so a copied page address does not open in another browser ("Open in Chrome" from an in-app
+  browser): the customer opens the original link again. Browsers without cookies keep the secret
+  in the address. App and shipped proxy logs drop it.
+- **Abuse detection.** Refund bursts are judged against the last 28 days, so a monthly refund run
+  can be reported, and a tenant without refund history is judged by count only. Refunds made in a
+  provider's own dashboard are not judged. Asking for another tenant's object answers `404` and is
+  not recorded as a refused access. Budgets for `access.denied` events are per API process.
 
 ## Sandbox
 

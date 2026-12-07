@@ -191,7 +191,8 @@ func (u *Users) AcceptInvitation(ctx context.Context, token, password, totp stri
 // that exists apart from this invitation joins a tenant only with its owner's consent). Every
 // other refusal is ErrInvitationInvalid, ErrWeakPassword for a password no account can have,
 // an *MFAChallenge when the factor is missing (not counted) or ErrBadMFA when it is wrong. Wrong
-// passwords and factors count against the token and the account's sign-in lockout. Afterwards
+// passwords and factors count against the token and the account's sign-in lockout. A refusal about
+// a known account is wrapped in an *AuthFailure. Afterwards
 // the user's other unused invitations to the same tenant stop working.
 func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string, f Factor) error {
 	// Checked first and alike for both kinds of token, so it tells the holder nothing.
@@ -241,16 +242,24 @@ func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string
 			return err
 		}
 		now := u.now()
-		refuse := func(why error, countAccount bool) error {
+		if locked, err = lockedUntil(ctx, tx, userID, locked); err != nil {
+			return err
+		}
+		refuse := func(why error, reason string, countAccount bool) error {
 			if _, err := tx.Exec(ctx, `UPDATE user_invitations SET failed_attempts = failed_attempts + 1 WHERE token_hash = $1`, th); err != nil {
 				return err
 			}
-			if countAccount {
-				if _, err := u.countFailure(ctx, tx, userID, now); err != nil {
-					return err
-				}
+			// Audited like a failed sign-in, in the account's own tenant: the inviting tenant must not
+			// learn about an account that exists apart from its invitation.
+			home, _, err := loginTenant(ctx, tx, userID)
+			if err != nil {
+				return err
 			}
-			refusal = why
+			fail, err := u.failure(ctx, tx, why, reason, userID, home, countAccount, now)
+			if err != nil {
+				return err
+			}
+			refusal = fail
 			return nil // commit the counters
 		}
 		if setsPassword && status == "invited" && hash == nil {
@@ -268,13 +277,17 @@ func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string
 			}
 		} else {
 			// Every refusal costs one Argon2id verification, like a real check.
-			if locked != nil && locked.After(now) || status != "active" || hash == nil {
+			if isLocked := locked != nil && locked.After(now); isLocked || status != "active" || hash == nil {
 				u.dummyVerify(password)
-				return refuse(ErrInvitationInvalid, false)
+				reason := FailBadCredentials
+				if isLocked {
+					reason = FailLocked
+				}
+				return refuse(ErrInvitationInvalid, reason, false)
 			}
 			ok, upgraded := u.verifyPassword(*hash, password)
 			if !ok {
-				return refuse(ErrInvitationInvalid, true)
+				return refuse(ErrInvitationInvalid, FailBadCredentials, true)
 			}
 			if mfa {
 				// As at sign-in: a missing factor is not counted, a wrong one is.
@@ -287,7 +300,7 @@ func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string
 					return nil // commit the stored WebAuthn challenge
 				}
 				if _, err := u.verifyFactor(ctx, tx, userID, email, purposeInvitation, f, now); errors.Is(err, ErrBadMFA) {
-					return refuse(ErrBadMFA, true)
+					return refuse(err, MFAFailReason(err), true)
 				} else if err != nil {
 					return err
 				}

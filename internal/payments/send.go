@@ -140,15 +140,15 @@ func (e *Engine) call(ctx context.Context, pr *prepared) (obs sdk.PaymentObserva
 	} else if pr.create != nil {
 		attemptID = pr.create.AttemptID
 	}
-	ctx, span := startAdapterSpan(ctx, pr.conn, op, tracing.String(tracing.AttrAttemptID, attemptID))
+	ctx, call := startAdapterCall(ctx, pr.conn, op, tracing.String(tracing.AttrAttemptID, attemptID))
 	defer func() {
-		if span != nil {
+		if span := call.span; span != nil {
 			span.SetAttr(tracing.String(tracing.AttrAttemptState, string(obs.State)))
 			if obs.Failure != nil {
 				span.SetAttr(tracing.String(tracing.AttrFailureCode, string(obs.Failure.Code)))
 			}
 		}
-		endAdapterSpan(span, err)
+		call.end(err)
 	}()
 	cctx, cancel := context.WithTimeout(ctx, pr.deadline)
 	defer cancel()

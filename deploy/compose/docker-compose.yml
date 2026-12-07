@@ -31,6 +31,8 @@ x-paymesh-env: &paymesh-env
   # Empty means the default: production refuses a database connection without verified TLS. With the bundled
   # postgres container (private network, no TLS) set it to false in .env when you switch to production.
   PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS: ${PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS:-}
+  # clamd address for scanning uploads (host:port); empty means uploads are not scanned.
+  PAYMESH_CLAMAV_ADDR: ${PAYMESH_CLAMAV_ADDR:-}
   PAYMESH_KEK_PROVIDER: file
   PAYMESH_MASTER_KEY_FILE: /run/secrets/paymesh_master_key
   PAYMESH_SECRET_PEPPER: ${PAYMESH_SECRET_PEPPER:?set PAYMESH_SECRET_PEPPER in .env}

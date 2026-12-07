@@ -12,6 +12,7 @@ import (
 	"github.com/paymesh/paymesh/internal/files"
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/jobs"
+	"github.com/paymesh/paymesh/internal/notify"
 )
 
 // JobPurge is the hourly retention sweep.
@@ -40,6 +41,9 @@ type Config struct {
 	// Payment links open one per visit and nothing else references them; sessions with a
 	// payment are kept with the payment.
 	CheckoutSessions time.Duration
+	// FailedMailJobs: e-mail and password reset jobs that failed for good. Their sealed payload
+	// holds a person's address and message (ASVS V8.3.8); until then an operator can retry them.
+	FailedMailJobs time.Duration
 	// OrphanChunks: grace period before chunks of an abandoned streamed file write are removed.
 	// It must exceed the longest file write (the export build timeout is 30 min).
 	OrphanChunks time.Duration
@@ -60,6 +64,7 @@ func Defaults() Config {
 		SandboxWebhooks:  30 * 24 * time.Hour,
 		SandboxObjects:   90 * 24 * time.Hour,
 		CheckoutSessions: 30 * 24 * time.Hour,
+		FailedMailJobs:   30 * 24 * time.Hour,
 		OrphanChunks:     24 * time.Hour,
 		BatchSize:        5000,
 		Budget:           90 * time.Second,
@@ -165,6 +170,10 @@ func (s *Service) tasks() []task {
 			AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.tenant_id = cs.tenant_id AND p.environment = cs.environment
 				AND p.checkout_session_id = cs.id)
 			ORDER BY cs.expires_at LIMIT $2)`, c.CheckoutSessions)})
+	// "auth.password_reset" is the job kind of auth.Users.RequestPasswordReset.
+	add(c.FailedMailJobs, task{name: "failed_mail_jobs", step: s.deleteOlder(
+		`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE kind IN ('`+notify.JobKind+`','auth.password_reset') AND failed_at < $1
+			ORDER BY failed_at LIMIT $2)`, c.FailedMailJobs)})
 	add(c.SandboxWebhooks, task{name: "sandbox_webhooks", step: s.deleteOlder(
 		`DELETE FROM sandbox_webhooks WHERE id IN (SELECT id FROM sandbox_webhooks WHERE environment = 'test' AND created_at < $1
 			AND (delivered_at IS NOT NULL OR deliver_at < $1) ORDER BY created_at LIMIT $2)`, c.SandboxWebhooks)})

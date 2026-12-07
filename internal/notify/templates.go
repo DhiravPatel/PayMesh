@@ -83,6 +83,7 @@ const (
 	EventAccountLocked          = "account_locked"
 	EventNewDevice              = "new_device_sign_in"
 	EventMFAReset               = "mfa_reset"
+	EventTOTPReused             = "totp_reused"
 )
 
 // SecurityNotice describes one security-relevant change of a user's account.
@@ -121,6 +122,9 @@ func (n SecurityNotice) sentence() (subject, text string) {
 		return "New sign-in to your account", "Your PayMesh account was signed in to from a browser PayMesh does not recognise."
 	case EventMFAReset:
 		return "Two-step verification was reset", "An operator of this PayMesh server removed every two-step verification method from your account and signed out every session. Set up two-step verification again in Settings → Security."
+	case EventTOTPReused:
+		return "An authentication code was used twice", "Someone entered your password or a password reset link, and then an authenticator app code that had already been used. The code was refused. " +
+			"This also happens when you enter the same code twice: wait for the next one."
 	}
 	return "Security change", "A security setting of your PayMesh account changed."
 }
@@ -170,6 +174,41 @@ Fix the endpoint, enable it again and redeliver the failed events:
 		m.Link("/dashboard/webhooks/"+in.EndpointID))
 	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "webhook_endpoint_disabled",
 		Subject: "Webhook endpoint disabled for " + cleanLine(in.Tenant, 100), Text: text})
+}
+
+// RefundBurst tells a tenant owner about an unusual number or value of live refunds
+// (internal/anomaly).
+type RefundBurst struct {
+	To              string
+	Tenant          string
+	Since, Until    time.Time
+	Refunds         int
+	UsualBusyHour   int
+	Amounts         []string // formatted, one per currency, e.g. "INR 1250.00"
+	TopActor        string   // user or API key that created the most; may be empty
+	TopActorRefunds int
+}
+
+// RefundBurst queues the notice (ASVS V11.1.8).
+func (m *Mailer) RefundBurst(ctx context.Context, tx db.Tx, in RefundBurst) error {
+	tenant := cleanLine(in.Tenant, 100)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Hello,\n\nPayMesh noticed unusual refund activity in the live environment of \"%s\".\n\n", tenant)
+	fmt.Fprintf(&b, "Refunds: %d", in.Refunds)
+	if len(in.Amounts) > 0 {
+		fmt.Fprintf(&b, " (%s)", cleanLine(strings.Join(in.Amounts, ", "), 300))
+	}
+	fmt.Fprintf(&b, "\nBetween: %s and %s\nA usual busy hour: %d\n", stamp(in.Since), stamp(in.Until), in.UsualBusyHour)
+	if in.TopActor != "" {
+		fmt.Fprintf(&b, "Most created by: %s (%d)\n", cleanLine(in.TopActor, 80), in.TopActorRefunds)
+	}
+	fmt.Fprintf(&b, `
+Nothing was blocked. If you expected these refunds, there is nothing to do. If not, check them now:
+%s
+
+Revoke the API key or remove the user that created them, and cancel the refunds that are still pending.
+`, m.Link("/dashboard/refunds"))
+	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "refund_burst", Subject: "Unusual refund activity for " + tenant, Text: b.String()})
 }
 
 // PaymentLink asks a customer to pay through a payment link (customer_notify.email).

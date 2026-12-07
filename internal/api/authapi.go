@@ -201,9 +201,21 @@ func (s *Server) identifierHMAC(email string) string {
 // auditAuthFailure records a failed sign-in, re-authentication or MFA check (09 §9.3), and
 // user.locked when that failure started a lockout. via names the endpoint when the action alone
 // does not. Passwords and codes are never recorded; an unknown address only as identifier_hmac.
+// The failure is also counted (ASVS V8.1.4), under via or the flow the action names.
 func (s *Server) auditAuthFailure(r *http.Request, action string, err error, email, via string) {
 	var f *auth.AuthFailure
-	if s.cfg.DB == nil || !errors.As(err, &f) {
+	if !errors.As(err, &f) {
+		return
+	}
+	kind := via
+	if kind == "" {
+		kind = strings.TrimSuffix(strings.TrimPrefix(action, "user."), "_failed") // login, reauth
+	}
+	s.sec.authFailure(kind, f.Reason)
+	if f.LockedNow {
+		s.sec.lockouts.With(kind).Inc()
+	}
+	if s.cfg.DB == nil {
 		return
 	}
 	event := func(action string, details map[string]any) audit.Event {
@@ -616,6 +628,15 @@ func (s *Server) acceptInvitation(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	err = s.cfg.Users.AcceptInvitationWith(r.Context(), req.Token, req.Password, f)
+	var fail *auth.AuthFailure
+	switch {
+	case errors.Is(err, auth.ErrBadMFA):
+		s.auditAuthFailure(r, "user.mfa_failed", err, "", "invitation")
+	case errors.As(err, &fail):
+		s.auditAuthFailure(r, "user.login_failed", err, "", "invitation")
+	case errors.Is(err, auth.ErrInvitationInvalid):
+		s.sec.authFailure("invitation", "invalid_token")
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, auth.ErrInvitationInvalid):

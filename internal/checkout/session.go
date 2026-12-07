@@ -447,6 +447,13 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 	if err := validateSession(&p, sc.Environment, t.Settings.AllowedCurrencies); err != nil {
 		return nil, err
 	}
+	// A payment link was checked when it was created. A domain removed since must not stop its
+	// customers from paying; they just are not sent there afterwards (allowedReturn).
+	if p.paymentLinkID == "" {
+		if err := payments.CheckReturnDomain(t, p.ReturnURL, sc.Environment); err != nil {
+			return nil, err
+		}
+	}
 	now := s.now()
 	cs := &session{ID: ids.New(ids.CheckoutSession), TenantID: sc.TenantID, Environment: sc.Environment, Status: StatusOpen,
 		Amount: p.Amount, Currency: p.Currency, OrderID: p.OrderID, AllowedMethods: p.AllowedMethods, MethodOrder: p.MethodOrder,

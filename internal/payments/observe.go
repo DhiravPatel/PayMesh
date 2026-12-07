@@ -70,11 +70,11 @@ func (e *Engine) Inquire(ctx context.Context, s db.Scope, attemptID, mode string
 	if m := conn.Adapter.Manifest; m != nil {
 		deadline = m.Deadline("get_payment", deadline)
 	}
-	sctx, span := startAdapterSpan(ctx, conn, "get_payment", tracing.String(tracing.AttrAttemptID, attemptID))
+	sctx, call := startAdapterCall(ctx, conn, "get_payment", tracing.String(tracing.AttrAttemptID, attemptID))
 	cctx, cancel := context.WithTimeout(sctx, deadline)
 	obs, callErr := conn.Adapter.Provider.GetPayment(cctx, e.Registry.SDKConn(conn), ref)
 	cancel()
-	endAdapterSpan(span, callErr)
+	call.end(callErr)
 	if callErr != nil && sdk.AsAdapterError(callErr).Class == sdk.ErrNotFound {
 		callErr, obs = nil, sdk.PaymentObservation{NotFound: true}
 	}
@@ -393,6 +393,7 @@ func (e *Engine) observeRefund(ctx context.Context, conn *registry.Conn, o sdk.O
 		if err := e.emitRefund(ctx, tx, r, sm.EvRefundCreated); err != nil {
 			return err
 		}
+		countRefundCreated(tx, r)
 		if obs.State == "" || obs.State == sdk.RefundPending {
 			obs.State = sdk.RefundProcessing
 		}
@@ -445,13 +446,21 @@ func (e *Engine) Return(ctx context.Context, attemptID string) (string, error) {
 	case sm.PaymentRequiresCustomerAction:
 		hint = "requires_customer_action"
 	}
+	hosted := e.BaseURL + "/checkout/pay/" + p.ID + "?token=" + url.QueryEscape(e.PageToken(p.ID))
 	if p.ReturnURL == "" || p.CheckoutSessionID != "" {
 		// Hosted page (or checkout session): it shows the status and continues the flow.
-		return e.BaseURL + "/checkout/pay/" + p.ID + "?token=" + url.QueryEscape(e.PageToken(p.ID)), nil
+		return hosted, nil
+	}
+	// The account may have removed the domain since the payment was created (ASVS V5.1.5). The
+	// customer then sees the result on PayMesh's page; so they do when the settings cannot be read.
+	t, err := e.Tenants.Get(ctx, s.TenantID)
+	if err != nil {
+		e.Log.Warn("cannot check the return domain; showing the hosted page", "payment_id", p.ID, "error", err)
+		return hosted, nil
 	}
 	u, err := url.Parse(p.ReturnURL)
-	if err != nil {
-		return e.BaseURL + "/checkout/pay/" + p.ID + "?token=" + url.QueryEscape(e.PageToken(p.ID)), nil
+	if err != nil || CheckReturnDomain(t, p.ReturnURL, s.Environment) != nil {
+		return hosted, nil
 	}
 	q := u.Query()
 	q.Set("payment_id", p.ID)

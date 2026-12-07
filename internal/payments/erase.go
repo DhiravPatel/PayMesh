@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
@@ -131,23 +133,8 @@ func (e *Engine) erasePayments(ctx context.Context, tx db.Tx, s db.Scope, custom
 	if err != nil {
 		return nil, err
 	}
-	type rec struct {
-		id      string
-		created time.Time
-		enc     []byte
-		session string
-	}
-	var recs []rec
-	for rows.Next() {
-		var r rec
-		if err := rows.Scan(&r.id, &r.created, &r.enc, &r.session); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		recs = append(recs, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	recs, err := scanPaymentCopies(rows)
+	if err != nil {
 		return nil, err
 	}
 	b := &erasedBatch{n: len(recs)}
@@ -155,23 +142,56 @@ func (e *Engine) erasePayments(ctx context.Context, tx db.Tx, s db.Scope, custom
 		return b, nil
 	}
 	b.afterAt, b.afterID = recs[len(recs)-1].created, recs[len(recs)-1].id
+	for _, r := range recs {
+		b.add(r.id, r.session)
+	}
+	return b, e.scrubDetails(ctx, tx, s, recs, sum)
+}
+
+// paymentCopy is a locked payment row as far as the erasure needs it.
+type paymentCopy struct {
+	id      string
+	created time.Time
+	enc     []byte
+	session string
+}
+
+func scanPaymentCopies(rows pgx.Rows) ([]paymentCopy, error) {
+	defer rows.Close()
+	var out []paymentCopy
+	for rows.Next() {
+		var r paymentCopy
+		if err := rows.Scan(&r.id, &r.created, &r.enc, &r.session); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (b *erasedBatch) add(payment, session string) {
+	b.objects = append(b.objects, payment)
+	if session != "" {
+		b.sessions = append(b.sessions, session)
+		b.objects = append(b.objects, session)
+	}
+}
+
+// scrubDetails removes the personal data from the details of locked payments, and the display
+// value of blocklist entries matching an identifier found in them.
+func (e *Engine) scrubDetails(ctx context.Context, tx db.Tx, s db.Scope, recs []paymentCopy, sum *ErasureSummary) error {
 	var found risk.Identifiers
 	for _, r := range recs {
-		b.objects = append(b.objects, r.id)
-		if r.session != "" {
-			b.sessions = append(b.sessions, r.session)
-			b.objects = append(b.objects, r.session)
-		}
 		if len(r.enc) == 0 {
 			continue
 		}
 		plain, err := e.Vault.DecryptField(ctx, tx, s, "payments", r.id, "details_enc", r.enc)
 		if err != nil {
-			return nil, fmt.Errorf("decrypt payment details %s: %w", r.id, err)
+			return fmt.Errorf("decrypt payment details %s: %w", r.id, err)
 		}
 		d := &Details{}
 		if err := json.Unmarshal(plain, d); err != nil {
-			return nil, fmt.Errorf("payment details %s: %w", r.id, err)
+			return fmt.Errorf("payment details %s: %w", r.id, err)
 		}
 		if c := d.Customer; c != nil {
 			found.Add(c.Email, c.Phone, "")
@@ -181,15 +201,15 @@ func (e *Engine) erasePayments(ctx context.Context, tx db.Tx, s db.Scope, custom
 			continue
 		}
 		if plain, err = json.Marshal(d); err != nil {
-			return nil, err
+			return err
 		}
 		enc, err := e.Vault.EncryptField(ctx, tx, s, "payments", r.id, "details_enc", plain)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE payments SET details_enc=$3 WHERE id=$1 AND created_at=$2 AND tenant_id=$4 AND environment=$5`,
 			r.id, r.created, enc, s.TenantID, s.Environment); err != nil {
-			return nil, err
+			return err
 		}
 		sum.Payments++
 	}
@@ -197,10 +217,79 @@ func (e *Engine) erasePayments(ctx context.Context, tx db.Tx, s db.Scope, custom
 		m, err := e.Facts.EraseListValues(ctx, tx, s, found)
 		sum.BlocklistEntries += m
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return b, nil
+	return nil
+}
+
+// GuestPayment names a payment without a customer whose personal data is to be erased.
+type GuestPayment struct {
+	ID        string
+	CreatedAt time.Time
+	SessionID string // its checkout session, if any
+}
+
+// EraseGuestPayments removes the personal data of payments that name no customer, as
+// EraseCustomerData does for the payments of one, and marks them (payments.guest_erased_at).
+// The caller decides that they are final and old enough. Everything, record included, is one
+// transaction. Payments that were erased or got a customer meanwhile are left out of erased.
+func (e *Engine) EraseGuestPayments(ctx context.Context, s db.Scope, ps []GuestPayment, record func(tx db.Tx, erased int) error) (erased int, err error) {
+	if len(ps) == 0 {
+		return 0, nil
+	}
+	var b erasedBatch
+	var paymentIDs []string
+	from, to := ps[0].CreatedAt, ps[0].CreatedAt
+	for _, p := range ps {
+		b.add(p.ID, p.SessionID)
+		paymentIDs = append(paymentIDs, p.ID)
+		if p.CreatedAt.Before(from) {
+			from = p.CreatedAt
+		}
+		if p.CreatedAt.After(to) {
+			to = p.CreatedAt
+		}
+	}
+	err = e.DB.Tenant(ctx, s, func(tx db.Tx) error {
+		var sum ErasureSummary
+		if err := db.KeepUpdatedAt(ctx, tx); err != nil {
+			return err
+		}
+		// Sessions before payments, the order in which checkout locks them.
+		if err := e.eraseAround(ctx, tx, s, &b, &sum); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id, created_at, details_enc, coalesce(checkout_session_id,'') FROM payments
+			WHERE tenant_id=$1 AND environment=$2 AND id = ANY($3) AND created_at BETWEEN $4 AND $5
+			AND customer_id IS NULL AND guest_erased_at IS NULL ORDER BY created_at, id FOR UPDATE`, s.TenantID, s.Environment, paymentIDs, from, to)
+		if err != nil {
+			return err
+		}
+		recs, err := scanPaymentCopies(rows)
+		if err != nil {
+			return err
+		}
+		if erased = len(recs); erased == 0 {
+			return nil
+		}
+		if err := e.scrubDetails(ctx, tx, s, recs, &sum); err != nil {
+			return err
+		}
+		locked := make([]string, len(recs))
+		for i, r := range recs {
+			locked[i] = r.id
+		}
+		if _, err := tx.Exec(ctx, `UPDATE payments SET guest_erased_at=now() WHERE tenant_id=$1 AND environment=$2 AND id = ANY($3)
+			AND created_at BETWEEN $4 AND $5`, s.TenantID, s.Environment, locked, from, to); err != nil {
+			return err
+		}
+		return record(tx, erased)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return erased, nil
 }
 
 // eraseAround scrubs what surrounds a batch of payments: checkout session prefills, stored

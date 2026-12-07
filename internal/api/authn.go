@@ -70,7 +70,9 @@ func (s *Server) authCredential(r *http.Request, pol RoutePolicy) (*auth.Princip
 		if err != nil {
 			return nil, err
 		}
+		noteCaller(r, p)
 		if p.KeyKind == "publishable" && !pol.Publishable {
+			noteDenial(r, denyPublishable)
 			return nil, apierr.New("permission_denied", "publishable keys can only be used by checkout.js; use a secret key on your server")
 		}
 		if env := r.Header.Get(HeaderEnvironment); env != "" && env != p.Environment {
@@ -94,10 +96,18 @@ func (s *Server) authKey(r *http.Request, raw string) (*auth.Principal, error) {
 	case err == nil:
 		return p, nil
 	case errors.Is(err, auth.ErrInvalidKey):
+		s.sec.authFailure("api_key", "invalid_key")
 		return nil, apierr.New("authentication_failed", "invalid API key")
 	case errors.Is(err, auth.ErrKeyExpired):
+		s.sec.authFailure("api_key", "expired_key")
 		return nil, apierr.New("authentication_failed", "this API key has expired or been revoked")
 	case errors.Is(err, auth.ErrIPNotAllowed):
+		s.sec.authFailure("api_key", "ip_not_allowed")
+		var ipErr *auth.IPNotAllowedError
+		if errors.As(err, &ipErr) {
+			noteCaller(r, ipErr.Key)
+			noteDenial(r, denyIP)
+		}
 		return nil, apierr.New("permission_denied", "requests from this IP address are not allowed for this API key")
 	}
 	return nil, apierr.Internal(err)
@@ -112,6 +122,7 @@ func (s *Server) actAs(r *http.Request, p *auth.Principal) error {
 		return nil
 	}
 	if !tenantIDRe.MatchString(target) || !p.Can(auth.ScopePlatformActAs) || s.cfg.DB == nil {
+		noteDenial(r, denyTenant)
 		return apierr.Param("permission_denied", HeaderTenant, "this key cannot act on tenant %s", target)
 	}
 	var ok bool
@@ -123,6 +134,7 @@ func (s *Server) actAs(r *http.Request, p *auth.Principal) error {
 		return apierr.Internal(err)
 	}
 	if !ok {
+		noteDenial(r, denyTenant)
 		return apierr.Param("permission_denied", HeaderTenant, "tenant %s is not a sub-tenant of this platform", target)
 	}
 	httpx.Logger(r.Context()).Info("platform acting on sub-tenant", "platform_tenant_id", p.TenantID, "tenant_id", target)
@@ -147,6 +159,7 @@ func (s *Server) authSession(r *http.Request) (*auth.Principal, error) {
 	case err != nil:
 		return nil, apierr.Internal(err)
 	}
+	noteCaller(r, p)
 	if env := r.Header.Get(HeaderEnvironment); env != "" {
 		if env != "test" && env != "live" {
 			return nil, apierr.Param("invalid_request", HeaderEnvironment, "%s must be test or live", HeaderEnvironment)
@@ -155,6 +168,7 @@ func (s *Server) authSession(r *http.Request) (*auth.Principal, error) {
 	}
 	if t := strings.TrimSpace(r.Header.Get(HeaderTenant)); t != "" && t != p.TenantID {
 		if !tenantIDRe.MatchString(t) || s.cfg.DB == nil {
+			noteDenial(r, denyTenant)
 			return nil, apierr.Param("permission_denied", HeaderTenant, "you are not a member of tenant %s", t)
 		}
 		var role string
@@ -165,6 +179,7 @@ func (s *Server) authSession(r *http.Request) (*auth.Principal, error) {
 				WHERE m.user_id = $1 AND m.tenant_id = $2 AND t.status = 'active'`, p.UserID, t).Scan(&role, &limit, &require)
 		})
 		if errors.Is(db.NotFound(err), db.ErrNotFound) {
+			noteDenial(r, denyTenant)
 			return nil, apierr.Param("permission_denied", HeaderTenant, "you are not a member of tenant %s", t)
 		}
 		if err != nil {
@@ -192,7 +207,11 @@ func (s *Server) authClientSecret(r *http.Request) (*auth.Principal, error) {
 	}
 	p, err := s.cfg.AuthenticateClientSecret(r.Context(), sessionID, secret)
 	if err != nil {
-		if _, ok := apierr.As(err); ok {
+		ae, ok := apierr.As(err)
+		if ok && ae.Status() == http.StatusUnauthorized {
+			s.sec.authFailure("client_secret", "invalid_secret")
+		}
+		if ok {
 			return nil, err
 		}
 		return nil, apierr.New("authentication_failed", "invalid client secret")

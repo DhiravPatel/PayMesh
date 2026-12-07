@@ -3,7 +3,9 @@ import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { audit, auth, exportsApi, license, users } from '../../api/endpoints';
+import { CustomerRetentionSetting } from './CustomerRetentionSetting';
 import { RequireMfaSetting } from './RequireMfaSetting';
+import { ReturnDomainsSetting } from './ReturnDomainsSetting';
 import { SecurityTab } from './SecurityTab';
 import { useCursorList } from '../../api/pagination';
 import type { AuditEvent, AuditVerifyResult, DashboardSession, DataExport, Tenant, User } from '../../api/types';
@@ -92,6 +94,8 @@ function AccountTab() {
     <>
       <TenantTab />
       <RequireMfaSetting />
+      <ReturnDomainsSetting />
+      <CustomerRetentionSetting />
     </>
   );
 }

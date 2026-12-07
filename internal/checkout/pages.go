@@ -121,21 +121,24 @@ type pageView struct {
 	ReloadURL                         string
 
 	status     int
-	formOrigin string // extra CSP form-action origin (provider POST redirect)
+	tenant     *tenant.Tenant
+	cookieAge  time.Duration // how long the page cookie is needed
+	formOrigin string        // extra CSP form-action origin (provider POST redirect)
 }
 
 // rootData drives page.js (data-* attributes on #pm-root).
 type rootData struct {
-	Kind          string // session | payment | link | error
+	Kind          string // session | payment | link | error | lost
 	Poll          string // fast | slow | ""
 	PollURL       string
-	ClientSecret  string
+	ClientSecret  string // sent as PayMesh-Client-Secret by the status polls (page token on a payment page)
 	SessionID     string
 	SessionStatus string
 	PaymentID     string
 	PaymentStatus string
 	ActionRef     string
 	ReloadURL     string
+	Done          bool // nothing left to do here: page.js forgets the secret
 }
 
 type methodView struct {
@@ -195,6 +198,7 @@ type qrView struct {
 type pageError struct {
 	status           int
 	heading, message string
+	root             rootData // page.js data (optional)
 }
 
 func (e *pageError) Error() string { return e.heading }
@@ -228,7 +232,9 @@ func (s *Service) pageHandler(fn pageFunc) http.Handler {
 		}
 		v := s.newView(nil, "", "live")
 		v.State, v.Heading, v.Message, v.status = "error", pe.heading, pe.message, pe.status
-		v.Root.Kind = "error"
+		if v.Root = pe.root; v.Root.Kind == "" {
+			v.Root.Kind = "error"
+		}
 		s.renderPage(w, v)
 	})
 }
@@ -262,7 +268,7 @@ func (s *Service) basePath() string {
 // newView starts a view with the tenant branding.
 func (s *Service) newView(t *tenant.Tenant, locale, env string) *pageView {
 	bp := s.basePath()
-	v := &pageView{Lang: "en", Nonce: newNonce(), TestMode: env == "test", MerchantOr: "the merchant", status: http.StatusOK,
+	v := &pageView{Lang: "en", Nonce: newNonce(), tenant: t, TestMode: env == "test", MerchantOr: "the merchant", status: http.StatusOK,
 		CSSURL: bp + "/checkout/assets/page.css?v=" + assets["page.css"].ver,
 		JSURL:  bp + "/checkout/assets/page.js?v=" + assets["page.js"].ver}
 	if strings.HasPrefix(strings.ToLower(locale), "en") {
@@ -287,7 +293,10 @@ func (s *Service) setPageHeaders(h http.Header, nonce, formOrigin string) {
 	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' 'nonce-"+nonce+"'; "+
 		"img-src 'self'; connect-src 'self'; form-action "+formAction+"; frame-ancestors 'none'; base-uri 'none'")
 	h.Set("Content-Type", "text/html; charset=utf-8")
+	// The page depends on its cookie and embeds its secret: no cache may keep it, and one that
+	// ignores no-store must not serve it to a browser with another cookie.
 	h.Set("Cache-Control", "no-store")
+	h.Add("Vary", "Cookie")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
@@ -321,36 +330,38 @@ func (s *Service) renderPage(w http.ResponseWriter, v *pageView) {
 
 // ---------------- checkout session page ----------------
 
-func (s *Service) sessionPagePath(id, secret string) string {
-	return s.basePath() + "/checkout/" + id + "?client_secret=" + url.QueryEscape(secret)
-}
-
 // pageSession authenticates the client secret of a hosted session page.
 func (s *Service) pageSession(r *http.Request, id, secret string) (db.Scope, error) {
 	if !ids.Valid(id, ids.CheckoutSession) || secret == "" {
-		return db.Scope{}, notFoundPage()
+		return db.Scope{}, db.ErrNotFound
 	}
 	p, err := s.AuthenticateClientSecret(r.Context(), id, secret)
 	if err != nil {
-		if isNotFound(err) {
-			return db.Scope{}, notFoundPage()
-		}
 		return db.Scope{}, err
 	}
 	return db.Scope{TenantID: p.TenantID, Environment: p.Environment}, nil
 }
 
-// handleCheckoutPage is GET /checkout/{cs_id}?client_secret=.
+// handleCheckoutPage is GET /checkout/{cs_id}, opened with ?client_secret= and then with the page
+// cookie (access.go).
 func (s *Service) handleCheckoutPage(w http.ResponseWriter, r *http.Request) error {
-	id, secret := r.PathValue("cs_id"), r.URL.Query().Get("client_secret")
-	sc, err := s.pageSession(r, id, secret)
+	id := r.PathValue("cs_id")
+	if !ids.Valid(id, ids.CheckoutSession) {
+		return notFoundPage()
+	}
+	var sc db.Scope
+	acc, done, err := s.openPage(w, r, s.sessionPage(id), func(secret string) (err error) {
+		sc, err = s.pageSession(r, id, secret)
+		return err
+	})
+	if err != nil || done {
+		return err
+	}
+	v, err := s.sessionView(r, sc, id, acc, formSel{})
 	if err != nil {
 		return err
 	}
-	v, err := s.sessionView(r, sc, id, secret, formSel{})
-	if err != nil {
-		return err
-	}
+	s.setPageCookie(w, s.sessionPage(id), acc.secret, v.cookieAge)
 	s.renderPage(w, v)
 	return nil
 }
@@ -363,7 +374,7 @@ type formSel struct {
 }
 
 // sessionView builds the session page for the session's current state.
-func (s *Service) sessionView(r *http.Request, sc db.Scope, id, secret string, sel formSel) (*pageView, error) {
+func (s *Service) sessionView(r *http.Request, sc db.Scope, id string, acc pageAccess, sel formSel) (*pageView, error) {
 	ctx := r.Context()
 	st, err := s.loadState(ctx, sc, id)
 	if err != nil {
@@ -376,14 +387,15 @@ func (s *Service) sessionView(r *http.Request, sc db.Scope, id, secret string, s
 	cs, p := st.cs, st.payment
 	v := s.newView(t, cs.UI.Locale, cs.Environment)
 	s.header(v, cs.Amount, cs.Currency, cs.OrderID, cs.Description, cs.UI)
-	reload := s.sessionPagePath(id, secret)
+	reload := s.sessionPage(id).url(acc.secret, acc.cookie)
 	v.ReloadURL = reload
-	v.Root = rootData{Kind: "session", ClientSecret: secret, SessionID: cs.ID, SessionStatus: cs.Status, ReloadURL: reload,
+	v.Root = rootData{Kind: "session", ClientSecret: acc.secret, SessionID: cs.ID, SessionStatus: cs.Status, ReloadURL: reload,
 		PollURL: s.basePath() + "/v1/checkout/sessions/" + cs.ID + "/public"}
 	if p != nil {
 		v.Root.PaymentID, v.Root.PaymentStatus = p.ID, p.Status
 	}
 	now := s.now()
+	v.cookieAge = sessionCookieAge(cs, p, now)
 	switch {
 	case cs.Status == StatusComplete:
 		s.successView(v, cs.ReturnURL, cs.ID, p, cs.Status)
@@ -411,9 +423,9 @@ func (s *Service) sessionView(r *http.Request, sc db.Scope, id, secret string, s
 		return v, nil
 	}
 	// Choose a method: first visit, a created payment, or after a failed payment.
-	v.State, v.ReturnURL = "methods", safeReturn(cs.ReturnURL, cs.Environment)
+	v.State, v.ReturnURL = "methods", safeReturn(v.allowedReturn(cs.ReturnURL), cs.Environment)
 	v.FormAction = s.basePath() + "/checkout/" + cs.ID + "/pay"
-	v.ClientSecret = secret
+	v.ClientSecret = acc.secret
 	v.Alert = sel.Alert
 	if v.Alert == "" && p != nil && terminalFailure(p.Status) {
 		v.Alert = failureText(p.FailureCode) + " You can try again or choose another payment method."
@@ -437,10 +449,9 @@ func (s *Service) successView(v *pageView, returnURL, sessionID string, p *payme
 	if v.Merchant != "" {
 		v.Message = "Your payment of " + v.Amount + " to " + v.Merchant + " was received."
 	}
-	env := envOf(v)
-	v.ReturnURL = returnWith(returnURL, env, sessionID, p, status)
+	v.ReturnURL = returnWith(v.allowedReturn(returnURL), envOf(v), sessionID, p, status)
 	v.AutoReturn = v.ReturnURL != ""
-	v.Root.Poll = ""
+	v.Root.Poll, v.Root.Done = "", true
 }
 
 func (s *Service) closedView(v *pageView, returnURL, sessionID string, p *payments.Object, status string) {
@@ -449,7 +460,8 @@ func (s *Service) closedView(v *pageView, returnURL, sessionID string, p *paymen
 	if status == StatusCancelled {
 		v.Heading = "This payment session was cancelled"
 	}
-	v.ReturnURL = returnWith(returnURL, envOf(v), sessionID, p, status)
+	v.ReturnURL = returnWith(v.allowedReturn(returnURL), envOf(v), sessionID, p, status)
+	v.Root.Done = true
 }
 
 func (s *Service) waitingView(v *pageView, p *payments.Object) {
@@ -639,6 +651,15 @@ func safeReturn(raw, env string) string {
 	return raw
 }
 
+// allowedReturn returns the merchant URL unless the account no longer allows its domain
+// (settings.return_url_domains, ASVS V5.1.5): the page then shows the result without a way on.
+func (v *pageView) allowedReturn(raw string) string {
+	if v.tenant != nil && !v.tenant.Settings.AllowsReturnURL(raw, envOf(v)) {
+		return ""
+	}
+	return raw
+}
+
 // returnWith adds the outcome to the merchant return URL. The values are hints only: merchants
 // must confirm the outcome server-side (REQ-API-007).
 func returnWith(raw, env, sessionID string, p *payments.Object, status string) string {
@@ -783,22 +804,32 @@ func (s *Service) handleCheckoutForm(w http.ResponseWriter, r *http.Request) err
 	if err := r.ParseForm(); err != nil {
 		return &pageError{status: http.StatusBadRequest, heading: "The form could not be read", message: "Please go back and try again."}
 	}
+	// Only the secret in the body authorises the payment. The cookie just says whether the
+	// browser can be sent back to the clean URL.
 	id, secret := r.PathValue("cs_id"), r.PostForm.Get("client_secret")
 	sc, err := s.pageSession(r, id, secret)
 	if err != nil {
+		countWrongSecret(secret, err)
 		return err
 	}
+	page := s.sessionPage(id)
+	acc := pageAccess{secret: secret, cookie: s.hasPageCookie(r, page, secret)}
 	f := r.PostForm
 	sel := formSel{Method: f.Get("method"), Flow: f.Get("upi_flow"), VPA: truncate(f.Get("vpa"), 256), Bank: f.Get("bank"),
 		Wallet: f.Get("provider_wallet"), BNPL: f.Get("provider_bnpl"), EMI: f.Get("emi_kind")}
-	back := s.sessionPagePath(id, secret)
+	goBack := func() {
+		if !acc.cookie {
+			s.setPageCookie(w, page, secret, 0) // the page itself sets the real lifetime
+		}
+		redirectPage(w, r, page.url(secret, acc.cookie))
+	}
 	status := http.StatusUnprocessableEntity
 	if sel.Method == "" {
 		sel.Alert = "Choose a payment method."
 	} else {
 		_, err = s.Pay(r.Context(), sc, id, methodFromForm(sel), payOptions(r, ""))
 		if err == nil {
-			http.Redirect(w, r, back, http.StatusSeeOther) //nolint:gosec // G710: same-origin path built from a validated session id
+			goBack()
 			return nil
 		}
 		ae, ok := apierr.As(err)
@@ -809,7 +840,7 @@ func (s *Service) handleCheckoutForm(w http.ResponseWriter, r *http.Request) err
 			switch ae.Code {
 			case "checkout_session_closed", "idempotency_request_in_progress", "state_transition_invalid":
 				// The page shows the session's actual state.
-				http.Redirect(w, r, back, http.StatusSeeOther) //nolint:gosec // G710: same-origin path built from a validated session id
+				goBack()
 				return nil
 			case "resource_missing", "authentication_failed", "authentication_required":
 				return err
@@ -817,10 +848,11 @@ func (s *Service) handleCheckoutForm(w http.ResponseWriter, r *http.Request) err
 			sel.Alert = formAlert(ae, &sel)
 		}
 	}
-	v, err := s.sessionView(r, sc, id, secret, sel)
+	v, err := s.sessionView(r, sc, id, acc, sel)
 	if err != nil {
 		return err
 	}
+	s.setPageCookie(w, page, secret, v.cookieAge)
 	if v.State == "methods" {
 		v.status = status
 	}
@@ -850,27 +882,30 @@ func formAlert(ae *apierr.Error, sel *formSel) string {
 
 // ---------------- payment page ----------------
 
-func (s *Service) paymentPagePath(id string) string {
-	return s.basePath() + "/checkout/pay/" + id + "?token=" + url.QueryEscape(s.engine.PageToken(id))
+// checkToken verifies a page token without database access.
+func (s *Service) checkToken(id, token string) error {
+	if !s.engine.CheckPageToken(id, token) {
+		return payments.ErrNotFound
+	}
+	return nil
 }
 
-// paymentScope verifies the page token (before any database access) and finds the payment.
-func (s *Service) paymentScope(r *http.Request) (string, db.Scope, error) {
-	id := r.PathValue("payment_id")
-	if !ids.Valid(id, ids.Payment) || !s.engine.CheckPageToken(id, r.URL.Query().Get("token")) {
-		return "", db.Scope{}, notFoundPage()
-	}
-	sc, err := s.engine.ScopeOf(r.Context(), id)
-	if err != nil {
-		return "", db.Scope{}, err
-	}
-	return id, sc, nil
-}
-
-// handlePaymentPage is GET /checkout/pay/{payment_id}?token=: the next action of a payment
-// (also where provider returns land for checkout-session payments).
+// handlePaymentPage is GET /checkout/pay/{payment_id}, opened with ?token= and then with the page
+// cookie (access.go): the next action of a payment (also where provider returns land for
+// checkout-session payments).
 func (s *Service) handlePaymentPage(w http.ResponseWriter, r *http.Request) error {
-	id, sc, err := s.paymentScope(r)
+	id := r.PathValue("payment_id")
+	if !ids.Valid(id, ids.Payment) {
+		return notFoundPage()
+	}
+	page := s.paymentPage(id)
+	acc, done, err := s.openPage(w, r, page, func(token string) error { return s.checkToken(id, token) })
+	if err != nil || done {
+		return err
+	}
+	// After a pepper rotation the browser moves on to a token signed with the current key.
+	acc.secret = s.engine.PageToken(id)
+	sc, err := s.engine.ScopeOf(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -900,10 +935,10 @@ func (s *Service) handlePaymentPage(w http.ResponseWriter, r *http.Request) erro
 	}
 	v := s.newView(t, locale, sc.Environment)
 	s.header(v, p.Amount, p.Currency, p.OrderID, desc, ui)
-	reload := s.paymentPagePath(id)
+	reload := page.url(acc.secret, acc.cookie)
 	v.ReloadURL = reload
-	v.Root = rootData{Kind: "payment", PaymentID: p.ID, PaymentStatus: p.Status, ReloadURL: reload,
-		PollURL: s.basePath() + "/checkout/pay/" + id + "/status?token=" + url.QueryEscape(s.engine.PageToken(id))}
+	v.Root = rootData{Kind: "payment", PaymentID: p.ID, PaymentStatus: p.Status, ReloadURL: reload, ClientSecret: acc.secret,
+		PollURL: page.path + "/status"}
 	switch sm.PaymentStatus(p.Status) {
 	case sm.PaymentSucceeded, sm.PaymentAuthorized:
 		status := string(p.Status)
@@ -912,18 +947,18 @@ func (s *Service) handlePaymentPage(w http.ResponseWriter, r *http.Request) erro
 		}
 		s.successView(v, returnURL, sessionID, p, status)
 	case sm.PaymentFailed, sm.PaymentCancelled, sm.PaymentExpired:
-		v.State, v.Heading = "failure", "Payment not completed"
+		v.State, v.Heading, v.Root.Done = "failure", "Payment not completed", true
 		v.Message = failureText(p.FailureCode)
 		status := p.Status
 		if cs != nil {
 			status = cs.Status
 			if cs.Status == StatusOpen && !cs.expiredAt(s.now()) {
-				// page.js reveals the link when this browser holds the session's client secret.
+				// page.js reveals the link when this tab opened the session page.
 				v.AgainSessionID, v.AgainURL = cs.ID, s.basePath()+"/checkout/"+cs.ID
 				v.Message += " You can try again with another payment method."
 			}
 		}
-		v.ReturnURL = returnWith(returnURL, sc.Environment, sessionID, p, status)
+		v.ReturnURL = returnWith(v.allowedReturn(returnURL), sc.Environment, sessionID, p, status)
 	case sm.PaymentRequiresCustomerAction:
 		if p.NextAction != nil {
 			s.actionView(v, t, p, sc.Environment)
@@ -933,15 +968,33 @@ func (s *Service) handlePaymentPage(w http.ResponseWriter, r *http.Request) erro
 	default:
 		s.waitingView(v, p)
 	}
+	s.setPageCookie(w, page, acc.secret, paymentCookieAge(p, s.now()))
 	s.renderPage(w, v)
 	return nil
 }
 
-// handlePaymentStatus is GET /checkout/pay/{payment_id}/status?token=, polled by page.js.
+// handlePaymentStatus is GET /checkout/pay/{payment_id}/status, polled by page.js with the page
+// token in the PayMesh-Client-Secret header. The page cookie and the token query parameter (pages
+// opened before the header existed) work too.
 func (s *Service) handlePaymentStatus(w http.ResponseWriter, r *http.Request) error {
-	id, sc, err := s.paymentScope(r)
+	id := r.PathValue("payment_id")
+	if !ids.Valid(id, ids.Payment) {
+		return apierr.Missing("payment", id)
+	}
+	token := r.Header.Get("PayMesh-Client-Secret")
+	if token == "" {
+		token = r.URL.Query().Get("token")
+	}
+	if token == "" {
+		token, _ = s.pageCookie(r, s.paymentPage(id), func(t string) error { return s.checkToken(id, t) })
+	}
+	if err := s.checkToken(id, token); err != nil {
+		countWrongSecret(token, err)
+		return apierr.Missing("payment", id)
+	}
+	sc, err := s.engine.ScopeOf(r.Context(), id)
 	if err != nil {
-		return apierr.Missing("payment", r.PathValue("payment_id"))
+		return apierr.Missing("payment", id)
 	}
 	p, err := s.engine.Get(r.Context(), sc, id, payments.Expand{})
 	if err != nil {
@@ -965,10 +1018,18 @@ func (s *Service) handleReturn(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	// The engine returns the hosted payment page or the merchant return_url validated at creation.
-	http.Redirect(w, r, to, http.StatusSeeOther) //nolint:gosec // G710: target chosen by the engine, not the request
+	// The engine returns the hosted payment page, or the merchant return_url if the account still
+	// allows its domain. For our own page the cookie goes ahead, which saves the cookie check. The
+	// URL must prove itself with a valid token: a return_url is merchant input and may name the
+	// payment page of somebody else's payment.
+	if rest, ok := strings.CutPrefix(to, s.engine.BaseURL+"/checkout/pay/"); ok {
+		paymentID, query, _ := strings.Cut(rest, "?")
+		q, _ := url.ParseQuery(query)
+		if token := q.Get("token"); ids.Valid(paymentID, ids.Payment) && s.checkToken(paymentID, token) == nil {
+			s.setPageCookie(w, s.paymentPage(paymentID), token, 0)
+		}
+	}
+	redirectPage(w, r, to)
 	return nil
 }
 
@@ -1000,13 +1061,13 @@ func (s *Service) handleLinkLanding(w http.ResponseWriter, r *http.Request) erro
 
 // handleLinkStart is POST /pay/{token}: opens a checkout session and redirects to it.
 func (s *Service) handleLinkStart(w http.ResponseWriter, r *http.Request) error {
-	to, err := s.StartLinkCheckout(r.Context(), r.PathValue("token"))
+	o, err := s.startLinkSession(r.Context(), r.PathValue("token"))
 	if err != nil {
 		return err
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, to, http.StatusSeeOther) //nolint:gosec // G710: our own hosted session URL from StartLinkCheckout
+	// The cookie goes ahead, so the session page need not check for cookies first.
+	s.setPageCookie(w, s.sessionPage(o.ID), o.ClientSecret, o.ExpiresAt.Sub(s.now()))
+	redirectPage(w, r, o.URL)
 	return nil
 }
 

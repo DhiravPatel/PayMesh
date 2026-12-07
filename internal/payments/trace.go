@@ -2,6 +2,7 @@ package payments
 
 import (
 	"context"
+	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
@@ -27,21 +28,34 @@ func endSpan(span *tracing.Span, err error) {
 	span.End()
 }
 
-// startAdapterSpan starts the adapter.<provider>.<operation> span around a provider call. The
+// adapterCall is one provider call being measured: always for the metrics, and with a span (nil
+// otherwise) when tracing is on.
+type adapterCall struct {
+	span     *tracing.Span
+	provider string
+	op       string
+	start    time.Time
+}
+
+// startAdapterCall starts measuring a provider call, with its adapter.<provider>.<operation> span. The
 // adapter's own HTTP requests become http.client children through the registry's client.
-func startAdapterSpan(ctx context.Context, conn *registry.Conn, op string, attrs ...tracing.Attr) (context.Context, *tracing.Span) {
+func startAdapterCall(ctx context.Context, conn *registry.Conn, op string, attrs ...tracing.Attr) (context.Context, adapterCall) {
+	call := adapterCall{provider: conn.AdapterCode, op: op, start: time.Now()}
 	if !tracing.Enabled() {
-		return ctx, nil
+		return ctx, call
 	}
 	ctx, span := tracing.Start(ctx, "adapter."+conn.AdapterCode+"."+op, tracing.String(tracing.AttrProvider, conn.AdapterCode),
 		tracing.String(tracing.AttrConnectionID, conn.ID), tracing.String(tracing.AttrOperation, op))
 	span.SetAttr(attrs...)
-	return ctx, span
+	call.span = span
+	return ctx, call
 }
 
-// endAdapterSpan records whether the call reached the provider and the adapter error class,
+// end records the call's duration, whether it reached the provider and the adapter error class,
 // then ends the span. Declines are observations, not errors.
-func endAdapterSpan(span *tracing.Span, err error) {
+func (c adapterCall) end(err error) {
+	registry.ObserveCall(c.provider, c.op, c.start, err)
+	span := c.span
 	if span == nil {
 		return
 	}

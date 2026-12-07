@@ -324,7 +324,7 @@ func TestUploadHandler(t *testing.T) {
 	// The scan hook can refuse a file.
 	e.s.Scan = func(_ context.Context, purpose, ct string, data []byte) error {
 		if bytes.Contains(data, []byte("EICAR")) {
-			return errors.New("signature match")
+			return &RejectedError{Signature: "test"}
 		}
 		return nil
 	}

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
+	"github.com/paymesh/paymesh/internal/retention"
 )
 
 func (s *Server) customerRoutes(m httpx.Mux) {
@@ -232,7 +232,8 @@ func (s *Server) updateCustomer(w http.ResponseWriter, r *http.Request) error {
 // personal data copied from it, or collected with its payments, is removed from payments,
 // checkout sessions, mandates, stored idempotent responses, request logs and blocklist display
 // values; payments themselves are retained. The response is the anonymised customer
-// (IMPLEMENTATION_NOTES §8). Repeating the request completes an interrupted erasure.
+// (IMPLEMENTATION_NOTES §8). An interrupted erasure is completed by the worker, or by repeating
+// the request.
 func (s *Server) deleteCustomer(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Require(r, auth.ScopeCustomersWrite); err != nil {
 		return err
@@ -245,35 +246,17 @@ func (s *Server) deleteCustomer(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	sc := httpx.Scope(r)
-	var c *customers.Customer
-	err = s.cfg.DB.Tenant(r.Context(), sc, func(tx db.Tx) error {
-		before, after, err := s.cfg.Customers.Erase(r.Context(), tx, sc, id)
-		if err != nil {
-			return err
-		}
-		c = after
-		if s.cfg.Payments != nil {
-			if _, err := s.cfg.Payments.EraseSubjectLists(r.Context(), tx, sc, before); err != nil {
-				return err
-			}
-		}
-		return auditTx(r.Context(), tx, r, "customer.anonymised", "customer", id, nil)
-	})
+	log := httpx.Logger(r.Context())
+	e := retention.Eraser{DB: s.cfg.DB, Customers: s.cfg.Customers, Payments: s.cfg.Payments, Log: log}
+	c, sum, err := e.Erase(r.Context(), sc, id, retention.EraseParams{Audit: func(ctx context.Context, tx db.Tx) error {
+		return auditTx(ctx, tx, r, "customer.anonymised", "customer", id, nil)
+	}})
 	if err != nil {
 		return customerErr(err, id)
 	}
-	if s.cfg.Payments != nil {
-		// Batched, each batch committed: a client that goes away does not stop the erasure.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
-		defer cancel()
-		sum, err := s.cfg.Payments.EraseCustomerData(ctx, sc, id)
-		if err != nil {
-			return err
-		}
-		httpx.Logger(r.Context()).Info("customer erased", "customer_id", id, "payments", sum.Payments, "checkout_sessions", sum.Sessions,
-			"operations", sum.Operations, "stored_responses", sum.StoredResponses, "request_log_ips", sum.RequestLogIPs,
-			"blocklist_entries", sum.BlocklistEntries)
-	}
+	log.Info("customer erased", "customer_id", id, "payments", sum.Payments, "checkout_sessions", sum.Sessions,
+		"operations", sum.Operations, "stored_responses", sum.StoredResponses, "request_log_ips", sum.RequestLogIPs,
+		"blocklist_entries", sum.BlocklistEntries)
 	httpx.OK(w, c.Render(false))
 	return nil
 }

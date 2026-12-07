@@ -48,8 +48,9 @@ groups:
   - name: paymesh.providers
     rules:
       - alert: PayMeshBreakerOpen
-        expr: max by (connection_id_hash, method) (paymesh_breaker_state) == 2
-        for: 1m
+        # An open breaker is half-open for a moment at each probe: look back 1 minute across those gaps.
+        expr: max by (connection_id_hash, method) (max_over_time(paymesh_breaker_state[1m])) == 2
+        for: 2m
         labels:
           severity: warning
         annotations:
@@ -57,7 +58,8 @@ groups:
           description: "Traffic is routed around the connection. Confirm failover happens only on eligible failures."
           runbook: docs/operations/runbooks/provider-outage.md
       - alert: PayMeshUnknownOutcomesHigh
-        expr: sum by (provider) (paymesh_attempts_unknown) > 10
+        # Every process reports the same database, so max, not sum.
+        expr: max by (provider) (paymesh_attempts_unknown) > 10
         for: 15m
         labels:
           severity: critical
@@ -66,7 +68,8 @@ groups:
           description: "Never shorten provider deadlines mid-incident; that increases unknowns. Check egress and provider status."
           runbook: docs/operations/runbooks/unknown-outcomes-spike.md
       - alert: PayMeshFailoverBlockedSpike
-        expr: sum by (provider, reason) (rate(paymesh_failover_blocked_total[15m])) > 0.1
+        # customer_failure is a decline or an abandoned payment: normal, and no provider could help.
+        expr: sum by (provider, reason) (rate(paymesh_failover_blocked_total{reason!="customer_failure"}[15m])) > 0.1
         for: 15m
         labels:
           severity: warning
@@ -113,7 +116,7 @@ groups:
           description: "Inspect GET /v1/admin/webhook_endpoints/{id}/deliveries and redeliver with POST /v1/admin/events/{id}/redeliver."
           runbook: docs/operations/runbooks/webhook-backlog.md
       - alert: PayMeshInboundWebhookInvalidSignatures
-        expr: sum by (provider) (rate(paymesh_inbound_webhooks_total{outcome="invalid_signature"}[5m])) > 0.05
+        expr: sum by (provider) (rate(paymesh_inbound_webhooks_total{outcome=~"invalid_signature|replay_window|secret_not_configured"}[5m])) > 0.05
         for: 10m
         labels:
           severity: warning
@@ -122,7 +125,9 @@ groups:
           description: "Wrong/rotated webhook secret, clock skew, or forged requests."
           runbook: docs/operations/runbooks/provider-credential-compromise.md
       - alert: PayMeshJobsBacklog
-        expr: sum by (kind) (paymesh_jobs_pending) > 1000 and sum by (kind) (deriv(paymesh_jobs_pending[15m])) > 0
+        expr: |
+          max by (kind) (paymesh_jobs_pending) > 1000
+            and (max by (kind) (deriv(paymesh_jobs_pending[15m])) > 0 or max by (kind) (paymesh_jobs_pending) > 10000)
         for: 15m
         labels:
           severity: warning
@@ -130,6 +135,14 @@ groups:
           summary: "Job backlog growing for kind {{ $labels.kind }}"
           description: "Scale worker replicas or PAYMESH_WORKER_CONCURRENCY; check database health."
           runbook: docs/operations/runbooks/webhook-backlog.md
+      - alert: PayMeshBacklogMetricsFailing
+        expr: sum by (metric) (increase(paymesh_metric_sample_errors_total[15m])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.metric }} cannot be read from the database"
+          description: "The gauge is missing while this lasts, so the alerts and the autoscaler that use it are blind. Check database load, locks and the connection pool."
+          runbook: docs/operations/runbooks/database-failover.md
 
   - name: paymesh.reconciliation
     rules:
@@ -141,3 +154,82 @@ groups:
           summary: "Reconciliation found {{ $value }} {{ $labels.outcome }} items in the last day"
           description: "A `duplicate` outcome may mean a double charge: follow the runbook."
           runbook: docs/operations/runbooks/suspected-double-charge.md
+
+  - name: paymesh.security
+    rules:
+      - alert: PayMeshRefundBurst
+        expr: sum(increase(paymesh_refund_bursts_total{environment="live"}[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Unusual live refund activity"
+          description: "A tenant's refunds in the last hour are far above its own normal. The audit event security.refund_burst names the tenant and the actor; the owners were e-mailed. Nothing was blocked."
+          runbook: docs/operations/runbooks/suspicious-activity.md
+      - alert: PayMeshAuthFailuresHigh
+        expr: sum by (kind) (increase(paymesh_auth_failures_total[10m])) > 50
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 50 failed authentications ({{ $labels.kind }}) in 10 minutes"
+          description: "Password or key guessing, or a client with an old credential."
+          runbook: docs/operations/runbooks/suspicious-activity.md
+      - alert: PayMeshAccountLockouts
+        expr: sum(increase(paymesh_account_lockouts_total[30m])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} dashboard lockouts in 30 minutes"
+          description: "Several accounts were locked after 10 failed sign-ins each: likely password guessing."
+          runbook: docs/operations/runbooks/suspicious-activity.md
+      - alert: PayMeshAuthCodeReuse
+        expr: sum(increase(paymesh_auth_failures_total{reason="totp_reused"}[30m])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "Authenticator app codes are being used again"
+          description: "A single case is usually a user typing the same code twice. More may be a phishing proxy or a stolen code; the password was right each time."
+          runbook: docs/operations/runbooks/suspicious-activity.md
+      - alert: PayMeshAPIKeyFromBlockedAddress
+        expr: sum(increase(paymesh_auth_failures_total{kind="api_key",reason="ip_not_allowed"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A valid API key was used from an address outside its allowlist"
+          description: "Either the merchant's servers moved or the key leaked. The audit event access.denied (reason ip_not_allowed) names the key."
+          runbook: docs/operations/runbooks/suspicious-activity.md
+      - alert: PayMeshAccessDeniedSpike
+        expr: sum(increase(paymesh_access_denied_total{code="permission_denied"}[10m])) > 100
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 100 requests without permission in 10 minutes"
+          description: "Someone may be probing what a key or account can reach. Audit events access.denied name the actors."
+          runbook: docs/operations/runbooks/suspicious-activity.md
+      - alert: PayMeshSignInRateLimited
+        expr: sum(increase(paymesh_rate_limited_requests_total{class="login"}[10m])) > 50
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sign-in and password reset limits refused more than 50 requests in 10 minutes"
+          description: "Credential guessing, or many users behind one address: check PAYMESH_TRUSTED_PROXIES."
+          runbook: docs/operations/runbooks/suspicious-activity.md
+      - alert: PayMeshMethodNotAllowedSpike
+        expr: sum(increase(paymesh_http_method_not_allowed_total[10m])) > 100
+        labels:
+          severity: info
+        annotations:
+          summary: "More than 100 requests with an unsupported HTTP method in 10 minutes"
+          description: "Usually a vulnerability scanner (ASVS V14.5.1)."
+          runbook: docs/operations/runbooks/suspicious-activity.md
+      - alert: PayMeshInboundWebhookReplays
+        expr: |
+          sum by (provider) (rate(paymesh_inbound_webhooks_total{outcome=~"duplicate|stale"}[15m])) > 0.5
+            and sum by (provider) (rate(paymesh_inbound_webhooks_total{outcome=~"duplicate|stale"}[15m]))
+              > sum by (provider) (rate(paymesh_inbound_webhooks_total{outcome="ok"}[15m]))
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Most webhooks from {{ $labels.provider }} are repeats"
+          description: "Repeats are acknowledged and not processed. The provider is resending, or someone replays captured webhooks."
+          runbook: docs/operations/runbooks/suspicious-activity.md

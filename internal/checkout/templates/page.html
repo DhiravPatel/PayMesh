@@ -25,7 +25,7 @@
 {{if .Description}}<p class="pm-meta">{{.Description}}</p>{{end}}
 </header>
 <main id="pm-main" class="pm-main" tabindex="-1">
-<div id="pm-root" data-kind="{{.Root.Kind}}" data-poll="{{.Root.Poll}}" data-poll-src="{{.Root.PollURL}}" data-client-secret="{{.Root.ClientSecret}}" data-session-id="{{.Root.SessionID}}" data-session-status="{{.Root.SessionStatus}}" data-payment-id="{{.Root.PaymentID}}" data-payment-status="{{.Root.PaymentStatus}}" data-action-ref="{{.Root.ActionRef}}" data-reload-href="{{.Root.ReloadURL}}">
+<div id="pm-root" data-kind="{{.Root.Kind}}" data-poll="{{.Root.Poll}}" data-poll-src="{{.Root.PollURL}}" data-client-secret="{{.Root.ClientSecret}}" data-session-id="{{.Root.SessionID}}" data-session-status="{{.Root.SessionStatus}}" data-payment-id="{{.Root.PaymentID}}" data-payment-status="{{.Root.PaymentStatus}}" data-action-ref="{{.Root.ActionRef}}" data-reload-href="{{.Root.ReloadURL}}"{{if .Root.Done}} data-done="1"{{end}}>
 <div id="pm-live" class="pm-sr" role="status" aria-live="polite" aria-atomic="true"></div>
 {{if .Alert}}<div class="pm-alert" role="alert"><span class="pm-alert-icon" aria-hidden="true">!</span><p><span class="pm-sr">Error: </span>{{.Alert}}</p></div>{{end}}
 {{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}

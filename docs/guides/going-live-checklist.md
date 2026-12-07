@@ -92,6 +92,10 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
       run as the owner ([database roles](../operations/database-roles.md)). It does not check provider egress or TLS: test those
       with a live `POST /v1/admin/connections/{id}/validate` and an HTTPS request through your
       proxy.
+- [ ] Uploads are scanned: `PAYMESH_CLAMAV_ADDR` points to a `clamd` daemon
+      ([configuration](../reference/configuration.md)), or you accept unscanned uploads.
+- [ ] Settings → Account lists your return domains, and the customer retention period matches your
+      privacy policy.
 - [ ] NTP is running on every host (clock skew breaks webhook signature checks).
 - [ ] Prometheus scrapes `/metrics` with `PAYMESH_METRICS_TOKEN`; `/health/ready` is wired to the load balancer; runbooks are
       known to on-call ([runbooks](../operations/runbooks/README.md)).

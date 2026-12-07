@@ -274,7 +274,9 @@ func checkCredentials(ctx context.Context, a *registry.Adapter, conn sdk.Connect
 	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
+	start := time.Now()
 	err := a.Provider.ValidateCredentials(ctx, conn)
+	registry.ObserveCall(a.Info.Code, "validate_credentials", start, err)
 	if err == nil {
 		return credentialCheck{Status: "valid"}
 	}

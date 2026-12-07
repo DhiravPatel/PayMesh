@@ -1,6 +1,6 @@
 # Incident runbooks
 
-One runbook per incident class in spec 15 §15.9. Every runbook has the same sections: Detection,
+One runbook per incident class in spec 15 §15.9, plus suspicious activity. Every runbook has the same sections: Detection,
 Severity, Immediate containment, Data to preserve, Communication, Recovery, Reconciliation,
 Post-incident review.
 
@@ -16,6 +16,7 @@ Post-incident review.
 | Bad migration | [bad-migration.md](bad-migration.md) | Errors right after a deploy |
 | Malicious or compromised adapter | [malicious-adapter-plugin.md](malicious-adapter-plugin.md) | Egress violations, observations that disagree with status inquiries |
 | Cross-tenant exposure | [cross-tenant-exposure.md](cross-tenant-exposure.md) | Test failure, external report |
+| Suspicious activity | [suspicious-activity.md](suspicious-activity.md) | `PayMeshRefundBurst`, `PayMeshAuthFailuresHigh`, `access.denied` audit events |
 | Clock skew | [clock-skew.md](clock-skew.md) | `paymesh doctor`, signature failures |
 
 ## Severity scale

@@ -118,10 +118,12 @@ var publicLimits = map[string][]PublicLimit{
 	// 30) and one every 5 s per attempt (burst 5).
 	"GET /checkout/return/{attempt_id}": {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 30}}, {By: "attempt_id", Limit: RateLimit{Rate: 0.2, Burst: 5}}},
 	// The hosted form post starts a payment.
-	"POST /checkout/{cs_id}/pay":            {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 20}}},
-	"GET /pay/{token}":                      {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
-	"GET /checkout/{cs_id}":                 {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
-	"GET /checkout/pay/{payment_id}":        {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
+	"POST /checkout/{cs_id}/pay": {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 20}}},
+	"GET /pay/{token}":           {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
+	// One visit takes up to three requests: the secret moves from the link to a cookie first
+	// (internal/checkout/access.go).
+	"GET /checkout/{cs_id}":                 {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/pay/{payment_id}":        {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
 	"GET /checkout/pay/{payment_id}/status": {{By: "ip", Limit: RateLimit{Rate: 10, Burst: 100}}},
 }
 

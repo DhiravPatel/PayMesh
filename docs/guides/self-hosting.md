@@ -81,8 +81,13 @@ certificates) and [`deploy/nginx/paymesh.conf`](../../deploy/nginx/paymesh.conf)
 Requirements for any proxy:
 
 - HSTS on the dashboard and hosted checkout.
-- Body size limits: 256 KiB for the API, 1 MiB for `/hooks/` (PayMesh enforces the same limits and
+- Body size limits: 256 KiB for the API, 1 MiB for `/hooks/`, 1100 KiB for `/v1/admin/files` (PayMesh enforces the same limits and
   returns `413`).
+- No caching of `/checkout/*` (except `/checkout/assets/*` and `/checkout/v1/checkout.js`) and
+  `/pay/*`. A CDN rule such as "cache everything" that ignores `Cache-Control: no-store` could show
+  one customer another customer's payment page.
+- Access logs must not store the query string or the `Location` and `Set-Cookie` response headers
+  of `/checkout/*` and `/pay/*`: they carry checkout secrets.
 - No response buffering for `/v1/events/stream` (Server-Sent Events used by `paymesh listen`).
 - Pass `X-Forwarded-For` / `X-Forwarded-Proto`, and list the proxy's addresses in
   `PAYMESH_TRUSTED_PROXIES` (only those CIDRs may set `X-Forwarded-For`).

@@ -1,5 +1,7 @@
 package metrics
 
+import "net/http"
+
 // Metric names from spec 15 §15.1.2. Packages declare the families they own with these names
 // (for example `metrics.Default.NewCounterVec(metrics.AttemptsTotal, "...", "provider",
 // "method", "outcome")`) so the exposition matches the documented contract.
@@ -27,6 +29,19 @@ const (
 	RefundsTotal                   = "paymesh_refunds_total"                     // counter: provider, outcome
 	ReconciliationItemsTotal       = "paymesh_reconciliation_items_total"        // counter: outcome
 	RateLimitFallbackTotal         = "paymesh_rate_limit_fallback_total"         // counter: reason (not in 15 §15.1.2; shared rate-limit store)
+	SampleErrorsTotal              = "paymesh_metric_sample_errors_total"        // counter: metric (not in 15 §15.1.2; internal/backlog)
+)
+
+// Abuse detection (ASVS V7.2, V8.1.4, V11.1.7, V11.1.8, V14.5.1); not in 15 §15.1.2. No label holds
+// an id or anything a caller chooses.
+const (
+	AuthFailuresTotal     = "paymesh_auth_failures_total"           // counter: kind, reason
+	AccountLockoutsTotal  = "paymesh_account_lockouts_total"        // counter: kind
+	AccessDeniedTotal     = "paymesh_access_denied_total"           // counter: code
+	RateLimitedTotal      = "paymesh_rate_limited_requests_total"   // counter: class
+	MethodNotAllowedTotal = "paymesh_http_method_not_allowed_total" // counter: method
+	RefundsCreatedTotal   = "paymesh_refunds_created_total"         // counter: environment, origin
+	RefundBurstsTotal     = "paymesh_refund_bursts_total"           // counter: environment
 )
 
 // HTTP holds the HTTP server metrics of 15 §15.1.2.
@@ -43,6 +58,17 @@ func NewHTTP(r *Registry) HTTP {
 		Duration: r.NewHistogramVec(HTTPRequestDurationSeconds, "HTTP request duration in seconds, by route pattern.",
 			DefBuckets, "route"),
 	}
+}
+
+// MethodLabel renders an HTTP method as a label. The method is whatever token the client sent, so
+// unknown ones share one value: otherwise made-up methods would create series without bound.
+func MethodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+		http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return method
+	}
+	return "other"
 }
 
 // StatusClass renders an HTTP status as its class label ("2xx", "4xx", ...).

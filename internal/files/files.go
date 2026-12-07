@@ -120,8 +120,9 @@ type Service struct {
 	// QuotaFiles and QuotaBytes bound the unexpired uploads of one tenant environment
 	// (defaults DefaultQuotaFiles, DefaultQuotaBytes).
 	QuotaFiles, QuotaBytes int64
-	// Scan, when set, inspects every upload before it is stored (an antivirus or content
-	// policy hook); an error refuses the upload with 400.
+	// Scan, when set, inspects every upload before it is stored (ClamAV.Scan, or another
+	// content check). A *RejectedError refuses the file with 400 and is audited; any other
+	// error means the file could not be checked and refuses it with 503 (fail closed).
 	Scan func(ctx context.Context, purpose, contentType string, data []byte) error
 	// Now is the clock (tests).
 	Now func() time.Time

@@ -77,7 +77,10 @@ func (s *Service) Sync(ctx context.Context, sc db.Scope, id string) error {
 	}
 	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	obs, err := dp.GetDispute(pctx, s.reg.SDKConn(conn), s.ref(ctx, sc, d))
+	ref := s.ref(ctx, sc, d)
+	start := time.Now()
+	obs, err := dp.GetDispute(pctx, s.reg.SDKConn(conn), ref)
+	registry.ObserveCall(conn.AdapterCode, "get_dispute", start, err)
 	if err != nil {
 		ae := sdk.AsAdapterError(err)
 		switch ae.Class {

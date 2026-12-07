@@ -5,8 +5,8 @@ processed it (timeouts after write, connection resets, unparseable responses, cr
 
 ## Detection
 
-- Alert `PayMeshUnknownOutcomesHigh` (`paymesh_attempts_unknown` above threshold, or unknowns
-  > 0.5% of attempts in 15 min, or any unknown older than 1 h).
+- Alert `PayMeshUnknownOutcomesHigh` (more than 10 `paymesh_attempts_unknown` at one provider for
+  15 min). The gauge leaves out attempts in manual review (no answer after 7 days of inquiries).
 - `paymesh_provider_errors_total{class="timeout"}` rising.
 - `paymesh_unknown_resolution_seconds` p99 growing; SLO "99% resolved within 15 min" burning.
 - Dashboard Home "unknown outcomes" counter; payments with `outcome_uncertain: true`.

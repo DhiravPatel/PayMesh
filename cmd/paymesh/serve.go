@@ -19,9 +19,11 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/admin"
 	"github.com/paymesh/paymesh/internal/analytics"
+	"github.com/paymesh/paymesh/internal/anomaly"
 	"github.com/paymesh/paymesh/internal/api"
 	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/backlog"
 	"github.com/paymesh/paymesh/internal/checkout"
 	"github.com/paymesh/paymesh/internal/config"
 	"github.com/paymesh/paymesh/internal/connections"
@@ -214,6 +216,9 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.eng.Enterprise = enterprise
 
 	s.files = files.New(d, s.v)
+	if c.ClamAVAddr != "" {
+		s.files.Scan = (&files.ClamAV{Addr: c.ClamAVAddr}).Scan
+	}
 	s.disputes = disputes.New(disputes.Config{DB: d, Registry: s.reg, Files: evidenceStore{s.files}, Log: log})
 	s.hooks = webhooks.New(webhooks.Config{DB: d, Vault: s.v, Registry: s.reg, Log: log,
 		Apply: func(ctx context.Context, conn *registry.Conn, o sdk.Observation) error {
@@ -412,11 +417,16 @@ func (s *stack) worker() *jobs.Runner {
 	s.analytic.Register(r)
 	s.exports.Register(r)
 	s.retain.Register(r)
+	// Daily: customers inactive for the tenant's customer_retention_days are erased.
+	(&retention.CustomerRetention{DB: s.d, Log: s.log, Eraser: &retention.Eraser{DB: s.d, Customers: s.eng.Customers,
+		Payments: s.eng, Log: s.log}}).Register(r)
 	s.mail.Register(r)
 	s.users.Register(r) // password reset requests
 	// Idle rows of the shared rate-limit store (PAYMESH_RATE_LIMIT_STORE=postgres), every minute.
 	ratelimit.Register(r, s.d, s.log)
 	audit.Register(r, s.d, s.log) // hourly "audit anchor" log line: an off-database anchor (09 §9.4)
+	// Refund bursts far above a tenant's own normal, every 5 minutes (ASVS V11.1.8).
+	(&anomaly.Detector{DB: s.d, Mail: s.mail, Log: s.log}).Register(r)
 	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
 	// hashes plus a mask, hourly until none is left.
 	risk.Register(r, s.d, peppers(s.c, s.kek), s.log)
@@ -456,7 +466,9 @@ func serve(ctx context.Context, c *config.Config) error {
 	if st.Problem != "" {
 		log.Warn("licence problem", "problem", st.Problem)
 	}
-	warnDatabaseSecurity(ctx, c, s.d, log)
+	if err := checkDatabaseSecurity(ctx, c, s.d, log); err != nil {
+		return err
+	}
 
 	runCtx, cancelRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelRun()
@@ -468,6 +480,7 @@ func serve(ctx context.Context, c *config.Config) error {
 	goBG(func() { s.reg.Listen(runCtx) })
 	hsync := &healthsync.Syncer{DB: s.d, Monitor: s.mon, Replica: replicaID(), Log: log}
 	goBG(func() { hsync.Run(runCtx) })
+	s.mon.ExportMetrics(metrics.Default)
 
 	var handler http.Handler
 	var srv *api.Server
@@ -478,12 +491,16 @@ func serve(ctx context.Context, c *config.Config) error {
 		handler = srv.Handler()
 	} else {
 		handler = workerHealth(s)
+		metrics.Default.NewGaugeFunc(metrics.DBPoolInUse, "Database connections in use.", // as the API server does
+			func() float64 { return float64(s.d.Pool.Stat().AcquiredConns()) })
 	}
 
 	var runner *jobs.Runner
 	runnerDone := make(chan struct{})
+	var kinds []string
 	if c.Mode == "worker" || c.Mode == "all" {
 		runner = s.worker()
+		kinds = runner.Kinds()
 		go func() {
 			defer close(runnerDone)
 			if err := runner.Run(runCtx); err != nil {
@@ -496,6 +513,13 @@ func serve(ctx context.Context, c *config.Config) error {
 	} else {
 		close(runnerDone)
 	}
+	// Every mode exports the backlog gauges: they matter most while the workers are down.
+	bl := &backlog.Sampler{DB: s.d, Kinds: kinds, Log: log}
+	for _, a := range s.reg.Adapters() {
+		bl.Providers = append(bl.Providers, a.Info.Code)
+	}
+	bl.Register()
+	goBG(func() { bl.Run(runCtx) })
 
 	hs := &http.Server{
 		Addr:              c.HTTPAddr,

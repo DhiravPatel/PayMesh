@@ -390,7 +390,11 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 			return nil, err
 		}
 	}
-	return r, e.emitRefund(ctx, tx, r, sm.EvRefundCreated)
+	if err := e.emitRefund(ctx, tx, r, sm.EvRefundCreated); err != nil {
+		return nil, err
+	}
+	countRefundCreated(tx, r)
+	return r, nil
 }
 
 // checkActorRefunds enforces the actor's rolling refund limit and re-authentication threshold
@@ -513,11 +517,11 @@ func (e *Engine) sendRefund(ctx context.Context, s db.Scope, id string) error {
 	if err != nil {
 		return err
 	}
-	sctx, span := startAdapterSpan(ctx, c, "create_refund", tracing.String(tracing.AttrRefundID, id))
+	sctx, call := startAdapterCall(ctx, c, "create_refund", tracing.String(tracing.AttrRefundID, id))
 	cctx, cancel := context.WithTimeout(sctx, deadline)
 	obs, callErr := c.Adapter.Provider.CreateRefund(cctx, e.Registry.SDKConn(c), req)
 	cancel()
-	endAdapterSpan(span, callErr)
+	call.end(callErr)
 	return e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 		r, err := loadRefund(ctx, tx, s, id)
 		if err != nil {
@@ -682,6 +686,7 @@ func (e *Engine) applyRefund(ctx context.Context, tx db.Tx, p *Payment, r *Refun
 	if err != nil {
 		return err
 	}
+	countRefundChange(tx, r, att.AdapterCode, obs.Failure)
 	if !att.DuplicateCapture && (delta.Pending != 0 || delta.Refunded != 0) {
 		p.AmountRefundPending += delta.Pending
 		p.AmountRefunded += delta.Refunded
@@ -817,11 +822,11 @@ func (e *Engine) inquireRefund(ctx context.Context, s db.Scope, id string) error
 	if c.Adapter == nil {
 		return errNoInfo
 	}
-	sctx, span := startAdapterSpan(ctx, c, "get_refund", tracing.String(tracing.AttrRefundID, id))
+	sctx, call := startAdapterCall(ctx, c, "get_refund", tracing.String(tracing.AttrRefundID, id))
 	cctx, cancel := context.WithTimeout(sctx, e.InquiryDeadline)
 	obs, callErr := c.Adapter.Provider.GetRefund(cctx, e.Registry.SDKConn(c), ref)
 	cancel()
-	endAdapterSpan(span, callErr)
+	call.end(callErr)
 	caps, _ := e.Registry.Capabilities(ctx, c)
 	return e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 		r, err := loadRefund(ctx, tx, s, id)

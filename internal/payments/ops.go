@@ -149,7 +149,7 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 	if mf := m.conn.Adapter.Manifest; mf != nil {
 		deadline = mf.Deadline(m.op.Kind, deadline)
 	}
-	sctx, span := startAdapterSpan(ctx, m.conn, m.op.Kind, tracing.String(tracing.AttrPaymentID, paymentID))
+	sctx, call := startAdapterCall(ctx, m.conn, m.op.Kind, tracing.String(tracing.AttrPaymentID, paymentID))
 	cctx, cancel := context.WithTimeout(sctx, deadline)
 	sc := e.Registry.SDKConn(m.conn)
 	var obs sdk.PaymentObservation
@@ -180,7 +180,7 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 		obs, callErr = cp.CancelPending(cctx, sc, m.ref)
 	}
 	cancel()
-	endAdapterSpan(span, callErr)
+	call.end(callErr)
 	if obs.Source == "" {
 		obs.Source = sdk.SourceSyncResponse
 	}

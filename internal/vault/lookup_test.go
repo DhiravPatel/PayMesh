@@ -345,3 +345,71 @@ func TestReindexLookupsKeepsConcurrentAnonymisation(t *testing.T) {
 		t.Fatal("re-index resurrected the hash of an anonymised customer")
 	}
 }
+
+// Re-encryption after a key rotation is no activity (updated_at stays, retention counts from
+// it) and never brings back a value that was erased while it ran.
+func TestReencryptKeepsUpdatedAtAndErasures(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	f := &lookupFixture{t: t, d: d, tenant: testdb.SeedTenant(t, d, "ten_reenc_race")}
+	f.v = New(d, kek(t))
+	f.insertCustomer("test", "cus_old", "old@example.com", "", nil, nil)
+	f.insertCustomer("test", "cus_gone", "gone@example.com", "", nil, nil)
+	sys := func(q string) {
+		t.Helper()
+		if err := d.System(ctx, func(tx db.Tx) error {
+			if err := db.KeepUpdatedAt(ctx, tx); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, q)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sys(`UPDATE customers SET updated_at = now() - interval '2 years'`)
+	if _, err := f.v.RotateDEK(ctx, f.tenant); err != nil {
+		t.Fatal(err)
+	}
+	erase, err := d.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = erase.Rollback(ctx) }()
+	if _, err := erase.Exec(ctx, `SELECT set_config('app.bypass_rls', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := erase.Exec(ctx, `UPDATE customers SET email_enc = NULL WHERE id = 'cus_gone'`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.v.ReencryptFields(ctx, f.tenant)
+		done <- err
+	}()
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var waiting int
+		if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).
+			Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("re-encryption never waited on the erased row")
+		}
+	}
+	if err := erase.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if f.count(`SELECT count(*) FROM customers WHERE id = 'cus_gone' AND email_enc IS NULL`) != 1 {
+		t.Error("re-encryption brought back erased data")
+	}
+	if f.count(`SELECT count(*) FROM customers WHERE id = 'cus_old' AND email_enc IS NOT NULL AND updated_at < now() - interval '1 year'`) != 1 {
+		t.Error("re-encryption counts as activity of the customer")
+	}
+}

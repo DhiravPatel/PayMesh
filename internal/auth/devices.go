@@ -4,14 +4,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/paymesh/paymesh/internal/db"
 )
 
 // Known browsers (ASVS V2.2.3). Sign-in sets a long-lived random cookie and remembers its hash
 // per account; a sign-in without a remembered cookie is notified to the account owner. The
-// cookie grants nothing: it never replaces a password or a second factor. On https its name
+// cookie never replaces a password or a second factor. Its only privilege is a lockout of its
+// own (lockedUntil), so strangers who know an address cannot lock its owner out (V2.2.1). On https its name
 // carries the __Host- prefix like the session cookie.
 const (
 	DeviceCookieName       = "paymesh_device"
@@ -23,6 +27,35 @@ const (
 func deviceHash(token string) []byte {
 	h := sha256.Sum256([]byte("paymesh-device\x00" + token))
 	return h[:]
+}
+
+// lockedUntil is the lockout that applies to the request's browser: its own when userID signed in
+// from it before, else the account's. The caller holds the account row.
+func lockedUntil(ctx context.Context, tx db.Tx, userID string, account *time.Time) (*time.Time, error) {
+	cookie := clientOf(ctx).Device
+	if cookie == "" {
+		return account, nil
+	}
+	var device *time.Time
+	err := tx.QueryRow(ctx, `SELECT locked_until FROM user_known_devices WHERE user_id = $1 AND device_hash = $2`, userID, deviceHash(cookie)).Scan(&device)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return account, nil
+	}
+	return device, err
+}
+
+// clearFailures forgets the failures counted for the request's browser, or for the account when
+// the browser is not a known one: a known browser's success must not give strangers more guesses.
+func clearFailures(ctx context.Context, tx db.Tx, userID string) error {
+	if cookie := clientOf(ctx).Device; cookie != "" {
+		tag, err := tx.Exec(ctx, `UPDATE user_known_devices SET failed_logins = 0, locked_until = NULL WHERE user_id = $1 AND device_hash = $2`,
+			userID, deviceHash(cookie))
+		if err != nil || tag.RowsAffected() > 0 {
+			return err
+		}
+	}
+	_, err := tx.Exec(ctx, `UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1`, userID)
+	return err
 }
 
 // recordDevice remembers the browser userID signed in from. It returns the cookie to set (the

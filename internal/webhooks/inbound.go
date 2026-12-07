@@ -21,6 +21,7 @@ import (
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/jobs"
+	"github.com/paymesh/paymesh/internal/metrics"
 	"github.com/paymesh/paymesh/internal/registry"
 )
 
@@ -123,6 +124,7 @@ func (s *Service) receive(ctx context.Context, providerCode, connID string, in s
 	if err != nil {
 		if errors.Is(err, sdk.ErrInvalidSignature) || errors.Is(err, sdk.ErrReplayWindow) || errors.Is(err, sdk.ErrMissingSecret) {
 			s.countInvalid(c.AdapterCode)
+			inboundTotal.With(c.AdapterCode, verifyReason(err)).Inc()
 			// Security log without the body (07 §7.1.2).
 			s.log.Warn("inbound webhook rejected", "provider", c.AdapterCode, "connection_id", c.ID, "tenant_id", c.TenantID,
 				"reason", verifyReason(err), "body_bytes", len(in.RawBody))
@@ -134,6 +136,7 @@ func (s *Service) receive(ctx context.Context, providerCode, connID string, in s
 		// Older than any dedupe record kept for it: acknowledged like a duplicate (the provider
 		// stops retrying), never stored or processed.
 		s.inboundDup.Add(1)
+		inboundTotal.With(c.AdapterCode, "stale").Inc()
 		s.log.Warn("inbound webhook dropped: signed event time is past the dedupe horizon", "provider", c.AdapterCode,
 			"connection_id", c.ID, "tenant_id", c.TenantID, "signed_at", vw.Timestamp)
 		return vw, nil
@@ -144,11 +147,18 @@ func (s *Service) receive(ctx context.Context, providerCode, connID string, in s
 	}
 	if dup {
 		s.inboundDup.Add(1)
+		inboundTotal.With(c.AdapterCode, "duplicate").Inc()
 	} else {
 		s.inboundOK.Add(1)
+		inboundTotal.With(c.AdapterCode, "ok").Inc()
 	}
 	return vw, nil
 }
+
+// inboundTotal counts received webhooks by outcome: ok, duplicate, stale (a signed time past the
+// dedupe horizon) or why verification failed (verifyReason).
+var inboundTotal = metrics.Default.NewCounterVec(metrics.InboundWebhooksTotal,
+	"Inbound provider webhooks of known connections, by provider and outcome.", "provider", "outcome")
 
 func verifyReason(err error) string {
 	switch {

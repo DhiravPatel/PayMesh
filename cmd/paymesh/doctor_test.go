@@ -220,18 +220,26 @@ func TestDoctorDatabaseRoleChecks(t *testing.T) {
 	for mode, level := range map[string]slog.Level{"production": slog.LevelError, "development": slog.LevelWarn} {
 		var buf bytes.Buffer
 		log := slog.New(slog.NewTextHandler(&buf, nil))
-		warnDatabaseSecurity(ctx, &config.Config{EnvironmentMode: mode}, admin, log)
+		_ = checkDatabaseSecurity(ctx, &config.Config{EnvironmentMode: mode}, admin, log)
 		if !strings.Contains(buf.String(), "level="+level.String()) || !strings.Contains(buf.String(), "row-level security") {
 			t.Errorf("%s: startup log %q", mode, buf.String())
 		}
 		buf.Reset()
-		warnDatabaseSecurity(ctx, &config.Config{EnvironmentMode: mode}, app, log)
+		_ = checkDatabaseSecurity(ctx, &config.Config{EnvironmentMode: mode}, app, log)
 		if buf.Len() != 0 {
 			t.Errorf("%s: restricted role logged %q", mode, buf.String())
 		}
 	}
 	var buf bytes.Buffer
-	warnDatabaseSecurity(ctx, &config.Config{EnvironmentMode: "production", DatabaseTLSProblem: "the database connection to db.example.com ..."},
+	enforced := &config.Config{EnvironmentMode: "production", DatabaseRequireRestrictedRole: true}
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := checkDatabaseSecurity(ctx, enforced, admin, quiet); err == nil {
+		t.Error("production served with a superuser role")
+	}
+	if err := checkDatabaseSecurity(ctx, enforced, app, quiet); err != nil {
+		t.Errorf("the application role was refused: %v", err)
+	}
+	_ = checkDatabaseSecurity(ctx, &config.Config{EnvironmentMode: "production", DatabaseTLSProblem: "the database connection to db.example.com ..."},
 		app, slog.New(slog.NewTextHandler(&buf, nil)))
 	if !strings.Contains(buf.String(), "level=WARN") || !strings.Contains(buf.String(), "database TLS") {
 		t.Errorf("TLS warning not logged: %q", buf.String())

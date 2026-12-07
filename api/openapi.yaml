@@ -1828,7 +1828,7 @@ paths:
       x-paymesh-scopes:
       - customers:write
       description: 'Anonymises PII (data subject request); payments and accounting references are retained. Returns the customer
-        with `anonymised: true`.'
+        with `anonymised: true`. If removing the copies on payments is interrupted, PayMesh completes it in the background.'
       security:
       - secretKey: []
       - sessionCookie: []
@@ -5754,6 +5754,8 @@ paths:
         The stored `content_type` is detected from the file's bytes, not taken from the request: dispute evidence must be
         a PDF, PNG or JPEG file and reconciliation reports CSV text (`400 invalid_request`, `param: file` otherwise).
         Each environment holds at most 50,000 unexpired uploads and 5 GiB (`413 payload_too_large` beyond that).
+        With a malware scanner configured (`PAYMESH_CLAMAV_ADDR`), an infected file answers `400 invalid_request`
+        (`param: file`) and a file that cannot be scanned right now `503`; neither is stored.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -5802,6 +5804,8 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /v1/admin/reconciliation/runs:
     post:
       operationId: createReconciliationRun
@@ -7635,7 +7639,8 @@ paths:
         authentication_failed` for a wrong password or code, a locked account (10 consecutive failed passwords or codes
         lock it for 15 minutes) or a user with no active tenant; `401 mfa_required` when the account has a second factor
         and none was sent. Send at most one of `totp_code`, `recovery_code` and `webauthn`.
-        Failures are audited as `user.login_failed`.
+        Failures are audited as `user.login_failed` (reason `bad_credentials`, `locked`, `mfa_failed`, `totp_reused` or
+        `tenant_inactive`).
       security: []
       requestBody:
         required: true
@@ -8412,6 +8417,9 @@ paths:
       tags:
       - Pages
       security: []
+      description: Entry link for the customer. The page moves `client_secret` to a cookie limited to this page and
+        redirects to the address without it, so it does not stay in the address bar or history. Browsers without cookies
+        keep the parameter.
       parameters:
       - name: cs_id
         in: path
@@ -8421,7 +8429,12 @@ paths:
           pattern: ^cs_
       - name: client_secret
         in: query
-        required: true
+        description: Opens the page the first time; the page cookie replaces it.
+        schema:
+          type: string
+      - name: cookie_check
+        in: query
+        description: Set by PayMesh's own redirect to find out whether the browser keeps cookies.
         schema:
           type: string
       responses:
@@ -8431,8 +8444,11 @@ paths:
             text/html:
               schema:
                 type: string
+        '303':
+          description: The client secret moved to a cookie; redirects to the page without it.
         '404':
-          description: Unknown or expired session.
+          description: Unknown session, or the address without `client_secret` in a browser that does not hold the page
+            cookie.
   /checkout/return/{attempt_id}:
     get:
       operationId: checkoutReturn
@@ -8441,7 +8457,8 @@ paths:
       - Pages
       security: []
       description: 'Never authoritative (REQ-WHI-003): triggers a status inquiry, then redirects to the merchant `return_url`
-        with `payment_id` and a non-authoritative status hint. Merchants MUST confirm via API or webhook.'
+        with `payment_id` and a non-authoritative status hint, or to the PayMesh result page when the account no longer
+        allows its domain. Merchants MUST confirm via API or webhook.'
       parameters:
       - name: attempt_id
         in: path
@@ -11725,7 +11742,7 @@ components:
           maxLength: 255
         return_url:
           type: string
-          description: HTTPS. Required when the flow can redirect.
+          description: HTTPS. Required when the flow can redirect. Must be on one of the account's `return_url_domains` when that list is set.
           format: uri
           pattern: ^https://
         cancel_url:
@@ -11769,6 +11786,7 @@ components:
         return_url:
           type: string
           format: uri
+          description: Must be on one of the account's `return_url_domains` when that list is set.
         browser_info:
           $ref: '#/components/schemas/BrowserInfo'
       additionalProperties: false
@@ -12093,6 +12111,7 @@ components:
         return_url:
           type: string
           format: uri
+          description: Must be on one of the account's `return_url_domains` when that list is set.
         ui:
           $ref: '#/components/schemas/CheckoutUi'
         expires_in:
@@ -12450,6 +12469,16 @@ components:
           minimum: 1
         customer_notify:
           $ref: '#/components/schemas/CustomerNotify'
+        allowed_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentMethodType'
+        return_url:
+          type: string
+          format: uri
+          description: Must be on one of the account's `return_url_domains` when that list is set.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
       additionalProperties: false
     Mandate:
       type: object
@@ -12574,6 +12603,7 @@ components:
         return_url:
           type: string
           format: uri
+          description: Must be on one of the account's `return_url_domains` when that list is set.
         connection_id:
           type: string
           pattern: ^conn_[0-9A-Za-z]+$
@@ -14891,6 +14921,22 @@ components:
           default: 'off'
           description: Members who must use two-step verification in the dashboard (`admins` = owners and admins). Only
             an owner whose own session verified a second factor can change it.
+        return_url_domains:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+          description: Hosts `return_url` may point to, such as `shop.example.com` or `*.example.com` (every subdomain).
+            Empty allows any https host. Loopback hosts stay allowed in test. Owner only.
+        customer_retention_days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          description: Permanently erase the personal data of customers with no activity for this many days (30 to 3650),
+            and of payments without a customer that are that old; 0 keeps it. Runs daily in both environments, from 24
+            hours after a change. Amounts, statuses and provider references stay. Kept are customers and payments with
+            something open (an active mandate, a payment or refund in progress, an open dispute or reconciliation
+            discrepancy, a duplicate charge not refunded). Owner only.
       additionalProperties: true
     Tenant:
       type: object

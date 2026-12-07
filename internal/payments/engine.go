@@ -67,6 +67,7 @@ func New(d *db.DB, v *vault.Vault, reg *registry.Registry, h *health.Monitor, r 
 	if log == nil {
 		log = slog.Default()
 	}
+	initMetrics(reg)
 	return &Engine{DB: d, Vault: v, Registry: reg, Health: h, Risk: r, Facts: facts, Tenants: tenants, Customers: &customers.Store{Vault: v},
 		BaseURL:  strings.TrimRight(baseURL, "/"),
 		TokenKey: tokenKey, Log: log.With("component", "payments"), CreateDeadline: 10 * time.Second, InquiryDeadline: 5 * time.Second}
@@ -289,6 +290,7 @@ func (e *Engine) commit(ctx context.Context, tx db.Tx, c *change) error {
 	if err := savePayment(ctx, tx, p); err != nil {
 		return err
 	}
+	countPaymentChange(tx, p, c.prevStatus)
 	if e.SessionHook != nil && p.CheckoutSessionID != "" {
 		if err := e.SessionHook(ctx, tx, p); err != nil {
 			return err

@@ -18,6 +18,7 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/metrics"
 	"github.com/paymesh/paymesh/internal/tracing"
 )
 
@@ -530,14 +531,13 @@ func (s *Service) record(ctx context.Context, c claimed, res attemptResult, manu
 			c.ID, newStatus, attemptNo, next, code, errText, res.Excerpt, ms, now, deliveredAt, sc.TenantID, sc.Environment); err != nil {
 			return err
 		}
+		db.AfterCommit(tx, func() { s.countDelivery(res.ok(), newStatus) })
 		if res.ok() {
-			s.deliveriesOK.Add(1)
 			_, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET last_success_at = $2, failing_since = NULL
 				WHERE id = $1 AND tenant_id = $4 AND environment = $5 AND (failing_since IS NOT NULL OR last_success_at IS NULL OR last_success_at < $3)`,
 				c.EndpointID, now, now.Add(-time.Minute), sc.TenantID, sc.Environment)
 			return err
 		}
-		s.deliveriesFail.Add(1)
 		if res.Err == "event no longer available (retention)" {
 			return nil // not the endpoint's fault
 		}
@@ -568,6 +568,25 @@ func (s *Service) record(ctx context.Context, c claimed, res attemptResult, manu
 		s.afterDisable(ctx, sc, disabled)
 	}
 	return nil
+}
+
+var deliveriesTotal = metrics.Default.NewCounterVec(metrics.WebhookDeliveriesTotal, "Webhook delivery attempts, by outcome.", "outcome")
+
+// countDelivery counts one recorded attempt: succeeded, failed, or dead when no automatic retry
+// follows because this delivery is (or already was) in the dead-letter queue.
+func (s *Service) countDelivery(ok bool, status string) {
+	outcome := DeliveryFailed
+	switch {
+	case ok:
+		s.deliveriesOK.Add(1)
+		outcome = DeliverySucceeded
+	default:
+		s.deliveriesFail.Add(1)
+		if status == DeliveryDead {
+			outcome = DeliveryDead
+		}
+	}
+	deliveriesTotal.With(outcome).Inc()
 }
 
 func disableReason(d time.Duration) string {

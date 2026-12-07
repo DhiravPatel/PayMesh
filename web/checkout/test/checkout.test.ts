@@ -118,6 +118,7 @@ describe("mountCheckout", () => {
     await flush();
     expect(calls[0].url).toBe(`https://pm.example/v1/checkout/sessions/${SID}/public`);
     expect(calls[0].headers["PayMesh-Client-Secret"]).toBe(SECRET);
+    expect(calls.every((c) => !c.url.includes("secret"))).toBe(true); // header only, never in a URL
     expect(calls[0].headers.Authorization).toBe("Bearer pk_test_abc");
     const labels = Array.from(c.querySelectorAll("form.pm-methods > fieldset > .pm-option label")).map((l) => l.textContent);
     expect(labels).toEqual(["UPI", "Card", "Net banking", "Wallet"]);

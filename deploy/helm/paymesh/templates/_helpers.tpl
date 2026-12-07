@@ -118,6 +118,14 @@ optionally with "dbKey" (the Secret key of PAYMESH_DATABASE_URL, default databas
 - name: PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS
   value: {{ $v.config.databaseRequireVerifiedTls | quote }}
 {{- end }}
+{{- if not (kindIs "invalid" $v.config.databaseRequireRestrictedRole) }}
+- name: PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE
+  value: {{ $v.config.databaseRequireRestrictedRole | quote }}
+{{- end }}
+{{- with $v.config.clamavAddr }}
+- name: PAYMESH_CLAMAV_ADDR
+  value: {{ . | quote }}
+{{- end }}
 - name: PAYMESH_KEK_PROVIDER
   value: {{ $v.config.kekProvider | quote }}
 {{- if eq $v.config.kekProvider "file" }}

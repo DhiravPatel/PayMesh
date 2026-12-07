@@ -213,6 +213,8 @@ type Server struct {
 	loginLimiter  *bucketLimiter
 	publicLimiter *bucketLimiter
 	reqlog        *requestLogWriter
+	sec           securityMetrics
+	denials       *denialLog // nil without a database
 	mig           migCache
 
 	mu       sync.Mutex
@@ -294,6 +296,7 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	s.httpm = metrics.NewHTTP(cfg.Metrics)
+	s.sec = newSecurityMetrics(cfg.Metrics)
 	var shared *ratelimit.Store
 	if rl.Store == RateLimitStorePostgres {
 		shared = ratelimit.New(ratelimit.Config{DB: cfg.DB, Logger: cfg.Logger, Metrics: cfg.Metrics})
@@ -302,6 +305,7 @@ func New(cfg Config) (*Server, error) {
 	s.loginLimiter = newBucketLimiter("login", cfg.Now, shared)
 	s.publicLimiter = newBucketLimiter("public", cfg.Now, shared)
 	if cfg.DB != nil {
+		s.denials = newDenialLog(cfg.DB, s.log)
 		pool := cfg.DB.Pool
 		cfg.Metrics.NewGaugeFunc(metrics.DBPoolInUse, "Database connections currently acquired from the pool.",
 			func() float64 { return float64(pool.Stat().AcquiredConns()) })
@@ -338,10 +342,13 @@ func (s *Server) Patterns() []string {
 	return out
 }
 
-// Close flushes the request-log queue. Call it after the http.Server has shut down.
+// Close flushes the request-log queue and the pending access.denied audit events. Call it after the http.Server has shut down.
 func (s *Server) Close(ctx context.Context) {
 	if s.reqlog != nil {
 		s.reqlog.close(ctx)
+	}
+	if s.denials != nil {
+		s.denials.close(ctx)
 	}
 }
 

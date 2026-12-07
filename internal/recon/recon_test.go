@@ -18,6 +18,8 @@ import (
 	"github.com/paymesh/paymesh/internal/files"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/jobs"
+	"github.com/paymesh/paymesh/internal/metrics"
+	"github.com/paymesh/paymesh/internal/metrics/metricstest"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/testdb"
 	"github.com/paymesh/paymesh/internal/vault"
@@ -189,10 +191,21 @@ func TestFileRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := e.run(CreateParams{Source: "file", FileID: f.ID, PeriodStart: day, PeriodEnd: day})
-	sum := run.Summary
 	want := map[string]int64{OutcomeMatched: 1, OutcomeStatusMismatch: 2, OutcomeAmountMismatch: 1, OutcomeMissingInPayMesh: 1,
 		OutcomeMissingAtProvider: 1}
+	counted := map[string]float64{}
+	for k, v := range want {
+		counted[`paymesh_reconciliation_items_total{outcome="`+k+`"}`] = float64(v)
+	}
+	var run *Run
+	metricstest.Want(t, []string{metrics.ReconciliationItemsTotal}, counted, func() {
+		run = e.run(CreateParams{Source: "file", FileID: f.ID, PeriodStart: day, PeriodEnd: day})
+		// The job runs again after the run completed (its own completion was lost).
+		if err := e.s.Execute(e.ctx, e.sc, run.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	sum := run.Summary
 	for k, v := range want {
 		if sum.Counts[k] != v {
 			t.Errorf("count %s = %d, want %d (summary %+v)", k, sum.Counts[k], v, sum.Counts)

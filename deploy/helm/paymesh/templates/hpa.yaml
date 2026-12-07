@@ -45,8 +45,9 @@ spec:
           type: Utilization
           averageUtilization: {{ .Values.worker.autoscaling.targetCPUUtilizationPercentage }}
     {{- if .Values.worker.autoscaling.queueDepth.enabled }}
-    # Queue depth (placeholder): needs prometheus-adapter or KEDA to serve this External metric, e.g.
-    #   externalRules: [{seriesQuery: 'paymesh_jobs_pending', metricsQuery: 'max(paymesh_jobs_pending)', ...}]
+    # Queue depth: needs prometheus-adapter or KEDA to serve this External metric. Every pod reports
+    # the due jobs of the whole database by kind, so take max by kind, then the sum, e.g.
+    #   externalRules: [{seriesQuery: 'paymesh_jobs_pending', metricsQuery: 'sum(max by (kind) (paymesh_jobs_pending))', ...}]
     - type: External
       external:
         metric:

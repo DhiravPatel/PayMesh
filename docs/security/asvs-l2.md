@@ -33,8 +33,8 @@ access control, cryptography or a public endpoint. The
 
 | Status | Before fixes | Now |
 |---|---|---|
-| Pass | 119 | 187 |
-| Partial | 69 | 31 |
+| Pass | 119 | 199 |
+| Partial | 69 | 19 |
 | Fail | 25 | 0 |
 | N/A | 37 | 32 |
 | Process | 9 | 9 |
@@ -43,19 +43,19 @@ access control, cryptography or a public endpoint. The
 | Chapter | Pass | Partial | Fail | N/A | Process |
 |---|---|---|---|---|---|
 | V1 Architecture, Design and Threat Modeling | 32 | 0 | 0 | 0 | 6 |
-| V2 Authentication | 35 | 1 | 0 | 16 | 1 |
+| V2 Authentication | 36 | 0 | 0 | 16 | 1 |
 | V3 Session Management | 14 | 1 | 0 | 3 | 0 |
 | V4 Access Control | 8 | 1 | 0 | 0 | 0 |
-| V5 Validation, Sanitization and Encoding | 22 | 4 | 0 | 4 | 0 |
+| V5 Validation, Sanitization and Encoding | 26 | 0 | 0 | 4 | 0 |
 | V6 Stored Cryptography | 11 | 1 | 0 | 1 | 0 |
-| V7 Error Handling and Logging | 11 | 1 | 0 | 0 | 0 |
-| V8 Data Protection | 9 | 5 | 0 | 0 | 1 |
+| V7 Error Handling and Logging | 12 | 0 | 0 | 0 | 0 |
+| V8 Data Protection | 11 | 3 | 0 | 0 | 1 |
 | V9 Communication | 3 | 4 | 0 | 0 | 0 |
 | V10 Malicious Code | 1 | 1 | 0 | 2 | 1 |
-| V11 Business Logic | 5 | 3 | 0 | 0 | 0 |
-| V12 Files and Resources | 13 | 1 | 0 | 1 | 0 |
+| V11 Business Logic | 7 | 1 | 0 | 0 | 0 |
+| V12 Files and Resources | 14 | 0 | 0 | 1 | 0 |
 | V13 API and Web Service | 8 | 1 | 0 | 4 | 0 |
-| V14 Configuration | 15 | 7 | 0 | 1 | 0 |
+| V14 Configuration | 16 | 6 | 0 | 1 | 0 |
 
 ## Findings and their resolution
 
@@ -114,36 +114,24 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 
 | Requirement | Status | Why |
 |---|---|---|
-| V2.8.5 | Partial | Reuse is neither logged as such nor notified. |
 | V3.7.1 | Partial | Test keys can no longer manage users or the tenant (A-1). Live secret keys, minted only by owners and admins, still do so without step-up: keys are machine credentials (spec 04 §4.11). |
 | V4.3.3 | Partial | Refund limits are rolling 24 h totals and cannot be split (A-7 fixed). Four-eyes approval is an Enterprise feature that does not exist yet; API keys are exempt from step-up by design. |
-| V5.1.3 | Partial | Content-Type is enforced and NUL refused (B-2, B-6). Free-text fields (descriptions, names, addresses) still accept any other code point; they are stored and output-encoded, not allow-listed. |
-| V5.1.4 | Partial | NUL is refused everywhere. There is no allowed-character definition for free text. |
-| V5.1.5 | Partial | No per-tenant allow-list of return domains: any tenant or sub-tenant can make the PayMesh domain 303 to any https host via `/checkout/return/{att}` (tenant-controlled, not an anonymous open redirect). |
-| V5.2.2 | Partial | NUL is refused; other characters in free text are accepted and encoded on output. |
 | V6.4.2 | Partial | With LocalKEK the raw KEK is in process memory. Plaintext DEKs are cached for 5 minutes and never zeroed, which is inherent to envelope encryption. |
-| V7.2.2 | Partial | Access-control failures are logged without the actor id and are not in the audit log. |
-| V8.1.4 | Partial | There are no alerts on 401/403/429 spikes or abnormal request volume per IP or user. |
-| V8.2.2 | Partial | The client secret is a bearer for that checkout session and readable by any script on the origin. |
-| V8.3.1 | Partial | Checkout client secrets and payment-page tokens still travel in query strings, so they stay in browser history (see V13.1.3). |
+| V8.2.2 | Partial | The secret of an open checkout or payment page stays in that tab's sessionStorage until there is a result, so the page can be reopened. Only scripts of the PayMesh origin can read it. |
+| V8.3.1 | Partial | Pages move the secret of a checkout link to an HttpOnly cookie and redirect to a URL without it; status polls use a header. The link itself still carries it, and browsers without cookies keep it in the address. |
 | V8.3.6 | Partial | The DEK cache (internal/vault/vault.go) and LocalKEK bytes are never zeroed; Go GC limits what is possible. |
-| V8.3.8 | Partial | Customer records are kept until the merchant erases them; there is no automatic age-based purge of customers or payment details. |
 | V9.1.1 | Partial | The app listener is plain HTTP by design (TLS at the proxy). Helm `ingress.tls: []` by default (deploy/helm/paymesh/values.yaml), so a Helm install serves plain HTTP unless the operator adds TLS. Compose defaults to http://localhost (development). |
 | V9.1.2 | Partial | Configuration review only: no TLS scanner was available or run. Helm ingress ciphers depend on the operator's controller. |
 | V9.2.2 | Partial | Plaintext remains possible for the database (warned), the OTLP exporter (`http://` accepted) and the app listener behind the proxy. |
 | V9.2.4 | Partial | Go outbound clients (providers, merchant webhooks, OTLP) do no revocation checking (crypto/tls has none). |
 | V10.3.2 | Partial | Adyen's versioned SDK is pinned with SRI. Razorpay, Cashfree and Stripe publish unversioned files that cannot be pinned (C-11). There is no plugin host, so plugin signing does not apply yet. |
 | V11.1.6 | Partial | When a link reaches `max_uses` its other open sessions are expired and Pay is refused on a used-up or inactive link (C-5). Payments already in flight when the link completes can still finish (known limitation). Mandate execution checks status without a lock (not reproduced). |
-| V11.1.7 | Partial | Nothing detects refund bursts, limit splitting by one user, replayed-webhook volume per connection, or repeated return-landing inquiries. |
-| V11.1.8 | Partial | No rule for rate-limit (429) or authentication-failure spikes, though `paymesh_http_requests_total` carries the status. |
-| V12.4.2 | Partial | Uploads pass through a Scan hook (a code extension point) before storage, but no scanner ships with PayMesh and no setting enables one (B-7). Uploads are never executed and no route serves them back; dispute evidence is forwarded only to the provider. |
-| V13.1.3 | Partial | Checkout client secrets travel in URLs: the hosted page and payment-link redirect use `?client_secret=`, the public checkout-session endpoints accept `client_secret` as a query parameter, and the payment page uses `?token=`. They are short-lived and session-scoped. |
+| V13.1.3 | Partial | Checkout entry links carry a short-lived secret for one session, and the public checkout-session endpoints still accept `client_secret` as a query parameter. API keys and session tokens are never in URLs. |
 | V14.1.4 | Partial | docs/operations/known-limitations.md: Helm chart, Compose stack and goreleaser not executed end to end. |
 | V14.2.2 | Partial | The Compose stack defaults to development mode with the sandbox on, which the README documents; production refuses the example pepper (C-7 fixed). |
 | V14.2.3 | Partial | Adyen's versioned SDK is pinned with SRI; Razorpay, Cashfree and Stripe do not publish files that can be (C-11). |
 | V14.2.6 | Partial | Adapters run in-process with full privileges; the egress allowlist is cooperative (enforced by the SDK client, not the OS). There is no out-of-process plugin host (C-11). |
 | V14.4.2 | Partial | JSON API responses carry no Content-Disposition; compensated by `Content-Security-Policy: default-src 'none'` and `nosniff` (internal/api/middleware.go). |
-| V14.5.1 | Partial | 405s are not logged or alerted distinctly. |
 | V14.5.3 | Partial | Checkout routes answer `Access-Control-Allow-Origin: *` (any origin, including `null`), by design (IMPLEMENTATION_NOTES §9); no credentials are allowed, so no cookie-bearing cross-origin read is possible. |
 
 ## Checklist
@@ -238,7 +226,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V2.8.2 | One Time Verifier | Pass | TOTP secret sealed with the KEK: internal/vault/global.go SealGlobal, cmd/paymesh/common.go mfaCrypto |  |
 | V2.8.3 | One Time Verifier | Pass | users.go RFC 6238 HMAC-SHA1, 160-bit crypto/rand secret; RFC vector in auth_test.go TestPasswordAndTOTP |  |
 | V2.8.4 | One Time Verifier | Pass | users.go (steps ≤ mfa_last_step rejected), 329, 463, 534; TestPasswordAndTOTP; black-box replay at login rejected |  |
-| V2.8.5 | One Time Verifier | Partial | users.go (replay rejected as an ordinary wrong code) | Reuse is neither logged as such nor notified. |
+| V2.8.5 | One Time Verifier | Pass | internal/auth/users.go; TestReusedTOTPCodeIsReported | A code used twice is refused, audited as `totp_reused`, counted, and e-mailed to the account owner when e-mail is on. |
 | V2.8.6 | One Time Verifier | N/A | soft TOTP only | Note: no way to revoke/reset a TOTP factor at all. |
 | V2.8.7 | One Time Verifier | N/A | no biometrics |  |
 | V2.9.1 | Cryptographic Verifier | N/A | no cryptographic authenticators (API keys are verifier secrets: HMAC-SHA256 with pepper keys.go, constant-time compare keys.go) |  |
@@ -292,11 +280,11 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 |---|---|---|---|---|
 | V5.1.1 | Input Validation | Pass | internal/api/authn.go (client secret: header preferred, `client_secret` query only as fallback, session id in path must match the secret); internal/checkout/pages.go (hosted form reads `r.PostForm` only, never the query); internal/httpx/httpx.go (`Query.Get` first value); tenant/environment only from headers (authn.go) | Go `encoding/json` keeps the last of duplicate keys and matches keys case-insensitively; the PAN filter (pan.go) sees every key variant, so no bypass was found through duplicates (black-box: `{"ORDER_ID":..,"order_id":..}` → last wins). |
 | V5.1.2 | Input Validation | Pass | Every handler decodes into a dedicated request struct with `DisallowUnknownFields` (httpx.go): api/payments.go, connections/handlers.go + 160-165 (environment forced to the caller's), webhooks/endpoints.go, checkout/session.go `CreateSessionParams` (internal `paymentLinkID` unexported); internal fields of payments.CreateParams (create.go) are never JSON-bound. Test TST-PAY-008 (testplan_pay_test.go) |  |
-| V5.1.3 | Input Validation | Partial | internal/api/route.go readBody (JSON media type required, 415 otherwise); internal/httpx DecodeBytes; per-field validation in each package; TestAPIBodiesMustBeJSON | Content-Type is enforced and NUL refused (B-2, B-6). Free-text fields (descriptions, names, addresses) still accept any other code point; they are stored and output-encoded, not allow-listed. |
-| V5.1.4 | Input Validation | Partial | internal/httpx/httpx.go DecodeBytes; TestDecodeBytesRejectsNUL | NUL is refused everywhere. There is no allowed-character definition for free text. |
-| V5.1.5 | Input Validation | Partial | Redirect targets are stored, validated values only: return_url https (or http://localhost in test) (create.go, session.go ValidURL); `/checkout/return` (pages.go → payments/observe.go); provider redirects https-only (pages.go); UPI deep links scheme allow-list (pages.go); simulator link path-only (pages.go); hosted result page shows the return link with a visible 5 s countdown and "Stay on this page" (page.html, page.js) | No per-tenant allow-list of return domains: any tenant or sub-tenant can make the PayMesh domain 303 to any https host via `/checkout/return/{att}` (tenant-controlled, not an anonymous open redirect). |
+| V5.1.3 | Input Validation | Pass | internal/httpx/httpx.go checkText; internal/httpx/text_test.go; internal/api/route.go readBody (JSON media type required); per-field validation in each package; TestAPIBodiesMustBeJSON | Structured fields are allow-listed. Free text is limited by length and characters: valid UTF-8 without control characters, bidirectional overrides or noncharacters. |
+| V5.1.4 | Input Validation | Pass | internal/httpx/httpx.go checkText; internal/httpx/text_test.go; internal/api/route.go readBody (JSON media type required); per-field validation in each package; TestAPIBodiesMustBeJSON | Free text has an allowed-character definition (B-2, B-6). |
+| V5.1.5 | Input Validation | Pass | internal/payments/create.go CheckReturnDomain; internal/payments/observe.go Return; internal/checkout/pages.go allowedReturn; tenant setting `return_url_domains` | Owners list the domains customers may be sent to. Checked when a payment, session, link or mandate is created and again before PayMesh redirects. The list is empty by default, which allows any https host; the going-live checklist sets it. |
 | V5.2.1 | Sanitization and Sandboxing | N/A | — | No WYSIWYG/HTML input is accepted anywhere. |
-| V5.2.2 | Sanitization and Sandboxing | Partial | internal/httpx/httpx.go DecodeBytes; output encoding in hosted pages (html/template) | NUL is refused; other characters in free text are accepted and encoded on output. |
+| V5.2.2 | Sanitization and Sandboxing | Pass | internal/httpx/httpx.go checkText; internal/httpx/text_test.go; internal/api/route.go readBody (JSON media type required); per-field validation in each package; TestAPIBodiesMustBeJSON; html/template on hosted pages | Characters outside the definition are refused, and text is encoded on output. |
 | V5.2.3 | Sanitization and Sandboxing | Pass | internal/notify/message.go; internal/notify/notify_test.go | Recipients must be one plain address; control characters are removed from every value put in a message, so no header can be injected. |
 | V5.2.4 | Sanitization and Sandboxing | Pass | No `eval`/`new Function` in Go, web/dashboard/src, web/checkout/src (dom.ts), internal/checkout/assets/page.js (grep); dashboard CSP `script-src 'self'` (api/middleware.go); hosted pages nonce-only (checkout/pages.go) |  |
 | V5.2.5 | Sanitization and Sandboxing | Pass | Templates are compile-time constants: checkout/pages.go (embedded `templates/*.html`), api/sandbox.go; no user-supplied template text |  |
@@ -348,7 +336,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V7.1.3 | Log Content | Pass | internal/api/authapi.go, internal/auth/users.go (user.login_failed, user.locked, user.reauth_failed, user.mfa_failed, user.session_revoked); customer.pii_read; TestAuthenticationFailuresAreAudited, TestCustomerPIIReadsAreAudited | Failed logins, lockouts, failed second factors and unmasked PII reads are audited with account context (D-8). An unknown address is recorded as an HMAC. |
 | V7.1.4 | Log Content | Pass | common.go (UTC ts), request_id, route, status, ip on each line (server.log); request_logs rows with user_id/api_key_id for /v1 (middleware.go observe) | Access-log lines carry actor_type but not the actor id; request_logs carries it for 7 days. |
 | V7.2.1 | Log Processing | Pass | see V7.1.3 | Authentication decisions, successful and failed, are audited (D-8). |
-| V7.2.2 | Log Processing | Partial | 403 responses appear in the access log with error_code (middleware.go) | Access-control failures are logged without the actor id and are not in the audit log. |
+| V7.2.2 | Log Processing | Pass | internal/api/denials.go; TestAccessDenialsAreAudited, TestDenialLoopIsAggregated, TestDenialBudgets | Refused access by a user or API key is logged and audited as `access.denied` with actor, route and reason; repeats are aggregated. |
 | V7.3.1 | Log Protection | Pass | cmd/paymesh/common.go slog.NewJSONHandler (escapes CR/LF and control characters) | Verified: GET /v1/x%0d%0a{"level":"ERROR"} is logged as one line with \r\n escaped |
 | V7.3.3 | Log Protection | Pass | internal/audit (per-row HMAC under a KEK-wrapped audit key, gap detection, anchors); `paymesh audit anchor`, `paymesh audit verify --anchor`, hourly audit.anchor job; TestAuditRewriteWithRehashDetected, TestAuditTailDeletionDetectedByAnchor, TestAuditGapsNeedABrokenLink, TestAuditKeyLoss | A rewritten or re-chained row fails its MAC. Deleting the newest rows is detected against an anchor kept outside the database, so detection is bounded by the anchor interval (D-4). |
 | V7.3.4 | Log Protection | Pass | common.go (ts in UTC); cmd/paymesh/ops.go (doctor clock-skew check against the DB) | API created_at is rendered in the server's local zone (+05); that is not a log issue (info). |
@@ -363,18 +351,18 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V8.1.1 | General Data Protection | Pass | internal/httpx/httpx.go (no-store on JSON); internal/checkout/pages.go (no-store on pages); immutable only for hashed assets |  |
 | V8.1.2 | General Data Protection | Pass | internal/idempotency response_enc; customers.ScrubStoredResponses on erasure; TestSealedReplay, TestCustomerErasureRemovesPersonalDataEverywhere | The server-side response cache is encrypted and scrubbed on erasure (D-3). |
 | V8.1.3 | General Data Protection | Pass | Checkout uses one client secret (header PayMesh-Client-Secret or form field, pages.go); dashboard uses cookie + CSRF header only |  |
-| V8.1.4 | General Data Protection | Partial | internal/ratelimit (shared/configurable limits); deploy/compose/observability/prometheus/alerts.yml | There are no alerts on 401/403/429 spikes or abnormal request volume per IP or user. |
+| V8.1.4 | General Data Protection | Pass | deploy/compose/observability/prometheus/alerts.yml (group paymesh.security); tools/docscheck/alerts_test.go; docs/operations/runbooks/suspicious-activity.md | Alerts on spikes of failed authentication, lockouts, refused access and rate limiting. They need Prometheus; volume per address is limited, not alerted. |
 | V8.2.1 | Client-side Data Protection | Pass | as V8.1.1; dashboard index no-cache with no sensitive data |  |
-| V8.2.2 | Client-side Data Protection | Partial | internal/checkout/assets/page.js stores the checkout client secret in sessionStorage (`pm_cs:<session>`); dashboard stores nothing (web/dashboard/src/pages/pages.test.tsx) | The client secret is a bearer for that checkout session and readable by any script on the origin. |
+| V8.2.2 | Client-side Data Protection | Partial | internal/checkout/assets/page.js (`pm_cs:<session>`, `pm_pt:<payment>` in sessionStorage); dashboard stores nothing (web/dashboard/src/pages/pages.test.tsx) | The secret of an open checkout or payment page stays in that tab's sessionStorage until there is a result, so the page can be reopened. Only scripts of the PayMesh origin can read it. |
 | V8.2.3 | Client-side Data Protection | Pass | web/dashboard/src/lib/session.tsx (query and mutation caches cleared on logout or anonymous) |  |
-| V8.3.1 | Sensitive Private Data | Partial | Referrer-Policy `no-referrer`; app and proxy access logs without these query values (see V7.1.1) | Checkout client secrets and payment-page tokens still travel in query strings, so they stay in browser history (see V13.1.3). |
+| V8.3.1 | Sensitive Private Data | Partial | internal/checkout/access.go; internal/checkout/access_test.go; web/dashboard/e2e/checkout-links.spec.ts | Pages move the secret of a checkout link to an HttpOnly cookie and redirect to a URL without it; status polls use a header. The link itself still carries it, and browsers without cookies keep it in the address. |
 | V8.3.2 | Sensitive Private Data | Pass | DELETE /v1/customers/{id}: customers.Erase + payments.EraseCustomerData (internal/customers/erase.go, internal/payments/erase.go); exports (internal/exports); TestCustomerErasureRemovesPersonalDataEverywhere, TestEraseCustomerDataInBatches | Erasure covers the customer, payment details, checkout sessions, mandates, stored responses, request-log IPs and blocklist display values (D-3). Exceptions are listed in known-limitations (dispute evidence, exports until expiry, provider-side data). |
 | V8.3.3 | Sensitive Private Data | Process | spec §9.6 | PayMesh acts as processor; notice and consent are the merchant's job. The hosted pages show no privacy notice or link. |
 | V8.3.4 | Sensitive Private Data | Pass | docs/dev/IMPLEMENTATION_NOTES.md §10.14; spec §9.6 | Derived copies of personal data are identified with their protection and erasure rule. |
 | V8.3.5 | Sensitive Private Data | Pass | customer.pii_read audit event (internal/api/customers.go); TestCustomerPIIReadsAreAudited | Unmasked PII reads are audited in the same transaction and fail closed (D-8). |
 | V8.3.6 | Sensitive Private Data | Partial | adapters/sdk/secret.go Secret.Close zeroes | The DEK cache (internal/vault/vault.go) and LocalKEK bytes are never zeroed; Go GC limits what is possible. |
 | V8.3.7 | Sensitive Private Data | Pass | AES-256-GCM (vault.go); TestCiphertextCopiedToAnotherRowFailsAAD; backupcrypt TestTamperDetected |  |
-| V8.3.8 | Sensitive Private Data | Partial | retention.go (request logs, sandbox webhooks, unpaid checkout sessions after 30 days); idempotency.Purge; erasure on request | Customer records are kept until the merchant erases them; there is no automatic age-based purge of customers or payment details. |
+| V8.3.8 | Sensitive Private Data | Pass | internal/retention/customers.go, guests.go; internal/retention/customers_test.go; tenant setting `customer_retention_days` | A daily job erases customers, and payments without a customer, after a period the owner sets. It is off by default; the going-live checklist sets it. |
 
 ### V9 Communication
 
@@ -408,8 +396,8 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V11.1.4 | Business Logic Security | Pass | public page limits (TestPublicPageLimits); webhook tombstones and signed-only dedupe (TestInboundReplayIsDeduplicated); body read deadline (TestSlowBodyIsCutOff); return landing skips terminal attempts (TestReturnLandingRunsInquiryWithoutWebhook) | C-1, C-4, C-5 and C-8 are fixed. |
 | V11.1.5 | Business Logic Security | Pass | see V11.1.3, V11.1.4; TestSameStateWebhookKeepsProviderIDs, TestWebhookSuccessWithoutProviderIDIsInquired | The threat-model mitigations that were missing now exist: signed-only dedupe with tombstones (C-1), provider IDs never overwritten by a callback (C-2), daily refund limits (C-3), throttled inquiries (C-4). |
 | V11.1.6 | Business Logic Security | Partial | refund reservation under SELECT... FOR UPDATE + CHECK; TestConcurrentRefundsNeverExceedCaptured; TestPaymentLinkMaxUsesClosesEarlierSessions | When a link reaches `max_uses` its other open sessions are expired and Pay is refused on a used-up or inactive link (C-5). Payments already in flight when the link completes can still finish (known limitation). Mandate execution checks status without a lock (not reproduced). |
-| V11.1.7 | Business Logic Security | Partial | Alerts: PayMeshInboundWebhookInvalidSignatures, PayMeshUnknownOutcomesHigh, PayMeshReconciliationDiscrepancies (deploy/compose/observability/prometheus/alerts.yml); `payment.duplicate_detected` events | Nothing detects refund bursts, limit splitting by one user, replayed-webhook volume per connection, or repeated return-landing inquiries. |
-| V11.1.8 | Business Logic Security | Partial | Prometheus rules are operator-configurable (alerts.yml; Helm `prometheusRule`) | No rule for rate-limit (429) or authentication-failure spikes, though `paymesh_http_requests_total` carries the status. |
+| V11.1.7 | Business Logic Security | Pass | internal/anomaly; TestJudge, TestRefundBurst; deploy/compose/observability/prometheus/alerts.yml (group paymesh.security); tools/docscheck/alerts_test.go; docs/operations/runbooks/suspicious-activity.md | Unusual refund volume by count or value is audited, counted and e-mailed to the owners; alerts cover invalid or replayed webhooks, unknown outcomes and reconciliation discrepancies. |
+| V11.1.8 | Business Logic Security | Pass | internal/anomaly; TestJudge, TestRefundBurst; deploy/compose/observability/prometheus/alerts.yml (group paymesh.security); tools/docscheck/alerts_test.go; docs/operations/runbooks/suspicious-activity.md | Prometheus rules are configurable and alert on refund bursts and attack patterns. |
 
 ### V12 Files and Resources
 
@@ -426,7 +414,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V12.3.5 | File Execution | Pass | No OS command uses file metadata (only CLI pg_dump/pg_restore with operator paths) |  |
 | V12.3.6 | File Execution | Pass | PayMesh pages run only same-origin or nonce'd scripts (middleware.go, pages.go); no CDN; Go and npm dependencies pinned (go.sum, package-lock.json) | checkout.js on merchant pages loads provider SDKs from fixed provider origins, SRI only when supplied (web/checkout/src/provider-sdk.ts), by provider design. |
 | V12.4.1 | File Storage | Pass | Uploads stored encrypted in PostgreSQL (files/files.go; IMPLEMENTATION_NOTES §10.9), never under the served `embed.FS` |  |
-| V12.4.2 | File Storage | Partial | internal/files/files.go Service.Scan hook; type allow-list by content | Uploads pass through a Scan hook (a code extension point) before storage, but no scanner ships with PayMesh and no setting enables one (B-7). Uploads are never executed and no route serves them back; dispute evidence is forwarded only to the provider. |
+| V12.4.2 | File Storage | Pass | internal/files/clamav.go; internal/files/clamav_test.go; PAYMESH_CLAMAV_ADDR; `paymesh doctor` | With a clamd daemon configured every upload is scanned before it is stored, and refused when it cannot be scanned (B-7 fixed). Off by default; tested against a simulated clamd, not a real one. |
 | V12.5.1 | File Download | Pass | Only files present in the embedded build are served; missing files with an extension → 404 (api/static.go); dist holds no backup/temp/map files | `/dashboard/.gitkeep` (empty) is served; harmless. |
 | V12.5.2 | File Download | Pass | No route serves uploaded files (files/http.go); exports are attachments with nosniff |  |
 | V12.6.1 | SSRF Protection | Pass | Adapter egress allow-list per manifest (adapters/sdk/transport.go, HostAllowed); webhook destinations limited to public addresses, metadata always blocked, DNS pinned, no redirects/proxy (webhooks/ssrf.go); other outbound targets are operator-configured only (tracing/export.go, vault/kek.go) | See Not confirmed for IPv6-embedded literals. |
@@ -436,7 +424,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | Requirement | Section | Status | Evidence | Notes |
 |---|---|---|---|---|
 | V13.1.1 | Generic Web Service Security | Pass | One URL parser (net/url) for validation and dialling; the dialer re-resolves and re-checks the same host (webhooks/ssrf.go); adapter allow-list checks the outgoing request's own `URL.Hostname` (transport.go) |  |
-| V13.1.3 | Generic Web Service Security | Partial | App logs and request logs record the path only; the shipped proxies drop the values from access logs; Referrer-Policy `no-referrer` plus `<meta name="referrer">` | Checkout client secrets travel in URLs: the hosted page and payment-link redirect use `?client_secret=`, the public checkout-session endpoints accept `client_secret` as a query parameter, and the payment page uses `?token=`. They are short-lived and session-scoped. |
+| V13.1.3 | Generic Web Service Security | Partial | internal/checkout/access.go; internal/checkout/access_test.go; web/dashboard/e2e/checkout-links.spec.ts; shipped proxies drop the values from access logs | Checkout entry links carry a short-lived secret for one session, and the public checkout-session endpoints still accept `client_secret` as a query parameter. API keys and session tokens are never in URLs. |
 | V13.1.4 | Generic Web Service Security | Pass | internal/api/idem.go (checkout principals use the key namespace `cs:<session>:`); TestCheckoutIdempotencyNamespace | Anonymous checkout callers can no longer squat on or probe the merchant's Idempotency-Keys (B-1). |
 | V13.1.5 | Generic Web Service Security | Pass | internal/api/route.go readBody; TestAPIBodiesMustBeJSON, TestCookieRoutesRefuseCrossSite, TestFindPAN | Non-JSON bodies are refused with 415 and the card-number filter scans every body (B-2); cookie routes refuse cross-site requests (B-3). |
 | V13.2.1 | RESTful Web Service | Pass | Method-specific ServeMux patterns; others get 405 + Allow in the JSON envelope (api/server.go); TRACE → 405. Test TestUnknownRouteAndWrongMethodUseEnvelope; role/scope per method: TestRBACRouteEnforcement |  |
@@ -472,7 +460,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V14.4.5 | HTTP Security Headers | Pass | internal/checkout/pages.go; internal/api/middleware.go | Hosted pages send `max-age=63072000; includeSubDomains` (C-11). |
 | V14.4.6 | HTTP Security Headers | Pass | internal/api/middleware.go (`no-referrer`); deploy/caddy/Caddyfile and deploy/nginx/paymesh.conf add a header only when PayMesh did not | The proxies no longer override the app's Referrer-Policy (C-11). |
 | V14.4.7 | HTTP Security Headers | Pass | `frame-ancestors 'none'` + `X-Frame-Options: DENY` on every response observed |  |
-| V14.5.1 | HTTP Request Header Validation | Partial | Unregistered methods get 405 with `Allow` (TRACE/PUT/DELETE/PATCH on /v1/payments, TRACE /, POST /dashboard/, GET /hooks/...); OPTIONS answered only on CORS routes | 405s are not logged or alerted distinctly. |
+| V14.5.1 | HTTP Request Header Validation | Pass | Unregistered methods get 405 with `Allow`; `paymesh_http_method_not_allowed_total`; alert PayMeshMethodNotAllowedSpike | Refused methods are in the access log, counted and alerted on. |
 | V14.5.2 | HTTP Request Header Validation | Pass | internal/api/sandbox.go (simulator: Origin next to an HMAC form token); internal/api/route.go crossSite (login, logout, invitation acceptance: Sec-Fetch-Site, then Origin, next to the JSON-only body rule); dashboard X-CSRF-Token (TestDashboardCSRF) | Origin and Sec-Fetch-Site are used only as a defence against cross-site requests from browsers, never as authentication or authorisation; each use sits next to another control. |
 | V14.5.3 | HTTP Request Header Validation | Partial | CORS only on checkout client-secret routes (internal/api/policy.go); merchant API preflight -> 405, no ACAO | Checkout routes answer `Access-Control-Allow-Origin: *` (any origin, including `null`), by design (IMPLEMENTATION_NOTES §9); no credentials are allowed, so no cookie-bearing cross-origin read is possible. |
 | V14.5.4 | HTTP Request Header Validation | Pass | X-Forwarded-For / X-Forwarded-Proto honoured only from PAYMESH_TRUSTED_PROXIES (internal/api/middleware.go) |  |

@@ -158,12 +158,28 @@ func SetScope(ctx context.Context, tx Tx, s Scope) error {
 	return err
 }
 
+// KeepUpdatedAt makes the updates of this transaction leave updated_at as it is. It is for
+// rewrites that are no activity of the record, such as re-encryption: retention periods count
+// from updated_at.
+func KeepUpdatedAt(ctx context.Context, tx Tx) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('app.keep_updated_at', 'on', true)`)
+	return err
+}
+
 func (d *DB) run(ctx context.Context, opts pgx.TxOptions, fn func(tx Tx) error) error {
 	const maxRetries = 3
 	var err error
 	for i := 0; i < maxRetries; i++ {
-		err = pgx.BeginTxFunc(ctx, d.Pool, opts, fn)
-		if err == nil || !retryable(err) || ctx.Err() != nil {
+		var hooked *hookTx
+		err = pgx.BeginTxFunc(ctx, d.Pool, opts, func(tx Tx) error {
+			hooked = &hookTx{Tx: tx}
+			return fn(hooked)
+		})
+		if err == nil {
+			hooked.committed()
+			return nil
+		}
+		if !retryable(err) || ctx.Err() != nil {
 			return err
 		}
 		time.Sleep(time.Duration(10*(i+1)) * time.Millisecond)

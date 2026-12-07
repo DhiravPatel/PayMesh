@@ -15,6 +15,30 @@
   function load(key) {
     try { return window.sessionStorage.getItem(key); } catch (e) { return null; }
   }
+  function drop(key) {
+    try { window.sessionStorage.removeItem(key); } catch (e) { /* storage disabled */ }
+  }
+
+  // The secret of the open page, for this tab only and only until there is a result. The page
+  // cookie normally reopens the page; this covers a cookie that expired or was deleted while the
+  // customer was in another app. The secret goes out in the URL once and the server redirects to
+  // the clean URL, so it does not enter the history. It is dropped first and stored again only by
+  // a page that loaded: there is no loop.
+  var secretKey = d.sessionId ? 'pm_cs:' + d.sessionId : 'pm_pt:' + (d.paymentId || '');
+  if (d.kind === 'lost') {
+    var kept = load(secretKey);
+    drop(secretKey);
+    if (kept && d.reloadHref) {
+      window.location.replace(d.reloadHref + (d.reloadHref.indexOf('?') < 0 ? '?' : '&') +
+        (d.sessionId ? 'client_secret' : 'token') + '=' + encodeURIComponent(kept));
+    }
+    return;
+  }
+  if (d.done) {
+    drop(secretKey);
+  } else if (d.clientSecret) {
+    store(secretKey, d.clientSecret);
+  }
 
   // Move focus to the page heading after a server-side state change (screen readers announce it).
   var heading = document.querySelector('.pm-heading');
@@ -23,18 +47,12 @@
   }
   store('pm_focus', '1');
 
-  // Remember the client secret of this tab's session, so the payment page can offer
-  // "Try another payment method" after a failed redirect payment.
-  if (d.sessionId && d.clientSecret) {
-    store('pm_cs:' + d.sessionId, d.clientSecret);
-  }
+  // "Try another payment method" after a failed redirect payment, in the tab that opened the
+  // session (elsewhere its page could not be opened).
   var again = document.getElementById('pm-again');
-  if (again) {
-    var secret = load('pm_cs:' + again.getAttribute('data-session-id'));
-    if (secret) {
-      again.setAttribute('href', again.getAttribute('data-href') + '?client_secret=' + encodeURIComponent(secret));
-      again.hidden = false;
-    }
+  if (again && load('pm_cs:' + again.getAttribute('data-session-id'))) {
+    again.setAttribute('href', again.getAttribute('data-href'));
+    again.hidden = false;
   }
 
   // Continue to the provider automatically, once per next action (Back returns here without a loop).

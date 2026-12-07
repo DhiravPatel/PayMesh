@@ -25,7 +25,7 @@ func TestDecodeBytesRejectsNUL(t *testing.T) {
 			t.Fatalf("DecodeBytes(%s) = %v, want invalid_request", body, err)
 		}
 	}
-	for _, body := range []string{`{"email":"\\u0000"}`, `{"email":"\\\\u0000"}`, `{"email":"\u0001"}`} {
+	for _, body := range []string{`{"email":"\\u0000"}`, `{"email":"\\\\u0000"}`} {
 		if err := DecodeBytes([]byte(body), &v); err != nil {
 			t.Fatalf("DecodeBytes(%s) = %v, want ok", body, err)
 		}

@@ -130,7 +130,7 @@ Other:
 
 ```
 POST   /hooks/{provider_code}/{connection_id}     inbound provider webhooks
-GET    /checkout/{cs_id}?client_secret=...        hosted checkout page
+GET    /checkout/{cs_id}?client_secret=...        hosted checkout page (entry link; continues without the secret, §10.16)
 GET    /checkout/return/{attempt_id}              return landing (never authoritative, REQ-WHI-003)
 GET    /checkout/v1/checkout.js                   checkout.js bundle
 GET    /pay/{payment_link_id}                     payment link landing
@@ -1351,3 +1351,49 @@ Migration 0016. Closes the ASVS L2 findings that need code rather than an operat
   unless `PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false`.
 - With e-mail on, live payment links with `customer_notify.email` are sent to the customer, at
   most 500 an hour per tenant.
+
+### 10.16 Abuse detection, checkout secrets and data lifecycle
+
+Migrations 0017 and 0018.
+
+- **Refused access** (`internal/api/denials.go`): audited as `access.denied` {route, code, count,
+  reason?, since?} in the caller's own tenant. Writing is asynchronous; repeats are aggregated.
+- **Refund bursts** (`internal/anomaly`): a job compares the last hour with the busy hours of the
+  previous 28 days, by count and by value per currency, and writes `security.refund_burst`. Live
+  bursts are e-mailed to the owners.
+- **Reused TOTP codes** are audited with reason `totp_reused` and e-mailed to the account.
+- **Lockout per browser**: wrong passwords from elsewhere no longer lock out a browser the user
+  signed in from before; it has its own counter (`user_known_devices`).
+- **Checkout secrets** (`internal/checkout/access.go`): the page moves the secret from the URL to a
+  cookie limited to that page. One extra redirect tests for cookies, so browsers without them
+  still pay. The cookie only opens the page: a payment needs the secret in the form body or header.
+- **Return domains** (`return_url_domains`): checked at creation and again before a redirect. A
+  domain removed later never blocks a payment; the customer sees PayMesh's result page.
+- **Upload scanning** (`internal/files/clamav.go`): fails closed. An infected file is audited as
+  `file.rejected`.
+- **Customer retention** (`internal/retention`): the daily `retention.customers` job erases
+  inactive customers with the code of `DELETE /v1/customers/{id}`, then the personal data of old
+  payments without a customer (`payments.guest_erased_at`, audited as
+  `payments.personal_data_erased`). A change of the period waits 24 hours. Each customer is checked
+  again with its row and saved methods locked. `customers.erase_copies` completes an interrupted
+  erasure.
+- **Re-encryption** after a key rotation keeps `updated_at` (`db.KeepUpdatedAt`), because retention
+  counts from it, and is a compare-and-set, so it cannot bring back erased data.
+- **Metrics**: every name in `internal/metrics/names.go` is exported (before, most had no samples,
+  so their alerts could not fire). State changes are counted through `db.AfterCommit`;
+  `internal/backlog` samples the database gauges every 15 s. `tools/docscheck` fails when a metric
+  is never registered or a rule uses a label it does not have.
+- **Text rules** (`internal/httpx`): strings must be valid UTF-8 without control characters (tab
+  and line breaks are allowed), bidirectional overrides or noncharacters.
+
+**Changes clients and operators notice**
+
+- Production refuses to start as a superuser or `BYPASSRLS` database role, unless
+  `PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE=false`.
+- JSON strings with the characters above answer `400`.
+- Alerts that were silent can now fire. A Helm installation that scales workers on queue length
+  needs the new prometheus-adapter query `sum(max by (kind) (paymesh_jobs_pending))`.
+- Migration 0018 blocks writes to `payments` while it builds indexes; large installations can build
+  them first ([upgrading](../guides/upgrading.md#migrations-that-build-indexes)).
+- Custom proxies must allow 1100 KiB on `/v1/admin/files` (the shipped ones refused uploads above
+  256 KiB), must not cache checkout pages, and must not log `Location` and `Set-Cookie`.

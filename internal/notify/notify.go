@@ -1,6 +1,7 @@
 // Package notify sends PayMesh's e-mail: invitations, password reset links, security notices
-// to users (ASVS V2.2.3, V2.5.5), webhook endpoint auto-disable notices to tenant owners (spec
-// 07 §7.2.3) and payment-link requests to customers (spec 04 §4.7 customer_notify).
+// to users (ASVS V2.2.3, V2.5.5), webhook endpoint auto-disable notices (spec 07 §7.2.3) and
+// unusual refund activity notices (ASVS V11.1.8) to tenant owners, and payment-link requests to
+// customers (spec 04 §4.7 customer_notify).
 //
 // Delivery is durable and asynchronous: Enqueue (and the typed helpers) add a "notify.email"
 // job inside the caller's transaction, so a notice is queued only if the change that caused it

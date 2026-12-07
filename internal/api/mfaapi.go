@@ -183,6 +183,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
 	switch {
 	case err == nil:
 	case errors.Is(err, auth.ErrResetInvalid):
+		s.sec.authFailure("password_reset", "invalid_token")
 		return invalid
 	case errors.Is(err, auth.ErrWeakPassword):
 		return passwordRefused(err, "password")

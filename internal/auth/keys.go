@@ -37,6 +37,13 @@ var (
 	ErrKeyRolled = errors.New("API key was already rolled")
 )
 
+// IPNotAllowedError is ErrIPNotAllowed with the key it is about: a valid key used from an address
+// its allowlist refuses may have leaked, so the refusal is recorded under that key.
+type IPNotAllowedError struct{ Key *Principal }
+
+func (*IPNotAllowedError) Error() string { return ErrIPNotAllowed.Error() }
+func (*IPNotAllowedError) Unwrap() error { return ErrIPNotAllowed }
+
 // Keys manages API keys.
 type Keys struct {
 	DB     *db.DB
@@ -243,20 +250,21 @@ func (k *Keys) Authenticate(ctx context.Context, raw string, ip netip.Addr) (*Pr
 	if revoked != nil && !revoked.After(now) || expires != nil && !expires.After(now) || tenantStatus != "active" {
 		return nil, ErrKeyExpired
 	}
+	p := &Principal{Kind: KindAPIKey, TenantID: tenant, Environment: env, KeyID: id, KeyKind: kind, Scopes: scopes}
 	if len(allow) > 0 {
 		okIP := false
-		for _, p := range allow {
-			if ip.IsValid() && p.Contains(ip.Unmap()) {
+		for _, n := range allow {
+			if ip.IsValid() && n.Contains(ip.Unmap()) {
 				okIP = true
 				break
 			}
 		}
 		if !okIP {
-			return nil, ErrIPNotAllowed
+			return nil, &IPNotAllowedError{Key: p}
 		}
 	}
 	k.touch(ctx, id)
-	return &Principal{Kind: KindAPIKey, TenantID: tenant, Environment: env, KeyID: id, KeyKind: kind, Scopes: scopes}, nil
+	return p, nil
 }
 
 // rekey rewrites a verifier keyed by the previous pepper under the current one. The caller

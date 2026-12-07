@@ -27,7 +27,7 @@ them from a role of that name when it exists.
 
 | Check | Result |
 |---|---|
-| database role is subject to row-level security | **FAIL** when the role is a superuser or has `BYPASSRLS`. In production `paymesh serve` also logs this at `ERROR` on every start (it still starts, so an existing installation keeps running while you fix it). |
+| database role is subject to row-level security | **FAIL** when the role is a superuser or has `BYPASSRLS`. In production `paymesh serve` also refuses to start with it (`PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE`) |
 | database role does not own the PayMesh tables | warning when the role owns `audit_events` (directly or through membership) |
 | database connection verifies the server certificate | warning, see [TLS](#tls-to-postgresql) |
 

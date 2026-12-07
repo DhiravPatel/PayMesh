@@ -387,7 +387,9 @@ func (s *Service) submit(r *http.Request, conn *registry.Conn, dp sdk.DisputePro
 	}
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	start := time.Now()
 	obs, err := dp.SubmitEvidence(pctx, s.reg.SDKConn(conn), req)
+	registry.ObserveCall(conn.AdapterCode, "submit_evidence", start, err)
 	if err != nil {
 		ae := sdk.AsAdapterError(err)
 		definitive := ae.ReachedProvider == sdk.ReachNo || ae.NotProcessed

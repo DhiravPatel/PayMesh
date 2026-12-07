@@ -157,6 +157,15 @@ func ValidURL(raw string, env string) bool {
 	return u.Scheme == "http" && env == "test" && (h == "localhost" || h == "127.0.0.1" || h == "::1")
 }
 
+// CheckReturnDomain refuses a return_url outside the domains the account allows
+// (settings.return_url_domains, ASVS V5.1.5). Empty means none was given.
+func CheckReturnDomain(t *tenant.Tenant, raw, env string) error {
+	if raw == "" || t.Settings.AllowsReturnURL(raw, env) {
+		return nil
+	}
+	return apierr.Invalid("return_url", "the domain of return_url is not in this account's allowed return domains (settings.return_url_domains)")
+}
+
 func (e *Engine) validate(p *CreateParams, s db.Scope, t *tenant.Tenant) error {
 	if err := sdk.ValidateAmount(p.Amount); err != nil || p.Amount <= 0 {
 		return apierr.Param("amount_invalid", "amount", "amount must be a positive integer in minor units")
@@ -206,6 +215,13 @@ func (e *Engine) validate(p *CreateParams, s db.Scope, t *tenant.Tenant) error {
 	}
 	if p.ReturnURL != "" && !ValidURL(p.ReturnURL, s.Environment) {
 		return apierr.Invalid("return_url", "return_url must be an https URL")
+	}
+	// The session's return_url was checked when the merchant created the session: a domain removed
+	// since must not stop the customer from paying (the hosted page re-checks before it links there).
+	if p.CheckoutSessionID == "" {
+		if err := CheckReturnDomain(t, p.ReturnURL, s.Environment); err != nil {
+			return err
+		}
 	}
 	if p.CancelURL != "" && !ValidURL(p.CancelURL, s.Environment) {
 		return apierr.Invalid("cancel_url", "cancel_url must be an https URL")
@@ -362,7 +378,7 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 			}
 		}
 		if pay.Method != nil && pay.Method.Card != nil && pay.Method.Card.Token != "" {
-			tok, err := e.Customers.ResolveToken(ctx, tx, s, pay.Method.Card.Token)
+			tok, err := e.Customers.ResolveTokenForShare(ctx, tx, s, pay.Method.Card.Token)
 			if errors.Is(err, customers.ErrNotFound) {
 				return apierr.Param("resource_missing", "payment_method.card.token", "no such payment method: '%s'", pay.Method.Card.Token)
 			}
@@ -480,6 +496,9 @@ func insertPayment(ctx context.Context, tx db.Tx, p *Payment) error {
 		string(p.MethodType()), method, p.CustomerID, p.MandateID, p.MandateRole, p.TokenID, p.CheckoutSessionID, p.RoutingPolicyID,
 		ro, p.Description, p.StatementDescriptor, p.ReturnURL, p.CancelURL, p.SetupFutureUsage, p.Channel, p.DetailsEnc,
 		p.ExpiresAt, jsonb(p.Metadata), p.CreatedAt)
+	if err == nil {
+		countPaymentCreated(tx, p)
+	}
 	return err
 }
 
@@ -561,6 +580,9 @@ func (e *Engine) confirmPayment(ctx context.Context, s db.Scope, id string, cp C
 	if cp.ReturnURL != "" && !ValidURL(cp.ReturnURL, s.Environment) {
 		return nil, apierr.Invalid("return_url", "return_url must be an https URL")
 	}
+	if err := CheckReturnDomain(t, cp.ReturnURL, s.Environment); err != nil {
+		return nil, err
+	}
 	err = e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 		p, err := loadPayment(ctx, tx, s, id, true)
 		if err != nil {
@@ -587,7 +609,7 @@ func (e *Engine) confirmPayment(ctx context.Context, s db.Scope, id string, cp C
 		}
 		if cp.Method != nil {
 			if cp.Method.Card != nil && cp.Method.Card.Token != "" {
-				tok, err := e.Customers.ResolveToken(ctx, tx, s, cp.Method.Card.Token)
+				tok, err := e.Customers.ResolveTokenForShare(ctx, tx, s, cp.Method.Card.Token)
 				if err != nil {
 					return apierr.Param("resource_missing", "payment_method.card.token", "no such payment method: '%s'", cp.Method.Card.Token)
 				}

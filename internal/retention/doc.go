@@ -16,7 +16,13 @@
 //   - simulated provider state of the test environment (sandbox_webhooks after 30 days,
 //     settled sandbox_objects after 90 days);
 //   - checkout sessions that expired or were cancelled without any payment, 30 days after
-//     their expiry.
+//     their expiry;
+//   - failed e-mail and password reset jobs, 30 days after they failed.
+//
+// A daily job (retention.customers) erases customers without activity for the tenant's
+// customer_retention_days (CustomerRetention), through the same Eraser as
+// DELETE /v1/customers/{id}. It then removes the personal data of equally old payments that name
+// no customer, and the contacts of old payment links.
 //
 // Payments, attempts, refunds, disputes, events, webhook deliveries, inbound payloads and
 // audit events are retained by their owning packages. A sweep stops after Config.Budget and

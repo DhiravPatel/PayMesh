@@ -41,6 +41,13 @@ type Config struct {
 	// Default true in production, false in development; turn it off only for a private network
 	// the operator trusts (PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false).
 	DatabaseRequireVerifiedTLS bool
+	// DatabaseRequireRestrictedRole refuses to serve with a database role that is a superuser or
+	// has BYPASSRLS: tenant isolation and the append-only audit tables would not bind it
+	// (PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE; default true in production).
+	DatabaseRequireRestrictedRole bool
+	// ClamAVAddr is the clamd daemon that scans uploads (PAYMESH_CLAMAV_ADDR): host:port or
+	// unix:/path/to/socket. Empty: uploads are not scanned.
+	ClamAVAddr string
 
 	KEKProvider     string
 	MasterKeyFile   string
@@ -268,6 +275,17 @@ func Load(o Options) (*Config, error) {
 	c.DatabaseMaxConns = int32(l.integer("DATABASE_MAX_CONNS", 20, 2, 1000))
 	c.DatabaseTLSProblem = databaseTLSProblem(c.DatabaseURL, getenv)
 	c.DatabaseRequireVerifiedTLS = l.boolean("DATABASE_REQUIRE_VERIFIED_TLS", c.EnvironmentMode == "production")
+	c.DatabaseRequireRestrictedRole = l.boolean("DATABASE_REQUIRE_RESTRICTED_ROLE", c.EnvironmentMode == "production")
+	c.ClamAVAddr = strings.TrimSpace(l.get("CLAMAV_ADDR", ""))
+	if a := c.ClamAVAddr; a != "" {
+		if path, ok := strings.CutPrefix(a, "unix:"); ok {
+			if !strings.HasPrefix(path, "/") {
+				l.fail("PAYMESH_CLAMAV_ADDR: unix: needs an absolute socket path, got %q", a)
+			}
+		} else if host, port, err := net.SplitHostPort(a); err != nil || host == "" || port == "" {
+			l.fail("PAYMESH_CLAMAV_ADDR: must be host:port or unix:/path/to/socket, got %q", a)
+		}
+	}
 
 	if !o.RequireDatabaseOnly {
 		base := l.get("PUBLIC_BASE_URL", "")
@@ -531,10 +549,12 @@ func (c *Config) Redacted() map[string]string {
 		"KEK_PROVIDER": c.KEKProvider, "MASTER_KEY_FILE": c.MasterKeyFile, "MASTER_KEY": red(len(c.MasterKey) > 0),
 		"VAULT_ADDR": c.VaultAddr, "VAULT_TRANSIT_KEY": c.VaultTransitKey, "VAULT_TOKEN": red(c.VaultToken != ""),
 		"SECRET_PEPPER": red(len(c.SecretPepper) > 0), "SECRET_PEPPER_PREVIOUS": red(len(c.SecretPepperPrevious) > 0),
-		"SESSION_SECURE_COOKIE":         strconv.FormatBool(c.SessionSecureCookie),
-		"DATABASE_REQUIRE_VERIFIED_TLS": strconv.FormatBool(c.DatabaseRequireVerifiedTLS),
-		"WEBAUTHN_RP_ID":                c.WebAuthnRPID,
-		"EMAIL_TRANSPORT":               c.EmailTransport, "EMAIL_FROM": c.EmailFrom, "EMAIL_FILE_DIR": c.EmailFileDir,
+		"SESSION_SECURE_COOKIE":            strconv.FormatBool(c.SessionSecureCookie),
+		"DATABASE_REQUIRE_VERIFIED_TLS":    strconv.FormatBool(c.DatabaseRequireVerifiedTLS),
+		"DATABASE_REQUIRE_RESTRICTED_ROLE": strconv.FormatBool(c.DatabaseRequireRestrictedRole),
+		"CLAMAV_ADDR":                      c.ClamAVAddr,
+		"WEBAUTHN_RP_ID":                   c.WebAuthnRPID,
+		"EMAIL_TRANSPORT":                  c.EmailTransport, "EMAIL_FROM": c.EmailFrom, "EMAIL_FILE_DIR": c.EmailFileDir,
 		"SMTP_ADDR": c.SMTPAddr, "SMTP_USERNAME": c.SMTPUsername, "SMTP_PASSWORD": red(c.SMTPPassword != ""), "SMTP_TLS": c.SMTPTLS,
 		"SESSION_IDLE_TIMEOUT": c.SessionIdleTimeout.String(), "SESSION_MAX_AGE": c.SessionMaxAge.String(),
 		"PASSWORD_BREACH_CHECK": c.PasswordBreachCheck, "REDIS_URL": red(c.RedisURL != ""), "RABBITMQ_URL": red(c.RabbitMQURL != ""),
