@@ -17,9 +17,9 @@ sqlc is a means to that end.
 
 ## Decision
 
-- Each module has store files (for example `internal/payments/store.go`) containing SQL as Go
-  string **constants** and calling pgx v5 with positional parameters (`$1`, `$2`, ...). Values are
-  never interpolated into SQL text.
+- Each module keeps its SQL in its own Go files (for example `internal/payments/model.go`) as Go
+  string **constants** and literals, and calls pgx v5 with positional parameters (`$1`, `$2`,
+  ...). Values are never interpolated into SQL text.
 - Dynamic list filters are built from a fixed set of constant SQL fragments selected by code, with
   every value passed as a parameter; column names and sort orders come from allowlists, never
   from request input.

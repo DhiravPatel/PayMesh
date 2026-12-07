@@ -63,11 +63,15 @@ config:
   inboundPayloadRetention: 720h
   # -- PAYMESH_TRUSTED_PROXIES: CIDRs of the ingress controller / load balancer allowed to set X-Forwarded-For.
   trustedProxies: ""
+  # -- PAYMESH_RATE_LIMIT_STORE: postgres (default here) shares the API and sign-in rate limits between all
+  # api replicas through PostgreSQL (one small statement per limited request; per-pod fallback if the database
+  # is slow). memory keeps them per pod, so N replicas allow N times the configured limits.
+  rateLimitStore: postgres
   # -- PAYMESH_SESSION_SECURE_COOKIE.
   sessionSecureCookie: true
-  # -- PAYMESH_REDIS_URL (optional accelerator; never required for correctness).
+  # -- PAYMESH_REDIS_URL (not used by this release: PayMesh logs that it is ignored).
   redisUrl: ""
-  # -- PAYMESH_RABBITMQ_URL (optional fan-out).
+  # -- PAYMESH_RABBITMQ_URL (not used by this release: PayMesh logs that it is ignored).
   rabbitmqUrl: ""
   # -- PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT, e.g. http://otel-collector.observability:4318.
   otlpEndpoint: ""

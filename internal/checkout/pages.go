@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -165,6 +166,7 @@ type actionView struct {
 	Type, Heading string
 	IntentURL     template.URL // validated upi: URL
 	AppLinks      []appLink
+	Simulator     string // test mode only: path of the sandbox simulator page on this server
 	QR            *qrView
 	Payload       string
 	VPAMasked     string
@@ -489,6 +491,9 @@ func (s *Service) actionView(v *pageView, t *tenant.Tenant, p *payments.Object, 
 					a.AppLinks = append(a.AppLinks, appLink{Name: displayName(k), URL: u})
 				}
 			}
+			if env == "test" {
+				a.Simulator = sandboxSimulatorPath(na.UPIIntent.AppSpecificURLs["sandbox"])
+			}
 		}
 		exp = p.ExpiresAt
 	case sdk.NextActionUPIQR:
@@ -581,6 +586,28 @@ func safeAppURL(raw string, upiOnly bool) (template.URL, bool) {
 		return "", false
 	}
 	return template.URL(raw), true //nolint:gosec // G203: scheme allow-listed above; attribute-escaped by html/template
+}
+
+// sandboxSimPathRe matches the sandbox adapter's UPI simulator page on this server.
+var sandboxSimPathRe = regexp.MustCompile(`^/sandbox/upi/sbx_[a-z]+_[0-9a-f]{8,64}$`)
+
+// sandboxSimulatorPath returns the path of the sandbox simulator page that the sandbox
+// adapter offers as its "sandbox" app link, or "". In test mode there is no real UPI app to
+// approve in, so the hosted page links to the simulator instead. Only the path is kept: the
+// simulator is served by this server, so the link stays on this origin whatever host the
+// adapter's base URL names, and nothing else (another host, a query, credentials) gets through.
+func sandboxSimulatorPath(raw string) string {
+	if raw == "" || len(raw) > 2048 {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	if !sandboxSimPathRe.MatchString(u.Path) {
+		return ""
+	}
+	return u.Path
 }
 
 // safeRedirect accepts provider redirect URLs over https (http only in test mode, for the

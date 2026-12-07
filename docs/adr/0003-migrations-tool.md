@@ -38,8 +38,9 @@ Implement a small migration runner inside the binary:
 - Checksums of applied migrations are verified on every run; a changed file fails closed.
 - `paymesh migrate status` prints applied and pending versions; the binary knows its expected
   version, which `/health/ready` compares.
-- `paymesh migrate down-to <v>` is accepted only when `PAYMESH_ENVIRONMENT_MODE=development` and
-  uses optional `.down.sql` files kept for development.
+- `paymesh migrate down-to <v>` exists but refuses in every mode (exit status 2): migrations are
+  forward-only and no `.down.sql` files are kept. Rolling back means restoring the pre-upgrade
+  backup and running the previous release.
 
 ## Consequences
 

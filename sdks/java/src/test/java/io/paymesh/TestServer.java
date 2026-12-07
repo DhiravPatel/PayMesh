@@ -14,20 +14,28 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/** Scripted local HTTP server: replays queued responses and records every request. */
+/**
+ * Scripted local HTTP server: replays queued responses and records every request. Handlers run on
+ * their own threads, so a delayed reply does not hold up the next (retried) request.
+ */
 final class TestServer implements AutoCloseable {
   static final class Reply {
     final int status;
     final String body;
     final Map<String, String> headers;
     final boolean drop;
+    final long delayMillis;
+    long stallBodyMillis;
 
-    Reply(int status, String body, Map<String, String> headers, boolean drop) {
+    Reply(int status, String body, Map<String, String> headers, boolean drop, long delayMillis) {
       this.status = status;
       this.body = body;
       this.headers = headers;
       this.drop = drop;
+      this.delayMillis = delayMillis;
     }
   }
 
@@ -52,12 +60,14 @@ final class TestServer implements AutoCloseable {
   }
 
   private final HttpServer server;
+  private final ExecutorService executor = Executors.newCachedThreadPool();
   private final Deque<Reply> replies = new ArrayDeque<>();
   final List<Recorded> requests = Collections.synchronizedList(new ArrayList<>());
 
   TestServer() throws IOException {
     server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
     server.createContext("/", this::handle);
+    server.setExecutor(executor);
     server.start();
   }
 
@@ -66,14 +76,32 @@ final class TestServer implements AutoCloseable {
   }
 
   TestServer json(int status, String body, String... headerPairs) {
+    return reply(status, "application/json", body, 0, headerPairs);
+  }
+
+  /** A JSON reply sent only after {@code delayMillis} (to trigger client timeouts). */
+  TestServer delayed(long delayMillis, int status, String body) {
+    return reply(status, "application/json", body, delayMillis);
+  }
+
+  /** Sends the status line, headers and half of the body at once, then stalls before the rest. */
+  TestServer stallBody(long stallMillis, int status, String body) {
+    reply(status, "application/json", body, 0);
+    synchronized (replies) {
+      replies.peekLast().stallBodyMillis = stallMillis;
+    }
+    return this;
+  }
+
+  TestServer reply(int status, String contentType, String body, long delayMillis, String... headerPairs) {
     Map<String, String> h = new LinkedHashMap<>();
-    h.put("Content-Type", "application/json");
+    h.put("Content-Type", contentType);
     h.put("PayMesh-Request-Id", "req_hdr");
     for (int i = 0; i + 1 < headerPairs.length; i += 2) {
       h.put(headerPairs[i], headerPairs[i + 1]);
     }
     synchronized (replies) {
-      replies.add(new Reply(status, body, h, false));
+      replies.add(new Reply(status, body, h, false, delayMillis));
     }
     return this;
   }
@@ -85,7 +113,7 @@ final class TestServer implements AutoCloseable {
   /** Closes the connection without sending a response. */
   TestServer drop() {
     synchronized (replies) {
-      replies.add(new Reply(0, null, null, true));
+      replies.add(new Reply(0, null, null, true, 0));
     }
     return this;
   }
@@ -104,7 +132,16 @@ final class TestServer implements AutoCloseable {
       r = replies.poll();
     }
     if (r == null) {
-      r = new Reply(500, "{\"error\":{\"type\":\"api_error\",\"code\":\"no_reply_queued\"}}", Collections.emptyMap(), false);
+      r = new Reply(500, "{\"error\":{\"type\":\"api_error\",\"code\":\"no_reply_queued\"}}", Collections.emptyMap(), false, 0);
+    }
+    if (r.delayMillis > 0) {
+      try {
+        Thread.sleep(r.delayMillis);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        ex.close();
+        return;
+      }
     }
     if (r.drop) {
       ex.close(); // no response headers: the server closes the connection
@@ -114,12 +151,27 @@ final class TestServer implements AutoCloseable {
     r.headers.forEach((k, v) -> ex.getResponseHeaders().add(k, v));
     ex.sendResponseHeaders(r.status, out.length == 0 ? -1 : out.length);
     try (OutputStream os = ex.getResponseBody()) {
-      os.write(out);
+      if (r.stallBodyMillis > 0) {
+        os.write(out, 0, out.length / 2);
+        os.flush();
+        try {
+          Thread.sleep(r.stallBodyMillis);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return;
+        }
+        os.write(out, out.length / 2, out.length - out.length / 2);
+      } else {
+        os.write(out);
+      }
+    } catch (IOException e) {
+      // the client gave up (timeout) and closed the connection
     }
   }
 
   @Override
   public void close() {
     server.stop(0);
+    executor.shutdownNow();
   }
 }

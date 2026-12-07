@@ -87,7 +87,7 @@ func usage(w io.Writer) {
 		fmt.Fprintf(w, "  %-12s %s\n", c.name, c.summary)
 	}
 	fmt.Fprintf(w, "\nRun 'paymesh <command> -h' for the command's flags. Configuration: environment variables\n"+
-		"PAYMESH_* or paymesh.yaml (docs/operations/configuration.md).\n")
+		"PAYMESH_* or paymesh.yaml (docs/reference/configuration.md).\n")
 }
 
 func main() {

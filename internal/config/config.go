@@ -53,6 +53,13 @@ type Config struct {
 
 	SandboxEnabled bool
 
+	// RateLimitStore is where API and sign-in rate-limit buckets live: "memory" (per process) or
+	// "postgres" (shared by every API replica).
+	RateLimitStore string
+	// RateLimitWrite and RateLimitRead are the per-tenant, per-environment API limits (04 §4.1.5,
+	// "self-hosted operators configure limits"): sustained requests per second and burst.
+	RateLimitWrite, RateLimitRead RateLimit
+
 	TrustedProxies []netip.Prefix
 	OTLPEndpoint   string
 
@@ -88,6 +95,9 @@ type loader struct {
 	source map[string]string
 	errs   []string
 }
+
+// RateLimit is a token bucket in whole requests: RPS sustained per second, Burst capacity.
+type RateLimit struct{ RPS, Burst int }
 
 func (l *loader) get(name, def string) string {
 	if v := l.env("PAYMESH_" + name); v != "" {
@@ -284,6 +294,14 @@ func Load(o Options) (*Config, error) {
 		}
 		c.InboundPayloadRetention = l.duration("INBOUND_PAYLOAD_RETENTION", 720*time.Hour)
 		c.SandboxEnabled = l.boolean("SANDBOX_ENABLED", c.EnvironmentMode == "development")
+		c.RateLimitStore = strings.ToLower(l.get("RATE_LIMIT_STORE", "memory"))
+		if c.RateLimitStore != "memory" && c.RateLimitStore != "postgres" {
+			l.fail("PAYMESH_RATE_LIMIT_STORE: must be memory or postgres, got %q", c.RateLimitStore)
+		}
+		c.RateLimitWrite = RateLimit{RPS: l.integer("RATE_LIMIT_WRITE_RPS", 100, 1, 100000),
+			Burst: l.integer("RATE_LIMIT_WRITE_BURST", 200, 1, 1000000)}
+		c.RateLimitRead = RateLimit{RPS: l.integer("RATE_LIMIT_READ_RPS", 200, 1, 100000),
+			Burst: l.integer("RATE_LIMIT_READ_BURST", 400, 1, 1000000)}
 		for _, s := range strings.Split(l.get("TRUSTED_PROXIES", ""), ",") {
 			s = strings.TrimSpace(s)
 			if s == "" {
@@ -354,6 +372,9 @@ func (c *Config) Redacted() map[string]string {
 		"WEBHOOK_ALLOW_PRIVATE_NETWORKS": strconv.FormatBool(c.WebhookAllowPrivateNetworks),
 		"IDEMPOTENCY_RETENTION":          c.IdempotencyRetention.String(), "INBOUND_PAYLOAD_RETENTION": c.InboundPayloadRetention.String(),
 		"SANDBOX_ENABLED": strconv.FormatBool(c.SandboxEnabled), "OTEL_EXPORTER_OTLP_ENDPOINT": c.OTLPEndpoint,
+		"RATE_LIMIT_STORE":     c.RateLimitStore,
+		"RATE_LIMIT_WRITE_RPS": strconv.Itoa(c.RateLimitWrite.RPS), "RATE_LIMIT_WRITE_BURST": strconv.Itoa(c.RateLimitWrite.Burst),
+		"RATE_LIMIT_READ_RPS": strconv.Itoa(c.RateLimitRead.RPS), "RATE_LIMIT_READ_BURST": strconv.Itoa(c.RateLimitRead.Burst),
 		"LICENSE_FILE": c.LicenseFile, "TELEMETRY": map[bool]string{true: "on", false: "off"}[c.Telemetry],
 	}
 }

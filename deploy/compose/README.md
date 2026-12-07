@@ -44,11 +44,11 @@ curl -fsS http://localhost:8080/health/ready       # 200 once DB, migrations and
 
 ```sh
 docker compose exec paymesh paymesh init --tenant-name "Demo Store" --admin-email admin@example.com
-#   prints tenant ID, sk_test_..., pk_test_..., dashboard URL and a one-time admin password
+#   prints tenant ID, sk_test_..., pk_test_..., dashboard URL and a generated admin password (shown once)
 export PAYMESH_SECRET_KEY=sk_test_...
 ```
 
-The secret key is shown only once, so store it now. The dashboard is at <http://localhost:8080/dashboard/>.
+The secret key and the password are shown only once, so store them now. The dashboard is at <http://localhost:8080/dashboard/>.
 
 ### 3. Create a payment (1 minute)
 
@@ -63,9 +63,10 @@ The response is a payment `pay_...` in `requires_customer_action`, with a `check
 
 ### 4. Complete it in the sandbox (1 minute)
 
-1. Open the `checkout_url` from the response in a browser. The sandbox UPI simulator opens.
-2. Click **Approve in app**.
-3. Check the result:
+1. Open the `checkout_url` from the response in a browser. The hosted checkout page opens in test mode.
+2. Click **Open the sandbox simulator**, then **Approve**. The browser then goes to the payment's `return_url`
+   (`merchant.example` does not exist, so an error page there is expected).
+3. A few seconds later, check the result:
 
 ```sh
 curl -s http://localhost:8080/v1/payments/pay_... -H "Authorization: Bearer $PAYMESH_SECRET_KEY"
@@ -78,12 +79,12 @@ localhost. [docs/guides/sandbox.md](../../docs/guides/sandbox.md) lists the magi
 
 ## Profiles
 
-Enable optional components with `--profile` (repeatable) or `COMPOSE_PROFILES=redis,observability` in `.env`.
+Enable optional components with `--profile` (repeatable) or `COMPOSE_PROFILES=observability` in `.env`.
 
 | Profile | Services | Ports (host) | Also set in `.env` |
 |---|---|---|---|
-| `redis` | `redis` 7 (rate-limit and cache accelerator; never required for correctness) | none | `PAYMESH_REDIS_URL=redis://redis:6379/0` |
-| `rabbitmq` | `rabbitmq` 3.13 (event fan-out) | `127.0.0.1:15672` (management UI) | `PAYMESH_RABBITMQ_URL=amqp://paymesh:<pw>@rabbitmq:5672/` |
+| `redis` | `redis` 7. This release does not use it: PostgreSQL holds queues and shared state, and PayMesh only logs that `PAYMESH_REDIS_URL` is ignored | none | `PAYMESH_REDIS_URL=redis://redis:6379/0` |
+| `rabbitmq` | `rabbitmq` 3.13. This release does not use it: PayMesh only logs that `PAYMESH_RABBITMQ_URL` is ignored | `127.0.0.1:15672` (management UI) | `PAYMESH_RABBITMQ_URL=amqp://paymesh:<pw>@rabbitmq:5672/` |
 | `observability` | `prometheus` (scrapes `paymesh:8080/metrics`, loads [alerts](observability/prometheus/alerts.yml)), `grafana` (PayMesh dashboard provisioned), `jaeger` (OTLP 4317/4318) | `127.0.0.1:9090`, `127.0.0.1:3000`, `127.0.0.1:16686` | `PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318` |
 | `caddy` | `caddy` 2.8 with [../caddy/Caddyfile](../caddy/Caddyfile): TLS, HSTS, body limits, SSE pass-through | `80`, `443` (TCP and UDP) | `PAYMESH_DOMAIN`, `PAYMESH_PUBLIC_BASE_URL=https://<domain>`, `PAYMESH_SESSION_SECURE_COOKIE=true`, `PAYMESH_TRUSTED_PROXIES=<compose network CIDR>` |
 

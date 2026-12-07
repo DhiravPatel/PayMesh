@@ -631,7 +631,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 				if ae.Class == sdk.ErrUnsupported {
 					result = apierr.New("capability_not_supported", "connection %s does not support revoking mandates", conn.ID)
 				} else {
-					result = apierr.New("provider_error", "the provider rejected the revocation")
+					result = apierr.New("provider_rejected", "the provider rejected the revocation")
 				}
 				return nil
 			}

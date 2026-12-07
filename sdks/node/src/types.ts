@@ -133,6 +133,7 @@ export type EventType = Loose<
   | "dispute.created"
   | "dispute.updated"
   | "dispute.closed"
+  | "dispute.evidence_due_soon"
   | "checkout_session.completed"
   | "checkout_session.expired"
   | "connection.health_changed"

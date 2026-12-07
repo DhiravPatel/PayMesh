@@ -12,6 +12,8 @@ use PayMesh\PayMeshObject;
  * Base for resource services. Every method takes an optional `$opts` array:
  *  - idempotency_key: string  (default: a UUID v4 generated per call and reused on retries)
  *  - api_version:     string  (PayMesh-Version override)
+ *  - tenant:          string  (PayMesh-Tenant: platform act-as, needs platform:act_as)
+ *  - timeout:         float   (seconds per attempt; default 10 for reads, 30 for writes)
  *  - expand:          list<string> (adds expand[]=…)
  *  - headers:         array<string,string>
  *  - max_retries:     int

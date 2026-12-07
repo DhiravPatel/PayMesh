@@ -19,8 +19,10 @@ processed it (timeouts after write, connection resets, unparseable responses, cr
 
 ## Immediate containment
 
-1. Check egress and network from PayMesh to the provider: `paymesh doctor` (egress, TLS, DNS,
-   clock skew), NetworkPolicy/firewall changes, proxy, NAT gateway saturation.
+1. Check egress and network from PayMesh to the provider: `paymesh connection validate
+   <conn_...>` (calls the provider with the stored credentials from the API process), DNS,
+   NetworkPolicy/firewall changes, proxy, NAT gateway saturation. `paymesh doctor` checks the
+   clock skew but does not test provider connectivity.
 2. Check the provider status page and `paymesh_provider_request_duration_seconds` (slow provider
    vs network).
 3. **Do not reduce adapter deadlines** mid-incident: shorter deadlines create more unknowns.

@@ -21,6 +21,7 @@ Both `api` and `worker` processes expose the endpoint; scrape every replica. Do 
 |---|---|---|---|
 | `paymesh_http_requests_total` | counter | `route`, `method`, `status_class` | Requests served, by route pattern, HTTP method and status class (`2xx`, `4xx`, `5xx`). |
 | `paymesh_http_request_duration_seconds` | histogram | `route` | End-to-end server latency, including provider time on synchronous routes. |
+| `paymesh_rate_limit_fallback_total` | counter | `reason` | Only with `PAYMESH_RATE_LIMIT_STORE=postgres`: rate-limit decisions (API and sign-in) taken by the process's own in-memory buckets because the shared PostgreSQL store could not decide. `reason` is `timeout` (no answer within 50 ms), `error` (the statement failed: database unreachable, table missing) or `backoff` (skipped without a database call during the 1 s after a failure). While it grows, limits are per process again. Not in 15 §15.1.2. |
 
 ```promql
 # API availability (non-5xx share), 5 m
@@ -29,6 +30,11 @@ Both `api` and `worker` processes expose the endpoint; scrape every replica. Do 
 
 # p95 latency of create payment
 histogram_quantile(0.95, sum by (le) (rate(paymesh_http_request_duration_seconds_bucket{route="/v1/payments",method="POST"}[5m])))
+
+# Rate-limit decisions not taken by the shared store (postgres mode), per replica, as an
+# approximate share of requests (the denominator also counts routes without limits)
+sum by (instance) (rate(paymesh_rate_limit_fallback_total[5m]))
+  / sum by (instance) (rate(paymesh_http_requests_total[5m]))
 ```
 
 Note: `paymesh_http_request_duration_seconds` has only the `route` label, so the second query

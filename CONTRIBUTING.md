@@ -67,14 +67,22 @@ CI must be green before review. It runs:
 - the Docker build and Trivy scan;
 - Helm lint.
 
+`go test ./tools/docscheck` (part of `make test`) keeps the documentation in step with the code. It
+fails, naming file and line, on a broken relative link or heading anchor, a `PAYMESH_*` variable
+that no code reads, a variable read by `internal/config` that `docs/reference/configuration.md`
+does not document, a `paymesh <command> <subcommand>` the CLI does not have, or an event type
+missing from the catalogue in `internal/webhooks`. It also fails when `api/events/` or
+`api/openapi.yaml` lists different event types from the catalogue. The checked files are listed in
+`tools/docscheck/docs_test.go`; `docs/PayMesh_Specification.md` is not checked.
+
 ## Specific kinds of change
 
 | Change | Also update |
 |---|---|
 | Public API (request, response, error code) | `api/openapi.yaml`, `docs/reference/errors/` for new codes, the SDKs, and the changelog. Breaking changes need a new API version (`PayMesh-Version`). |
-| Event payload | `api/events/<version>/<type>.json` and the webhooks guide |
+| Event payload or new event type | `internal/webhooks.EventTypes` (the catalogue), `api/events/<version>/<type>.json` and `index.json`, the `EventType` enum and `webhooks` section of `api/openapi.yaml` (all enforced by `tools/docscheck`), and the webhooks guide |
 | Database schema | A new forward-only migration in `migrations/`. Never edit a released migration. Migrations must be safe to run while the previous version is serving (expand, then contract). |
-| Configuration variable | `internal/config`, `docs/reference/configuration.md`, `deploy/compose/.env.example`, Helm `values.yaml` |
+| Configuration variable | `internal/config`, `docs/reference/configuration.md` (enforced by `tools/docscheck`), `deploy/compose/.env.example`, Helm `values.yaml` |
 | Metric or alert | `docs/reference/metrics.md`, `deploy/compose/observability/prometheus/alerts.yml` (copied to `deploy/helm/paymesh/files/alerts.yml`), and the runbook it points to |
 | New adapter | Follow `docs/guides/adapter-development.md`: manifest, capability declarations, status and error mapping tables, sandbox fixtures, fuzz target, and an entry in `adapters/all`. |
 

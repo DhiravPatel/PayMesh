@@ -398,6 +398,7 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `refund.reversed` | Succeeded refund later reversed by provider | refund |
 | `mandate.requires_action`, `mandate.active`, `mandate.paused`, `mandate.revoked`, `mandate.expired`, `mandate.failed` | Mandate lifecycle | mandate |
 | `dispute.created`, `dispute.updated`, `dispute.closed` | Dispute lifecycle | dispute |
+| `dispute.evidence_due_soon` | Evidence is due in 7, 3 or 1 days (`data.days_remaining`) and none was submitted | dispute |
 | `checkout_session.completed`, `checkout_session.expired` | Session lifecycle | checkout_session |
 | `connection.health_changed` | Breaker opened/closed/degraded | connection (no secrets) |
 | `connection.credentials_invalid` | Provider rejected credentials | connection |

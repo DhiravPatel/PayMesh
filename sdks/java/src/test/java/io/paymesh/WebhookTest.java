@@ -2,6 +2,7 @@ package io.paymesh;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.paymesh.exception.SignatureVerificationException;
 import io.paymesh.model.Event;
@@ -97,5 +98,114 @@ class WebhookTest {
     String payload = "not json";
     String sig = Webhook.generateTestSignatureHeader(bytes(payload), SECRET, TS);
     assertThrows(SignatureVerificationException.class, () -> construct(payload, sig, Long.toString(TS), SECRET, TS));
+  }
+
+  @Test
+  void rejectsATamperedTimestamp() {
+    assertThrows(SignatureVerificationException.class,
+        () -> construct(PAYLOAD, "v1=" + KNOWN_SIG, Long.toString(TS + 1), SECRET, TS));
+  }
+
+  @Test
+  void toleratesOddSpacingAndIgnoresUnknownSchemes() {
+    assertEquals("evt_01", construct(PAYLOAD, " v0=deadbeef ,v1=" + KNOWN_SIG + ",  v2=abc ", Long.toString(TS), SECRET, TS).getId());
+    assertEquals("evt_01", construct(PAYLOAD, "v1=" + KNOWN_SIG.toUpperCase(java.util.Locale.ROOT), Long.toString(TS), SECRET, TS).getId());
+  }
+
+  @Test
+  void honoursACustomTolerance() {
+    long old = TS - 1000;
+    String sig = Webhook.generateTestSignatureHeader(bytes(PAYLOAD), SECRET, old);
+    assertThrows(SignatureVerificationException.class, () -> construct(PAYLOAD, sig, Long.toString(old), SECRET, TS));
+    assertEquals("evt_01", Webhook.constructEvent(bytes(PAYLOAD), sig, Long.toString(old), SECRET, 1200, at(TS)).getId());
+  }
+
+  @Test
+  void rejectsAnEmptySecret() {
+    assertThrows(SignatureVerificationException.class, () -> construct(PAYLOAD, "v1=" + KNOWN_SIG, Long.toString(TS), "", TS));
+    assertThrows(SignatureVerificationException.class, () -> construct(PAYLOAD, "v1=" + KNOWN_SIG, Long.toString(TS), null, TS));
+  }
+
+  @Test
+  void usesTheSystemClockByDefault() {
+    long now = Instant.now().getEpochSecond();
+    String sig = Webhook.generateTestSignatureHeader(bytes(PAYLOAD), SECRET, now);
+    assertEquals("evt_01", Webhook.constructEvent(PAYLOAD, sig, Long.toString(now), SECRET).getId());
+  }
+
+  // ---------------------------------------------------------------- signatures made by the server
+
+  /**
+   * Produced once by the PayMesh server's own signer (internal/webhooks Sign / SignatureHeader, the
+   * code that signs real deliveries) for two secrets in the server's whsec_ format: the active
+   * secret first, then the previous secret during its rotation overlap (REQ-WHO-004). The body has
+   * multi-byte UTF-8 and HTML characters to pin raw-byte hashing. The values were cross-checked
+   * with the server's Verify and an independent HMAC implementation.
+   */
+  static final class ServerVector {
+    static final String ACTIVE = "whsec_zOG3GM-bwN7Lckww8Nr4GC1dEQzGSHlYxxBS_4wDN2g";
+    static final String PREVIOUS = "whsec_YIJQ-jG4P1hFELxoXuXMcK-fHHKv3T7m9-pv8ILXol8";
+    static final long TS = 1764399600L;
+    static final String BODY = "{\"id\":\"evt_01JDA7VECTOR0000000000000000\",\"object\":\"event\",\"type\":\"payment.succeeded\","
+        + "\"api_version\":\"2026-12-01\",\"created_at\":\"2026-11-29T07:00:00.000Z\",\"livemode\":false,\"tenant_id\":\"ten_01JDVECTOR\","
+        + "\"data\":{\"object\":{\"id\":\"pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4\",\"object\":\"payment\",\"order_id\":\"order_12345\","
+        + "\"amount\":250000,\"currency\":\"INR\",\"status\":\"succeeded\",\"description\":\"Order ₹2,500.00 for Zoë\","
+        + "\"metadata\":{\"note\":\"a/b <tag>\"}},\"previous_attributes\":{\"status\":\"requires_customer_action\"}},\"sequence\":4}";
+    /** {@code PayMesh-Signature} during rotation, exactly as the server sends it. */
+    static final String ROTATION_HEADER = "v1=0d826b0bad8d1fba249c126d9610a502ee4d3637db329b033802b6bb2791d061, "
+        + "v1=5f60369467385c8f5bb49a062d84d2b8e5855dfdff71de70ec39982f29ca85bc";
+    /** {@code PayMesh-Signature} once the overlap has ended (active secret only). */
+    static final String SINGLE_HEADER = "v1=0d826b0bad8d1fba249c126d9610a502ee4d3637db329b033802b6bb2791d061";
+  }
+
+  @Test
+  void serverVectorBodyIsTheExactByteSequenceThatWasSigned() {
+    assertEquals(502, bytes(ServerVector.BODY).length);
+  }
+
+  @Test
+  void verifiesServerSignaturesWithEitherSecretDuringRotation() {
+    String ts = Long.toString(ServerVector.TS);
+    for (String secret : new String[] {ServerVector.ACTIVE, ServerVector.PREVIOUS}) {
+      Event e = construct(ServerVector.BODY, ServerVector.ROTATION_HEADER, ts, secret, ServerVector.TS);
+      assertEquals("evt_01JDA7VECTOR0000000000000000", e.getId());
+      assertEquals(Long.valueOf(4), e.getSequence());
+      assertEquals("order_12345", e.getDataObjectAsPayment().getOrderId());
+    }
+    assertThrows(SignatureVerificationException.class,
+        () -> construct(ServerVector.BODY, ServerVector.ROTATION_HEADER, ts, "whsec_some_other_secret", ServerVector.TS));
+  }
+
+  @Test
+  void serverSingleSignatureAcceptsOnlyTheActiveSecretAfterTheOverlap() {
+    String ts = Long.toString(ServerVector.TS);
+    assertEquals("evt_01JDA7VECTOR0000000000000000",
+        construct(ServerVector.BODY, ServerVector.SINGLE_HEADER, ts, ServerVector.ACTIVE, ServerVector.TS).getId());
+    assertThrows(SignatureVerificationException.class,
+        () -> construct(ServerVector.BODY, ServerVector.SINGLE_HEADER, ts, ServerVector.PREVIOUS, ServerVector.TS));
+  }
+
+  @Test
+  void serverSignaturesHonourTheThreeHundredSecondTolerance() {
+    String ts = Long.toString(ServerVector.TS);
+    for (long now : new long[] {ServerVector.TS - 300, ServerVector.TS + 300}) {
+      assertEquals("evt_01JDA7VECTOR0000000000000000",
+          construct(ServerVector.BODY, ServerVector.ROTATION_HEADER, ts, ServerVector.ACTIVE, now).getId());
+    }
+    for (long now : new long[] {ServerVector.TS - 301, ServerVector.TS + 301}) {
+      assertThrows(SignatureVerificationException.class,
+          () -> construct(ServerVector.BODY, ServerVector.ROTATION_HEADER, ts, ServerVector.ACTIVE, now));
+    }
+    // A body re-serialised by a JSON library is not the signed byte sequence.
+    assertThrows(SignatureVerificationException.class, () -> construct(
+        ServerVector.BODY.replace("₹", "\\u20b9"), ServerVector.ROTATION_HEADER, ts, ServerVector.ACTIVE, ServerVector.TS));
+  }
+
+  @Test
+  void testSignatureHelperMatchesTheServerSigner() {
+    String[] serverSigs = ServerVector.ROTATION_HEADER.split(", ");
+    assertEquals(serverSigs[0], Webhook.generateTestSignatureHeader(bytes(ServerVector.BODY), ServerVector.ACTIVE, ServerVector.TS));
+    assertEquals(serverSigs[1], Webhook.generateTestSignatureHeader(bytes(ServerVector.BODY), ServerVector.PREVIOUS, ServerVector.TS));
+    assertTrue(serverSigs[0].matches("v1=[0-9a-f]{64}"));
   }
 }

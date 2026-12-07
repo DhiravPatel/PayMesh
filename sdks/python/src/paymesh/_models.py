@@ -903,6 +903,7 @@ class EventType:
     DISPUTE_CREATED = "dispute.created"
     DISPUTE_UPDATED = "dispute.updated"
     DISPUTE_CLOSED = "dispute.closed"
+    DISPUTE_EVIDENCE_DUE_SOON = "dispute.evidence_due_soon"
     CHECKOUT_SESSION_COMPLETED = "checkout_session.completed"
     CHECKOUT_SESSION_EXPIRED = "checkout_session.expired"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"

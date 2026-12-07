@@ -98,19 +98,20 @@ Edition rules:
      ┌──────────┬─────────┬─────┴────┬─────────┬─────────┬──────────┐
   Razorpay  Cashfree    PayU      Stripe     Adyen    Sandbox   gRPC plugin
                                 │
-                          PostgreSQL (system of record; Redis/RabbitMQ optional)
+                          PostgreSQL (system of record; this release does not use Redis or RabbitMQ)
 ```
 
 Deployment modes (same binary, `paymesh serve api|worker|all`):
 
 ```text
 Single node (Community default):
-  Caddy/Nginx (TLS) ─► paymesh serve all ─► PostgreSQL   (optional Redis)
+  Caddy/Nginx (TLS) ─► paymesh serve all ─► PostgreSQL
 
 High availability:
   Load balancer ─┬─► api replicas (N ≥ 2, stateless)
                  └─  worker replicas (N ≥ 2, jobs claimed with FOR UPDATE SKIP LOCKED)
-  PostgreSQL primary + synchronous standby; optional Redis (Sentinel), RabbitMQ (quorum queues)
+  PostgreSQL primary + synchronous standby
+  (set PAYMESH_RATE_LIMIT_STORE=postgres so the api replicas share rate limits)
 ```
 
 Payment correctness depends only on PostgreSQL (REQ-ARC-001). Module boundaries are enforced by
@@ -128,15 +129,15 @@ mkdir -p secrets && openssl rand -out secrets/master.key 32 && chmod 0400 secret
 sudo chown 65532:65532 secrets/master.key   # Linux hosts only (container runs as UID 65532)
 docker compose up -d                        # postgres -> migrate (paymesh migrate up) -> paymesh :8080
 docker compose exec paymesh paymesh init --tenant-name "Demo Store" --admin-email admin@example.com
-#   prints tenant ID, sk_test_..., pk_test_..., dashboard URL and a one-time admin password
+#   prints tenant ID, sk_test_..., pk_test_..., dashboard URL and a generated admin password (shown once)
 export PAYMESH_SECRET_KEY=sk_test_...
 curl -X POST http://localhost:8080/v1/payments -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
   -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
   -d '{"amount":250000,"currency":"INR","order_id":"order_12345","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/payment-result"}'
 ```
 
-Open the `checkout_url` from the response, click **Approve in app** on the sandbox UPI simulator,
-then `GET /v1/payments/{id}` shows `succeeded`. From the repository root, `make compose-up` does
+Open the `checkout_url` from the response, click **Open the sandbox simulator**, then **Approve**;
+a few seconds later `GET /v1/payments/{id}` shows `succeeded`. From the repository root, `make compose-up` does
 the key generation and `docker compose up -d` for you. The full walkthrough, including SDK
 examples and local webhook forwarding, is in [docs/quickstart.md](docs/quickstart.md).
 

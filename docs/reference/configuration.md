@@ -17,8 +17,13 @@ PayMesh is configured with environment variables, an optional `paymesh.yaml` fil
 4. **Secrets** (`PAYMESH_DATABASE_URL` with a password, `PAYMESH_MASTER_KEY`,
    `PAYMESH_SECRET_PEPPER`) should come from a secret store (Docker secret, Kubernetes Secret,
    systemd `EnvironmentFile` with mode 0600). They are never logged.
-5. `paymesh doctor` checks the effective configuration, database reachability, migration version,
-   key file permissions, clock skew, egress to configured providers and TLS.
+5. `paymesh doctor` checks that the configuration loads, that `PAYMESH_PUBLIC_BASE_URL` uses
+   `https` (a failure in `production`, a warning otherwise), the master key file permissions
+   (`file` provider), that the database is reachable and every migration is applied, the clock
+   skew between the host and the database (a warning above 2 s, a failure above 30 s), that the
+   key-encryption key works and decrypts the stored data keys, and, as warnings, that
+   `PAYMESH_SECRET_PEPPER` is set and `PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS` is off. It exits
+   non-zero when a check fails. It does not test connections to providers or TLS.
 
 ## Variables
 
@@ -35,11 +40,12 @@ The **Source** column says where the name comes from:
 |---|---|---|---|
 | `PAYMESH_MODE` | `all` | 15.3 | Process role: `api` (REST API, admin API, inbound webhooks, checkout), `worker` (outbox, webhook delivery, status polling, reconciliation, scheduled jobs) or `all` (both in one process; default for small installs). The same value is chosen by `paymesh serve <mode>`. |
 | `PAYMESH_ENVIRONMENT_MODE` | `production` | **Notes** | `development` or `production`. `development` turns the sandbox on by default and allows an `http://` `PAYMESH_PUBLIC_BASE_URL` (for `localhost`). `production` is the safe default: sandbox off unless explicitly enabled, `PAYMESH_SECRET_PEPPER` required. Not to be confused with the per-tenant `test` / `live` environments, which exist in both modes. |
-| `PAYMESH_HTTP_ADDR` | `:8080` | 15.3 | Listen address for the HTTP server (API, dashboard, checkout, `/hooks`, `/health/*`, `/metrics`). TLS is terminated by a reverse proxy (Caddy, nginx, ingress). |
+| `PAYMESH_HTTP_ADDR` | `:8080` | 15.3 | Listen address for the HTTP server (API, dashboard, checkout, `/hooks`, `/health/*`, `/metrics`). TLS is terminated by a reverse proxy (Caddy, nginx, ingress). With the systemd units, do not set it in `/etc/paymesh/paymesh.env`: each unit sets its own address (api `127.0.0.1:8080`, worker `127.0.0.1:8081`), and a value in the `EnvironmentFile=` overrides both, so the worker would try to take the api's port. |
+| `PAYMESH_CONFIG_FILE` | empty | **Notes** | Path of the YAML configuration file. Empty means `./paymesh.yaml`, then `/etc/paymesh/paymesh.yaml`, whichever exists first (neither is required). A file named here must exist. The `-config` flag of the CLI commands takes precedence. Environment only. |
 | `PAYMESH_PUBLIC_BASE_URL` | required | 15.3 | External URL of this installation, for example `https://pay.example.com`. Used to build provider webhook URLs (`<base>/hooks/<provider>/<connection_id>`), `checkout_url`, payment link URLs and return URLs. Changing it changes the webhook URLs you configured at providers. |
 | `PAYMESH_DATA_DIR` | `/var/lib/paymesh` | **Notes** | Writable directory for uploaded files (`POST /v1/admin/files`, reconciliation reports), generated export files (`/v1/admin/exports`) and files written by `paymesh init`. Must be persistent if `api` and `worker` share uploaded files; on Kubernetes use a ReadWriteMany volume for multi-replica installs. The container image's root filesystem is read-only; this directory and `/tmp` are the only writable paths. |
 | `PAYMESH_LOG_LEVEL` | `info` | 15.3 | `debug`, `info`, `warn`, `error`. Logs are structured JSON (`log/slog`) and always redacted. |
-| `PAYMESH_TELEMETRY` | `off` | 15.3 | Opt-in anonymous product telemetry. Community Edition never sends telemetry unless this is set (REQ-ED-004). |
+| `PAYMESH_TELEMETRY` | `off` | 15.3 | `on` or `off`. Reserved for opt-in anonymous product telemetry (REQ-ED-004). This release sends no telemetry, whatever the value. |
 | `PAYMESH_LICENSE_FILE` | empty | 15.3 | Path to an Enterprise licence file (offline-verifiable Ed25519 signature). Empty means Community features only. An expired licence never stops payment processing (REQ-ED-003). |
 
 ### Database
@@ -63,12 +69,16 @@ The **Source** column says where the name comes from:
 | `PAYMESH_SECRET_PEPPER` | — (required in `production`) | **Notes** | Server-side pepper for the HMAC-SHA256 verifiers of API keys (REQ-AUTH-001). At least 32 random bytes, base64-encoded (`openssl rand -base64 32`). It is not stored in the database. **Changing it invalidates every API key** of every tenant; treat it like the master key (backed up, never rotated casually). |
 | `PAYMESH_SESSION_SECURE_COOKIE` | `true` if `PAYMESH_PUBLIC_BASE_URL` starts with `https://`, else `false` | **Notes** | Sets the `Secure` flag on the dashboard `paymesh_session` cookie (HttpOnly, SameSite=Lax). Leave the default; set `true` explicitly when TLS terminates at a proxy but the base URL is still configured as `http://` by mistake. |
 
-### Optional accelerators
+### Redis and RabbitMQ (not used in this release)
+
+This release does not use Redis or RabbitMQ, even when these addresses are set. PostgreSQL carries
+the queues and the state shared between replicas. The names are accepted so that configurations
+written for spec 15.3 still start; when one is set, `paymesh serve` logs that it is not used.
 
 | Variable | Default | Source | Description |
 |---|---|---|---|
-| `PAYMESH_REDIS_URL` | empty (disabled) | 15.3 | Redis 7+ / Valkey for rate-limit and health counters. Never a source of truth; PayMesh is correct without it. |
-| `PAYMESH_RABBITMQ_URL` | empty (disabled) | 15.3 | RabbitMQ 3.13+ for fan-out of events to merchant systems. The PostgreSQL outbox remains the source of truth. |
+| `PAYMESH_REDIS_URL` | empty | 15.3 | Not used. Spec 15.3 describes it as an optional Redis 7+ / Valkey for rate-limit and health counters. |
+| `PAYMESH_RABBITMQ_URL` | empty | 15.3 | Not used. Spec 15.3 describes it as an optional RabbitMQ 3.13+ for fan-out of events. Events reach your systems through webhooks and `GET /v1/events`. |
 
 ### Worker and webhooks
 
@@ -94,6 +104,18 @@ see spec 15 §15.8) are tenant/operator settings, not environment variables.
 |---|---|---|---|
 | `PAYMESH_SANDBOX_ENABLED` | `true` when `PAYMESH_ENVIRONMENT_MODE=development`, else `false` | 15.3 | Enables the sandbox adapter and `/sandbox/...` simulator pages. The sandbox can never be used on a live connection (REQ-SBX-002), so enabling it in production only affects `test` environments. |
 
+### Rate limits
+
+| Variable | Default | Source | Description |
+|---|---|---|---|
+| `PAYMESH_RATE_LIMIT_STORE` | `memory` | **Notes** | Where the rate-limit buckets live: the API limits of 04 §4.1.5 (per tenant and environment, reads and writes separately; per checkout session for checkout.js) and the sign-in brute-force limits. `memory`: in each API process, so with N API replicas the effective limits are N times the configured ones; right for a single API process (Compose, systemd). `postgres`: in the unlogged table `rate_limit_buckets`, shared by every API replica: one single-row statement per limited request on the existing connection pool, timed by the database clock. When the database fails or does not answer within 50 ms, the request is decided by that process's own buckets instead (never a `5xx`), the shared store is skipped for 1 s, a warning is logged at most once a minute and `paymesh_rate_limit_fallback_total` counts it. The worker's `ratelimit.purge` job deletes idle rows every minute. The Helm chart sets `postgres`. |
+| `PAYMESH_RATE_LIMIT_WRITE_RPS` | `100` | **Notes** | Sustained requests per second for mutating API calls (`POST`, `PUT`, `PATCH`, `DELETE`), per tenant and environment (04 §4.1.5). Whole number from 1 to 100000. |
+| `PAYMESH_RATE_LIMIT_WRITE_BURST` | `200` | **Notes** | Burst for mutating API calls: how many may arrive at once before the sustained rate applies. Whole number from 1 to 1000000. `RateLimit-Limit` reports it. |
+| `PAYMESH_RATE_LIMIT_READ_RPS` | `200` | **Notes** | Sustained requests per second for reads (`GET`), per tenant and environment. Whole number from 1 to 100000. |
+| `PAYMESH_RATE_LIMIT_READ_BURST` | `400` | **Notes** | Burst for reads. Whole number from 1 to 1000000. |
+
+The limits apply per process with `memory` and to the whole installation with `postgres`. Checkout.js calls are limited per checkout session with the same values. The sign-in limits (10 attempts, then one every 6 s, per client IP address, per e-mail address and per signed-in user re-entering a password) are fixed.
+
 ### Network and observability
 
 | Variable | Default | Source | Description |
@@ -115,7 +137,10 @@ see spec 15 §15.8) are tenant/operator settings, not environment variables.
 | `PAYMESH_API_KEY`, `PAYMESH_API_BASE` | CLI only: the commands that call the API (`listen`, `trigger`, `connection`, `routing`, `payments`). |
 | `PAYMESH_INIT_ADMIN_PASSWORD` | CLI only: owner password for `paymesh init` in automated installs (otherwise generated and printed once). |
 | `PAYMESH_OTEL_TRACES_SAMPLER_ARG` | 15.1.3 asks for traces but 15.3 has no sampling setting; the name follows the OpenTelemetry `OTEL_TRACES_SAMPLER_ARG` convention (the sampler itself is always parent-based ratio). |
+| `PAYMESH_RATE_LIMIT_STORE` | 04 §4.1.5 limits are per tenant, which several API replicas can only enforce together through shared state; 15.3 names only Redis (`PAYMESH_REDIS_URL`, not used in this release) for rate-limit counters. |
+| `PAYMESH_RATE_LIMIT_WRITE_RPS`, `PAYMESH_RATE_LIMIT_WRITE_BURST`, `PAYMESH_RATE_LIMIT_READ_RPS`, `PAYMESH_RATE_LIMIT_READ_BURST` | 04 §4.1.5: "Self-hosted operators configure limits"; 15.3 names no variables for them. |
 | `PAYMESH_TEST_DATABASE_URL` | Integration tests (implementation notes §5). |
+| `PAYMESH_CONFIG_FILE` | 15.3 allows a `paymesh.yaml` but does not say where it is read from. |
 
 ## Sample `paymesh.yaml`
 
@@ -145,10 +170,13 @@ idempotency_retention: 720h
 inbound_payload_retention: 720h
 
 sandbox_enabled: false
+rate_limit_store: memory   # postgres when several API processes run
+rate_limit_write_rps: 100
+rate_limit_write_burst: 200
+rate_limit_read_rps: 200
+rate_limit_read_burst: 400
 trusted_proxies: "127.0.0.1/32,10.0.0.0/8"
 otel_exporter_otlp_endpoint: ""
-redis_url: ""
-rabbitmq_url: ""
 telemetry: off
 license_file: ""
 ```
@@ -170,23 +198,25 @@ PAYMESH_MASTER_KEY_FILE=/etc/paymesh/master.key
 
 # Runtime
 PAYMESH_ENVIRONMENT_MODE=production
-PAYMESH_HTTP_ADDR=127.0.0.1:8080
 PAYMESH_DATA_DIR=/var/lib/paymesh
 PAYMESH_LOG_LEVEL=info
 PAYMESH_DATABASE_MAX_CONNS=20
 PAYMESH_WORKER_CONCURRENCY=32
 PAYMESH_TRUSTED_PROXIES=127.0.0.1/32
 
+# Do not set PAYMESH_HTTP_ADDR here. The api unit listens on 127.0.0.1:8080 and the
+# worker unit on 127.0.0.1:8081. A value in this file would give both the same port.
+
 # Optional
-#PAYMESH_REDIS_URL=redis://127.0.0.1:6379/0
-#PAYMESH_RABBITMQ_URL=amqp://paymesh:CHANGE_ME@127.0.0.1:5672/
 #PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 #PAYMESH_OTEL_TRACES_SAMPLER_ARG=0.1
 #PAYMESH_LICENSE_FILE=/etc/paymesh/license.json
 ```
 
-`PAYMESH_MODE` is not set in the file: each unit runs `paymesh serve api` or `paymesh serve
-worker` explicitly.
+`PAYMESH_MODE` and `PAYMESH_HTTP_ADDR` are not set in the file: each unit sets them with
+`Environment=` and runs `paymesh serve api` or `paymesh serve worker` explicitly. systemd gives
+`EnvironmentFile=` values precedence over `Environment=`, so a value in this file would apply to
+every unit.
 
 ## Generating secrets
 

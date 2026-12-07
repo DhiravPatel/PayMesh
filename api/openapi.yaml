@@ -9299,6 +9299,55 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  dispute.evidence_due_soon:
+    post:
+      operationId: event_dispute_evidence_due_soon
+      summary: '`dispute.evidence_due_soon` — Evidence due in 7, 3 or 1 days'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: dispute.evidence_due_soon
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Dispute'
+                    days_remaining:
+                      type: integer
+                      enum:
+                      - 7
+                      - 3
+                      - 1
+                      description: Days left until `evidence_due_by` when the reminder was scheduled.
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   checkout_session.completed:
     post:
       operationId: event_checkout_session_completed
@@ -10312,6 +10361,7 @@ components:
       - dispute.created
       - dispute.updated
       - dispute.closed
+      - dispute.evidence_due_soon
       - checkout_session.completed
       - checkout_session.expired
       - connection.health_changed
@@ -10415,6 +10465,14 @@ components:
       - webhook_endpoint_invalid
       - provider_unavailable
       - provider_timeout
+      - authentication_required
+      - method_not_allowed
+      - unsupported_media_type
+      - request_cancelled
+      - checkout_session_closed
+      - routing_policy_invalid
+      - payment_declined
+      - provider_rejected
       - internal_error
       - service_unavailable
       description: API error code (04 §4.12 and implementation notes §3). One documentation page per code at `https://docs.paymesh.example/errors#<code>`.

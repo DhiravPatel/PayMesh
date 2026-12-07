@@ -80,7 +80,11 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
 - [ ] The master key (or KMS/Vault Transit) is backed up **separately** from database backups, and
       a restore drill using both has succeeded ([backup and restore](../operations/backup-restore.md)).
 - [ ] PostgreSQL has WAL archiving or regular dumps, a verified restore, and monitoring.
-- [ ] `paymesh doctor` passes (DB, migrations, key file permissions, clock skew, provider egress, TLS).
+- [ ] `paymesh doctor` passes with no warnings (configuration, `https` public URL, key file
+      permissions, database, migrations, clock skew, KEK and data keys, secret pepper, webhook
+      delivery to private networks off). It does not check provider egress or TLS: test those
+      with a live `POST /v1/admin/connections/{id}/validate` and an HTTPS request through your
+      proxy.
 - [ ] NTP is running on every host (clock skew breaks webhook signature checks).
 - [ ] Prometheus scrapes `/metrics`; `/health/ready` is wired to the load balancer; runbooks are
       known to on-call ([runbooks](../operations/runbooks/README.md)).

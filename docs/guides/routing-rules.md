@@ -167,15 +167,17 @@ Use these sparingly; they bypass the benefits of central configuration.
 |---|---|---|
 | Create | `POST /v1/admin/routing_policies` | |
 | Edit draft | `PUT /v1/admin/routing_policies/{id}` | |
-| Validate | `POST /v1/admin/routing_policies/{id}/validate` → `{valid, issues:[{path, code, message}]}` | `paymesh routing validate policy.json` |
-| Simulate | `POST /v1/admin/routing/simulate` with `{payment:{amount, currency, payment_method, ...}, policy_id?, document?}` | `paymesh routing simulate` |
-| Activate | `POST /v1/admin/routing_policies/{id}/activate` (creates an immutable version) | `paymesh routing activate` |
+| Validate | `POST /v1/admin/routing_policies/{id}/validate` → `{valid, issues:[{path, code, message}]}` | `paymesh routing validate rtp_...` |
+| Simulate | `POST /v1/admin/routing/simulate` with `{payment:{amount, currency, payment_method, ...}, policy_id?, document?}` | `paymesh routing simulate simulation.json` |
+| Activate | `POST /v1/admin/routing_policies/{id}/activate` (creates an immutable version) | `paymesh routing activate rtp_...` |
 | History | `GET /v1/admin/routing_policies/{id}/versions` | |
 | Roll back | `POST /v1/admin/routing_policies/{id}/rollback` with `{"version": 3}` | |
 | Inspect decisions | `GET /v1/admin/routing/decisions?payment_id=pay_...`, `GET /v1/admin/routing/decisions/{id}` | |
 | Replay | `POST /v1/admin/routing/decisions/{id}/replay` | `paymesh routing replay rtd_...` |
 
-The CLI also accepts YAML policy documents.
+The CLI commands call these endpoints with `PAYMESH_API_KEY`. `validate` and `activate` take
+the ID of a policy you created through the API or the dashboard; `simulate` takes the request
+body as a JSON file (`-` reads standard input). The CLI does not read YAML.
 
 Activation rejects a policy that references a connection of another environment or tenant, has a
 rule that can never match (simple cases), a strategy with no connections, weights that do not sum

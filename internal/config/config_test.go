@@ -29,10 +29,11 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Mode != "all" || c.HTTPAddr != ":8080" || c.WebhookMaxAttempts != 9 || c.SandboxEnabled || !c.SessionSecureCookie ||
-		c.IdempotencyRetention.Hours() != 720 || c.DatabaseMaxConns != 20 || c.WorkerConcurrency != 32 {
+		c.IdempotencyRetention.Hours() != 720 || c.DatabaseMaxConns != 20 || c.WorkerConcurrency != 32 ||
+		c.RateLimitStore != "memory" {
 		t.Fatalf("defaults %+v", c)
 	}
-	if r := c.Redacted(); strings.Contains(r["DATABASE_URL"], ":p@") || r["SECRET_PEPPER"] != "[set]" {
+	if r := c.Redacted(); strings.Contains(r["DATABASE_URL"], ":p@") || r["SECRET_PEPPER"] != "[set]" || r["RATE_LIMIT_STORE"] != "memory" {
 		t.Fatalf("redaction %v", r)
 	}
 }
@@ -44,12 +45,14 @@ func TestFailClosed(t *testing.T) {
 	e["PAYMESH_KEK_PROVIDER"] = "nope"
 	e["PAYMESH_TRUSTED_PROXIES"] = "10.0.0.0/8, bogus"
 	e["PAYMESH_PUBLIC_BASE_URL"] = "http://pay.example.com"
+	e["PAYMESH_RATE_LIMIT_STORE"] = "redis"
 	_, err := Load(Options{Getenv: envOf(e)})
 	if err == nil {
 		t.Fatal("expected failure")
 	}
 	msg := err.Error()
-	for _, want := range []string{"SECRET_PEPPER", "minimum is 168h", "unknown provider", "invalid CIDR", "https is required"} {
+	for _, want := range []string{"SECRET_PEPPER", "minimum is 168h", "unknown provider", "invalid CIDR", "https is required",
+		"PAYMESH_RATE_LIMIT_STORE: must be memory or postgres"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("missing %q in %s", want, msg)
 		}
@@ -73,5 +76,62 @@ func TestDevelopmentAndFile(t *testing.T) {
 	if !c.Development() || !c.SandboxEnabled || c.WorkerConcurrency != 8 || c.SessionSecureCookie ||
 		len(c.TrustedProxies) != 2 || c.Source["WORKER_CONCURRENCY"] != "env" || c.Source["PUBLIC_BASE_URL"] != "file" {
 		t.Fatalf("%+v", c)
+	}
+}
+
+func TestRateLimitValues(t *testing.T) {
+	c, err := Load(Options{Getenv: envOf(valid())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 04 §4.1.5 defaults: 100 req/s burst 200 for writes, 200 req/s for reads.
+	if c.RateLimitWrite != (RateLimit{RPS: 100, Burst: 200}) || c.RateLimitRead != (RateLimit{RPS: 200, Burst: 400}) {
+		t.Fatalf("defaults: write %+v read %+v", c.RateLimitWrite, c.RateLimitRead)
+	}
+	e := valid()
+	e["PAYMESH_RATE_LIMIT_WRITE_RPS"], e["PAYMESH_RATE_LIMIT_WRITE_BURST"] = "250", "500"
+	e["PAYMESH_RATE_LIMIT_READ_RPS"], e["PAYMESH_RATE_LIMIT_READ_BURST"] = "1000", "2000"
+	if c, err = Load(Options{Getenv: envOf(e)}); err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimitWrite != (RateLimit{RPS: 250, Burst: 500}) || c.RateLimitRead != (RateLimit{RPS: 1000, Burst: 2000}) ||
+		c.Redacted()["RATE_LIMIT_READ_BURST"] != "2000" {
+		t.Fatalf("configured: write %+v read %+v", c.RateLimitWrite, c.RateLimitRead)
+	}
+	for name, bad := range map[string]string{"PAYMESH_RATE_LIMIT_WRITE_RPS": "0", "PAYMESH_RATE_LIMIT_READ_BURST": "-1",
+		"PAYMESH_RATE_LIMIT_READ_RPS": "1.5", "PAYMESH_RATE_LIMIT_WRITE_BURST": "lots"} {
+		e := valid()
+		e[name] = bad
+		if _, err := Load(Options{Getenv: envOf(e)}); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=%s: %v", name, bad, err)
+		}
+	}
+	dir := t.TempDir()
+	f := filepath.Join(dir, "paymesh.yaml")
+	if err := os.WriteFile(f, []byte("rate_limit_write_rps: 40\nrate_limit_write_burst: 80\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(Options{File: f, Getenv: envOf(valid())}); err != nil || c.RateLimitWrite != (RateLimit{RPS: 40, Burst: 80}) {
+		t.Fatalf("from file: %+v %v", c, err)
+	}
+}
+
+func TestRateLimitStore(t *testing.T) {
+	e := valid()
+	e["PAYMESH_RATE_LIMIT_STORE"] = "Postgres"
+	c, err := Load(Options{Getenv: envOf(e)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimitStore != "postgres" || c.Source["RATE_LIMIT_STORE"] != "env" {
+		t.Fatalf("store %q from %s", c.RateLimitStore, c.Source["RATE_LIMIT_STORE"])
+	}
+	dir := t.TempDir()
+	f := filepath.Join(dir, "paymesh.yaml")
+	if err := os.WriteFile(f, []byte("rate_limit_store: postgres\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(Options{File: f, Getenv: envOf(valid())}); err != nil || c.RateLimitStore != "postgres" {
+		t.Fatalf("from file: %v %v", c, err)
 	}
 }

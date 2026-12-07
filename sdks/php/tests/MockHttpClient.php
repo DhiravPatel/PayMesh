@@ -5,16 +5,23 @@ declare(strict_types=1);
 namespace PayMesh\Tests;
 
 use Nyholm\Psr7\Response;
-use Psr\Http\Client\ClientInterface;
+use PayMesh\HttpClient\TimeoutAwareClientInterface;
+use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 
-/** Scripted PSR-18 client: returns queued responses (or throws queued exceptions) and records requests. */
-final class MockHttpClient implements ClientInterface
+/**
+ * Scripted PSR-18 client: returns queued responses (or throws queued exceptions) and records
+ * requests and the per-request timeouts the SDK asked for.
+ */
+final class MockHttpClient implements TimeoutAwareClientInterface
 {
     /** @var list<RequestInterface> */
     public array $requests = [];
+
+    /** @var list<array{float, float}> [timeout, connectTimeout] of each sendWithTimeout() call */
+    public array $timeouts = [];
 
     /** @var list<ResponseInterface|\Throwable> */
     private array $queue = [];
@@ -41,6 +48,29 @@ final class MockHttpClient implements ClientInterface
         };
 
         return $this;
+    }
+
+    /** A PSR-18 client exception that is not a NetworkExceptionInterface (Guzzle's RequestException on a reset). */
+    public function queueClientError(): self
+    {
+        $this->queue[] = new class ('cURL error 56: Recv failure: Connection reset by peer') extends \RuntimeException implements ClientExceptionInterface {
+        };
+
+        return $this;
+    }
+
+    public function queueResponse(int $status, string $body, array $headers = []): self
+    {
+        $this->queue[] = new Response($status, ['PayMesh-Request-Id' => 'req_hdr'] + $headers, $body);
+
+        return $this;
+    }
+
+    public function sendWithTimeout(RequestInterface $request, float $timeout, float $connectTimeout): ResponseInterface
+    {
+        $this->timeouts[] = [$timeout, $connectTimeout];
+
+        return $this->sendRequest($request);
     }
 
     public function sendRequest(RequestInterface $request): ResponseInterface

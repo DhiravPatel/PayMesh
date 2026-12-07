@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"strconv"
@@ -9,11 +10,47 @@ import (
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/ratelimit"
 )
+
+// Rate-limit stores (RateLimits.Store, PAYMESH_RATE_LIMIT_STORE).
+const (
+	// RateLimitStoreMemory keeps the buckets in process memory: with N API replicas behind a load
+	// balancer the effective limit is up to N times the configured one.
+	RateLimitStoreMemory = "memory"
+	// RateLimitStorePostgres keeps the buckets in PostgreSQL (internal/ratelimit) so every
+	// replica draws from one budget; the in-memory buckets decide when the database cannot.
+	RateLimitStorePostgres = "postgres"
+)
+
+// bucketLimiter decides requests against token buckets: in the shared PostgreSQL store when one
+// is configured, otherwise (and whenever the shared store cannot decide) in process memory.
+type bucketLimiter struct {
+	mem    *rateLimiter
+	shared *ratelimit.Store // nil in memory mode
+	// scope namespaces this limiter's keys in the shared store, as separate maps do in memory.
+	scope string
+}
+
+func newBucketLimiter(scope string, now func() time.Time, shared *ratelimit.Store) *bucketLimiter {
+	return &bucketLimiter{mem: newRateLimiter(now), shared: shared, scope: scope}
+}
+
+// take decides one request. It never fails: a shared-store failure falls back to the
+// process-local bucket of the key (fail open to per-process limiting).
+func (l *bucketLimiter) take(ctx context.Context, key string, lim RateLimit) decision {
+	if l.shared != nil {
+		if r, ok := l.shared.Take(ctx, l.scope+"|"+key, lim.Rate, lim.Burst); ok {
+			return decide(r.Tokens, r.Allowed, lim)
+		}
+	}
+	return l.mem.take(key, lim)
+}
 
 // rateLimiter holds in-memory token buckets keyed by an opaque string. Limits are per process
 // (04 §4.1.5 "self-hosted operators configure limits"): with N API replicas behind a load
-// balancer the effective tenant limit is up to N times the configured one.
+// balancer the effective tenant limit is up to N times the configured one, unless the shared
+// store is configured (bucketLimiter).
 type rateLimiter struct {
 	mu        sync.Mutex
 	buckets   map[string]*bucket
@@ -59,15 +96,23 @@ func (l *rateLimiter) take(key string, lim RateLimit) decision {
 		b.tokens = math.Min(float64(lim.Burst), b.tokens+el*lim.Rate)
 	}
 	b.last = now
-	d := decision{limit: lim.Burst}
-	if b.tokens >= 1 {
+	allowed := b.tokens >= 1
+	if allowed {
 		b.tokens--
-		d.allowed = true
-	} else {
-		d.retryAfter = time.Duration((1 - b.tokens) / lim.Rate * float64(time.Second))
 	}
-	d.remaining = int(math.Floor(b.tokens))
-	d.reset = time.Duration((float64(lim.Burst) - b.tokens) / lim.Rate * float64(time.Second))
+	return decide(b.tokens, allowed, lim)
+}
+
+// decide renders the bucket state after a request (tokens left, whether one was taken) as the
+// decision and its RateLimit-* values. Both stores use it, so the headers do not depend on the
+// store.
+func decide(tokens float64, allowed bool, lim RateLimit) decision {
+	d := decision{allowed: allowed, limit: lim.Burst}
+	if !allowed {
+		d.retryAfter = time.Duration((1 - tokens) / lim.Rate * float64(time.Second))
+	}
+	d.remaining = int(math.Floor(tokens))
+	d.reset = time.Duration((float64(lim.Burst) - tokens) / lim.Rate * float64(time.Second))
 	return d
 }
 
@@ -105,7 +150,7 @@ func (s *Server) rateLimit(w http.ResponseWriter, r *http.Request, p *auth.Princ
 	if p.Kind == auth.KindCheckout {
 		key = "cs|" + p.CheckoutSessionID + "|" + class
 	}
-	d := s.limiter.take(key, lim)
+	d := s.limiter.take(r.Context(), key, lim)
 	setRateHeaders(w, d)
 	if !d.allowed {
 		e := apierr.New("rate_limited", "too many requests; retry after the indicated delay")
@@ -122,9 +167,10 @@ func setRateHeaders(w http.ResponseWriter, d decision) {
 	h.Set("RateLimit-Reset", strconv.Itoa(ceilSeconds(d.reset)))
 }
 
-// limitLogin applies the brute-force limiter of unauthenticated credential endpoints.
+// limitLogin applies the brute-force limiter of unauthenticated credential endpoints. The
+// shared store applies its own short timeout, so no request context is needed.
 func (s *Server) limitLogin(w http.ResponseWriter, key string) error {
-	d := s.loginLimiter.take("login|"+key, s.cfg.RateLimits.Login)
+	d := s.loginLimiter.take(context.Background(), "login|"+key, s.cfg.RateLimits.Login)
 	if !d.allowed {
 		setRateHeaders(w, d)
 		e := apierr.New("rate_limited", "too many sign-in attempts; try again later")

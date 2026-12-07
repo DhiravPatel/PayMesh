@@ -37,7 +37,9 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 ## How to fix
 
 - Retry later with the same `Idempotency-Key`.
-- Check egress with `paymesh doctor` and the provider status page.
+- Check egress with `POST /v1/admin/connections/{id}/validate` (`paymesh connection validate
+  <conn_...>`) and the provider status page. `paymesh doctor` does not test provider
+  connectivity.
 
 ## Related codes
 

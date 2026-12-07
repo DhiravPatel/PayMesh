@@ -26,6 +26,7 @@ const (
 	AdapterUnmappedCodeTotal       = "paymesh_adapter_unmapped_code_total"       // counter: provider
 	RefundsTotal                   = "paymesh_refunds_total"                     // counter: provider, outcome
 	ReconciliationItemsTotal       = "paymesh_reconciliation_items_total"        // counter: outcome
+	RateLimitFallbackTotal         = "paymesh_rate_limit_fallback_total"         // counter: reason (not in 15 §15.1.2; shared rate-limit store)
 )
 
 // HTTP holds the HTTP server metrics of 15 §15.1.2.

@@ -20,9 +20,17 @@ worker and sandbox with seed data.
 
 - Its own state store (`sandbox_*` tables) and its own signed webhook sender
   (`PayMesh-Sandbox-Signature`, same HMAC format as outbound PayMesh webhooks).
-- Hosted pages under `/sandbox/...` (test environment only): a redirect page with **Approve**,
-  **Decline** and **Abandon**; a UPI simulator that shows the intent/QR and an **Approve in app**
-  button; and a 3DS challenge page.
+- Hosted pages under `/sandbox/...` (test environment only): a provider checkout page for
+  redirect methods, a UPI approval page and a 3-D Secure challenge page. While a payment waits for
+  the customer, each page offers **Approve**, **Decline** and **Abandon (close without
+  answering)**; after success it offers **Open a dispute (chargeback)** and **Refund at the
+  provider**. After an action the browser goes back through PayMesh to the payment's
+  `return_url`, as it would after a real provider page.
+- In test mode, PayMesh's hosted checkout page (`checkout_url`) links to the UPI approval page
+  with **Open the sandbox simulator**, because there is no real UPI app to approve in. Redirect
+  methods (cards, net banking) reach the provider checkout page through the page's usual
+  **Continue to ...** button. UPI collect and QR payments have no simulator link: use a magic VPA such as
+  `success@sandbox`, or a scenario `customer` step.
 
 ## Magic values
 

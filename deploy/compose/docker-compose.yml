@@ -7,12 +7,12 @@
 #
 # Default services: postgres -> migrate (one-shot `paymesh migrate up`) -> paymesh (`serve all`, :8080).
 # Optional profiles:
-#   --profile redis          Redis 7 (rate-limit/health counters; never a source of truth)
-#   --profile rabbitmq       RabbitMQ 3.13 (event fan-out; optional)
+#   --profile redis          Redis 7 (not used by this release; PayMesh logs that PAYMESH_REDIS_URL is ignored)
+#   --profile rabbitmq       RabbitMQ 3.13 (not used by this release; PAYMESH_RABBITMQ_URL is ignored)
 #   --profile observability  Prometheus (:9090), Grafana (:3000, PayMesh dashboard), Jaeger (:16686, OTLP 4317/4318)
 #   --profile caddy          Caddy TLS reverse proxy on :80/:443 for PAYMESH_DOMAIN
-# Optional components are wired through .env (PAYMESH_REDIS_URL, PAYMESH_RABBITMQ_URL,
-# PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT); PostgreSQL is the only required dependency (REQ-ARC-001).
+# Optional components are wired through .env (PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT); PostgreSQL is the
+# only required dependency (REQ-ARC-001) and the only one this release uses.
 
 name: paymesh
 

@@ -10,8 +10,15 @@ use PayMesh\Exception\AuthenticationException;
 use PayMesh\Exception\ConnectionException;
 use PayMesh\Exception\IdempotencyException;
 use PayMesh\Exception\InvalidRequestException;
+use PayMesh\Exception\PayMeshException;
+use PayMesh\Exception\PaymentException;
 use PayMesh\Exception\PermissionException;
 use PayMesh\Exception\RateLimitException;
+use PayMesh\HttpClient\ApiRequestor;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 
 final class ClientTest extends TestCase
 {
@@ -41,8 +48,13 @@ final class ClientTest extends TestCase
         self::assertSame('https://paymesh.test/v1/payments', (string) $req->getUri());
         self::assertSame('Bearer sk_test_123', $req->getHeaderLine('Authorization'));
         self::assertSame('2026-12-01', $req->getHeaderLine('PayMesh-Version'));
-        self::assertSame('paymesh-php/' . Client::VERSION, $req->getHeaderLine('PayMesh-Client'));
-        self::assertStringStartsWith('paymesh-php/' . Client::VERSION . ' PHP/', $req->getHeaderLine('User-Agent'));
+        self::assertSame('php/' . Client::VERSION, $req->getHeaderLine('PayMesh-Client'));
+        self::assertSame('paymesh-php/' . Client::VERSION, $req->getHeaderLine('User-Agent'));
+        // No telemetry (spec 13.1 #8): only these headers leave the SDK.
+        $sent = array_map('strtolower', array_keys($req->getHeaders()));
+        $allowed = ['host', 'authorization', 'accept', 'paymesh-version', 'user-agent', 'paymesh-client', 'idempotency-key', 'content-type'];
+        self::assertSame([], array_values(array_diff($sent, $allowed)));
+        self::assertFalse($req->hasHeader('PayMesh-Tenant'));
         self::assertSame('application/json', $req->getHeaderLine('Content-Type'));
         self::assertMatchesRegularExpression(self::UUID_V4, $req->getHeaderLine('Idempotency-Key'));
         $body = json_decode((string) $req->getBody(), true);
@@ -91,8 +103,9 @@ final class ClientTest extends TestCase
         self::assertMatchesRegularExpression(self::UUID_V4, $k0);
         self::assertSame($k0, $this->http->requests[1]->getHeaderLine('Idempotency-Key'));
         self::assertCount(1, $this->sleeps);
-        self::assertGreaterThanOrEqual(0.25, $this->sleeps[0]);
-        self::assertLessThanOrEqual(0.5, $this->sleeps[0]);
+        // full jitter: [0, 0.5 s) before the first retry (exact formula: testBackoff…)
+        self::assertGreaterThanOrEqual(0.0, $this->sleeps[0]);
+        self::assertLessThan(0.5, $this->sleeps[0]);
     }
 
     public function testRetriesOnNetworkErrorWithSameIdempotencyKey(): void
@@ -108,8 +121,9 @@ final class ClientTest extends TestCase
         $keys = array_map(fn ($r) => $r->getHeaderLine('Idempotency-Key'), $this->http->requests);
         self::assertCount(1, array_unique($keys));
         self::assertCount(2, $this->sleeps);
-        self::assertLessThanOrEqual(1.0, $this->sleeps[1]);
-        self::assertGreaterThanOrEqual(0.5, $this->sleeps[1]);
+        self::assertLessThan(0.5, $this->sleeps[0]);
+        self::assertGreaterThanOrEqual(0.0, $this->sleeps[1]);
+        self::assertLessThan(1.0, $this->sleeps[1]);
     }
 
     public function testEachCallGetsItsOwnKey(): void
@@ -221,7 +235,7 @@ final class ClientTest extends TestCase
         yield 'reused' => [422, 'invalid_request_error', 'idempotency_key_reused', IdempotencyException::class];
         yield 'required' => [400, 'invalid_request_error', 'idempotency_key_required', IdempotencyException::class];
         yield 'routing' => [422, 'invalid_request_error', 'routing_no_eligible_provider', InvalidRequestException::class];
-        yield 'risk' => [402, 'payment_error', 'risk_blocked', ApiException::class];
+        yield 'risk' => [402, 'payment_error', 'risk_blocked', PaymentException::class];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('errorMapping')]
@@ -234,6 +248,7 @@ final class ClientTest extends TestCase
             self::fail('expected exception');
         } catch (\PayMesh\Exception\PayMeshException $e) {
             self::assertInstanceOf($class, $e);
+            self::assertSame((new \ReflectionClass($class))->getShortName(), (new \ReflectionClass($e))->getShortName());
             self::assertSame($code, $e->getErrorCode());
             self::assertSame($status, $e->getHttpStatus());
             self::assertSame('req_hdr', $e->getRequestId()); // falls back to the header
@@ -330,5 +345,322 @@ final class ClientTest extends TestCase
         self::assertNull($p->does_not_exist);
         $this->expectException(\LogicException::class);
         $p->status = 'succeeded';
+    }
+
+    // ---------------------------------------------------------------- retry policy (spec 13.1 #3, #4)
+
+    /** @return iterable<string, array{int, string, string, int, class-string}> */
+    public static function retryMatrix(): iterable
+    {
+        yield '500' => [500, 'api_error', 'internal_error', 3, ApiException::class];
+        yield '502' => [502, 'provider_error', 'provider_unavailable', 3, ApiException::class];
+        yield '503' => [503, 'api_error', 'service_unavailable', 3, ApiException::class];
+        yield '504' => [504, 'provider_error', 'provider_timeout', 3, ApiException::class];
+        yield '429' => [429, 'rate_limit_error', 'rate_limited', 3, RateLimitException::class];
+        yield '409 in progress' => [409, 'invalid_request_error', 'idempotency_request_in_progress', 3, IdempotencyException::class];
+        yield '400' => [400, 'invalid_request_error', 'amount_invalid', 1, InvalidRequestException::class];
+        yield '400 key required' => [400, 'invalid_request_error', 'idempotency_key_required', 1, IdempotencyException::class];
+        yield '401' => [401, 'authentication_error', 'authentication_failed', 1, AuthenticationException::class];
+        yield '402' => [402, 'payment_error', 'risk_blocked', 1, PaymentException::class];
+        yield '403' => [403, 'permission_error', 'permission_denied', 1, PermissionException::class];
+        yield '404' => [404, 'invalid_request_error', 'resource_missing', 1, InvalidRequestException::class];
+        yield '409 state' => [409, 'invalid_request_error', 'state_transition_invalid', 1, InvalidRequestException::class];
+        yield '409 duplicate' => [409, 'invalid_request_error', 'order_id_duplicate', 1, InvalidRequestException::class];
+        yield '413' => [413, 'invalid_request_error', 'payload_too_large', 1, InvalidRequestException::class];
+        yield '422 reused' => [422, 'invalid_request_error', 'idempotency_key_reused', 1, IdempotencyException::class];
+        yield '422 routing' => [422, 'invalid_request_error', 'routing_no_eligible_provider', 1, InvalidRequestException::class];
+    }
+
+    /** @param class-string $class */
+    #[DataProvider('retryMatrix')]
+    public function testRetriesOnlyConnectionErrorsInProgress429And5xx(int $status, string $type, string $code, int $attempts, string $class): void
+    {
+        $client = $this->client();
+        for ($i = 0; $i < 3; $i++) {
+            $this->http->queueError($status, $type, $code);
+        }
+        try {
+            $client->payments->create(['amount' => 1, 'currency' => 'INR', 'order_id' => 'o']);
+            self::fail('expected exception');
+        } catch (PayMeshException $e) {
+            self::assertSame((new \ReflectionClass($class))->getShortName(), (new \ReflectionClass($e))->getShortName());
+            self::assertSame($code, $e->getErrorCode());
+            self::assertSame($status, $e->getHttpStatus());
+        }
+        self::assertCount($attempts, $this->http->requests, 'max 2 retries; 4xx validation never retried');
+        self::assertCount($attempts - 1, $this->sleeps);
+        $keys = array_unique(array_map(fn ($r) => $r->getHeaderLine('Idempotency-Key'), $this->http->requests));
+        self::assertCount(1, $keys);
+        self::assertMatchesRegularExpression(self::UUID_V4, $keys[0]);
+        $bodies = array_unique(array_map(fn ($r) => (string) $r->getBody(), $this->http->requests));
+        self::assertCount(1, $bodies, 'byte-identical body on every attempt');
+    }
+
+    public function testGetRequestsAreRetriedWithoutAnIdempotencyKey(): void
+    {
+        $client = $this->client();
+        $this->http->queueError(503, 'api_error', 'service_unavailable');
+        $this->http->queueJson(200, self::payment());
+        $client->payments->retrieve('pay_01');
+        self::assertCount(2, $this->http->requests);
+        self::assertFalse($this->http->requests[0]->hasHeader('Idempotency-Key'));
+        self::assertFalse($this->http->requests[1]->hasHeader('Idempotency-Key'));
+    }
+
+    public function testPerRequestMaxRetriesOverridesTheClient(): void
+    {
+        $client = $this->client();
+        for ($i = 0; $i < 4; $i++) {
+            $this->http->queueError(503, 'api_error', 'service_unavailable');
+        }
+        try {
+            $client->payments->retrieve('pay_01', ['max_retries' => 1]);
+            self::fail('expected ApiException');
+        } catch (ApiException) {
+        }
+        self::assertCount(2, $this->http->requests);
+        try {
+            $client->payments->retrieve('pay_01', ['max_retries' => 0]);
+            self::fail('expected ApiException');
+        } catch (ApiException) {
+        }
+        self::assertCount(3, $this->http->requests);
+    }
+
+    public function testAnyPsr18ClientExceptionIsARetriedConnectionError(): void
+    {
+        $client = $this->client();
+        $this->http->queueClientError()->queueClientError()->queueClientError();
+        try {
+            $client->refunds->create(['payment_id' => 'pay_01']);
+            self::fail('expected ConnectionException');
+        } catch (ConnectionException $e) {
+            self::assertTrue($e->isRetryable());
+            self::assertStringContainsString('Connection reset', $e->getMessage());
+        }
+        self::assertCount(3, $this->http->requests);
+        self::assertCount(1, array_unique(array_map(fn ($r) => $r->getHeaderLine('Idempotency-Key'), $this->http->requests)));
+    }
+
+    public function testIgnoresRetryAfterAboveSixtySecondsAndFallsBackToBackoff(): void
+    {
+        $client = $this->client();
+        $this->http->queueError(503, 'api_error', 'service_unavailable', [], ['Retry-After' => '3600']);
+        $this->http->queueJson(200, self::payment());
+        $client->payments->retrieve('pay_01');
+        self::assertCount(1, $this->sleeps);
+        self::assertLessThan(0.5, $this->sleeps[0]);
+    }
+
+    public function testRetryAfterIsHonouredUpToSixtySeconds(): void
+    {
+        $now = (new \DateTimeImmutable('2026-12-04T00:00:00Z'))->getTimestamp();
+        self::assertSame(3.0, ApiRequestor::parseRetryAfter('3', $now));
+        self::assertSame(1.5, ApiRequestor::parseRetryAfter(' 1.5 ', $now));
+        self::assertSame(0.0, ApiRequestor::parseRetryAfter('0', $now));
+        self::assertSame(60.0, ApiRequestor::parseRetryAfter('60', $now));
+        self::assertSame(5.0, ApiRequestor::parseRetryAfter('Fri, 04 Dec 2026 00:00:05 GMT', $now));
+        self::assertSame(0.0, ApiRequestor::parseRetryAfter('Thu, 03 Dec 2026 23:59:00 GMT', $now));
+        foreach (['61', '3600', 'Fri, 04 Dec 2026 02:00:00 GMT', '-5', 'NaN', '1e3', 'tomorrow', 'garbage', ''] as $ignored) {
+            self::assertNull(ApiRequestor::parseRetryAfter($ignored, $now), $ignored);
+        }
+    }
+
+    public function testBackoffIsExponentialWithFullJitterCappedAtEightSeconds(): void
+    {
+        self::assertSame(0.0, ApiRequestor::backoffDelay(0, 0.0));
+        self::assertSame(0.25, ApiRequestor::backoffDelay(1, 0.25)); // 0.25 × 1 s
+        self::assertSame(2.0, ApiRequestor::backoffDelay(2, 1.0)); // ceiling 0.5 s × 2^2
+        self::assertSame(8.0, ApiRequestor::backoffDelay(10, 1.0)); // capped
+        self::assertSame(8.0, ApiRequestor::backoffDelay(1000, 1.0)); // no overflow
+        for ($i = 0; $i < 1000; $i++) {
+            $r = mt_rand() / (mt_getrandmax() + 1);
+            self::assertLessThan(0.5, ApiRequestor::backoffDelay(0, $r));
+            self::assertLessThan(1.0, ApiRequestor::backoffDelay(1, $r));
+            self::assertLessThan(8.0, ApiRequestor::backoffDelay(5, $r));
+        }
+    }
+
+    public function testNonJsonErrorBodiesAreRetriedAndRaisedAsApiException(): void
+    {
+        $client = $this->client();
+        for ($i = 0; $i < 3; $i++) {
+            $this->http->queueResponse(502, '<html>Bad gateway</html>', ['Content-Type' => 'text/html']);
+        }
+        try {
+            $client->payments->retrieve('pay_01');
+            self::fail('expected ApiException');
+        } catch (ApiException $e) {
+            self::assertSame(502, $e->getHttpStatus());
+            self::assertNull($e->getErrorCode());
+            self::assertTrue($e->isRetryable());
+            self::assertStringContainsString('502', $e->getMessage());
+            self::assertSame('req_hdr', $e->getRequestId());
+        }
+        self::assertCount(3, $this->http->requests);
+    }
+
+    public function testNonJsonSuccessBodyIsAnErrorNotAnEmptyObject(): void
+    {
+        $client = $this->client();
+        $this->http->queueResponse(200, '<html>captive portal</html>', ['Content-Type' => 'text/html']);
+        try {
+            $client->payments->retrieve('pay_01');
+            self::fail('expected ApiException');
+        } catch (ApiException $e) {
+            self::assertSame('invalid_response', $e->getErrorCode());
+            self::assertSame(200, $e->getHttpStatus());
+            self::assertSame('req_hdr', $e->getRequestId());
+        }
+        self::assertCount(1, $this->http->requests);
+    }
+
+    // ---------------------------------------------------------------- timeouts (spec 13.1 #5)
+
+    public function testDefaultTimeoutsAreTenSecondsForReadsAndThirtyForWrites(): void
+    {
+        $client = $this->client();
+        for ($i = 0; $i < 4; $i++) {
+            $this->http->queueJson(200, self::payment());
+        }
+        $client->payments->retrieve('pay_01');
+        $client->payments->create(['amount' => 1]);
+        $client->customers->deletePaymentMethod('cus_1', 'pmt_1');
+        $client->payments->retrieve('pay_01', ['timeout' => 5]);
+        self::assertSame([[10.0, 10.0], [30.0, 10.0], [30.0, 10.0], [5.0, 5.0]], $this->http->timeouts);
+    }
+
+    public function testClientTimeoutOptions(): void
+    {
+        $client = $this->client(['read_timeout' => 2, 'write_timeout' => 3.5]);
+        $this->http->queueJson(200, self::payment())->queueJson(201, self::payment());
+        $client->payments->retrieve('pay_01');
+        $client->payments->create(['amount' => 1]);
+        self::assertSame([[2.0, 2.0], [3.5, 3.5]], $this->http->timeouts);
+
+        $client = $this->client(['timeout' => 20]);
+        $this->http->queueJson(200, self::payment())->queueJson(201, self::payment());
+        $client->payments->retrieve('pay_01');
+        $client->payments->create(['amount' => 1]);
+        self::assertSame([[20.0, 10.0], [20.0, 10.0]], $this->http->timeouts);
+
+        foreach ([['timeout' => 0], ['read_timeout' => -1], ['write_timeout' => 'soon']] as $bad) {
+            try {
+                $this->client($bad);
+                self::fail('expected InvalidArgumentException for ' . json_encode($bad));
+            } catch (\InvalidArgumentException) {
+            }
+        }
+        $client = $this->client();
+        $this->expectException(\InvalidArgumentException::class);
+        $client->payments->retrieve('pay_01', ['timeout' => 0]);
+    }
+
+    public function testPlainPsr18ClientsWorkWithoutTimeoutSupport(): void
+    {
+        $mock = new MockHttpClient();
+        $mock->queueJson(200, self::payment());
+        $plain = new class ($mock) implements ClientInterface {
+            public function __construct(private MockHttpClient $inner)
+            {
+            }
+
+            public function sendRequest(RequestInterface $request): ResponseInterface
+            {
+                return $this->inner->sendRequest($request);
+            }
+        };
+        $factory = new \Nyholm\Psr7\Factory\Psr17Factory();
+        $client = new Client('sk_test_123', ['http_client' => $plain, 'request_factory' => $factory, 'stream_factory' => $factory]);
+        self::assertSame('pay_01', $client->payments->retrieve('pay_01')->id);
+        self::assertCount(1, $mock->requests);
+        self::assertSame([], $mock->timeouts);
+        self::assertSame('http://localhost:8080/v1/payments/pay_01', (string) $mock->requests[0]->getUri());
+    }
+
+    // ---------------------------------------------------------------- base URL, tenant, bodies, errors
+
+    public function testAcceptsATrailingV1InTheBaseUrl(): void
+    {
+        $client = $this->client(['base_url' => 'https://paymesh.test/v1/']);
+        $this->http->queueJson(200, self::payment());
+        $client->payments->retrieve('pay_01');
+        self::assertSame('https://paymesh.test/v1/payments/pay_01', (string) $this->http->requests[0]->getUri());
+        $cases = [
+            'http://h:8080' => 'http://h:8080',
+            'http://h:8080/' => 'http://h:8080',
+            'http://h:8080/v1' => 'http://h:8080',
+            'http://h:8080/v1/' => 'http://h:8080',
+            'https://x.com/pm/' => 'https://x.com/pm',
+            'https://x.com/pm/v1' => 'https://x.com/pm',
+        ];
+        foreach ($cases as $in => $want) {
+            self::assertSame($want, ApiRequestor::normaliseBaseUrl($in), $in);
+        }
+    }
+
+    public function testSendsPayMeshTenantFromTheClientOrTheRequest(): void
+    {
+        $client = $this->client(['tenant' => 'ten_default']);
+        $this->http->queueJson(200, self::payment())->queueJson(200, self::payment());
+        $client->payments->retrieve('pay_01');
+        $client->payments->retrieve('pay_01', ['tenant' => 'ten_other']);
+        self::assertSame('ten_default', $this->http->requests[0]->getHeaderLine('PayMesh-Tenant'));
+        self::assertSame('ten_other', $this->http->requests[1]->getHeaderLine('PayMesh-Tenant'));
+    }
+
+    public function testPostPutAndPatchWithoutParamsSendAnEmptyObjectAndDeleteSendsNoBody(): void
+    {
+        $client = $this->client();
+        for ($i = 0; $i < 4; $i++) {
+            $this->http->queueJson(200, ['id' => 'x']);
+        }
+        $client->request('POST', '/v1/payments/pay_01/sync');
+        $client->request('PUT', '/v1/admin/risk_rules');
+        $client->request('PATCH', '/v1/admin/tenant');
+        $client->request('DELETE', '/v1/customers/cus_1');
+        foreach ([0, 1, 2] as $i) {
+            self::assertSame('{}', (string) $this->http->requests[$i]->getBody());
+            self::assertSame('application/json', $this->http->requests[$i]->getHeaderLine('Content-Type'));
+            self::assertTrue($this->http->requests[$i]->hasHeader('Idempotency-Key'));
+        }
+        self::assertSame('', (string) $this->http->requests[3]->getBody());
+        self::assertTrue($this->http->requests[3]->hasHeader('Idempotency-Key'));
+    }
+
+    public function testErrorsExposeEnvelopeFieldsAndDeriveRetryable(): void
+    {
+        $client = $this->client(['max_retries' => 0]);
+        $this->http->queueError(422, 'invalid_request_error', 'routing_no_eligible_provider', [
+            'param' => 'payment_method',
+            'request_id' => 'req_body',
+            'provider' => ['code' => 'x', 'connection_id' => 'conn_1', 'provider_code' => 'razorpay'],
+            'details' => ['exclusions' => [['connection_id' => 'conn_1']]],
+        ]);
+        try {
+            $client->payments->create(['amount' => 1]);
+            self::fail('expected InvalidRequestException');
+        } catch (InvalidRequestException $e) {
+            self::assertSame('payment_method', $e->getParam());
+            self::assertSame('req_body', $e->getRequestId(), 'the body request_id wins over the header');
+            self::assertFalse($e->isRetryable());
+            self::assertSame('razorpay', $e->getProvider()['provider_code']);
+            self::assertSame('conn_1', $e->getDetails()['exclusions'][0]['connection_id']);
+            self::assertSame('routing_no_eligible_provider', $e->getJsonBody()['error']['code']);
+        }
+        $this->http->queueError(503, 'api_error', 'service_unavailable');
+        try {
+            $client->payments->retrieve('pay_01');
+            self::fail('expected ApiException');
+        } catch (ApiException $e) {
+            self::assertTrue($e->isRetryable());
+        }
+        $this->http->queueError(500, 'api_error', 'internal_error', ['retryable' => false]);
+        try {
+            $client->payments->retrieve('pay_01');
+            self::fail('expected ApiException');
+        } catch (ApiException $e) {
+            self::assertFalse($e->isRetryable());
+        }
     }
 }

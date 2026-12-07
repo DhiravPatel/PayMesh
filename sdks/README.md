@@ -53,4 +53,10 @@ HTTP API (spec 04). Anything an SDK does can also be done with plain HTTP (spec 
 cd sdks/node   && npm install && npm run build && npm test
 cd sdks/go     && go vet ./... && go test ./...
 cd sdks/python && python3 -m venv .venv && .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest
+cd sdks/php    && composer install && vendor/bin/phpunit
+cd sdks/java   && mvn -B verify
 ```
+
+`make sdk-test` runs all five and skips PHP or Java when `composer` or `mvn` is not installed.
+The PHP suite fails on any deprecation or notice. The Java build compiles with `--release 11`,
+so code that needs a newer JDK does not build.

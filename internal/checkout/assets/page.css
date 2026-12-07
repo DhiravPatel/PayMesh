@@ -78,6 +78,9 @@ a { color: var(--pm-primary); text-underline-offset: 0.15em; }
 .pm-alert p { margin: 0; color: var(--pm-text); }
 .pm-alert-icon { flex: none; display: inline-flex; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--pm-error); color: #fff; font-weight: 700; justify-content: center; align-items: center; }
 .pm-apps { list-style: none; padding: 0; margin: 0.5rem 0 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.pm-sim { border: 1px dashed #b45309; background: #fffbeb; border-radius: 0.5rem; padding: 0.6rem 0.75rem; margin: 0 0 1rem; }
+.pm-sim p { margin: 0 0 0.5rem; }
+.pm-sim p:last-child { margin: 0; }
 .pm-qr { margin: 1rem auto; text-align: center; }
 .pm-qr-svg { display: block; margin: 0 auto; width: min(240px, 80vw); height: auto; border: 1px solid #d1d5db; }
 .pm-steps { padding-left: 1.25rem; }

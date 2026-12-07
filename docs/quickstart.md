@@ -46,12 +46,13 @@ docker compose exec paymesh paymesh init --tenant-name "Demo Store" --admin-emai
 
 `paymesh init` prints the tenant ID (`ten_...`), a test secret key (`sk_test_...`), a test
 publishable key (`pk_test_...`), the dashboard URL (<http://localhost:8080/dashboard/>) and a
-one-time admin password. The secret key is shown once; store it now. Run
-`paymesh init --help` for all options.
+generated password for the admin e-mail address. The secret key and the password are shown once;
+store them now, and change the password after you first sign in. Run `paymesh init --help` for
+all options.
 
-The server's root URL (<http://localhost:8080/>) is a public landing page that introduces PayMesh
-and links to the dashboard. It shows no account data. Its Help page (<http://localhost:8080/help>)
-walks through this setup step by step and offers a production setup guide as a PDF.
+The server's root URL (<http://localhost:8080/>) is a public landing page that introduces PayMesh.
+It shows no account data. Its Help page (<http://localhost:8080/help>) walks through this setup
+step by step and offers a production setup guide as a PDF.
 
 ```bash
 export PAYMESH_SECRET_KEY=sk_test_...
@@ -85,8 +86,14 @@ The response (`201 Created`) looks like:
   "outcome_uncertain": false,
   "late_success": false,
   "payment_method": { "type": "upi", "upi": { "flow": "intent" } },
-  "next_action": { "type": "upi_intent", "upi_intent": { "intent_url": "upi://pay?pa=...&am=2500.00&cu=INR&tr=..." } },
-  "checkout_url": "http://localhost:8080/checkout/cs_01JD...?client_secret=...",
+  "next_action": {
+    "type": "upi_intent",
+    "upi_intent": {
+      "intent_url": "upi://pay?am=2500.00&cu=INR&pa=merchant%40sandbox&pn=PayMesh+Sandbox&tr=sbx_pay_...",
+      "app_specific_urls": { "sandbox": "http://localhost:8080/sandbox/upi/sbx_pay_..." }
+    }
+  },
+  "checkout_url": "http://localhost:8080/checkout/pay/pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4?token=...",
   "provider": "sandbox",
   "livemode": false,
   "simulated": true
@@ -95,8 +102,12 @@ The response (`201 Created`) looks like:
 
 ## 4. Complete it in the sandbox
 
-Open `checkout_url` in a browser. The hosted checkout page shows the sandbox UPI simulator; click
-**Approve in app**. Then:
+Open `checkout_url` in a browser. It is PayMesh's hosted checkout page, in test mode. There is no
+real UPI app to approve in, so the page offers **Open the sandbox simulator**: click it, then click
+**Approve**. The simulator plays the provider and the customer. Your browser then goes to the
+payment's `return_url`; `merchant.example` does not exist, so an error page there is expected.
+
+A few seconds later, fetch the payment:
 
 ```bash
 curl -s http://localhost:8080/v1/payments/pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4 \
@@ -104,7 +115,8 @@ curl -s http://localhost:8080/v1/payments/pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4 \
 ```
 
 `status` is now `succeeded`. The amount `250000` ends in `00`, which the sandbox treats as
-"success after customer action". Other endings trigger declines, timeouts after acceptance,
+"success after customer action". To skip the browser step, use an amount ending in `03`
+(`250003`): that payment succeeds by itself after 30 seconds. Other endings trigger declines, timeouts after acceptance,
 duplicate webhooks, late success and more; see [the sandbox guide](guides/sandbox.md).
 
 To see why PayMesh did what it did, fetch the timeline:

@@ -62,7 +62,7 @@ final class Webhook
             throw new SignatureVerificationException('Webhook secret is empty');
         }
         $ts = trim((string) $tsHeader);
-        if ($ts === '' || !ctype_digit($ts) || strlen($ts) > 12) {
+        if (preg_match('/^\d{1,12}$/', $ts) !== 1) {
             throw new SignatureVerificationException('Missing or invalid PayMesh-Timestamp header');
         }
         $now ??= time();

@@ -480,7 +480,7 @@ self-contradictory. Each names the module that owns it.
   `PayMesh-Sandbox-Scenario` header, and a refund for `refund.*` events.
 - `paymesh migrate down-to` refuses: migrations are forward-only (15 §15.5); restore from backup
   instead.
-- Flags may appear before or after positional arguments (`paymesh backup verify x.dump --json`);
+- Flags may appear before or after positional arguments (`paymesh backup verify x.dump --scratch-database-url URL`);
   `--` ends flag parsing.
 - `paymesh serve` checks migrations at start. In development mode it applies pending ones; in any
   other mode it exits with code 3 and the list, so migrations stay an explicit deploy step.
@@ -612,7 +612,38 @@ self-contradictory. Each names the module that owns it.
   - They hold metadata only (no bodies); `request_id` equals the row id.
   - They are written asynchronously in batches. When the queue is full, rows are dropped and
     counted in `paymesh_request_logs_dropped_total`.
-- **Rate limits** are per process: N API replicas allow N times the configured rate.
+- **Rate limits:**
+  - The values are settings (04 §4.1.5 "self-hosted operators configure limits"):
+    `PAYMESH_RATE_LIMIT_WRITE_RPS` / `_BURST` (100 / 200) and `PAYMESH_RATE_LIMIT_READ_RPS` /
+    `_BURST` (200 / 400), whole numbers. The sign-in limits (burst 10, one every 6 s) are fixed.
+  - `PAYMESH_RATE_LIMIT_STORE` selects where the token buckets live: `memory` (default; per
+    process, so N API replicas allow N times the configured rate) or `postgres` (shared by every
+    replica; the Helm chart's default). Both apply to the API limits (tenant + environment +
+    read/write class; checkout session + class) and to the sign-in, re-authentication,
+    invitation-acceptance and audit-verify limits. Limits, keys, `RateLimit-*` headers and
+    `429 rate_limited` + `Retry-After` are identical in both modes: both render the bucket state
+    through one function (`decide`).
+  - `postgres` mode (`internal/ratelimit`): one statement per limited request, an
+    `INSERT … ON CONFLICT DO UPDATE … RETURNING` on `rate_limit_buckets` (migration 0009) over
+    the existing pool, outside any transaction. The bucket is refilled for the time read from
+    `clock_timestamp()` after the row lock is taken (the database clock, never a replica clock;
+    a clock stepped back refills nothing), capped at the burst, then one token is taken if
+    available. A row filled under another rate or burst restarts full, as in memory. Keys are
+    SHA-256 hashes of the limiter key, namespaced `api|` / `login|`, so sign-in e-mail and IP
+    addresses are not stored in clear.
+  - The table is UNLOGGED (no WAL; emptied after a crash and empty on a promoted standby, so
+    buckets start full again), has no RLS (no tenant data) and only its primary key as index
+    (HOT updates, `fillfactor = 50`). Backups skip its rows (`pg_dump --no-unlogged-table-data`).
+  - Failures: each statement gets 50 ms, pool acquire included. On error or timeout the request
+    is decided by the process's in-memory bucket (fail open to per-process limiting, never a
+    5xx), and the shared store is skipped for 1 s, because a timed-out statement costs pgx its
+    connection and retrying on every request would churn the pool. Fallbacks are counted in
+    `paymesh_rate_limit_fallback_total{reason=timeout|error|backoff}` and logged at most once a
+    minute. A client hanging up is not a store failure.
+  - Cleanup: the worker cron `ratelimit.purge` (every minute, one worker cluster-wide) deletes,
+    in batches of 5000, rows whose bucket has been full for 1 minute (a full bucket equals a
+    missing row) and rows untouched for 24 h. It is registered whatever the store setting,
+    because the worker may be configured differently from the API.
 - **Audit:**
   - Verification is global (the hash chain spans tenants); counts are reported for the
     caller's tenant only. `from_seq`/`to_seq` are validated but not yet used.
@@ -719,12 +750,9 @@ self-contradictory. Each names the module that owns it.
     described by the checks it runs, `hybrid` is marked Enterprise Edition only, and Redis and
     RabbitMQ are described as unused.
   - The first test payment in the Help page uses an amount ending `03` (success by itself after
-    30 seconds) and not `00` (success after the customer approves). The `00` case cannot be
-    completed in a browser today: the hosted checkout page does not link to the sandbox
-    simulator, and the simulator's **Approve** form is refused because browsers send
-    `Origin: null` from a `no-referrer` page (the gap recorded in
-    `e2e/sandbox-simulator.spec.ts`). `docs/quickstart.md`, `README.md`,
-    `deploy/compose/README.md` and `docs/guides/sandbox.md` still describe the `00` case.
+    30 seconds), because it needs no browser step. The `00` case (success after the customer
+    approves) works in a browser since phase 5 (§10.13) and is described in the Help page's
+    sandbox table and in `docs/quickstart.md`.
   `e2e/help.spec.ts` covers the page, the navbar link at phone widths and the download.
 
 ### 10.9 Files, reconciliation, analytics, exports and retention
@@ -985,3 +1013,75 @@ Decisions taken while implementing the 12 §12.5, 06 §6.12, 07 §7.4 and 08 §8
 - The chaos tests (`test/chaos`, `make test-chaos`) need a superuser test DSN and take about
   5 min. TST-OPS-006 emulates "N-2" by migrating to all but the last two migrations, because
   this is the first release.
+
+### 10.13 Production readiness (phase 5)
+
+Phase 5 closes the 17 phase 12 items that can be done without outside parties.
+
+**Sandbox in a real browser**
+
+- The simulator pages (`/sandbox/...`) send `Referrer-Policy: same-origin` instead of the
+  server-wide `no-referrer`. Under `no-referrer`, browsers post a page's forms with
+  `Origin: null` (Fetch "append a request Origin header"), which `sameOrigin` refuses, so
+  **Approve** failed with 403 in every browser. The check itself is unchanged and still refuses
+  `null` and foreign origins. `same-origin` sends no Referer to other sites, including the
+  merchant return URL the action redirects to, and the page URL holds no client secret.
+- In test mode the hosted checkout page links to the UPI simulator with **Open the sandbox
+  simulator**. The link comes from the sandbox adapter's `app_specific_urls.sandbox` and only its
+  path is rendered (`/sandbox/upi/sbx_<kind>_<hex>`), so it always stays on PayMesh's own origin;
+  any other host, query, credentials or path is dropped, and live mode never shows it. Http(s)
+  links are still never rendered as UPI app buttons.
+- `e2e/sandbox-simulator.spec.ts` no longer expects a failure. It clicks **Approve** in Chromium
+  from the simulator page and from the hosted checkout page, checks the 303 to
+  `/checkout/return/att_...` and the onward request to the merchant, and waits for `succeeded`.
+  Without the header the same tests get 403.
+
+**PHP and Java SDKs (13 §13.1)**
+
+- The PHP (PHPUnit 11, PHP 8.5) and Java (JUnit 5, JDK 21, compiled with `--release 11`) suites
+  now run. They already passed; checking the SDKs against 13.1 and the Node and Go SDKs found the
+  differences below, each now covered by a test (PHP 42 → 84 tests, Java 39 → 86).
+- Headers: `User-Agent: paymesh-php/<v>` / `paymesh-java/<v>` and `PayMesh-Client: php/<v>` /
+  `java/<v>`, as in Node, Go and Python. No runtime version is sent.
+- Retries: any transport failure (Java `IOException`, timeouts included; PHP any PSR-18
+  `ClientExceptionInterface`, because Guzzle reports some resets as a plain client exception),
+  409 `idempotency_request_in_progress`, 429 and 5xx; at most 2 retries with the same key and
+  body; full-jitter backoff (0.5 s base, 8 s cap). `Retry-After` is honoured from 0 to 60 s;
+  a larger or malformed value falls back to the backoff instead of blocking for a minute.
+- Timeouts are per attempt: 10 s for GET, 30 s otherwise, overridable per request. In Java the
+  deadline covers the whole exchange (`sendAsync` + `get(timeout)`), because `HttpRequest.timeout`
+  stops at the response headers and a stalled body blocked the call indefinitely. In PHP they go
+  through `TimeoutAwareClientInterface`, with Guzzle 7 wrapped by `GuzzleClient`.
+- 402 raises `PaymentException` (a subclass of `ApiException`). A 2xx body that is not JSON raises
+  `ApiException` with code `invalid_response` instead of returning an empty object.
+- A trailing `/v1` in the base URL is accepted, `PayMesh-Tenant` can be set per client and per
+  request, and PHP PUT/PATCH without parameters send `{}` like the other SDKs.
+- Webhook tests in both suites verify signatures produced by the server's own signer
+  (`internal/webhooks`), including two-secret rotation and the ±300 s tolerance.
+- composer.json requires `psr/http-factory ^1.1` (and `nyholm/psr7 ^1.8.3` for tests): 1.0.0
+  emits deprecations on PHP 8.4 and later.
+
+**Shared, configurable rate limits.** See the rate-limit bullets in §10.8: limit values are now
+settings, and `PAYMESH_RATE_LIMIT_STORE=postgres` makes them hold across API replicas.
+
+**Documentation checked against the code**
+
+- `tools/docscheck` runs in `go test ./...` and fails, with file:line, when the Markdown docs
+  (spec excluded), the Help page or the PDF source name a relative link or anchor that does not
+  exist, a `PAYMESH_*` variable the code does not read (or a variable `internal/config` reads
+  that `docs/reference/configuration.md` does not document), a `paymesh` command or subcommand
+  the CLI does not have, or an event type outside `webhooks.EventTypes`. It also requires the
+  event schemas index, the OpenAPI `EventType` enum and the OpenAPI webhooks to list exactly
+  `webhooks.EventTypes`. Sources of truth are read from the Go AST, not copied lists.
+- Fixes it led to: the sample env file no longer sets `PAYMESH_HTTP_ADDR`; `paymesh doctor` is
+  described by its real checks; `routing validate` takes a policy id; upgrades use
+  `PAYMESH_IMAGE`; Redis and RabbitMQ are described as unused everywhere; the CLI `trigger` uses
+  `payment.requires_action` (the old key named no real event); `dispute.evidence_due_soon`,
+  which the disputes job already emitted, is in the catalogue, the schemas, OpenAPI, the SDK
+  type lists and the dashboard's event picker; seven emitted error codes got reference pages.
+- A rejected mandate revocation answered with the code `provider_error`, which was not in
+  `apierr.Catalogue`, so it was served as a retryable 500. It is now `provider_rejected` (422,
+  `provider_error` type, not retryable, so SDKs do not resend it), with a reference page.
+  `TestErrorCodes` (docscheck) requires every code passed as a literal to `apierr.New` or
+  `apierr.Param` to be in the catalogue, in the OpenAPI `ErrorCode` enum and in
+  `docs/reference/errors/`; the enum gained the eight emitted codes it lacked.

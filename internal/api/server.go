@@ -40,6 +40,7 @@ import (
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/metrics"
 	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/ratelimit"
 	"github.com/paymesh/paymesh/internal/tenant"
 	"github.com/paymesh/paymesh/migrations"
 	"github.com/paymesh/paymesh/web"
@@ -86,6 +87,10 @@ type RateLimits struct {
 	Login RateLimit
 	// Disabled turns API rate limiting off (load tests). Login limiting stays on.
 	Disabled bool
+	// Store is where the buckets live (PAYMESH_RATE_LIMIT_STORE): RateLimitStoreMemory (default,
+	// per process) or RateLimitStorePostgres (shared by every replica; requires DB). Both the API
+	// and the login limits use it.
+	Store string
 }
 
 // Config holds the server's dependencies. Only Logger-like fields have defaults; features whose
@@ -176,6 +181,13 @@ func (c *Config) ApplyConfig(pc *config.Config) {
 	c.SecureCookies = pc.SessionSecureCookie
 	c.SandboxEnabled = pc.SandboxEnabled
 	c.Mode = pc.Mode
+	c.RateLimits.Store = pc.RateLimitStore
+	if w := pc.RateLimitWrite; w.RPS > 0 && w.Burst > 0 {
+		c.RateLimits.Write = RateLimit{Rate: float64(w.RPS), Burst: w.Burst}
+	}
+	if r := pc.RateLimitRead; r.RPS > 0 && r.Burst > 0 {
+		c.RateLimits.Read = RateLimit{Rate: float64(r.RPS), Burst: r.Burst}
+	}
 }
 
 // CurrentAPIVersion is the newest dated API version.
@@ -192,8 +204,8 @@ type Server struct {
 	latest       string
 	pageKey      []byte
 	httpm        metrics.HTTP
-	limiter      *rateLimiter
-	loginLimiter *rateLimiter
+	limiter      *bucketLimiter
+	loginLimiter *bucketLimiter
 	reqlog       *requestLogWriter
 	mig          migCache
 
@@ -246,6 +258,17 @@ func New(cfg Config) (*Server, error) {
 	if rl.Login.Rate <= 0 {
 		rl.Login = RateLimit{Rate: 10.0 / 60, Burst: 10}
 	}
+	switch rl.Store {
+	case "":
+		rl.Store = RateLimitStoreMemory
+	case RateLimitStoreMemory:
+	case RateLimitStorePostgres:
+		if cfg.DB == nil {
+			return nil, errors.New("api: the postgres rate-limit store needs a database")
+		}
+	default:
+		return nil, fmt.Errorf("api: unknown rate-limit store %q (memory or postgres)", rl.Store)
+	}
 	cfg.RateLimits = rl
 
 	s := &Server{cfg: cfg, log: cfg.Logger.With("component", "api"), mux: http.NewServeMux(),
@@ -265,8 +288,12 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	s.httpm = metrics.NewHTTP(cfg.Metrics)
-	s.limiter = newRateLimiter(cfg.Now)
-	s.loginLimiter = newRateLimiter(cfg.Now)
+	var shared *ratelimit.Store
+	if rl.Store == RateLimitStorePostgres {
+		shared = ratelimit.New(ratelimit.Config{DB: cfg.DB, Logger: cfg.Logger, Metrics: cfg.Metrics})
+	}
+	s.limiter = newBucketLimiter("api", cfg.Now, shared)
+	s.loginLimiter = newBucketLimiter("login", cfg.Now, shared)
 	if cfg.DB != nil {
 		pool := cfg.DB.Pool
 		cfg.Metrics.NewGaugeFunc(metrics.DBPoolInUse, "Database connections currently acquired from the pool.",

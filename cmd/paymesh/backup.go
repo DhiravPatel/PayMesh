@@ -209,8 +209,11 @@ func writeEncryptedDump(ctx context.Context, bin, dsn string, env []string, k va
 	defer cancel()
 	// pg_dump writes the custom-format archive to its stdout, which is read straight into the
 	// encrypting writer: there is no plaintext file.
+	// --no-unlogged-table-data: unlogged tables (rate_limit_buckets) hold only transient
+	// counters that PostgreSQL itself drops after a crash; the restore gets the empty table.
 	//nolint:gosec // G204: operator-run CLI; bin is pg_dump resolved by LookPath, arguments are passed without a shell
-	cmd := exec.CommandContext(dctx, bin, "--format=custom", "--no-owner", "--no-privileges", "--enable-row-security", "--dbname="+dsn)
+	cmd := exec.CommandContext(dctx, bin, "--format=custom", "--no-owner", "--no-privileges", "--enable-row-security",
+		"--no-unlogged-table-data", "--dbname="+dsn)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

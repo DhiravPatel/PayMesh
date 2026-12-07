@@ -279,7 +279,27 @@ func TestPaymentLifecycleOverHTTP(t *testing.T) {
 	if r := post(url.QueryEscape(string(m[1])), "cross-site"); r.code != 403 {
 		t.Fatalf("cross-site post: %d", r.code)
 	}
-	if r := post(url.QueryEscape(string(m[1])), "same-origin"); r.code != 303 || !strings.HasPrefix(r.hdr.Get("Location"), "http") {
+	// The page must not inherit the server-wide no-referrer: under it browsers post the forms
+	// with "Origin: null", which sameOrigin refuses (the button then fails in every browser).
+	if rp := page.hdr.Get("Referrer-Policy"); rp != "same-origin" {
+		t.Fatalf("sim page Referrer-Policy %q, want same-origin", rp)
+	}
+	withOrigin := func(origin string) resp {
+		r := httptest.NewRequest("POST", "/sandbox/upi/"+sbx, strings.NewReader(form))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		it.h.ServeHTTP(w, r)
+		return resp{code: w.Code, hdr: w.Header(), body: w.Body.Bytes()}
+	}
+	for _, o := range []string{"null", "https://attacker.example"} {
+		if r := withOrigin(o); r.code != 403 {
+			t.Fatalf("Origin %s: %d", o, r.code)
+		}
+	}
+	// What a browser sends from the page now: the page's own origin.
+	if r := withOrigin("http://example.com"); r.code != 303 || !strings.HasPrefix(r.hdr.Get("Location"), "http") {
 		t.Fatalf("approve: %d %v %s", r.code, r.hdr, r.body)
 	}
 

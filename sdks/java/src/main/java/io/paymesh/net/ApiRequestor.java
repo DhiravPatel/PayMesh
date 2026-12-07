@@ -10,6 +10,7 @@ import io.paymesh.exception.ConnectionException;
 import io.paymesh.exception.IdempotencyException;
 import io.paymesh.exception.InvalidRequestException;
 import io.paymesh.exception.PayMeshException;
+import io.paymesh.exception.PaymentException;
 import io.paymesh.exception.PermissionException;
 import io.paymesh.exception.RateLimitException;
 import java.io.ByteArrayOutputStream;
@@ -18,26 +19,35 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Sends requests with authentication, versioning, idempotency keys and retries (spec 13.1).
  *
  * <p>Only connection errors (including timeouts: the reused Idempotency-Key makes a retry safe),
  * 409 {@code idempotency_request_in_progress}, 429 and 5xx are retried, at most {@code maxRetries}
- * times, with exponential backoff and jitter, honouring {@code Retry-After}. Other 4xx responses
- * are never retried.
+ * times, with exponential backoff and full jitter (500 ms base, 8 s cap), honouring a
+ * {@code Retry-After} of up to 60 s. Other 4xx responses are never retried.
+ *
+ * <p>The timeout of an attempt (10 s for GET, 30 s otherwise, or the per-request override) bounds
+ * the whole exchange, response body included.
  */
 public final class ApiRequestor {
   private static final List<String> MUTATING = Arrays.asList("POST", "PATCH", "PUT", "DELETE");
@@ -50,6 +60,7 @@ public final class ApiRequestor {
   private final String apiKey;
   private final String baseUrl;
   private final String apiVersion;
+  private final String tenant;
   private final int maxRetries;
   private final Duration readTimeout;
   private final Duration writeTimeout;
@@ -64,6 +75,7 @@ public final class ApiRequestor {
       String apiKey,
       String baseUrl,
       String apiVersion,
+      String tenant,
       int maxRetries,
       Duration readTimeout,
       Duration writeTimeout,
@@ -73,8 +85,9 @@ public final class ApiRequestor {
       String userAgent,
       String clientHeader) {
     this.apiKey = apiKey;
-    this.baseUrl = baseUrl.replaceAll("/+$", "");
+    this.baseUrl = normaliseBaseUrl(baseUrl);
     this.apiVersion = apiVersion;
+    this.tenant = tenant;
     this.maxRetries = maxRetries;
     this.readTimeout = readTimeout;
     this.writeTimeout = writeTimeout;
@@ -87,6 +100,15 @@ public final class ApiRequestor {
 
   public ObjectMapper mapper() {
     return mapper;
+  }
+
+  /** Strips trailing slashes and a trailing {@code /v1}: routes already start with {@code /v1}. */
+  static String normaliseBaseUrl(String url) {
+    String u = url.trim().replaceAll("/+$", "");
+    if (u.endsWith("/v1")) {
+      u = u.substring(0, u.length() - 3);
+    }
+    return u;
   }
 
   /**
@@ -147,6 +169,8 @@ public final class ApiRequestor {
     int retries = opts.getMaxRetries() != null ? opts.getMaxRetries() : maxRetries;
     Duration timeout = opts.getTimeout() != null ? opts.getTimeout() : (method.equals("GET") ? readTimeout : writeTimeout);
 
+    String tenantHeader = opts.getTenant() != null ? opts.getTenant() : tenant;
+
     for (int attempt = 0; ; attempt++) {
       HttpRequest.Builder rb = HttpRequest.newBuilder(uri)
           .timeout(timeout)
@@ -158,6 +182,9 @@ public final class ApiRequestor {
       Map<String, String> headers = new LinkedHashMap<>(defaultHeaders);
       headers.putAll(opts.getHeaders());
       headers.forEach(rb::setHeader);
+      if (tenantHeader != null && !tenantHeader.isEmpty()) {
+        rb.setHeader("PayMesh-Tenant", tenantHeader);
+      }
       if (idempotencyKey != null) {
         rb.setHeader("Idempotency-Key", idempotencyKey);
       }
@@ -170,19 +197,19 @@ public final class ApiRequestor {
 
       HttpResponse<byte[]> response;
       try {
-        response = http.send(rb.build(), HttpResponse.BodyHandlers.ofByteArray());
+        response = exchange(rb.build(), timeout);
       } catch (IOException e) {
         if (attempt < retries) {
           pause(backoff(attempt));
           continue;
         }
+        String what = e instanceof HttpTimeoutException
+            ? "PayMesh request timed out after " + timeout.toMillis() + " ms (" + method + " " + path + ")"
+            : "Could not connect to PayMesh (" + method + " " + path + ")";
         throw new ConnectionException(
-            "Could not connect to PayMesh: " + e.getMessage(),
+            what + ": " + e,
             new PayMeshException.Builder().code("connection_error").retryable(true),
             e);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new ConnectionException("Interrupted", new PayMeshException.Builder().code("connection_error"), e);
       }
 
       int status = response.statusCode();
@@ -196,11 +223,44 @@ public final class ApiRequestor {
       String code = text(error, "code");
       boolean retry = status == 429 || status >= 500 || (status == 409 && "idempotency_request_in_progress".equals(code));
       if (retry && attempt < retries) {
-        Duration ra = retryAfter(response);
+        Duration ra = retryAfter(response.headers().firstValue("Retry-After").orElse(null), System.currentTimeMillis());
         pause(ra != null ? ra : backoff(attempt));
         continue;
       }
       throw toException(status, error, apiResponse);
+    }
+  }
+
+  /**
+   * Sends one attempt. {@link HttpRequest#timeout} only bounds the wait for the response headers,
+   * so a body that stalls after them would block past the timeout; the deadline here covers the
+   * whole exchange. A timed-out attempt surfaces as {@link HttpTimeoutException}.
+   */
+  private HttpResponse<byte[]> exchange(HttpRequest request, Duration timeout) throws IOException {
+    CompletableFuture<HttpResponse<byte[]>> future = http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+    try {
+      return future.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+    } catch (TimeoutException e) {
+      future.cancel(true);
+      HttpTimeoutException t = new HttpTimeoutException("request timed out");
+      t.initCause(e);
+      throw t;
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause() != null ? e.getCause() : e;
+      if (cause instanceof IOException) {
+        throw (IOException) cause;
+      }
+      if (cause instanceof RuntimeException) {
+        throw (RuntimeException) cause;
+      }
+      if (cause instanceof Error) {
+        throw (Error) cause;
+      }
+      throw new IOException(cause);
+    } catch (InterruptedException e) {
+      future.cancel(true);
+      Thread.currentThread().interrupt();
+      throw new ConnectionException("Interrupted", new PayMeshException.Builder().code("connection_error"), e);
     }
   }
 
@@ -224,30 +284,37 @@ public final class ApiRequestor {
     }
   }
 
-  /** Exponential backoff with equal jitter: base*2^n capped at 8 s, randomised in [d/2, d]. */
-  static Duration backoff(int attempt) {
-    long d = Math.min(MAX_DELAY_MS, BASE_DELAY_MS << Math.min(attempt, 20));
-    return Duration.ofMillis(d / 2 + ThreadLocalRandom.current().nextLong(d / 2 + 1));
+  private static Duration backoff(int attempt) {
+    return backoff(attempt, ThreadLocalRandom.current().nextDouble());
   }
 
-  private static Duration retryAfter(HttpResponse<?> response) {
-    String v = response.headers().firstValue("Retry-After").orElse("").trim();
+  /** Exponential backoff with full jitter: {@code random} (in [0, 1)) times min(8 s, 500 ms * 2^attempt). */
+  static Duration backoff(int attempt, double random) {
+    long cap = Math.min(MAX_DELAY_MS, BASE_DELAY_MS << Math.min(Math.max(attempt, 0), 20));
+    return Duration.ofMillis((long) (random * cap));
+  }
+
+  /**
+   * Parses {@code Retry-After} (delta-seconds or HTTP-date). Returns null when absent, malformed or
+   * longer than 60 s: the caller then falls back to the jittered backoff.
+   */
+  static Duration retryAfter(String value, long nowMillis) {
+    String v = value == null ? "" : value.trim();
     if (v.isEmpty()) {
       return null;
     }
-    try {
-      double secs = Double.parseDouble(v);
-      return Duration.ofMillis(Math.max(0, Math.min(MAX_RETRY_AFTER_MS, (long) (secs * 1000))));
-    } catch (NumberFormatException ignored) {
-      // HTTP-date
+    long ms;
+    if (v.matches("\\d{1,9}(\\.\\d+)?")) {
+      ms = (long) (Double.parseDouble(v) * 1000);
+    } else {
+      try {
+        ZonedDateTime at = ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME);
+        ms = Math.max(0, at.toInstant().toEpochMilli() - nowMillis);
+      } catch (DateTimeParseException ignored) {
+        return null;
+      }
     }
-    try {
-      ZonedDateTime at = ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME);
-      long ms = at.toInstant().toEpochMilli() - System.currentTimeMillis();
-      return Duration.ofMillis(Math.max(0, Math.min(MAX_RETRY_AFTER_MS, ms)));
-    } catch (RuntimeException ignored) {
-      return null;
-    }
+    return ms > MAX_RETRY_AFTER_MS ? null : Duration.ofMillis(ms);
   }
 
   /** Maps the PayMesh error envelope (04 §4.2) to a typed exception. */
@@ -281,6 +348,9 @@ public final class ApiRequestor {
     }
     if (status == 429 || "rate_limit_error".equals(type)) {
       return new RateLimitException(msg, b, null);
+    }
+    if (status == 402 || "payment_error".equals(type)) {
+      return new PaymentException(msg, b, null);
     }
     if ("invalid_request_error".equals(type) || status == 400 || status == 404 || status == 409 || status == 413 || status == 422) {
       return new InvalidRequestException(msg, b, null);

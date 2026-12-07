@@ -7,6 +7,8 @@ namespace PayMesh;
 use Http\Discovery\Psr17FactoryDiscovery;
 use Http\Discovery\Psr18ClientDiscovery;
 use PayMesh\HttpClient\ApiRequestor;
+use PayMesh\HttpClient\GuzzleClient;
+use PayMesh\HttpClient\TimeoutAwareClientInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
@@ -18,18 +20,26 @@ use Psr\Http\Message\StreamFactoryInterface;
  *     $payment = $paymesh->payments->create([...]);
  *
  * Config:
- *  - base_url        string  PayMesh host (default http://localhost:8080). "/v1" is added per route.
+ *  - base_url        string  PayMesh host (default http://localhost:8080). "/v1" is added per route;
+ *                            a trailing "/v1" here is accepted.
  *  - api_version     string  PayMesh-Version header (default 2026-12-01)
+ *  - tenant          string  default PayMesh-Tenant (platform keys acting on a sub-tenant)
  *  - max_retries     int     network retries per call (default 2)
- *  - timeout         float   seconds; applied only when the SDK builds a Guzzle client itself
- *                            (default 30). With your own PSR-18 client, configure timeouts on it.
- *  - http_client     Psr\Http\Client\ClientInterface (default: Guzzle if installed, else discovery)
+ *  - read_timeout    float   seconds per attempt for GET requests (default 10)
+ *  - write_timeout   float   seconds per attempt for POST/PUT/PATCH/DELETE (default 30)
+ *  - timeout         float   sets read_timeout and write_timeout to one value
+ *  - http_client     Psr\Http\Client\ClientInterface (default: Guzzle 7 if installed, else discovery)
  *  - request_factory Psr\Http\Message\RequestFactoryInterface
  *  - stream_factory  Psr\Http\Message\StreamFactoryInterface
  *  - headers         array<string,string> extra headers on every request
  *  - sleeper         callable(float $seconds): void  (backoff sleep; for tests)
  *
- * No telemetry is collected; only User-Agent and PayMesh-Client headers identify the SDK.
+ * Timeouts are applied per request when the HTTP client is Guzzle 7 (the default when installed,
+ * or your own Guzzle client) or implements PayMesh\HttpClient\TimeoutAwareClientInterface. PSR-18
+ * itself has no timeout API, so any other client must be configured with its own timeouts.
+ *
+ * No telemetry is collected; only `User-Agent: paymesh-php/<version>` and
+ * `PayMesh-Client: php/<version>` identify the SDK.
  */
 final class Client
 {
@@ -59,15 +69,21 @@ final class Client
         if (str_starts_with($apiKey, 'pk_')) {
             throw new \InvalidArgumentException('Publishable keys (pk_…) are for checkout.js only; use a secret or restricted key');
         }
-        $unknown = array_diff(array_keys($config), ['base_url', 'api_version', 'max_retries', 'timeout', 'http_client', 'request_factory', 'stream_factory', 'headers', 'sleeper']);
+        $unknown = array_diff(array_keys($config), ['base_url', 'api_version', 'tenant', 'max_retries', 'timeout', 'read_timeout', 'write_timeout', 'http_client', 'request_factory', 'stream_factory', 'headers', 'sleeper']);
         if ($unknown !== []) {
             throw new \InvalidArgumentException('Unknown PayMesh client option(s): ' . implode(', ', $unknown));
         }
 
-        $timeout = (float) ($config['timeout'] ?? 30.0);
-        $httpClient = $config['http_client'] ?? self::defaultHttpClient($timeout);
+        $timeout = isset($config['timeout']) ? self::seconds($config['timeout'], 'timeout') : null;
+        $readTimeout = self::seconds($config['read_timeout'] ?? $timeout ?? 10.0, 'read_timeout');
+        $writeTimeout = self::seconds($config['write_timeout'] ?? $timeout ?? 30.0, 'write_timeout');
+        $httpClient = $config['http_client'] ?? self::defaultHttpClient();
         $requestFactory = $config['request_factory'] ?? self::defaultFactory(RequestFactoryInterface::class);
         $streamFactory = $config['stream_factory'] ?? self::defaultFactory(StreamFactoryInterface::class);
+        if ($httpClient instanceof \GuzzleHttp\ClientInterface && $httpClient instanceof ClientInterface
+            && !$httpClient instanceof TimeoutAwareClientInterface) {
+            $httpClient = new GuzzleClient($httpClient); // Guzzle 7: so per-request timeouts apply
+        }
         if (!$httpClient instanceof ClientInterface) {
             throw new \InvalidArgumentException('http_client must implement Psr\Http\Client\ClientInterface');
         }
@@ -80,10 +96,13 @@ final class Client
             httpClient: $httpClient,
             requestFactory: $requestFactory,
             streamFactory: $streamFactory,
-            userAgent: sprintf('paymesh-php/%s PHP/%s', self::VERSION, PHP_VERSION),
-            clientHeader: 'paymesh-php/' . self::VERSION,
+            userAgent: 'paymesh-php/' . self::VERSION,
+            clientHeader: 'php/' . self::VERSION,
             defaultHeaders: $config['headers'] ?? [],
             sleeper: $config['sleeper'] ?? null,
+            readTimeout: $readTimeout,
+            writeTimeout: $writeTimeout,
+            tenant: isset($config['tenant']) ? (string) $config['tenant'] : null,
         );
 
         $this->payments = new Service\PaymentService($this->requestor);
@@ -111,11 +130,20 @@ final class Client
         return PayMeshObject::constructFrom($body, $response);
     }
 
-    private static function defaultHttpClient(float $timeout): ClientInterface
+    private static function seconds(mixed $value, string $option): float
     {
-        if (class_exists(\GuzzleHttp\Client::class)) {
-            // Explicit timeouts (spec 13.1 §5); Guzzle's client implements PSR-18.
-            return new \GuzzleHttp\Client(['timeout' => $timeout, 'connect_timeout' => min(10.0, $timeout), 'http_errors' => false]);
+        if (!is_numeric($value) || !((float) $value > 0)) {
+            throw new \InvalidArgumentException("{$option} must be a positive number of seconds");
+        }
+
+        return (float) $value;
+    }
+
+    private static function defaultHttpClient(): ClientInterface
+    {
+        // Guzzle 7 implements PSR-18; the GuzzleClient wrapper applies the SDK's per-request timeouts.
+        if (class_exists(\GuzzleHttp\Client::class) && is_subclass_of(\GuzzleHttp\Client::class, ClientInterface::class)) {
+            return new GuzzleClient(new \GuzzleHttp\Client());
         }
         if (!class_exists(Psr18ClientDiscovery::class)) {
             throw new \LogicException('No PSR-18 client: install guzzlehttp/guzzle or pass the http_client option');

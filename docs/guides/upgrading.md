@@ -12,8 +12,8 @@
 - Within API v1, behaviour changes are introduced only with a new dated `PayMesh-Version`; older
   versions are supported for at least 24 months after a deprecation notice. Upgrading the server
   does not change the API version your tenant or webhook endpoints are pinned to.
-- `paymesh migrate down-to <version>` exists for development only. Production rollback means
-  restore plus the previous binary.
+- `paymesh migrate down-to <version>` exists but always refuses: there are no down migrations.
+  Rollback means restore plus the previous binary.
 
 ## Before you upgrade
 
@@ -32,7 +32,7 @@
 
 ```bash
 cd deploy/compose
-# set the new image tag (e.g. PAYMESH_VERSION in .env)
+# in .env, set PAYMESH_IMAGE=ghcr.io/paymesh/paymesh:<version>
 docker compose pull
 docker compose up -d     # the migrate service runs `paymesh migrate up` before paymesh starts
 docker compose exec paymesh paymesh doctor
@@ -50,9 +50,9 @@ worker pods drain for up to 30 s (`terminationGracePeriodSeconds`) so in-flight 
 ### systemd
 
 ```bash
-install -m 0755 paymesh /usr/local/bin/paymesh.new && mv /usr/local/bin/paymesh.new /usr/local/bin/paymesh
-sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh migrate up'
-systemctl restart paymesh-api paymesh-worker
+sudo install -m 0755 paymesh /usr/local/bin/paymesh.new && sudo mv /usr/local/bin/paymesh.new /usr/local/bin/paymesh
+sudo systemctl start paymesh-migrate      # one-shot unit: `paymesh migrate up` with the units' environment
+sudo systemctl restart paymesh-api paymesh-worker
 sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'
 ```
 

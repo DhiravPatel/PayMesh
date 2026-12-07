@@ -72,8 +72,8 @@ export async function sandboxPayment(api: APIRequestContext, page: Page, opts: {
  * Approves a pending sandbox payment through the sandbox simulator and advances the clock.
  *
  * The simulator form is posted from the test with the headers a same-origin browser post
- * carries. A real Chromium click on "Approve" is refused today (GAP, see
- * sandbox-simulator.spec.ts): Chromium sends "Origin: null" from no-referrer pages.
+ * carries, which is quicker than driving the page. sandbox-simulator.spec.ts clicks the real
+ * buttons in a browser.
  */
 export async function approveSandboxPayment(api: APIRequestContext, page: Page, paymentId: string) {
   const r = await api.get(`/v1/payments/${paymentId}`);

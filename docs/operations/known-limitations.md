@@ -26,8 +26,13 @@ updated with every release.
 
 ## Operations
 
-- **Rate limits are per process.** With several API replicas, the effective limit is the
-  configured limit times the number of replicas.
+- **Rate limits are per process unless shared through PostgreSQL.** With
+  `PAYMESH_RATE_LIMIT_STORE=memory` (the default, right for the single API process of Compose
+  and systemd), N API replicas allow N times the configured limits. `postgres` (the Helm chart's
+  default) shares them, but while the database fails or does not answer within 50 ms each
+  request is decided by its own process's buckets again (watch
+  `paymesh_rate_limit_fallback_total`). Buckets start full after a PostgreSQL crash or failover
+  (the table is unlogged). The per-payment `sync` limit (once per 10 s) is always per process.
 - **Restores are single-process.** `paymesh backup restore` streams the decrypted archive into
   one `pg_restore` (no `-j`, which needs a seekable plaintext file). For large databases, use WAL
   archiving / point-in-time recovery as the primary restore path.
@@ -48,12 +53,10 @@ updated with every release.
 
 ## Sandbox
 
-- **The hosted simulator's buttons are refused by Chromium-based browsers.** PayMesh sends
-  `Referrer-Policy: no-referrer`, so Chromium posts the simulator form with `Origin: null`, and
-  the simulator's same-origin check rejects that with 403. Approve, decline or abandon test
-  payments with a magic value (for example VPA `success@sandbox`) or a scenario `provider` step
-  instead. The dashboard end-to-end test for the simulator is marked as an expected failure until
-  this is fixed.
+- **UPI collect and QR test payments have no simulator link.** The hosted checkout page links to
+  the sandbox simulator for UPI intent payments only (redirect methods reach it through
+  **Continue**). Complete collect and QR test payments with a magic VPA such as
+  `success@sandbox`, or a scenario `customer` step.
 - **`emulate` covers five provider families.** `razorpay-like`, `cashfree-like`, `stripe-like`,
   `adyen-like` and `payu-like` (no `phonepe-like`). Mandates always use the sandbox vocabulary;
   dispute webhooks keep the sandbox shape except for stripe-like and adyen-like, and dispute
@@ -64,10 +67,19 @@ updated with every release.
 - **No Enterprise licence can be verified yet.** `ee/licensing/trusted_keys.txt` is empty until
   the release signing public key is added; Enterprise features stay off.
 
+## SDKs
+
+- **PHP SDK timeouts need Guzzle 7 or a timeout-aware client.** The 10 s read and 30 s write
+  timeouts (and the per-request override) apply when the HTTP client is Guzzle 7 (used by default
+  when installed, or a Guzzle client you pass) or implements
+  `PayMesh\HttpClient\TimeoutAwareClientInterface`. PSR-18 has no timeout API, so any other
+  PSR-18 client keeps its own timeouts.
+
 ## Not yet validated for this release
 
-- PHP and Java SDK test suites (their toolchains were not available in the release
-  environment).
+- The PHP and Java SDKs were tested on PHP 8.5 and JDK 21 only. The documented minimums (PHP 8.1,
+  Java 11) were not run. Java code is compiled with `--release 11`; PHP 8.1 compatibility was
+  reviewed by hand.
 - Helm chart, Docker Compose stack and goreleaser configuration (not executed end to end).
 - Published load-test numbers (12 §12.6), including the k6 webhook-storm script, and an external
   penetration test: release-evidence items supplied outside the repository.

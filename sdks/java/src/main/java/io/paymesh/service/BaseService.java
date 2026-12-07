@@ -2,7 +2,6 @@ package io.paymesh.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.exception.ApiException;
@@ -29,8 +28,7 @@ public abstract class BaseService {
   protected <T extends ApiResource> T request(String method, String path, Object params, RequestOptions opts, Class<T> cls) {
     Object body = params instanceof ApiParams ? ((ApiParams) params).toMap() : params;
     ApiResponse response = requestor.request(method, path, body, opts == null ? RequestOptions.NONE : opts);
-    JsonNode node = response.getBody() != null ? response.getBody() : JsonNodeFactory.instance.objectNode();
-    return decode(node, response, cls);
+    return decode(response.jsonBodyOrEmpty(), response, cls);
   }
 
   protected PayMeshObject requestObject(String method, String path, Object params, RequestOptions opts) {
@@ -41,7 +39,7 @@ public abstract class BaseService {
     final Map<String, Object> query = params == null ? new LinkedHashMap<>() : new LinkedHashMap<>(params);
     final RequestOptions o = opts == null ? RequestOptions.NONE : opts;
     ApiResponse response = requestor.request("GET", path, query, o);
-    JsonNode body = response.getBody() != null ? response.getBody() : JsonNodeFactory.instance.objectNode();
+    JsonNode body = response.jsonBodyOrEmpty();
     List<T> items = new ArrayList<>();
     for (JsonNode item : body.path("data")) {
       items.add(decode(item, null, cls));

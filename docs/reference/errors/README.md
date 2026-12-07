@@ -21,7 +21,7 @@ All HTTP errors use one envelope (spec 04 §4.2):
 }
 ```
 
-- `type`: `invalid_request_error` (400/404/409/413/422), `authentication_error` (401), `permission_error` (403), `rate_limit_error` (429), `payment_error` (402), `provider_error` (502/503/504), `api_error` (500/503).
+- `type`: `invalid_request_error` (400/404/405/409/413/415/422), `authentication_error` (401), `permission_error` (403), `rate_limit_error` (429), `payment_error` (402), `provider_error` (422/503/504), `api_error` (500/503).
 - `param`: the offending request field, when there is one.
 - `request_id`: same value as the `PayMesh-Request-Id` response header; quote it in support requests.
 - `retryable`: whether repeating the request with the **same** `Idempotency-Key` can succeed.
@@ -31,6 +31,9 @@ All HTTP errors use one envelope (spec 04 §4.2):
 Declines are **not** API errors. A payment that the provider declines is created (`201`) with `status: failed` and a `failure_code` from the second table below. Merchants must handle both.
 
 ## API error codes
+
+Codes marked "(impl. notes)" come from the implementation notes and "(impl.)" from the
+implementation itself; the others are defined in spec 04 §4.12.
 
 | Code | HTTP | Type | Retryable | Meaning |
 |---|---|---|---|---|
@@ -68,6 +71,13 @@ Declines are **not** API errors. A payment that the provider declines is created
 | [`csrf_token_invalid`](csrf_token_invalid.md) (impl. notes) | 403 | `permission_error` | no | A non-GET dashboard request (cookie session) had a missing or wrong `X-CSRF-Token` header (TST-SEC-006) |
 | [`payload_too_large`](payload_too_large.md) (impl. notes) | 413 | `invalid_request_error` | no | The request body exceeds the limit: 256 KiB for the API, 1 MiB for inbound provider webhooks (`/hooks/...`) |
 | [`provider_unavailable`](provider_unavailable.md) | 503 | `provider_error` | yes | As an HTTP error: a synchronous admin call (for example credential validation) could not reach the provider |
+| [`payment_declined`](payment_declined.md) (impl.) | 402 | `payment_error` | no | Only with the tenant setting `decline_as_error` on: a `confirm: true` create whose payment failed; `details` has `payment_id` and `failure_code` |
+| [`routing_policy_invalid`](routing_policy_invalid.md) (impl.) | 422 | `invalid_request_error` | no | A routing policy failed validation on activation or inline simulation; `details.issues` lists every problem |
+| [`provider_rejected`](provider_rejected.md) (impl.) | 422 | `provider_error` | no | The provider definitively refused a synchronous request; today only a mandate revocation |
+| [`checkout_session_closed`](checkout_session_closed.md) (impl.) | 409 | `invalid_request_error` | no | The checkout session completed or expired; the browser can no longer pay with it |
+| [`method_not_allowed`](method_not_allowed.md) (impl.) | 405 | `invalid_request_error` | no | The URL exists but not with this HTTP method (see the `Allow` header) |
+| [`unsupported_media_type`](unsupported_media_type.md) (impl.) | 415 | `invalid_request_error` | no | The body's content type is not accepted (file uploads need `multipart/form-data`) |
+| [`request_cancelled`](request_cancelled.md) (impl.) | 400 | `invalid_request_error` | yes | The client closed the connection first; seen only in request and server logs |
 
 ## Payment failure codes
 
@@ -98,6 +108,7 @@ Values of `payment.failure_code` / `attempts[].failure_code`. Failover eligibili
 | [`not_found_at_provider`](not_found_at_provider.md) | `provider_error` | Lost request confirmed never processed | Yes |
 | [`processing_error`](processing_error.md) | `provider_error` | Generic provider failure with definitive status | Configurable |
 | [`unknown`](unknown.md) | `provider_error` | Unmapped provider code (always logged for mapping) | No |
+| [`cancelled`](cancelled.md) | `customer_abandoned` | Cancelled by the customer at the provider, or reported cancelled by reconciliation | No |
 
 `risk_blocked` (PayMesh's own risk engine) also appears as a `failure_code` on a `201` failed payment when `decline_as_error` is off (TST-PAY-025); it is listed with the API errors above because 04 §4.12 defines it there.
 

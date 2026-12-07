@@ -27,7 +27,7 @@ var EventTypes = []string{
 	"payment.cancelled", "payment.expired", "payment.capture_failed", "payment.duplicate_detected",
 	"refund.created", "refund.processing", "refund.succeeded", "refund.failed", "refund.reversed",
 	"mandate.requires_action", "mandate.active", "mandate.paused", "mandate.revoked", "mandate.expired", "mandate.failed",
-	"dispute.created", "dispute.updated", "dispute.closed",
+	"dispute.created", "dispute.updated", "dispute.closed", "dispute.evidence_due_soon",
 	"checkout_session.completed", "checkout_session.expired",
 	"connection.health_changed", "connection.credentials_invalid",
 	"reconciliation.completed", "reconciliation.discrepancy_detected",

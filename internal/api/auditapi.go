@@ -129,7 +129,7 @@ func (s *Server) verifyAudit(w http.ResponseWriter, r *http.Request) error {
 	if req.ToSeq != nil && (*req.ToSeq < 1 || (req.FromSeq != nil && *req.ToSeq < *req.FromSeq)) {
 		return apierr.Invalid("to_seq", "to_seq must be at least from_seq")
 	}
-	d := s.loginLimiter.take("audit-verify|"+p.TenantID, auditVerifyLimit)
+	d := s.loginLimiter.take(r.Context(), "audit-verify|"+p.TenantID, auditVerifyLimit)
 	if !d.allowed {
 		e := apierr.New("rate_limited", "the audit chain was verified recently; try again later")
 		e.RetryAfter = max(1, ceilSeconds(d.retryAfter))

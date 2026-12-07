@@ -211,6 +211,11 @@ func (s *Server) renderSim(w http.ResponseWriter, status int, v simView) {
 	h.Set("Content-Security-Policy", simCSP(v.Nonce))
 	h.Set("X-Frame-Options", "SAMEORIGIN")
 	h.Set("Cache-Control", "no-store")
+	// The server-wide no-referrer makes browsers post this page's forms with "Origin: null",
+	// which sameOrigin rightly refuses. same-origin keeps the real Origin on the page's own
+	// posts and still sends no Referer to any other site (such as the merchant's return URL
+	// the action redirects to). The page URL holds no client secret.
+	h.Set("Referrer-Policy", "same-origin")
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }

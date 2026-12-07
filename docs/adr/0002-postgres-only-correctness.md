@@ -25,6 +25,9 @@ self-hosters.
   cap counters. Its loss degrades only speed; counters fall back to PostgreSQL.
 - RabbitMQ (`PAYMESH_RABBITMQ_URL`) is optional: fan-out of events from the outbox to merchant
   systems. The outbox remains the source of truth.
+- Status in this release: neither is used. PayMesh reads `PAYMESH_REDIS_URL` and
+  `PAYMESH_RABBITMQ_URL` only to log that they are ignored; PostgreSQL carries the queues and the
+  state shared between replicas.
 - Provider registry caches are invalidated with PostgreSQL `LISTEN/NOTIFY`.
 - Domain invariants (03 §3.15) are enforced by constraints, partial unique indexes and triggers
   where possible, not only by application code.
@@ -32,7 +35,7 @@ self-hosters.
 ## Consequences
 
 - A single-node install is `paymesh serve all` + PostgreSQL. Compose and Helm make Redis and
-  RabbitMQ opt-in profiles/values.
+  RabbitMQ opt-in profiles/values (in this release PayMesh does not connect to them).
 - Backups need only PostgreSQL plus the master key and pepper (see
   [backup and restore](../operations/backup-restore.md)).
 - Throughput is bounded by PostgreSQL; hot tables are partitioned by month once volume warrants

@@ -71,6 +71,7 @@ var Catalogue = map[string]Spec{
 	"checkout_session_closed":          {409, TypeInvalidRequest, false},
 	"provider_unavailable":             {503, TypeProvider, true},
 	"provider_timeout":                 {504, TypeProvider, true},
+	"provider_rejected":                {422, TypeProvider, false},
 	"internal_error":                   {500, TypeAPI, true},
 	"service_unavailable":              {503, TypeAPI, true},
 	"feature_not_licensed":             {403, TypePermission, false},

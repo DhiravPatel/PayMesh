@@ -1,6 +1,6 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy }}
-# Egress allowlist for PayMesh pods (spec 15.4): DNS, PostgreSQL, optional Redis/RabbitMQ/OTLP, and HTTPS to
+# Egress allowlist for PayMesh pods (spec 15.4): DNS, PostgreSQL, optional OTLP (and Redis/RabbitMQ, unused by this release), and HTTPS to
 # providers / merchant webhook endpoints. Ingress: HTTP port from configured peers.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

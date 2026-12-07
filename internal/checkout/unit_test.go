@@ -420,6 +420,45 @@ func TestActionViewUPI(t *testing.T) {
 	}
 }
 
+// TestActionViewSandboxSimulator: in test mode the hosted page links to the sandbox simulator
+// that the sandbox adapter offers as its "sandbox" app link, as a path on this server only.
+func TestActionViewSandboxSimulator(t *testing.T) {
+	const sim = "/sandbox/upi/sbx_pay_0123456789abcdef"
+	page := func(env, link string) (*pageView, string) {
+		s := testService()
+		v := s.newView(nil, "", env)
+		v.Amount = "₹2,500.00"
+		p := &payments.Object{ID: "pay_1", Status: "requires_customer_action", ExpiresAt: time.Date(2026, 1, 2, 10, 4, 0, 0, time.UTC),
+			NextAction: &sdk.NextAction{Type: sdk.NextActionUPIIntent, UPIIntent: &sdk.UPIIntentAction{
+				IntentURL: "upi://pay?pa=merchant@sandbox&am=2500.00&cu=INR&tr=sbx_pay_0123456789abcdef", AppSpecificURLs: map[string]string{"sandbox": link}}}}
+		s.actionView(v, nil, p, env)
+		w := httptest.NewRecorder()
+		s.renderPage(w, v)
+		return v, w.Body.String()
+	}
+	v, body := page("test", "http://localhost:8080"+sim)
+	if v.Action.Simulator != sim || !strings.Contains(body, `href="`+sim+`"`) || !strings.Contains(body, "Open the sandbox simulator") {
+		t.Fatalf("test mode: simulator %q\n%s", v.Action.Simulator, body)
+	}
+	if len(v.Action.AppLinks) != 0 {
+		t.Fatalf("an http link must never be rendered as a UPI app: %+v", v.Action.AppLinks)
+	}
+	if v, body := page("live", "https://pay.example.com"+sim); v.Action.Simulator != "" || strings.Contains(body, "/sandbox/") {
+		t.Fatalf("live mode shows the simulator:\n%s", body)
+	}
+	for _, bad := range []string{
+		"", "javascript:alert(1)", "upi://pay?pa=x", "/sandbox/upi/sbx_pay_0123456789abcdef",
+		"https://evil.example/phish", "https://localhost/sandbox/3ds/sbx_pay_0123456789abcdef",
+		"https://localhost/sandbox/upi/sbx_pay_0123456789abcdef?next=https://evil.example",
+		"https://user:pw@localhost/sandbox/upi/sbx_pay_0123456789abcdef",
+		"https://localhost/sandbox/upi/sbx_pay_0123456789abcdef#x", "https://localhost/sandbox/upi/../../admin",
+	} {
+		if got := sandboxSimulatorPath(bad); got != "" {
+			t.Errorf("sandboxSimulatorPath(%q) = %q, want empty", bad, got)
+		}
+	}
+}
+
 func TestAssets(t *testing.T) {
 	h := assetHandler()
 	mux := http.NewServeMux()

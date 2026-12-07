@@ -34,7 +34,12 @@ import java.util.Map;
  *     .build());
  * }</pre>
  *
- * <p>No telemetry is collected; only {@code User-Agent} and {@code PayMesh-Client} identify the SDK.
+ * <p>Defaults (spec 13.1): {@code PayMesh-Version} {@value #DEFAULT_API_VERSION}, up to 2 retries
+ * of connection errors, 409 {@code idempotency_request_in_progress}, 429 and 5xx with the same
+ * {@code Idempotency-Key}, and timeouts of 10 s for reads and 30 s for writes.
+ *
+ * <p>No telemetry is collected; only {@code User-Agent: paymesh-java/<version>} and
+ * {@code PayMesh-Client: java/<version>} identify the SDK.
  */
 public final class PayMeshClient {
   public static final String VERSION = "0.1.0";
@@ -67,14 +72,15 @@ public final class PayMeshClient {
         b.apiKey,
         b.baseUrl,
         b.apiVersion,
+        b.tenant,
         b.maxRetries,
         b.readTimeout,
         b.writeTimeout,
         http,
         b.sleeper,
         b.headers,
-        "paymesh-java/" + VERSION + " Java/" + System.getProperty("java.version"),
-        "paymesh-java/" + VERSION);
+        "paymesh-java/" + VERSION,
+        "java/" + VERSION);
     this.payments = new PaymentService(requestor);
     this.checkoutSessions = new CheckoutSessionService(requestor);
     this.refunds = new RefundService(requestor);
@@ -138,7 +144,7 @@ public final class PayMeshClient {
    */
   public PayMeshObject request(String method, String path, Map<String, Object> params, RequestOptions opts) {
     ApiResponse r = requestor.request(method, path, params, opts == null ? RequestOptions.NONE : opts);
-    return PayMeshObject.of(r.getBody(), r);
+    return PayMeshObject.of(r.jsonBodyOrEmpty(), r);
   }
 
   /** Builder for {@link PayMeshClient}. */
@@ -146,6 +152,7 @@ public final class PayMeshClient {
     private String apiKey;
     private String baseUrl = DEFAULT_BASE_URL;
     private String apiVersion = DEFAULT_API_VERSION;
+    private String tenant;
     private int maxRetries = 2;
     private Duration connectTimeout = Duration.ofSeconds(10);
     private Duration readTimeout = Duration.ofSeconds(10);
@@ -160,7 +167,10 @@ public final class PayMeshClient {
       return this;
     }
 
-    /** PayMesh host, e.g. {@code https://pay.example.com}; routes add {@code /v1}. */
+    /**
+     * PayMesh host, e.g. {@code https://pay.example.com} (default {@value PayMeshClient#DEFAULT_BASE_URL});
+     * routes add {@code /v1}, and a trailing {@code /v1} here is accepted.
+     */
     public Builder baseUrl(String baseUrl) {
       this.baseUrl = baseUrl;
       return this;
@@ -169,6 +179,15 @@ public final class PayMeshClient {
     /** Pinned {@code PayMesh-Version} (default {@value PayMeshClient#DEFAULT_API_VERSION}). */
     public Builder apiVersion(String apiVersion) {
       this.apiVersion = apiVersion;
+      return this;
+    }
+
+    /**
+     * Default {@code PayMesh-Tenant} for platform keys acting on a sub-tenant (needs the
+     * {@code platform:act_as} scope). Overridable per request.
+     */
+    public Builder tenant(String tenant) {
+      this.tenant = tenant;
       return this;
     }
 
@@ -181,21 +200,29 @@ public final class PayMeshClient {
       return this;
     }
 
+    /** TCP connect timeout of the default {@link HttpClient} (default 10 s). */
     public Builder connectTimeout(Duration d) {
-      this.connectTimeout = d;
+      this.connectTimeout = positive(d, "connectTimeout");
       return this;
     }
 
-    /** Timeout for GET requests (default 10 s). */
+    /** Timeout for GET requests, response body included (default 10 s). */
     public Builder readTimeout(Duration d) {
-      this.readTimeout = d;
+      this.readTimeout = positive(d, "readTimeout");
       return this;
     }
 
-    /** Timeout for POST/PATCH/PUT/DELETE requests (default 30 s). */
+    /** Timeout for POST/PATCH/PUT/DELETE requests, response body included (default 30 s). */
     public Builder writeTimeout(Duration d) {
-      this.writeTimeout = d;
+      this.writeTimeout = positive(d, "writeTimeout");
       return this;
+    }
+
+    static Duration positive(Duration d, String name) {
+      if (d == null || d.isZero() || d.isNegative()) {
+        throw new IllegalArgumentException(name + " must be a positive duration");
+      }
+      return d;
     }
 
     /** Custom {@link HttpClient} (proxy, TLS settings…). */

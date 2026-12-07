@@ -34,6 +34,7 @@ import (
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/ratelimit"
 	"github.com/paymesh/paymesh/internal/recon"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/retention"
@@ -397,6 +398,8 @@ func (s *stack) worker() *jobs.Runner {
 	s.analytic.Register(r)
 	s.exports.Register(r)
 	s.retain.Register(r)
+	// Idle rows of the shared rate-limit store (PAYMESH_RATE_LIMIT_STORE=postgres), every minute.
+	ratelimit.Register(r, s.d, s.log)
 	// Previous secret versions (credential and webhook-secret rotation overlap) are destroyed
 	// once their overlap ends (09 §9.1.4).
 	r.Handle("vault.expire_previous", time.Minute, func(ctx context.Context, _ *jobs.Job) error {
@@ -428,7 +431,7 @@ func serve(ctx context.Context, c *config.Config) error {
 	defer s.lookup.Close()
 	st := s.ed.Status()
 	log.Info("starting PayMesh", "edition", editionName, "license_state", st.State,
-		"sandbox", c.SandboxEnabled, "base_url", c.BaseURL(), "addr", c.HTTPAddr)
+		"sandbox", c.SandboxEnabled, "base_url", c.BaseURL(), "addr", c.HTTPAddr, "rate_limit_store", c.RateLimitStore)
 	if st.Problem != "" {
 		log.Warn("licence problem", "problem", st.Problem)
 	}

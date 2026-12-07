@@ -1,7 +1,8 @@
 # Self-hosting PayMesh
 
-PayMesh is one binary, `paymesh`, with PostgreSQL as its only required dependency. Redis and
-RabbitMQ are optional accelerators and are never needed for payment correctness.
+PayMesh is one binary, `paymesh`, with PostgreSQL as its only required dependency. This release
+does not use Redis or RabbitMQ, even when `PAYMESH_REDIS_URL` or `PAYMESH_RABBITMQ_URL` is set:
+PostgreSQL carries the queues and the state shared between replicas.
 
 ## Process modes
 
@@ -21,7 +22,6 @@ number of worker replicas is safe.
 
 ```text
 Caddy/Nginx (TLS) ─► paymesh serve all ─► PostgreSQL 15+
-                               └─ optional Redis
 ```
 
 Sizing is a placeholder until load-test results are published: start with 2 vCPU, 4 GB RAM,
@@ -36,7 +36,6 @@ Load balancer
    ├─ api replicas (N ≥ 2, stateless)
    └─ worker replicas (N ≥ 2)
 PostgreSQL primary + synchronous standby (Patroni or a managed service)
-Optional Redis (Sentinel), optional RabbitMQ (quorum queues)
 ```
 
 Use the same image and configuration for every replica; only `PAYMESH_MODE` differs.
@@ -45,9 +44,9 @@ Use the same image and configuration for every replica; only `PAYMESH_MODE` diff
 
 | Option | Location | Notes |
 |---|---|---|
-| Docker Compose | [`deploy/compose/`](../../deploy/compose/README.md) | `paymesh` (all mode), `postgres`, init `migrate` service; profiles `redis`, `rabbitmq`, `observability`, `caddy` |
+| Docker Compose | [`deploy/compose/`](../../deploy/compose/README.md) | `paymesh` (all mode), `postgres`, init `migrate` service; profiles `observability` and `caddy` (the `redis` and `rabbitmq` profiles start containers this release does not use) |
 | Kubernetes (Helm) | [`deploy/helm/paymesh/`](../../deploy/helm/paymesh) | Separate api/worker Deployments, HPA, PDBs, NetworkPolicies, migration Job as pre-install/pre-upgrade hook, optional ServiceMonitor |
-| systemd | [`deploy/systemd/`](../../deploy/systemd) | `paymesh-api.service`, `paymesh-worker.service`, hardened units, `EnvironmentFile=/etc/paymesh/paymesh.env` |
+| systemd | [`deploy/systemd/`](../../deploy/systemd) | `paymesh-api.service`, `paymesh-worker.service`, `paymesh-migrate.service` (one-shot), hardened units, `EnvironmentFile=/etc/paymesh/paymesh.env` |
 | Container image | `ghcr.io/paymesh/paymesh:<version>` | Distroless static, non-root UID 65532, read-only root filesystem friendly |
 | Binaries | Release page | linux/amd64, linux/arm64, darwin/arm64 (development); signed, with checksums and SBOM |
 
@@ -66,8 +65,12 @@ is 30 s so in-flight requests finish during rolling updates.
 
 Install the binary at `/usr/local/bin/paymesh`, create a `paymesh` system user, data directory
 `/var/lib/paymesh`, configuration `/etc/paymesh/paymesh.env`, and the master key
-`/etc/paymesh/master.key` (owner `paymesh`, mode `0400`). Run `paymesh migrate up` before starting
-`paymesh-api` and `paymesh-worker`.
+`/etc/paymesh/master.key` (owner `paymesh`, mode `0400`). Run the migrations with
+`sudo systemctl start paymesh-migrate` (it runs `paymesh migrate up`) before starting
+`paymesh-api` and `paymesh-worker`. The api unit listens on `127.0.0.1:8080` and the worker on
+`127.0.0.1:8081`; do not set `PAYMESH_HTTP_ADDR` in `paymesh.env`, because a value there
+overrides both units' own setting
+([sample file](../reference/configuration.md#sample-etcpaymeshpaymeshenv)).
 
 ## Reverse proxy and TLS
 
@@ -132,8 +135,11 @@ search hashes (see the [threat model](../security/threat-model.md), "Key hierarc
   version, master key loaded), `/health/details` (admin only).
 - Metrics: Prometheus at `/metrics` ([metric reference](../reference/metrics.md)); traces via
   `PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT`; structured JSON logs with secrets and PII redacted.
-- `paymesh doctor` checks the database, migrations, key file permissions, clock skew, egress to
-  configured providers and TLS. Run it after every install and upgrade.
+- `paymesh doctor` checks the configuration, an `https` public base URL, the master key file
+  permissions, database reachability, pending migrations, clock skew against the database, the
+  key-encryption key and the stored data keys, the secret pepper, and that webhook delivery to
+  private networks is off. It does not test connections to providers or TLS. Run it after every
+  install and upgrade.
 - Backups: `paymesh backup create` writes an encrypted `pg_dump` archive (AES-256-GCM under a
   per-backup key wrapped by the master key; there is no unencrypted mode), and `paymesh backup
   verify --scratch-database-url` runs the restore drill that makes it valid. Restoring needs the
@@ -148,5 +154,6 @@ search hashes (see the [threat model](../security/threat-model.md), "Key hierarc
 
 ## Telemetry
 
-The Community Edition sends no telemetry. `PAYMESH_TELEMETRY=off` is the default; any opt-in
-telemetry is documented field by field.
+PayMesh sends no telemetry. `PAYMESH_TELEMETRY` accepts `on` or `off` (default `off`), but this
+release has no telemetry to turn on. Any future opt-in telemetry will be documented field by
+field.

@@ -41,7 +41,9 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 ### How to fix
 
-- Retry later; run `paymesh doctor` to check egress.
+- Retry later. To check egress, call `POST /v1/admin/connections/{id}/validate`
+  (`paymesh connection validate <conn_...>`); `paymesh doctor` does not test provider
+  connectivity.
 
 ## As a payment failure code
 

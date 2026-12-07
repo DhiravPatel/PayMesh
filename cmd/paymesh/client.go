@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -270,17 +271,18 @@ func cmdPayments(ctx context.Context, args []string) error {
 }
 
 // triggers map an event type to a sandbox payment that produces it (test environment only).
+// Every key is a type of the event catalogue (internal/webhooks.EventTypes; see client_test.go).
 var triggers = map[string]struct {
 	scenario string
 	amount   int64
 	refund   bool
 }{
-	"payment.succeeded":                {"instant_success", 10000, false},
-	"payment.failed":                   {"decline", 10001, false},
-	"payment.requires_customer_action": {"success_after_action", 10000, false},
-	"payment.processing":               {"delayed_success", 10003, false},
-	"refund.created":                   {"instant_success", 10000, true},
-	"refund.succeeded":                 {"instant_success", 10000, true},
+	"payment.succeeded":       {"instant_success", 10000, false},
+	"payment.failed":          {"decline", 10001, false},
+	"payment.requires_action": {"success_after_action", 10000, false},
+	"payment.processing":      {"delayed_success", 10003, false},
+	"refund.created":          {"instant_success", 10000, true},
+	"refund.succeeded":        {"instant_success", 10000, true},
 }
 
 // cmdTrigger emits a real event by creating a sandbox payment with a scenario that produces it,
@@ -301,6 +303,7 @@ func cmdTrigger(ctx context.Context, args []string) error {
 		for k := range triggers {
 			names = append(names, k)
 		}
+		sort.Strings(names)
 		fmt.Fprintf(os.Stderr, "Usage: paymesh trigger <event-type>; supported: %s\n", strings.Join(names, ", "))
 		return errUsage
 	}

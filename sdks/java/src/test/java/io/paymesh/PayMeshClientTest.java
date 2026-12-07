@@ -15,6 +15,7 @@ import io.paymesh.exception.ConnectionException;
 import io.paymesh.exception.IdempotencyException;
 import io.paymesh.exception.InvalidRequestException;
 import io.paymesh.exception.PayMeshException;
+import io.paymesh.exception.PaymentException;
 import io.paymesh.exception.PermissionException;
 import io.paymesh.exception.RateLimitException;
 import io.paymesh.model.NextAction;
@@ -29,12 +30,15 @@ import io.paymesh.net.Json;
 import io.paymesh.param.PaymentCreateParams;
 import io.paymesh.param.RefundCreateParams;
 import java.net.ServerSocket;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
@@ -99,8 +103,13 @@ class PayMeshClientTest {
     assertEquals("/v1/payments", r.path);
     assertEquals("Bearer sk_test_123", r.header("Authorization"));
     assertEquals("2026-12-01", r.header("PayMesh-Version"));
-    assertEquals("paymesh-java/" + PayMeshClient.VERSION, r.header("PayMesh-Client"));
-    assertTrue(r.header("User-Agent").startsWith("paymesh-java/" + PayMeshClient.VERSION + " Java/"));
+    assertEquals("java/" + PayMeshClient.VERSION, r.header("PayMesh-Client"));
+    assertEquals("paymesh-java/" + PayMeshClient.VERSION, r.header("User-Agent"));
+    // No telemetry (spec 13.1 #8): only these headers leave the SDK.
+    Set<String> allowed = new HashSet<>(Arrays.asList("accept", "authorization", "content-length", "content-type", "host",
+        "idempotency-key", "paymesh-client", "paymesh-version", "user-agent"));
+    assertTrue(allowed.containsAll(r.headers.keySet()), r.headers.keySet().toString());
+    assertNull(r.header("PayMesh-Tenant"));
     assertEquals("application/json", r.header("Content-Type"));
     assertTrue(UUID_V4.matcher(r.header("Idempotency-Key")).matches(), r.header("Idempotency-Key"));
     JsonNode body = Json.MAPPER.readTree(r.body);
@@ -158,7 +167,8 @@ class PayMeshClientTest {
     String key = server.request(0).header("Idempotency-Key");
     assertEquals(key, server.request(1).header("Idempotency-Key"));
     assertEquals(1, sleeps.size());
-    assertTrue(sleeps.get(0).toMillis() >= 250 && sleeps.get(0).toMillis() <= 500, sleeps.toString());
+    // full jitter: [0, 500 ms) before the first retry (exact formula: ApiRequestorTest)
+    assertTrue(sleeps.get(0).toMillis() >= 0 && sleeps.get(0).toMillis() < 500, sleeps.toString());
   }
 
   @Test
@@ -255,7 +265,7 @@ class PayMeshClientTest {
     "422, invalid_request_error, idempotency_key_reused, IdempotencyException",
     "400, invalid_request_error, idempotency_key_required, IdempotencyException",
     "422, invalid_request_error, routing_no_eligible_provider, InvalidRequestException",
-    "402, payment_error, risk_blocked, ApiException",
+    "402, payment_error, risk_blocked, PaymentException",
   })
   void mapsErrorsToTypedExceptions(int status, String type, String code, String expected) {
     PayMeshClient noRetry = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url()).maxRetries(0).build();
@@ -272,6 +282,8 @@ class PayMeshClientTest {
     assertInstanceOf(PayMeshException.class, new AuthenticationException("x", new PayMeshException.Builder(), null));
     assertInstanceOf(PayMeshException.class, new PermissionException("x", new PayMeshException.Builder(), null));
     assertInstanceOf(PayMeshException.class, new IdempotencyException("x", new PayMeshException.Builder(), null));
+    // PaymentException (402) is an ApiException, so catch (ApiException e) keeps working.
+    assertInstanceOf(ApiException.class, new PaymentException("x", new PayMeshException.Builder(), null));
   }
 
   @Test
@@ -370,5 +382,203 @@ class PayMeshClientTest {
     assertThrows(IllegalArgumentException.class, () -> PayMeshClient.builder().apiKey("pk_test_1").build());
     assertThrows(IllegalArgumentException.class, () -> PayMeshClient.builder().build());
     assertThrows(IllegalArgumentException.class, () -> PaymentCreateParams.builder().currency("INR").orderId("o").build());
+  }
+
+  // ---------------------------------------------------------------- retry policy (spec 13.1 #3, #4)
+
+  @ParameterizedTest(name = "{0} {2} -> {3} attempts, {4}")
+  @CsvSource({
+    "500, api_error, internal_error, 3, ApiException",
+    "502, provider_error, provider_unavailable, 3, ApiException",
+    "503, api_error, service_unavailable, 3, ApiException",
+    "504, provider_error, provider_timeout, 3, ApiException",
+    "429, rate_limit_error, rate_limited, 3, RateLimitException",
+    "409, invalid_request_error, idempotency_request_in_progress, 3, IdempotencyException",
+    "400, invalid_request_error, amount_invalid, 1, InvalidRequestException",
+    "400, invalid_request_error, idempotency_key_required, 1, IdempotencyException",
+    "401, authentication_error, authentication_failed, 1, AuthenticationException",
+    "402, payment_error, risk_blocked, 1, PaymentException",
+    "403, permission_error, permission_denied, 1, PermissionException",
+    "404, invalid_request_error, resource_missing, 1, InvalidRequestException",
+    "409, invalid_request_error, state_transition_invalid, 1, InvalidRequestException",
+    "409, invalid_request_error, order_id_duplicate, 1, InvalidRequestException",
+    "413, invalid_request_error, payload_too_large, 1, InvalidRequestException",
+    "422, invalid_request_error, idempotency_key_reused, 1, IdempotencyException",
+    "422, invalid_request_error, routing_no_eligible_provider, 1, InvalidRequestException",
+  })
+  void retriesOnlyConnectionErrorsInProgress429And5xx(int status, String type, String code, int attempts, String exception) {
+    for (int i = 0; i < 3; i++) {
+      server.error(status, type, code);
+    }
+    PayMeshException e = assertThrows(PayMeshException.class, () -> client.payments().create(upiParams()));
+    assertEquals(exception, e.getClass().getSimpleName());
+    assertEquals(code, e.getCode());
+    assertEquals(status, e.getStatusCode());
+    assertEquals(attempts, server.requests.size(), "max 2 retries; 4xx validation never retried");
+    assertEquals(attempts - 1, sleeps.size());
+    String key = server.request(0).header("Idempotency-Key");
+    assertTrue(UUID_V4.matcher(key).matches(), key);
+    for (TestServer.Recorded r : server.requests) {
+      assertEquals(key, r.header("Idempotency-Key"));
+      assertEquals(server.request(0).body, r.body, "byte-identical body on every attempt");
+    }
+  }
+
+  @Test
+  void getRequestsAreRetriedWithoutAnIdempotencyKey() {
+    server.error(503, "api_error", "service_unavailable").json(200, PAYMENT);
+    client.payments().retrieve("pay_01");
+    assertEquals(2, server.requests.size());
+    assertNull(server.request(0).header("Idempotency-Key"));
+    assertNull(server.request(1).header("Idempotency-Key"));
+  }
+
+  @Test
+  void perRequestMaxRetriesOverridesTheClient() {
+    for (int i = 0; i < 4; i++) {
+      server.error(503, "api_error", "service_unavailable");
+    }
+    assertThrows(ApiException.class, () -> client.payments().retrieve("pay_01", RequestOptions.builder().maxRetries(1).build()));
+    assertEquals(2, server.requests.size());
+    assertThrows(ApiException.class, () -> client.payments().retrieve("pay_01", RequestOptions.builder().maxRetries(0).build()));
+    assertEquals(3, server.requests.size());
+    assertThrows(IllegalArgumentException.class, () -> RequestOptions.builder().maxRetries(-1));
+  }
+
+  @Test
+  void ignoresRetryAfterAboveSixtySecondsAndFallsBackToBackoff() {
+    server.error(503, "api_error", "service_unavailable", "Retry-After", "3600").json(200, PAYMENT);
+    client.payments().retrieve("pay_01");
+    assertEquals(1, sleeps.size());
+    assertTrue(sleeps.get(0).toMillis() < 500, sleeps.toString());
+  }
+
+  @Test
+  void nonJsonErrorBodiesAreRetriedAndRaisedAsApiException() {
+    for (int i = 0; i < 3; i++) {
+      server.reply(502, "text/html", "<html>Bad gateway</html>", 0);
+    }
+    ApiException e = assertThrows(ApiException.class, () -> client.payments().retrieve("pay_01"));
+    assertEquals(502, e.getStatusCode());
+    assertNull(e.getCode());
+    assertTrue(e.isRetryable());
+    assertTrue(e.getMessage().contains("502"), e.getMessage());
+    assertEquals(3, server.requests.size());
+  }
+
+  @Test
+  void nonJsonSuccessBodyIsAnErrorNotAnEmptyObject() {
+    server.reply(200, "text/html", "<html>captive portal</html>", 0);
+    ApiException e = assertThrows(ApiException.class, () -> client.payments().retrieve("pay_01"));
+    assertEquals("invalid_response", e.getCode());
+    assertEquals(200, e.getStatusCode());
+    assertEquals("req_hdr", e.getRequestId());
+    assertEquals(1, server.requests.size());
+  }
+
+  // ---------------------------------------------------------------- timeouts (spec 13.1 #5)
+
+  @Test
+  void defaultTimeoutsAreTenSecondsForReadsAndThirtyForWrites() {
+    RecordingHttpClient http = new RecordingHttpClient();
+    PayMeshClient c = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url()).httpClient(http).build();
+    server.json(200, PAYMENT).json(201, PAYMENT).json(200, "{\"id\":\"pmt_1\"}").json(200, PAYMENT);
+    c.payments().retrieve("pay_01");
+    c.payments().create(upiParams());
+    c.customers().deletePaymentMethod("cus_1", "pmt_1");
+    c.payments().retrieve("pay_01", RequestOptions.builder().timeout(Duration.ofSeconds(5)).build());
+    assertEquals(Duration.ofSeconds(10), http.requests.get(0).timeout().orElseThrow());
+    assertEquals(Duration.ofSeconds(30), http.requests.get(1).timeout().orElseThrow());
+    assertEquals(Duration.ofSeconds(30), http.requests.get(2).timeout().orElseThrow());
+    assertEquals(Duration.ofSeconds(5), http.requests.get(3).timeout().orElseThrow());
+
+    RecordingHttpClient http2 = new RecordingHttpClient();
+    PayMeshClient custom = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url()).httpClient(http2)
+        .readTimeout(Duration.ofSeconds(2)).writeTimeout(Duration.ofSeconds(3)).build();
+    server.json(200, PAYMENT).json(201, PAYMENT);
+    custom.payments().retrieve("pay_01");
+    custom.payments().create(upiParams());
+    assertEquals(Duration.ofSeconds(2), http2.requests.get(0).timeout().orElseThrow());
+    assertEquals(Duration.ofSeconds(3), http2.requests.get(1).timeout().orElseThrow());
+    assertThrows(IllegalArgumentException.class, () -> PayMeshClient.builder().readTimeout(Duration.ZERO));
+    assertThrows(IllegalArgumentException.class, () -> RequestOptions.builder().timeout(Duration.ofSeconds(-1)));
+  }
+
+  @Test
+  void timeoutIsAConnectionErrorRetriedWithTheSameKey() {
+    PayMeshClient c = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url())
+        .writeTimeout(Duration.ofMillis(200)).maxRetries(1).sleeper(sleeps::add).build();
+    server.delayed(3000, 201, PAYMENT).delayed(3000, 201, PAYMENT);
+    long start = System.nanoTime();
+    ConnectionException e = assertThrows(ConnectionException.class, () -> c.payments().create(upiParams()));
+    long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(elapsedMs < 2500, "timeout not applied: " + elapsedMs + " ms");
+    assertInstanceOf(HttpTimeoutException.class, e.getCause());
+    assertTrue(e.isRetryable());
+    assertEquals("connection_error", e.getCode());
+    assertTrue(e.getMessage().contains("timed out"), e.getMessage());
+    assertEquals(2, server.requests.size());
+    assertEquals(server.request(0).header("Idempotency-Key"), server.request(1).header("Idempotency-Key"));
+    assertEquals(1, sleeps.size());
+  }
+
+  @Test
+  void timeoutCoversAResponseBodyThatStallsAfterTheHeaders() {
+    PayMeshClient c = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url())
+        .readTimeout(Duration.ofMillis(300)).maxRetries(0).build();
+    server.stallBody(5000, 200, PAYMENT);
+    long start = System.nanoTime();
+    ConnectionException e = assertThrows(ConnectionException.class, () -> c.payments().retrieve("pay_01"));
+    long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(elapsedMs < 3000, "stalled body not bounded by the timeout: " + elapsedMs + " ms");
+    assertInstanceOf(HttpTimeoutException.class, e.getCause());
+  }
+
+  @Test
+  void perRequestTimeoutOverridesTheClientDefault() {
+    PayMeshClient c = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url())
+        .readTimeout(Duration.ofMillis(100)).maxRetries(0).build();
+    server.delayed(400, 200, PAYMENT);
+    Payment p = c.payments().retrieve("pay_01", RequestOptions.builder().timeout(Duration.ofSeconds(5)).build());
+    assertEquals("pay_01", p.getId());
+  }
+
+  // ---------------------------------------------------------------- base URL, tenant, errors
+
+  @Test
+  void acceptsATrailingV1InTheBaseUrl() {
+    PayMeshClient c = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url() + "/v1/").build();
+    server.json(200, PAYMENT);
+    c.payments().retrieve("pay_01");
+    assertEquals("/v1/payments/pay_01", server.request(0).path);
+  }
+
+  @Test
+  void sendsPayMeshTenantFromTheClientOrTheRequest() {
+    PayMeshClient platform = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url()).tenant("ten_default").build();
+    server.json(200, PAYMENT).json(200, PAYMENT);
+    platform.payments().retrieve("pay_01");
+    platform.payments().retrieve("pay_01", RequestOptions.builder().tenant("ten_other").build());
+    assertEquals("ten_default", server.request(0).header("PayMesh-Tenant"));
+    assertEquals("ten_other", server.request(1).header("PayMesh-Tenant"));
+  }
+
+  @Test
+  void errorsExposeEnvelopeFieldsAndDeriveRetryable() {
+    PayMeshClient noRetry = PayMeshClient.builder().apiKey("sk_test_123").baseUrl(server.url()).maxRetries(0).build();
+    server.json(422, "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"routing_no_eligible_provider\",\"message\":\"no provider\","
+        + "\"param\":\"payment_method\",\"request_id\":\"req_body\",\"provider\":{\"code\":\"x\",\"connection_id\":\"conn_1\","
+        + "\"provider_code\":\"razorpay\"},\"details\":{\"exclusions\":[{\"connection_id\":\"conn_1\"}]}}}");
+    InvalidRequestException e = assertThrows(InvalidRequestException.class, () -> noRetry.payments().create(upiParams()));
+    assertEquals("payment_method", e.getParam());
+    assertEquals("req_body", e.getRequestId(), "the body's request_id wins over the header");
+    assertFalse(e.isRetryable());
+    assertEquals("razorpay", e.getProvider().get("provider_code").asText());
+    assertEquals("conn_1", e.getDetails().at("/exclusions/0/connection_id").asText());
+
+    server.json(503, "{\"error\":{\"type\":\"api_error\",\"code\":\"service_unavailable\"}}");
+    assertTrue(assertThrows(ApiException.class, () -> noRetry.payments().retrieve("pay_01")).isRetryable());
+    server.json(500, "{\"error\":{\"type\":\"api_error\",\"code\":\"internal_error\",\"retryable\":false}}");
+    assertFalse(assertThrows(ApiException.class, () -> noRetry.payments().retrieve("pay_01")).isRetryable());
   }
 }

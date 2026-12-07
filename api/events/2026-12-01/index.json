@@ -158,6 +158,12 @@
       "schema": "dispute.closed.json"
     },
     {
+      "type": "dispute.evidence_due_soon",
+      "object": "Dispute",
+      "when": "Evidence due in 7, 3 or 1 days and none submitted (data.days_remaining)",
+      "schema": "dispute.evidence_due_soon.json"
+    },
+    {
       "type": "checkout_session.completed",
       "object": "CheckoutSession",
       "when": "Session completed (payment succeeded)",

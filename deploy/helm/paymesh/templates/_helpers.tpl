@@ -128,6 +128,8 @@ app.kubernetes.io/component: {{ .component }}
   value: {{ $v.config.inboundPayloadRetention | quote }}
 - name: PAYMESH_TRUSTED_PROXIES
   value: {{ $v.config.trustedProxies | quote }}
+- name: PAYMESH_RATE_LIMIT_STORE
+  value: {{ $v.config.rateLimitStore | quote }}
 - name: PAYMESH_SESSION_SECURE_COOKIE
   value: {{ $v.config.sessionSecureCookie | quote }}
 - name: PAYMESH_REDIS_URL

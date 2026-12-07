@@ -32,7 +32,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 ## Common causes
 
-- More than the configured rate (default 100 req/s sustained, burst 200 for writes; 200 req/s for reads, per tenant per environment).
+- More than the configured rate per tenant and environment: by default 100 req/s sustained with a burst of 200 for writes, and 200 req/s with a burst of 400 for reads.
 - Tight polling loops on `GET /v1/payments/{id}` instead of using webhooks.
 - Calling `sync` twice within 10 s for the same payment (TST-PAY-023).
 
@@ -40,7 +40,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 - Honour `Retry-After` and the `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` headers; retry with the same `Idempotency-Key`.
 - Use webhooks (or `GET /v1/events`) instead of polling.
-- Self-hosted operators can raise limits in configuration.
+- Self-hosted operators can raise the limits with `PAYMESH_RATE_LIMIT_WRITE_RPS`, `PAYMESH_RATE_LIMIT_WRITE_BURST`, `PAYMESH_RATE_LIMIT_READ_RPS` and `PAYMESH_RATE_LIMIT_READ_BURST` (see [configuration](../configuration.md#rate-limits)). With several API replicas, set `PAYMESH_RATE_LIMIT_STORE=postgres` so the limits apply to the whole installation rather than to each process.
 
 ## Related codes
 

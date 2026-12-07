@@ -142,7 +142,7 @@ public final class AdminService {
       fields.put("purpose", purpose);
       ApiResponse r = requestor.requestMultipart("/v1/admin/files", fields, "file", fileName, contents,
           contentType == null ? "application/octet-stream" : contentType, opts);
-      return PayMeshObject.of(r.getBody(), r);
+      return PayMeshObject.of(r.jsonBodyOrEmpty(), r);
     }
   }
 

@@ -11,7 +11,7 @@ export const EVENT_CATALOGUE: Record<string, string[]> = {
   ],
   refund: ['refund.created', 'refund.processing', 'refund.succeeded', 'refund.failed', 'refund.reversed'],
   mandate: ['mandate.requires_action', 'mandate.active', 'mandate.paused', 'mandate.revoked', 'mandate.expired', 'mandate.failed'],
-  dispute: ['dispute.created', 'dispute.updated', 'dispute.closed'],
+  dispute: ['dispute.created', 'dispute.updated', 'dispute.closed', 'dispute.evidence_due_soon'],
   checkout_session: ['checkout_session.completed', 'checkout_session.expired'],
   connection: ['connection.health_changed', 'connection.credentials_invalid'],
   reconciliation: ['reconciliation.completed', 'reconciliation.discrepancy_detected'],
