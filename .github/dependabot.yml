@@ -1,0 +1,58 @@
+# Dependency update pull requests (supply chain, REQ-SEC-007). CI (npm audit, govulncheck, Trivy) catches known
+# vulnerabilities; Dependabot keeps the pins moving: GitHub Actions are pinned to commit SHAs and the Dockerfile
+# base images to digests, and Dependabot updates the SHA or digest together with the version comment or tag.
+# Minor and patch updates are grouped per directory to keep the number of pull requests small.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /sdks/go
+    schedule:
+      interval: weekly
+    groups:
+      go-sdk:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web/dashboard
+    schedule:
+      interval: weekly
+    groups:
+      dashboard:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web/checkout
+    schedule:
+      interval: weekly
+    groups:
+      checkout:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /sdks/node
+    schedule:
+      interval: weekly
+    groups:
+      node-sdk:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /deploy/docker
+    schedule:
+      interval: weekly

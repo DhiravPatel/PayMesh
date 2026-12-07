@@ -409,15 +409,29 @@ func TestRiskRulesAndBlocklists(t *testing.T) {
 	}
 
 	// Blocklists: kind-named lists need no setup; values are normalised; re-adding is idempotent.
+	// VPAs (like emails and phones) are personal data: only a hash and a masked value are kept.
 	code, e1 := h.do(k, "POST", "/v1/admin/blocklists/vpa/entries", map[string]any{"value": " Fraud@OkBank ", "note": "chargeback ring"})
-	if code != 201 || e1["value"] != "fraud@okbank" || !strings.HasPrefix(e1["id"].(string), "ble_") || e1["kind"] != "vpa" {
+	if code != 201 || e1["value_masked"] != "fr****@okbank" || e1["value"] != "fr****@okbank" || !strings.HasPrefix(e1["id"].(string), "ble_") || e1["kind"] != "vpa" {
 		t.Fatalf("add vpa: %d %v", code, e1)
+	}
+	if n := h.count(`SELECT count(*) FROM blocklist_entries WHERE tenant_id=$1 AND (value ILIKE '%fraud%' OR value_hash IS NULL)`, h.s.TenantID); n != 0 {
+		t.Fatalf("a vpa entry is stored in clear or without a hash")
 	}
 	if code, again := h.do(k, "POST", "/v1/admin/blocklists/vpa/entries", map[string]any{"value": "fraud@okbank"}); code != 201 || again["id"] != e1["id"] ||
 		again["note"] != "chargeback ring" {
 		t.Fatalf("re-add: %d %v", code, again)
 	}
 	h.do(k, "POST", "/v1/admin/blocklists/vpa/entries", map[string]any{"value": "mule@okbank"})
+	// An entry stored in clear before value hashes is converted in place when re-added.
+	if n := h.count(`WITH l AS (SELECT list_id FROM blocklist_entries WHERE id = $1)
+		INSERT INTO blocklist_entries (list_id, tenant_id, environment, value) SELECT list_id, $2, 'test', 'legacy@okbank' FROM l RETURNING 1`,
+		strings.TrimPrefix(e1["id"].(string), "ble_"), h.s.TenantID); n != 1 {
+		t.Fatal("legacy entry not inserted")
+	}
+	if code, legacy := h.do(k, "POST", "/v1/admin/blocklists/vpa/entries", map[string]any{"value": "Legacy@OkBank"}); code != 201 ||
+		legacy["value_masked"] != "le****@okbank" || h.count(`SELECT count(*) FROM blocklist_entries WHERE value = 'legacy@okbank' OR value_hash IS NULL`) != 0 {
+		t.Fatalf("legacy re-add: %d %v", code, legacy)
+	}
 	if code, out = h.do(k, "POST", "/v1/admin/blocklists/vpa/entries", map[string]any{"value": "no-handle"}); code != 400 {
 		t.Fatalf("bad vpa: %d %v", code, out)
 	}
@@ -437,8 +451,8 @@ func TestRiskRulesAndBlocklists(t *testing.T) {
 	if code != 200 || len(out["data"].([]any)) != 1 || out["has_more"] != true {
 		t.Fatalf("list entries: %d %v", code, out)
 	}
-	if code, out = h.do(k, "GET", "/v1/admin/blocklists/vpa/entries?limit=1&starting_after="+out["next_cursor"].(string), nil); code != 200 ||
-		len(out["data"].([]any)) != 1 || out["has_more"] != false {
+	if code, out = h.do(k, "GET", "/v1/admin/blocklists/vpa/entries?limit=2&starting_after="+out["next_cursor"].(string), nil); code != 200 ||
+		len(out["data"].([]any)) != 2 || out["has_more"] != false {
 		t.Fatalf("list entries page 2: %d %v", code, out)
 	}
 	if code, out = h.do(k, "GET", "/v1/admin/blocklists/vpa/entries?value=FRAUD@okbank", nil); code != 200 || len(out["data"].([]any)) != 1 {
@@ -488,7 +502,7 @@ func TestRiskRulesAndBlocklists(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND details::text ILIKE '%okbank%'`, h.s.TenantID); n != 0 {
 		t.Fatalf("audit log holds list values")
 	}
-	if n := h.count(`SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND action LIKE 'blocklist.%'`, h.s.TenantID); n != 5 {
+	if n := h.count(`SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND action LIKE 'blocklist.%'`, h.s.TenantID); n != 6 {
 		t.Fatalf("blocklist audit events: %d", n)
 	}
 	// Live rule changes need re-authentication.

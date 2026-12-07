@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { EMPTY_LIST, SESSION, mockFetch, renderApp } from '../../test/utils';
+
+const TENANT = {
+  id: 'ten_A',
+  object: 'tenant',
+  name: 'Acme India',
+  country: 'IN',
+  default_currency: 'INR',
+  timezone: 'Asia/Kolkata',
+  api_version: '2026-12-01',
+  settings: {},
+  status: 'active',
+  created_at: '2026-01-01T00:00:00.000Z',
+};
+
+const KEY = {
+  id: 'key_1',
+  object: 'api_key',
+  name: 'Support bot',
+  kind: 'restricted',
+  environment: 'test',
+  scopes: ['refunds:write'],
+  ip_allowlist: [],
+  prefix: 'rk_test_abcd',
+  daily_refund_limit: 250000,
+  created_at: '2026-11-01T00:00:00.000Z',
+};
+
+describe('API keys', () => {
+  it('shows and sets a daily refund limit in minor units (09 §9.3)', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      'GET /v1/auth/session': { body: SESSION },
+      'GET /v1/admin/tenant': { body: TENANT },
+      'GET /v1/admin/api_keys': { body: { ...EMPTY_LIST, data: [KEY] } },
+      'POST /v1/admin/api_keys': { status: 201, body: { ...KEY, id: 'key_2', secret: 'rk_test_secret' } },
+    });
+    renderApp('/developers/api-keys');
+    expect(await screen.findByText('Support bot')).toBeInTheDocument();
+    expect(await screen.findByText(/2,500/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create API key' }));
+    await user.type(await screen.findByLabelText(/^Name/), 'Support bot 2');
+    const limit = screen.getByLabelText(/^Daily refund limit \(optional, INR\)/);
+    await user.type(limit, '25x');
+    expect(await screen.findByText(/Enter an amount in INR/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create key' })).toBeDisabled();
+    await user.clear(limit);
+    await user.type(limit, '2500');
+    await user.click(screen.getByRole('button', { name: 'Create key' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.method === 'POST')!;
+    expect(post.body).toMatchObject({ name: 'Support bot 2', kind: 'restricted', daily_refund_limit: 250000 });
+  });
+});

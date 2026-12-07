@@ -1,0 +1,134 @@
+package auth
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"fmt"
+	"strings"
+
+	"golang.org/x/crypto/argon2"
+)
+
+// Peppered password hashes (ASVS V2.4.5). The stored value is
+//
+//	HMAC-SHA256(passwordKey, Argon2id(password, salt)),  passwordKey = HMAC-SHA256(pepper, "paymesh-password-v1")
+//
+// where the pepper is PAYMESH_SECRET_PEPPER, which never enters the database: a stolen dump
+// alone cannot be used to test guesses offline. The keyed step comes after Argon2id, not before
+// it, because then Argon2id still runs on the password itself with the REQ-SEC-004 parameters,
+// a legacy hash can be converted from its stored value without the password (the lazy upgrade
+// below needs no second Argon2id, and an operator could convert every account at once), and
+// both formats cost one Argon2id plus one HMAC to verify.
+//
+// Encoding: $argon2id-hmac1$v=19$m=65536,t=3,p=2$<salt>$<mac>. "hmac1" versions the key
+// derivation and fixes the Argon2id output at 32 bytes. Legacy $argon2id$ hashes still verify
+// and are rewritten in the peppered format at the next successful sign-in; without a pepper
+// (tests, tools) new hashes keep the legacy format.
+const (
+	pepperedID     = "argon2id-hmac1"
+	pepperedKeyLen = 32
+)
+
+// passwordKey derives the password-hashing key from the pepper (nil without one).
+func (u *Users) passwordKey() []byte {
+	if len(u.Pepper) == 0 {
+		return nil
+	}
+	m := hmac.New(sha256.New, u.Pepper)
+	m.Write([]byte("paymesh-password-v1"))
+	return m.Sum(nil)
+}
+
+func pepperMAC(key, argonOut []byte) []byte {
+	m := hmac.New(sha256.New, key)
+	m.Write(argonOut)
+	return m.Sum(nil)
+}
+
+func encodePHC(id string, m, t uint32, p uint8, salt, value []byte) string {
+	return fmt.Sprintf("$%s$v=%d$m=%d,t=%d,p=%d$%s$%s", id, argon2.Version, m, t, p,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(value))
+}
+
+// phc is a parsed Argon2id hash of either format.
+type phc struct {
+	id     string
+	m, t   uint32
+	p      uint8
+	salt   []byte
+	value  []byte // Argon2id output (legacy) or its HMAC (peppered)
+	keyLen uint32 // Argon2id output length to compute
+}
+
+func parsePHC(hash string) (phc, bool) {
+	parts := strings.Split(hash, "$")
+	if len(parts) != 6 || (parts[1] != "argon2id" && parts[1] != pepperedID) {
+		return phc{}, false
+	}
+	h := phc{id: parts[1]}
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &h.m, &h.t, &h.p); err != nil {
+		return phc{}, false
+	}
+	var err1, err2 error
+	h.salt, err1 = base64.RawStdEncoding.DecodeString(parts[4])
+	h.value, err2 = base64.RawStdEncoding.DecodeString(parts[5])
+	if err1 != nil || err2 != nil || h.m > 1<<21 || h.t > 20 || h.t < 1 || h.p < 1 || len(h.value) == 0 {
+		return phc{}, false
+	}
+	h.keyLen = uint32(len(h.value))
+	if h.id == pepperedID {
+		h.keyLen = pepperedKeyLen
+	}
+	return h, true
+}
+
+// HashPassword hashes a new password: peppered when the Users has a pepper, in the legacy format
+// otherwise. Only the length is checked here; CheckNewPassword applies the rest of the policy.
+func (u *Users) HashPassword(pw string) (string, error) {
+	key := u.passwordKey()
+	if key == nil {
+		return HashPassword(pw)
+	}
+	if l := len([]rune(pw)); l < MinPasswordLength || l > MaxPasswordLength {
+		return "", ErrWeakPassword
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	out := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, pepperedKeyLen)
+	return encodePHC(pepperedID, argonMemory, argonTime, argonThreads, salt, pepperMAC(key, out)), nil
+}
+
+// verifyPassword checks pw against a stored hash of either format. When a legacy hash verifies
+// while a pepper is configured, upgraded is the same hash in the peppered format (same salt and
+// parameters) for the caller to store. A peppered hash never verifies without the right pepper.
+func (u *Users) verifyPassword(stored, pw string) (ok bool, upgraded string) {
+	key := u.passwordKey()
+	h, valid := parsePHC(stored)
+	if !valid {
+		h, _ = parsePHC(dummyHash)
+	}
+	out := argon2.IDKey([]byte(pw), h.salt, h.t, h.m, h.p, h.keyLen)
+	var mac []byte
+	if key != nil {
+		mac = pepperMAC(key, out) // also for legacy hashes: both formats cost the same
+	}
+	switch {
+	case !valid:
+		return false, ""
+	case h.id == pepperedID:
+		return key != nil && hmac.Equal(mac, h.value), ""
+	case subtle.ConstantTimeCompare(out, h.value) != 1:
+		return false, ""
+	case key != nil && len(out) == pepperedKeyLen:
+		return true, encodePHC(pepperedID, h.m, h.t, h.p, h.salt, mac)
+	}
+	return true, ""
+}
+
+// dummyVerify costs what a real verification does, for failure paths without a stored hash.
+func (u *Users) dummyVerify(pw string) { u.verifyPassword(dummyHash, pw) }

@@ -24,6 +24,14 @@ spec:
       path: /metrics
       interval: {{ .Values.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+      {{- if .Values.metrics.requireToken }}
+      # PAYMESH_METRICS_TOKEN, from the same Secret key the pods read.
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ include "paymesh.secretName" . }}
+          key: metrics-token
+      {{- end }}
       relabelings:
         - targetLabel: job
           replacement: paymesh

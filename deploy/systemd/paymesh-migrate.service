@@ -13,6 +13,11 @@ Type=oneshot
 User=paymesh
 Group=paymesh
 EnvironmentFile=/etc/paymesh/paymesh.env
+# Optional, read after paymesh.env so it wins: PAYMESH_DATABASE_URL of the schema owner. The api and worker units
+# then connect as a restricted role (NOSUPERUSER NOBYPASSRLS, not the owner) that row-level security and the
+# append-only audit log apply to (docs/operations/database-roles.md). Keep it root:root 0600: systemd reads it as
+# root before switching to User=, so the api and worker processes cannot read the owner password.
+EnvironmentFile=-/etc/paymesh/paymesh-migrate.env
 Environment=PAYMESH_DATA_DIR=/var/lib/paymesh
 Environment=PAYMESH_KEK_PROVIDER=file
 Environment=PAYMESH_MASTER_KEY_FILE=/etc/paymesh/master.key

@@ -292,14 +292,22 @@ with integer arithmetic and string formatting only.
    recorder scrubs secrets).
 7. Open a pull request with the conformance report. Maturity starts at `experimental`.
 
-## Out-of-process plugins
+## Out-of-process plugins (not in this release)
 
-Adapters in other languages, or adapters you do not want compiled into the binary, run as plugins:
-gRPC over a Unix domain socket or mTLS TCP, contract `plugin/proto/paymesh/adapter/v2/adapter.proto`
-(a 1:1 mapping of the Go contract). The core performs a handshake (`GetInfo`, contract version,
-manifest hash), health-checks every 10 s, passes credentials per call only, and treats a plugin
-crash during a call as `ErrTimeout` with `ReachMaybe`. Run plugins as a separate OS user or
-container with egress restricted to the manifest hosts. Go's `plugin` package is not used.
+This release has **no out-of-process plugin host**: every adapter is compiled into the `paymesh`
+binary and registered in `adapters/all`. The plugin protocol of spec 05 §5.6 (gRPC over a Unix
+domain socket or mTLS TCP, handshake with contract version and manifest hash, credentials per call,
+a plugin crash treated as `ErrTimeout` with `ReachMaybe`) is planned; there is no `plugin/proto`
+contract yet, and Go's `plugin` package is not used.
+
+Until it exists, a third-party adapter means building your own binary with the adapter registered
+in `adapters/all`. It then runs **inside the PayMesh process with the same privileges as the core**:
+it can reach every connection's decrypted credentials, the key-encryption key, the pepper and the
+database connection. The manifest's `egress_hosts` allowlist is applied by the SDK HTTP client
+(`sdk.NewHTTPClient`), which a malicious adapter can simply not use. Review third-party adapter code
+like core code, pin it to a reviewed commit, and restrict the egress of the whole PayMesh process at
+the network level (the Helm chart's NetworkPolicy, a firewall or an egress proxy). If an adapter is
+suspected, follow the [malicious adapter runbook](../operations/runbooks/malicious-adapter-plugin.md).
 
 ## Versioning
 

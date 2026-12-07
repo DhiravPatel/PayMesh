@@ -65,6 +65,10 @@ func reverseHash(f map[string]string, salt string) string {
 // VerifyWebhook authenticates a PayU callback/webhook with the reverse hash and checks that the
 // `key` field is this connection's merchant key. Fields outside the hash chain (mihpayid, mode,
 // bank_ref_num, error codes, ...) are not covered by the signature — see README.
+//
+// The dedupe key is derived from the verified reverse hash, so it covers exactly the signed
+// fields: a replay that changes only unsigned fields (a new mihpayid, say) is a duplicate.
+// The payer's browser posts the same signed set to surl/furl, so anyone who paid holds one.
 func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk.WebhookInput) (sdk.VerifiedWebhook, error) {
 	if conn.Credentials == nil {
 		return sdk.VerifiedWebhook{}, sdk.ErrMissingSecret
@@ -84,11 +88,12 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 	if !sdk.EqualString(f["key"], key) {
 		return sdk.VerifiedWebhook{}, sdk.ErrInvalidSignature
 	}
-	if !sdk.EqualString(reverseHash(f, salt), strings.ToLower(strings.TrimSpace(f["hash"]))) {
+	signed := reverseHash(f, salt)
+	if !sdk.EqualString(signed, strings.ToLower(strings.TrimSpace(f["hash"]))) {
 		return sdk.VerifiedWebhook{}, sdk.ErrInvalidSignature
 	}
 	return sdk.VerifiedWebhook{
-		DedupeKey: sdk.DedupeHash(Code, f["txnid"], f["mihpayid"], f["status"]),
+		DedupeKey: sdk.DedupeHash(Code, signed),
 		EventType: "payment:" + f["status"],
 		Timestamp: in.ReceivedAt,
 		RawBody:   in.RawBody,
@@ -97,6 +102,11 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 }
 
 // ParseWebhook maps a verified payment callback. Anything that cannot be mapped is ignored.
+//
+// Provider identifiers are not taken from a callback: mihpayid and bank_ref_num are outside the
+// reverse hash and the payer can change them, and refunds are sent against mihpayid. They are
+// learned by status inquiry (verify_payment by txnid; the core asks after a success that left
+// the attempt without one, and CreateRefund resolves an unknown id the same way).
 func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.VerifiedWebhook) ([]sdk.Observation, error) {
 	f, ok := callbackFields(v.RawBody)
 	if !ok || f["txnid"] == "" || f["status"] == "" {
@@ -108,9 +118,9 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		errCode = f["error"]
 	}
 	d := txnDetail{
-		MihPayID: flex(f["mihpayid"]), TxnID: flex(f["txnid"]), Status: flex(f["status"]),
+		TxnID: flex(f["txnid"]), Status: flex(f["status"]),
 		UnmappedStatus: flex(f["unmappedstatus"]), Amt: flex(f["amount"]), ErrorCode: flex(errCode),
-		ErrorMessage: flex(f["error_Message"]), Field9: flex(f["field9"]), BankRefNum: flex(f["bank_ref_num"]),
+		ErrorMessage: flex(f["error_Message"]), Field9: flex(f["field9"]),
 		Mode: flex(f["mode"]), BankCode: flex(f["bankcode"]), Udf1: flex(f["udf1"]),
 	}
 	at := v.Timestamp
@@ -121,10 +131,7 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 	if err != nil || obs.State == sdk.AttemptUnknown {
 		return []sdk.Observation{{EventType: eventType, Ignored: true}}, nil
 	}
-	ref := &sdk.PaymentRef{
-		ProviderReference: f["udf1"],
-		ProviderPaymentID: d.payuID(),
-	}
+	ref := &sdk.PaymentRef{ProviderReference: f["udf1"]}
 	if ref.ProviderReference == "" {
 		ref.ProviderReference = expandRef(f["txnid"])
 	}

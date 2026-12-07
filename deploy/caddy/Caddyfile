@@ -4,16 +4,19 @@
 # Docker Compose (--profile caddy): PAYMESH_DOMAIN from .env, upstream paymesh:8080.
 #
 # Caddy obtains and renews certificates automatically (ACME) for public domains; `localhost` uses
-# Caddy's internal CA. Set PAYMESH_PUBLIC_BASE_URL=https://<PAYMESH_DOMAIN>,
-# PAYMESH_SESSION_SECURE_COOKIE=true and PAYMESH_TRUSTED_PROXIES=<Caddy's address/CIDR> on PayMesh.
+# Caddy's internal CA. Set PAYMESH_PUBLIC_BASE_URL=https://<PAYMESH_DOMAIN> (the session cookie is then Secure by
+# default) and PAYMESH_TRUSTED_PROXIES=<Caddy's address only> on PayMesh (127.0.0.1/32 when both run on one host;
+# the Compose file pins Caddy's container address). Trusting a wider range lets any host in it spoof X-Forwarded-For.
 # To register an ACME account email, add a global options block: { email you@example.com }
 
 {$PAYMESH_DOMAIN:localhost} {
 	# Spec 09 REQ-SEC-002: TLS 1.2+ (Caddy default) and HSTS on dashboard and hosted checkout.
+	# "?" sets a header only when PayMesh did not: its own values win (for example Referrer-Policy: no-referrer on
+	# hosted checkout pages, whose URLs carry a client secret).
 	header {
-		Strict-Transport-Security "max-age=63072000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		?Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		?X-Content-Type-Options "nosniff"
+		?Referrer-Policy "no-referrer"
 		-Server
 	}
 
@@ -53,8 +56,27 @@
 		}
 	}
 
+	# Access log without secrets or personal data: query parameters that carry a hosted-checkout client secret, a
+	# payment page token or customer search terms are removed, and so are credential headers (Caddy already
+	# redacts Authorization and Cookie by default; this keeps them out even with log_credentials).
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete client_secret
+					delete token
+					delete email
+					delete phone
+					delete value
+					delete q
+				}
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Paymesh-Client-Secret delete
+				request>headers>Referer delete
+			}
+		}
 	}
 }

@@ -29,7 +29,7 @@ jobs:
       matrix: ${{ steps.find.outputs.matrix }}
       count: ${{ steps.find.outputs.count }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: find
         name: grep for func Fuzz* in *_test.go (root module only; sdks/ and web/ are separate)
         run: |
@@ -57,12 +57,12 @@ jobs:
       max-parallel: 20
       matrix: ${{ fromJSON(needs.discover-fuzz.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: Restore fuzz cache (generated corpus)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/go-build/fuzz
           key: fuzz-${{ matrix.pkg }}-${{ matrix.target }}-${{ github.run_id }}
@@ -73,7 +73,7 @@ jobs:
         run: go test "${{ matrix.pkg }}" -run '^$' -fuzz "^${{ matrix.target }}\$" -fuzztime "$FUZZTIME" -parallel 4
       - name: Upload failing inputs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-crashers-${{ matrix.target }}-${{ strategy.job-index }}
           path: ${{ matrix.pkg }}/testdata/fuzz/${{ matrix.target }}
@@ -103,8 +103,8 @@ jobs:
       PAYMESH_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/paymesh_test?sslmode=disable
       PAYMESH_TEST_TENANT_GUARD: "1" # TST-TEN-003, see ci.yml
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: All tests including integration (race, shuffled, repeated twice to shake out flakes)
@@ -120,7 +120,7 @@ jobs:
         env:
           PAYMESH_TEST_FULL: "1"
         run: go run ./tools/evidence -out dist/evidence -run unit,oracle,scenario,conformance,chaos,static
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: nightly-evidence
@@ -153,11 +153,11 @@ jobs:
     env:
       PAYMESH_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/paymesh_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -171,7 +171,7 @@ jobs:
       - name: Playwright suite (builds the dashboard, checkout.js and paymesh)
         working-directory: web/dashboard
         run: npm run e2e:local
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: e2e-results
@@ -186,10 +186,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Compose up -> first sandbox payment
         run: scripts/first-payment.sh 2>&1 | tee first-payment.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: first-payment
@@ -202,8 +202,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           check-latest: true

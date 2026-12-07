@@ -593,6 +593,18 @@ func TestWebhookVerifyEdgeCases(t *testing.T) {
 	if err != nil || v2.EventType != eventRefund || v2.DedupeKey != v.DedupeKey {
 		t.Fatalf("refund kind: v=%+v err=%v", v2, err)
 	}
+	// The key covers only the signed response: unsigned envelope fields or headers added to a
+	// replay do not make it a new webhook.
+	var env map[string]string
+	_ = json.Unmarshal(in.RawBody, &env)
+	env["replayed"] = "1"
+	padded := in
+	padded.RawBody, _ = json.Marshal(env)
+	padded.Headers = in.Headers.Clone()
+	padded.Headers.Set("X-Request-Id", "forged")
+	if v3, err := a.VerifyWebhook(ctx, newConn(nil, nil), padded); err != nil || v3.DedupeKey != v.DedupeKey {
+		t.Fatalf("unsigned additions changed the key: %+v %v", v3, err)
+	}
 }
 
 func parse(t *testing.T, in sdk.WebhookInput) sdk.Observation {

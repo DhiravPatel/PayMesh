@@ -293,10 +293,15 @@ func (s *Service) setPageHeaders(h http.Header, nonce, formOrigin string) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-	if s.https {
-		h.Set("Strict-Transport-Security", "max-age=31536000")
+	// The server-wide header (internal/api securityHeaders) already covers pages served behind
+	// the API server; set the same value only when it is missing, never a weaker one.
+	if s.https && h.Get("Strict-Transport-Security") == "" {
+		h.Set("Strict-Transport-Security", hsts)
 	}
 }
+
+// hsts matches the API server's Strict-Transport-Security value (internal/api middleware.go).
+const hsts = "max-age=63072000; includeSubDomains"
 
 // renderPage executes the template into a buffer first, so a template error never sends a
 // half-written page.
@@ -401,7 +406,7 @@ func (s *Service) sessionView(r *http.Request, sc db.Scope, id, secret string, s
 			return v, nil
 		}
 	}
-	if cs.expiredAt(now) {
+	if cs.expiredAt(now) || st.linkClosed {
 		s.closedView(v, cs.ReturnURL, cs.ID, p, StatusExpired)
 		return v, nil
 	}

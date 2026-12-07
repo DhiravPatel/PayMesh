@@ -19,7 +19,8 @@ import (
 //
 //   - dashboard users need scope (when set) and, when roles is non-empty, one of the roles;
 //   - unrestricted secret keys pass, except for scopes secret keys never hold
-//     (platform:act_as, tenant:dangerous);
+//     (platform:act_as, tenant:dangerous) and, for test keys, tenant-wide scopes (users:write,
+//     tenant:write: users, roles and settings span both environments);
 //   - restricted keys pass only when restricted is true and they were granted scope. Endpoints
 //     whose contract lists no scopes are closed to restricted keys, so a restricted key can
 //     never mint or widen credentials.
@@ -31,6 +32,9 @@ func adminAccess(r *http.Request, scope string, restricted bool, roles ...string
 	deny := func() (*auth.Principal, error) {
 		if p.Kind == auth.KindUser {
 			return nil, apierr.New("permission_denied", "your role (%s) cannot perform this action", p.Role)
+		}
+		if p.Environment != "live" && auth.TenantWideScope(scope) {
+			return nil, apierr.New("permission_denied", "users and tenant settings apply to both environments: use a live secret key or a dashboard session")
 		}
 		return nil, apierr.New("permission_denied", "this action requires an unrestricted secret key or a dashboard session")
 	}
@@ -84,6 +88,9 @@ type apiKeyOut struct {
 	RevokedAt   *Time    `json:"revoked_at,omitempty"`
 	CreatedBy   string   `json:"created_by,omitempty"`
 	CreatedAt   Time     `json:"created_at"`
+	// DailyRefundLimit caps the key's refunds over any 24 hours, per currency, in minor units
+	// (09 §9.3); null: no limit.
+	DailyRefundLimit *int64 `json:"daily_refund_limit"`
 }
 
 func renderKey(k *auth.APIKey, now time.Time) apiKeyOut {
@@ -103,7 +110,7 @@ func renderKey(k *auth.APIKey, now time.Time) apiKeyOut {
 	out := apiKeyOut{ID: k.ID, Object: "api_key", Name: k.Name, Kind: k.Kind, Environment: k.Environment,
 		Livemode: k.Environment == "live", Status: status, Scopes: k.Scopes, IPAllowlist: k.IPAllowlist, Prefix: prefix,
 		Display: k.Display, Secret: k.Secret, ExpiresAt: tptr(k.ExpiresAt), LastUsedAt: tptr(k.LastUsedAt),
-		RevokedAt: tptr(k.RevokedAt), CreatedBy: k.CreatedBy, CreatedAt: Time(k.CreatedAt)}
+		RevokedAt: tptr(k.RevokedAt), CreatedBy: k.CreatedBy, CreatedAt: Time(k.CreatedAt), DailyRefundLimit: k.DailyRefundLimit}
 	if out.Scopes == nil {
 		out.Scopes = []string{}
 	}
@@ -158,6 +165,10 @@ type apiKeyCreateRequest struct {
 	Scopes      []string   `json:"scopes"`
 	IPAllowlist []string   `json:"ip_allowlist"`
 	ExpiresAt   *time.Time `json:"expires_at"`
+	// DailyRefundLimit (minor units, optional) caps the key's refunds over any 24 hours, per
+	// currency (09 §9.3). Set at creation only: there is no key update endpoint, and rolling
+	// keeps it.
+	DailyRefundLimit *int64 `json:"daily_refund_limit"`
 }
 
 func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) error {
@@ -200,6 +211,12 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return apierr.Invalid("kind", "kind must be secret, restricted or publishable")
 	}
+	// A secret key holds every scope of its environment, more than the developer role grants
+	// (09 §9.4): only owners and admins mint one. Other roles mint restricted keys within their
+	// own scopes (below), or publishable keys, which hold none.
+	if req.Kind == "secret" && p.Kind == auth.KindUser && p.Role != auth.RoleOwner && p.Role != auth.RoleAdmin {
+		return apierr.Param("permission_denied", "kind", "your role (%s) can create restricted or publishable keys only", p.Role)
+	}
 	// Secret keys are as powerful as their creator's tenant access; non-owner creators may only
 	// hand out scopes they hold themselves (no escalation through restricted keys).
 	grantor := *p
@@ -232,17 +249,26 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) error {
 	if req.ExpiresAt != nil && !req.ExpiresAt.After(s.cfg.Now()) {
 		return apierr.Invalid("expires_at", "expires_at must be in the future")
 	}
+	if req.DailyRefundLimit != nil {
+		if req.Kind == "publishable" {
+			return apierr.Invalid("daily_refund_limit", "publishable keys cannot refund; daily_refund_limit applies to secret and restricted keys")
+		}
+		if *req.DailyRefundLimit < 0 || *req.DailyRefundLimit > maxRefundLimit {
+			return apierr.Invalid("daily_refund_limit", "daily_refund_limit must be between 0 and %d (minor units)", int64(maxRefundLimit))
+		}
+	}
 	var k *auth.APIKey
 	sc := db.Scope{TenantID: p.TenantID, Environment: req.Environment}
 	err = s.cfg.DB.Tenant(r.Context(), sc, func(tx db.Tx) error {
 		var err error
 		k, err = s.cfg.Keys.Create(r.Context(), tx, auth.NewKeySpec{TenantID: p.TenantID, Environment: req.Environment,
-			Kind: req.Kind, Name: req.Name, Scopes: req.Scopes, IPAllowlist: allow, ExpiresAt: req.ExpiresAt, CreatedBy: p.ActorID()})
+			Kind: req.Kind, Name: req.Name, Scopes: req.Scopes, IPAllowlist: allow, ExpiresAt: req.ExpiresAt, CreatedBy: p.ActorID(),
+			DailyRefundLimit: req.DailyRefundLimit})
 		if err != nil {
 			return err
 		}
 		return auditTx(r.Context(), tx, r, "api_key.created", "api_key", k.ID, map[string]any{"name": k.Name, "kind": k.Kind,
-			"environment": k.Environment, "scopes": k.Scopes, "ip_allowlist": k.IPAllowlist})
+			"environment": k.Environment, "scopes": k.Scopes, "ip_allowlist": k.IPAllowlist, "daily_refund_limit": k.DailyRefundLimit})
 	})
 	if err != nil {
 		return err
@@ -276,7 +302,7 @@ func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) error {
 	var keys []*auth.APIKey
 	err = s.cfg.DB.TenantRead(r.Context(), db.Scope{TenantID: p.TenantID, Environment: env}, func(tx db.Tx) error {
 		var err error
-		keys, err = auth.ListKeys(r.Context(), tx, p.TenantID)
+		keys, err = auth.ListKeys(r.Context(), tx, p.TenantID, env)
 		return err
 	})
 	if err != nil {
@@ -316,7 +342,7 @@ func (s *Server) loadKey(r *http.Request, tenantID, env, id string) (*auth.APIKe
 	var k *auth.APIKey
 	err := s.cfg.DB.TenantRead(r.Context(), db.Scope{TenantID: tenantID, Environment: env}, func(tx db.Tx) error {
 		var err error
-		k, err = auth.GetKey(r.Context(), tx, tenantID, id)
+		k, err = auth.GetKey(r.Context(), tx, tenantID, env, id)
 		return err
 	})
 	if errors.Is(err, db.ErrNotFound) {
@@ -419,12 +445,20 @@ func (s *Server) rollAPIKey(w http.ResponseWriter, r *http.Request) error {
 	if old.RevokedAt != nil && !old.RevokedAt.After(s.cfg.Now()) {
 		return apierr.Transition("API key %s is revoked and cannot be rolled", old.ID)
 	}
+	// A key is rolled once; rolling it again would move the old key's expiry (A-12).
+	alreadyRolled := apierr.Transition("API key %s was already rolled; roll or revoke its replacement instead", old.ID)
+	if old.RolledTo != "" {
+		return alreadyRolled
+	}
 	var nk *auth.APIKey
 	err = s.cfg.DB.Tenant(r.Context(), db.Scope{TenantID: p.TenantID, Environment: old.Environment}, func(tx db.Tx) error {
 		var err error
-		nk, err = s.cfg.Keys.Roll(r.Context(), tx, p.TenantID, old.ID, time.Duration(hours)*time.Hour, p.ActorID())
+		nk, err = s.cfg.Keys.Roll(r.Context(), tx, p.TenantID, old.Environment, old.ID, time.Duration(hours)*time.Hour, p.ActorID())
 		if errors.Is(err, auth.ErrKeyExpired) {
 			return apierr.Transition("API key %s is revoked and cannot be rolled", old.ID)
+		}
+		if errors.Is(err, auth.ErrKeyRolled) {
+			return alreadyRolled
 		}
 		if err != nil {
 			return err
@@ -450,7 +484,7 @@ func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) error {
 	now := s.cfg.Now()
 	err = s.cfg.DB.Tenant(r.Context(), db.Scope{TenantID: p.TenantID, Environment: k.Environment}, func(tx db.Tx) error {
 		var err error
-		if k, err = auth.Revoke(r.Context(), tx, p.TenantID, k.ID, now); err != nil {
+		if k, err = auth.Revoke(r.Context(), tx, p.TenantID, k.Environment, k.ID, now); err != nil {
 			return err
 		}
 		return auditTx(r.Context(), tx, r, "api_key.revoked", "api_key", k.ID, map[string]any{"environment": k.Environment, "name": k.Name})

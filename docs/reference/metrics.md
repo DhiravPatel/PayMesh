@@ -1,8 +1,10 @@
 # Metrics reference
 
 PayMesh exposes Prometheus metrics at `GET /metrics` on `PAYMESH_HTTP_ADDR` (spec 15 §15.1.2).
-Both `api` and `worker` processes expose the endpoint; scrape every replica. Do not expose
-`/metrics` publicly: the reverse proxy configurations in `deploy/` block it from the internet.
+Both `api` and `worker` processes expose the endpoint; scrape every replica. Set
+`PAYMESH_METRICS_TOKEN` and have Prometheus send `Authorization: Bearer <token>`; without the
+token PayMesh answers `401` ([configuration](configuration.md)). Do not expose `/metrics`
+publicly either way: the reverse proxy configurations in `deploy/` block it from the internet.
 
 ## Label cardinality rules
 

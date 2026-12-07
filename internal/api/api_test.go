@@ -94,7 +94,12 @@ func TestFindPAN(t *testing.T) {
 		{"not luhn", "application/json", `{"order_id":"1234567812345678"}`, "", false},
 		{"amount", "application/json", `{"amount":50000,"currency":"INR"}`, "", false},
 		{"form", "application/x-www-form-urlencoded", `n=5555555555554444`, "n", true},
-		{"other type", "application/octet-stream", `4242424242424242`, "", false},
+		// Every body that reaches the scan is checked, whatever its declared type: a handler
+		// decoding it as JSON must never see a card number the scan skipped (B-2).
+		{"other type", "application/octet-stream", `4242424242424242`, "", true},
+		{"xml", "application/xml", `<p><d>4242424242424242</d></p>`, "", true},
+		{"no type", "", `descriptor=4242424242424242`, "", true},
+		{"other type clean", "application/octet-stream", `order 1234567812345678`, "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

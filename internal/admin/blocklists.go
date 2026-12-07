@@ -29,23 +29,33 @@ var listNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 var kinds = map[string]bool{risk.KindVPA: true, risk.KindEmail: true, risk.KindEmailDomain: true, risk.KindPhone: true,
 	risk.KindIP: true, risk.KindBIN: true, risk.KindCustomer: true, risk.KindCountry: true, risk.KindFingerprint: true}
 
-// Entry is a list entry. Values are stored normalised and in plaintext: list membership is
-// matched by risk.PGFacts on the normalised value (CIDR containment for IPs, prefix for BINs,
-// domain suffix for email domains), which a hash could not support.
+// Entry is a list entry. Values are stored normalised. Emails, phones and VPAs are personal
+// data: they are stored as a keyed lookup hash, which risk.PGFacts matches on, plus a masked
+// display form, empty once the customer with that identifier was erased (09 §9.6). The other
+// kinds are stored in clear: membership needs CIDR containment for IPs, a prefix for BINs and
+// a domain suffix for email domains, which a hash could not support.
 type Entry struct {
-	ID        string     `json:"id"`
-	Object    string     `json:"object"`
-	List      string     `json:"list"`
-	Kind      string     `json:"kind"`
-	Value     string     `json:"value"`
-	Note      string     `json:"note,omitempty"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	CreatedBy string     `json:"created_by,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	Livemode  bool       `json:"livemode"`
+	ID     string `json:"id"`
+	Object string `json:"object"`
+	List   string `json:"list"`
+	Kind   string `json:"kind"`
+	// ValueMasked and Value (kept for existing clients) both show the display form.
+	ValueMasked string     `json:"value_masked"`
+	Value       string     `json:"value"`
+	Note        string     `json:"note,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	CreatedBy   string     `json:"created_by,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	Livemode    bool       `json:"livemode"`
 }
 
 type list struct{ id, name, kind string }
+
+// entryPreparer computes what a hashed entry stores (*risk.PGFacts). Without one (other Facts
+// implementations) entries are stored in clear as before.
+type entryPreparer interface {
+	PrepareEntry(ctx context.Context, tx db.Tx, sc db.Scope, kind, norm string) ([]byte, string, error)
+}
 
 func listName(r *http.Request) (string, error) {
 	name := r.PathValue("list")
@@ -78,8 +88,20 @@ func scanEntry(row interface{ Scan(...any) error }, l *list, env string) (Entry,
 	e := Entry{Object: "blocklist_entry", List: l.name, Kind: l.kind, Livemode: env == "live"}
 	var n int64
 	err := row.Scan(&n, &e.Value, &e.Note, &e.ExpiresAt, &e.CreatedBy, &e.CreatedAt)
-	e.ID = entryID(n)
+	e.ID, e.ValueMasked = entryID(n), e.Value
 	return e, err
+}
+
+// valueMatch is the SQL predicate (on alias e) and arguments selecting a list's entries of a
+// normalised value: by lookup hash for hashed kinds (and plaintext entries not converted yet),
+// by value otherwise. next is the number of the first placeholder it may use.
+func (s *Service) valueMatch(sc db.Scope, kind, norm string, next int) (string, []any) {
+	p := `$` + strconv.Itoa(next)
+	if h, ok := s.facts.(risk.ListHasher); ok && risk.HashedKind(kind) {
+		return `(e.value_hash = ` + p + ` OR (e.value_hash IS NULL AND e.value = $` + strconv.Itoa(next+1) + `))`,
+			[]any{h.ListValueHash(sc.TenantID, sc.Environment, kind, norm), norm}
+	}
+	return `e.value = ` + p, []any{norm}
 }
 
 // listEntries lists a list's entries newest first. A list that does not exist yet but is
@@ -128,8 +150,9 @@ func (s *Service) listEntries(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return apierr.Invalid("value", "%s", err.Error())
 			}
-			args = append(args, norm)
-			sql += ` AND e.value = $` + strconv.Itoa(len(args))
+			pred, vals := s.valueMatch(sc, l.kind, norm, len(args)+1)
+			args = append(args, vals...)
+			sql += ` AND ` + pred
 		}
 		args = append(args, pg.Limit+1)
 		rows, err := tx.Query(r.Context(), sql+` ORDER BY e.id DESC LIMIT $`+strconv.Itoa(len(args)), args...)
@@ -238,17 +261,27 @@ func (s *Service) addEntry(w http.ResponseWriter, r *http.Request) error {
 		if l.kind == risk.KindIP {
 			cidr = norm
 		}
+		// Personal kinds keep only the lookup hash and a masked display value; re-adding a
+		// value also restores the display value of an entry erased with its customer.
+		value, conflict := norm, `(list_id, value) WHERE value_hash IS NULL`
+		var hash []byte
+		if p, ok := s.facts.(entryPreparer); ok && risk.HashedKind(l.kind) {
+			if hash, value, err = p.PrepareEntry(r.Context(), tx, sc, l.kind, norm); err != nil {
+				return err
+			}
+			conflict = `(list_id, value_hash) WHERE value_hash IS NOT NULL`
+		}
 		var inserted bool
-		row := tx.QueryRow(r.Context(), `INSERT INTO blocklist_entries AS e (list_id, tenant_id, environment, value, value_cidr, note, expires_at, created_by)
-			VALUES ($1,$2,$3,$4,$5::cidr,NULLIF($6,''),$7,$8)
-			ON CONFLICT (list_id, value) DO UPDATE SET note=coalesce(EXCLUDED.note, e.note), expires_at=EXCLUDED.expires_at
-			RETURNING `+entryCols+`, (xmax = 0)`, l.id, sc.TenantID, sc.Environment, norm, cidr, req.Note, req.ExpiresAt, by)
+		row := tx.QueryRow(r.Context(), `INSERT INTO blocklist_entries AS e (list_id, tenant_id, environment, value, value_hash, value_cidr, note, expires_at, created_by)
+			VALUES ($1,$2,$3,$4,$5,$6::cidr,NULLIF($7,''),$8,$9)
+			ON CONFLICT `+conflict+` DO UPDATE SET value=EXCLUDED.value, note=coalesce(EXCLUDED.note, e.note), expires_at=EXCLUDED.expires_at
+			RETURNING `+entryCols+`, (xmax = 0)`, l.id, sc.TenantID, sc.Environment, value, hash, cidr, req.Note, req.ExpiresAt, by)
 		var n int64
 		e = Entry{Object: "blocklist_entry", List: l.name, Kind: l.kind, Livemode: sc.Environment == "live"}
 		if err := row.Scan(&n, &e.Value, &e.Note, &e.ExpiresAt, &e.CreatedBy, &e.CreatedAt, &inserted); err != nil {
 			return err
 		}
-		e.ID = entryID(n)
+		e.ID, e.ValueMasked = entryID(n), e.Value
 		action := "blocklist.entry_added"
 		if !inserted {
 			action = "blocklist.entry_updated"

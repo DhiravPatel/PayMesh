@@ -649,6 +649,37 @@ func wrongSecretConn() sdk.Connection {
 	return testkit.Conn(sdk.EnvTest, c, nil, nil, nil)
 }
 
+// The dedupe key comes from the signed body only: the X-Razorpay-Event-Id header is not
+// signed, so a captured webhook replayed with new ids must keep one key; a body without
+// created_at falls back to the receive time.
+func TestWebhookDedupeKeyIgnoresUnsignedEventID(t *testing.T) {
+	a := New()
+	body := eventBody("payment.captured", map[string]any{"payment": map[string]any{"entity": paymentJSON("pay_1", "captured", nil)}})
+	keys := map[string]bool{}
+	for _, id := range []string{"evt_01", "evt_forged_1", "evt_forged_2", ""} {
+		in := webhookInput(body)
+		in.Headers.Set("X-Razorpay-Event-Id", id)
+		v, err := a.VerifyWebhook(context.Background(), newConn(nil, nil), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[v.DedupeKey] = true
+	}
+	if len(keys) != 1 {
+		t.Fatalf("one signed body gave %d dedupe keys", len(keys))
+	}
+	other := eventBody("payment.failed", map[string]any{"payment": map[string]any{"entity": paymentJSON("pay_1", "failed", nil)}})
+	v, err := a.VerifyWebhook(context.Background(), newConn(nil, nil), webhookInput(other))
+	if err != nil || keys[v.DedupeKey] {
+		t.Fatalf("another event shares the key: %v", err)
+	}
+	noTime := []byte(`{"entity":"event","event":"payment.captured","payload":{}}`)
+	v, err = a.VerifyWebhook(context.Background(), newConn(nil, nil), webhookInput(noTime))
+	if err != nil || !v.Timestamp.Equal(t0) {
+		t.Fatalf("timestamp without created_at: %v %v", v.Timestamp, err)
+	}
+}
+
 func TestWebhookTamper(t *testing.T) {
 	body := eventBody("payment.captured", map[string]any{"payment": map[string]any{"entity": paymentJSON("pay_1", "captured", nil)}})
 	testkit.CheckWebhookTamper(t, New(), newConn(nil, nil), webhookInput(body), wrongSecretConn())
@@ -659,13 +690,14 @@ func TestWebhookVerifyEdgeCases(t *testing.T) {
 	body := eventBody("payment.captured", nil)
 	in := webhookInput(body)
 	v, err := a.VerifyWebhook(context.Background(), newConn(nil, nil), in)
-	if err != nil || v.DedupeKey != "evt_01" || v.ProviderEventID != "evt_01" {
+	if err != nil || v.DedupeKey != sdk.DedupeHash(Code, string(body)) || v.ProviderEventID != "evt_01" ||
+		!v.Timestamp.Equal(time.Unix(1764842700, 0)) {
 		t.Fatalf("v=%+v err=%v", v, err)
 	}
 	in.Headers.Del("X-Razorpay-Event-Id")
-	v, err = a.VerifyWebhook(context.Background(), newConn(nil, nil), in)
-	if err != nil || v.DedupeKey == "" || v.DedupeKey == "evt_01" {
-		t.Fatalf("fallback dedupe: v=%+v err=%v", v, err)
+	v2, err := a.VerifyWebhook(context.Background(), newConn(nil, nil), in)
+	if err != nil || v2.DedupeKey != v.DedupeKey || v2.ProviderEventID != "" {
+		t.Fatalf("without event id: v=%+v err=%v", v2, err)
 	}
 	in.Headers.Del("X-Razorpay-Signature")
 	if _, err := a.VerifyWebhook(context.Background(), newConn(nil, nil), in); !errors.Is(err, sdk.ErrInvalidSignature) {

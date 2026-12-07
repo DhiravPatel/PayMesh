@@ -262,13 +262,16 @@ func rbacPathValue(path, param string, ids map[string]string) string {
 // the contract and the matrix do not allow receives 403 permission_denied, and an allowed
 // role never does. Feature-module routes (connections, routing, webhooks, reconciliation,
 // exports, ...) are swept the same way against the full binary by the dashboard Playwright
-// suite (web/dashboard/e2e/rbac-routes.spec.ts).
+// suite (web/dashboard/e2e/rbac-routes.spec.ts). The users and tenant routes are also sent with
+// test, live and restricted API keys.
 func TestRBACRouteEnforcement(t *testing.T) {
 	// phase 8 exit: RBAC matrix
 	ops := loadContractOps(t)
 	it := newITest(t)
 	it.addConn()
 	sk := bearerH(it.key(it.s.TenantID, "test", "secret"))
+	testKey, liveKey := sk, bearerH(it.key(it.s.TenantID, "live", "secret"))
+	restrictedKey := bearerH(it.key(it.s.TenantID, "live", "restricted", auth.ScopeUsersWrite, auth.ScopeTenantWrite))
 
 	// Real objects for path parameters, so handlers that load the object before authorizing
 	// still reach the permission check.
@@ -386,6 +389,28 @@ func TestRBACRouteEnforcement(t *testing.T) {
 				}
 			}
 		}
+		// Users, roles and tenant settings span both environments: test-mode keys may read them
+		// but not change them; restricted keys (the contract lists no scopes) get neither.
+		if strings.HasPrefix(op.path, "/v1/admin/users") || op.path == "/v1/admin/tenant" {
+			body := ""
+			if op.method != http.MethodGet && op.method != http.MethodDelete {
+				body = `{}`
+			}
+			for name, c := range map[string]struct {
+				key  []string
+				want bool
+			}{
+				"test secret key":     {testKey, op.method == http.MethodGet},
+				"live secret key":     {liveKey, true},
+				"live restricted key": {restrictedKey, false},
+			} {
+				n++
+				r := it.call(op.method, target, body, with(c.key, HeaderIdempotencyKey, fmt.Sprintf("rbac-key-%d", n))...)
+				if denied := r.code == http.StatusForbidden && r.errCode() == "permission_denied"; denied == c.want {
+					t.Errorf("%s with a %s: want allowed=%v, got %d %s", op.key(), name, c.want, r.code, truncate(string(r.body), 200))
+				}
+			}
+		}
 	}
 	if checked < 30 {
 		t.Fatalf("only %d contract operations are registered on the core server", checked)
@@ -394,8 +419,9 @@ func TestRBACRouteEnforcement(t *testing.T) {
 }
 
 // TestRBACSupportRefundLimit covers the "≤ limit" cell of the spec matrix (support × Create
-// refunds): a support user refunds up to the membership's refund_limit and is refused above
-// it; finance (✓) is not bounded.
+// refunds): a support user refunds up to the membership's refund_limit over any 24 hours and
+// is refused above it, also when the amount is split into several refunds (09 §9.3); finance
+// (✓) is not bounded.
 func TestRBACSupportRefundLimit(t *testing.T) {
 	// phase 8 exit: RBAC matrix
 	it := newITest(t)
@@ -472,8 +498,16 @@ func TestRBACSupportRefundLimit(t *testing.T) {
 	if r := refund(support, 10001, "rbac-limit-1"); r.code != http.StatusForbidden || r.errCode() != "permission_denied" {
 		t.Fatalf("support above limit: %d %s", r.code, r.body)
 	}
-	if r := refund(support, 10000, "rbac-limit-2"); r.code != http.StatusCreated {
-		t.Fatalf("support at limit: %d %s", r.code, r.body)
+	if r := refund(support, 4000, "rbac-limit-2"); r.code != http.StatusCreated {
+		t.Fatalf("support below limit: %d %s", r.code, r.body)
+	}
+	if r := refund(support, 6000, "rbac-limit-2b"); r.code != http.StatusCreated {
+		t.Fatalf("support up to the limit in a second refund: %d %s", r.code, r.body)
+	}
+	// Split refunds add up: 10000 already refunded in the last 24 hours, so one more unit is refused.
+	if r := refund(support, 1, "rbac-limit-2c"); r.code != http.StatusForbidden || r.errCode() != "permission_denied" ||
+		!strings.Contains(string(r.body), "per 24 hours") {
+		t.Fatalf("support split refunds above limit: %d %s", r.code, r.body)
 	}
 	finance := login(auth.RoleFinance, nil)
 	if r := refund(finance, 20000, "rbac-limit-3"); r.code != http.StatusCreated {
@@ -515,10 +549,12 @@ func TestRBACSupportRefundLimit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if r := it.call("PATCH", "/v1/admin/users/"+userID, `{"refund_limit":-1}`, sk...); r.code != http.StatusBadRequest || r.errCode() != "invalid_request" {
+	// Memberships span both environments: a live secret key (test keys cannot manage users).
+	lk := bearerH(it.key(it.s.TenantID, "live", "secret"))
+	if r := it.call("PATCH", "/v1/admin/users/"+userID, `{"refund_limit":-1}`, lk...); r.code != http.StatusBadRequest || r.errCode() != "invalid_request" {
 		t.Fatalf("negative refund_limit: %d %s", r.code, r.body)
 	}
-	r = it.call("PATCH", "/v1/admin/users/"+userID, `{"refund_limit":5000}`, sk...)
+	r = it.call("PATCH", "/v1/admin/users/"+userID, `{"refund_limit":5000}`, lk...)
 	if r.code != http.StatusOK {
 		t.Fatalf("set refund_limit: %d %s", r.code, r.body)
 	}

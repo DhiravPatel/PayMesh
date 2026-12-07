@@ -189,10 +189,23 @@ type RefundParams struct {
 	RefundReference string
 	Metadata        map[string]string
 	IdempotencyKey  string
-	ActorID         string
-	// RefundLimit bounds the amount for users with a per-user refund limit (support role).
+	// ActorID is the user or API key creating the refund (refunds.created_by).
+	ActorID string
+	// RefundLimit caps what ActorID may refund over any 24 hours (RefundWindow), per currency
+	// and environment: the membership's refund_limit for a support user (09 §9.4) or the
+	// key's daily_refund_limit (09 §9.3). Nil means no limit.
 	RefundLimit *int64
+	// RefundLimitHolder names whose limit it is in the error message ("your", "this API key's").
+	RefundLimitHolder string
+	// ReauthThreshold, when positive and Reauthenticated is false, refuses with
+	// reauthentication_required once ActorID's refunds over the window plus this one exceed it
+	// (09 §9.4 "refunds above threshold"), so splitting a refund does not avoid re-authentication.
+	ReauthThreshold int64
+	Reauthenticated bool
 }
+
+// RefundWindow is the rolling period over which per-actor refund limits add up.
+const RefundWindow = 24 * time.Hour
 
 var refundReasons = map[string]bool{"requested_by_customer": true, "duplicate": true, "fraudulent": true, "order_cancelled": true, "other": true}
 
@@ -342,8 +355,8 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 		return nil, apierr.New("payment_not_refundable", "payment %s is disputed and the provider does not allow refunds on disputed payments", p.ID).
 			WithDetails(map[string]any{"reason": "disputed"})
 	}
-	if rp.RefundLimit != nil && amount > *rp.RefundLimit {
-		return nil, apierr.New("permission_denied", "amount exceeds your refund limit of %d", *rp.RefundLimit)
+	if err := checkActorRefunds(ctx, tx, p, rp, amount); err != nil {
+		return nil, err
 	}
 	r := &Refund{ID: ids.New(ids.Refund), TenantID: p.TenantID, Environment: p.Environment, PaymentID: p.ID, AttemptID: att.ID,
 		ConnectionID: conn.ID, Amount: amount, Currency: p.Currency, Status: sdk.RefundPending, Reason: rp.Reason,
@@ -378,6 +391,50 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 		}
 	}
 	return r, e.emitRefund(ctx, tx, r, sm.EvRefundCreated)
+}
+
+// checkActorRefunds enforces the actor's rolling refund limit and re-authentication threshold
+// (RefundParams) in the payment-locking transaction. The payment row lock covers one payment
+// only, so the actor's refunds are serialised with a transaction-scoped advisory lock before
+// they are summed: parallel refunds on different payments cannot both fit in the same budget.
+// The sum counts every refund the actor created in the window, in the payment's currency,
+// that is not failed or cancelled (pending, processing, unknown and succeeded all hold money).
+func checkActorRefunds(ctx context.Context, tx db.Tx, p *Payment, rp RefundParams, amount int64) error {
+	reauth := rp.ReauthThreshold > 0 && !rp.Reauthenticated
+	if rp.ActorID == "" || (rp.RefundLimit == nil && !reauth) {
+		return nil
+	}
+	holder := rp.RefundLimitHolder
+	if holder == "" {
+		holder = "your"
+	}
+	if rp.RefundLimit != nil && amount > *rp.RefundLimit {
+		return apierr.New("permission_denied", "amount exceeds %s refund limit of %d per 24 hours", holder, *rp.RefundLimit).
+			WithDetails(map[string]any{"refund_limit": *rp.RefundLimit, "window_hours": int(RefundWindow / time.Hour)})
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('refund_limit:' || $1 || ':' || $2 || ':' || $3, 0))`,
+		p.TenantID, p.Environment, rp.ActorID); err != nil {
+		return err
+	}
+	// Read committed: this statement runs after the lock is held, so it sees every refund a
+	// transaction that held the lock before committed.
+	var recent int64
+	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM refunds
+		WHERE tenant_id = $1 AND environment = $2 AND created_by = $3 AND currency = $4
+		AND status NOT IN ('failed','cancelled') AND created_at > now() - make_interval(secs => $5)`,
+		p.TenantID, p.Environment, rp.ActorID, p.Currency, RefundWindow.Seconds()).Scan(&recent); err != nil {
+		return err
+	}
+	if rp.RefundLimit != nil && recent+amount > *rp.RefundLimit {
+		return apierr.New("permission_denied", "amount exceeds %s refund limit of %d per 24 hours: refunds in %s created in the last 24 hours already total %d, %d left (minor units)",
+			holder, *rp.RefundLimit, p.Currency, recent, max(0, *rp.RefundLimit-recent)).
+			WithDetails(map[string]any{"refund_limit": *rp.RefundLimit, "window_hours": int(RefundWindow / time.Hour),
+				"refunded_in_window": recent, "currency": p.Currency})
+	}
+	if reauth && recent+amount > rp.ReauthThreshold {
+		return apierr.New("reauthentication_required", "confirm your password to continue: your refunds in the last 24 hours would exceed the re-authentication threshold")
+	}
+	return nil
 }
 
 func nonNilMap(m map[string]string) map[string]string {

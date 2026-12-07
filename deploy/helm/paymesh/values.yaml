@@ -2,11 +2,20 @@
 #
 # Minimum to install (PostgreSQL 15+ must already exist):
 #   kubectl create secret generic paymesh \
-#     --from-literal=database-url='postgres://paymesh:...@db:5432/paymesh?sslmode=require' \
+#     --from-literal=database-url='postgres://paymesh_app:...@db:5432/paymesh?sslmode=verify-full&sslrootcert=system' \
+#     --from-literal=migration-database-url='postgres://paymesh:...@db:5432/paymesh?sslmode=verify-full&sslrootcert=system' \
 #     --from-file=master-key=./master.key \            # 32 random bytes: openssl rand -out master.key 32
 #     --from-literal=secret-pepper="$(openssl rand -base64 32)"
 #   helm install paymesh deploy/helm/paymesh \
-#     --set config.publicBaseUrl=https://pay.example.com --set secrets.existingSecret=paymesh
+#     --set config.publicBaseUrl=https://pay.example.com --set secrets.existingSecret=paymesh \
+#     --set migrations.databaseUrlKey=migration-database-url
+#
+# Database roles (docs/operations/database-roles.md): `database-url` is the restricted role api and worker pods use
+# (NOSUPERUSER NOBYPASSRLS, not the table owner: row-level security and the audit triggers do not bind a superuser);
+# `migration-database-url` is the schema owner, used only by the migration Job. Database TLS: use sslmode=verify-full.
+# sslrootcert=system verifies against the image's public CA bundle; for a private CA (RDS, Cloud SQL, your own) mount
+# the CA with extraVolumes/extraVolumeMounts and point sslrootcert at it. sslmode=require encrypts without verifying
+# the server, and `paymesh doctor` warns about it.
 #
 # Back up the master key and the pepper OUTSIDE the cluster and separately from database backups.
 # Losing the master key makes every stored provider credential and webhook secret unrecoverable.
@@ -43,7 +52,8 @@ config:
   # -- PAYMESH_KEK_PROVIDER: file (master key Secret, default) | vault_transit | env.
   kekProvider: file
   vault:
-    # -- PAYMESH_VAULT_ADDR (kekProvider=vault_transit).
+    # -- PAYMESH_VAULT_ADDR (kekProvider=vault_transit). https:// in production; plain http only for a loopback Vault
+    # Agent listener in the pod (http://127.0.0.1:8100).
     addr: ""
     # -- PAYMESH_VAULT_TRANSIT_KEY (kekProvider=vault_transit).
     transitKey: ""
@@ -82,9 +92,23 @@ config:
 extraEnv: []
 # -- Extra envFrom sources (e.g. a Secret with PAYMESH_VAULT credentials).
 extraEnvFrom: []
+# -- Extra volumes for all PayMesh pods, e.g. the CA of a private PostgreSQL server for sslmode=verify-full:
+#   - name: db-ca
+#     configMap: {name: postgres-ca}
+extraVolumes: []
+# -- Extra volume mounts for all PayMesh containers, e.g. `{name: db-ca, mountPath: /etc/paymesh/db-ca, readOnly: true}`
+# with `sslrootcert=/etc/paymesh/db-ca/ca.crt` in the database URLs.
+extraVolumeMounts: []
+
+metrics:
+  # -- Require "Authorization: Bearer <token>" on /metrics of every api and worker pod (PAYMESH_METRICS_TOKEN). The
+  # token is key `metrics-token` of secrets.existingSecret, or secrets.metricsToken when the chart creates the Secret;
+  # the ServiceMonitor sends it. The ingress blocks /metrics publicly either way (ingress.blockedPaths).
+  requireToken: false
 
 secrets:
-  # -- Existing Secret with keys `database-url`, `master-key` (32 raw bytes) and `secret-pepper`.
+  # -- Existing Secret with keys `database-url`, `master-key` (32 raw bytes) and `secret-pepper`; optionally
+  # `migration-database-url` (see migrations.databaseUrlKey) and `metrics-token` (see metrics.requireToken).
   # Recommended: create it out of band (External Secrets, Sealed Secrets, Vault) so the master key never
   # lives in Helm values or release history.
   existingSecret: ""
@@ -93,8 +117,14 @@ secrets:
   databaseUrl: ""
   # -- Base64 of exactly 32 random bytes (`openssl rand -base64 32`). Stored decoded (raw bytes) in the Secret.
   masterKey: ""
-  # -- Base64 of >= 32 random bytes (`openssl rand -base64 32`). Changing it invalidates every API key.
+  # -- Base64 of >= 32 random bytes (`openssl rand -base64 32`). Changing it invalidates every API key. Production refuses
+  # the example values published in this repository (including ci/test-values.yaml).
   secretPepper: ""
+  # -- Optional DSN of the schema owner, stored as `migration-database-url` and used only by the migration Job; databaseUrl
+  # is then the restricted application role (docs/operations/database-roles.md).
+  migrationDatabaseUrl: ""
+  # -- Token for metrics.requireToken, stored as `metrics-token` (`openssl rand -hex 32`).
+  metricsToken: ""
   # -- Enterprise: name of a Secret with key `license` mounted as PAYMESH_LICENSE_FILE.
   licenseSecret: ""
 
@@ -207,6 +237,10 @@ migrations:
   # -- Run `paymesh migrate up` as a pre-install/pre-upgrade hook Job (advisory-locked, forward-only).
   # Take a backup first (`paymesh backup create`, spec 15.5).
   enabled: true
+  # -- Secret key holding the DSN the migration Job uses. Empty: `migration-database-url` when
+  # secrets.migrationDatabaseUrl is set, else `database-url`. With secrets.existingSecret, set it to
+  # `migration-database-url` so migrations run as the schema owner and the pods as the restricted role.
+  databaseUrlKey: ""
   backoffLimit: 1
   activeDeadlineSeconds: 900
   resources:
@@ -225,9 +259,13 @@ ingress:
   #   nginx.ingress.kubernetes.io/proxy-body-size: "1m"          # /hooks needs 1 MiB; PayMesh limits the API to 256 KiB itself
   #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"     # /v1/events/stream (SSE)
   #   nginx.ingress.kubernetes.io/proxy-buffering: "off"         # SSE; PayMesh also sends X-Accel-Buffering: no
-  #   nginx.ingress.kubernetes.io/server-snippet: |
-  #     location = /metrics { return 404; }
   annotations: {}
+  # -- Operator-only paths that never reach PayMesh through the ingress: each host gets an Exact rule sending them to an
+  # endpoint-less Service, so the controller answers them itself (usually 503), whatever the controller. Prometheus
+  # scrapes the pods directly (serviceMonitor). Set to [] to opt out (not recommended).
+  blockedPaths:
+    - /metrics
+    - /health/details
   hosts:
     - host: pay.example.com
       paths:

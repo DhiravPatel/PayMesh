@@ -660,6 +660,8 @@ class ApiKey(PayMeshObject):
     last_used_at: Optional[str]
     revoked_at: Optional[str]
     created_at: str
+    # Minor units over any 24 hours, per currency; None when the key has no limit.
+    daily_refund_limit: Optional[int]
 
 
 class ReconciliationSummary(PayMeshObject):

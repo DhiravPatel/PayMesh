@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/payments"
 )
@@ -47,7 +49,7 @@ func (s *Service) onPayment(ctx context.Context, tx db.Tx, p *payments.Payment) 
 			return err
 		}
 		if cs.PaymentLinkID != "" {
-			return countLinkUse(ctx, tx, cs.scope(), cs.PaymentLinkID)
+			return s.countLinkUse(ctx, tx, cs)
 		}
 		return nil
 	}
@@ -66,11 +68,51 @@ func (s *Service) onPayment(ctx context.Context, tx db.Tx, p *payments.Payment) 
 	return nil
 }
 
-// countLinkUse records a completed payment of a payment link; the link completes when it
-// reaches max_uses.
-func countLinkUse(ctx context.Context, tx db.Tx, sc db.Scope, linkID string) error {
-	_, err := tx.Exec(ctx, `UPDATE payment_links SET uses = uses + 1,
+// countLinkUse records the completed payment of session cs on its payment link; the link
+// completes when it reaches max_uses. The link's other open sessions are then expired unless a
+// payment of theirs is in flight, so a single-use link cannot be paid again through sessions
+// opened earlier (Pay also refuses them; a payment still `created` was never sent and is left
+// to the payment expiry job). A payment already in flight may still succeed and count another
+// use: that overshoot is bounded by the sessions paying at the same moment.
+func (s *Service) countLinkUse(ctx context.Context, tx db.Tx, cs *session) error {
+	sc := cs.scope()
+	var status string
+	err := tx.QueryRow(ctx, `UPDATE payment_links SET uses = uses + 1,
 		status = CASE WHEN status = 'active' AND max_uses IS NOT NULL AND uses + 1 >= max_uses THEN 'completed' ELSE status END
-		WHERE id = $1 AND tenant_id = $2 AND environment = $3`, linkID, sc.TenantID, sc.Environment)
-	return err
+		WHERE id = $1 AND tenant_id = $2 AND environment = $3 RETURNING status`, cs.PaymentLinkID, sc.TenantID, sc.Environment).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != LinkCompleted) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// SKIP LOCKED: a session locked elsewhere is being paid right now (its payment hook holds
+	// it); waiting for it could deadlock on the link row this transaction holds.
+	rows, err := tx.Query(ctx, `SELECT `+sessionCols+` FROM checkout_sessions cs
+		WHERE cs.tenant_id = $1 AND cs.environment = $2 AND cs.payment_link_id = $3 AND cs.status = 'open' AND cs.id <> $4
+		AND (cs.payment_id IS NULL OR EXISTS (SELECT 1 FROM payments p WHERE p.id = cs.payment_id AND p.tenant_id = $1
+			AND p.status IN ('created','failed','cancelled','expired')))
+		ORDER BY cs.created_at LIMIT 1000 FOR UPDATE OF cs SKIP LOCKED`, sc.TenantID, sc.Environment, cs.PaymentLinkID, cs.ID)
+	if err != nil {
+		return err
+	}
+	var open []*session
+	for rows.Next() {
+		o, err := scanSession(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		open = append(open, o)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, o := range open {
+		if err := s.transition(ctx, tx, o, StatusExpired); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -471,7 +471,11 @@ func TestEmulatedBodiesParseInTreeAdapters(t *testing.T) {
 					t.Errorf("%s %s: in-tree adapter reads %+v (token %q)", f.name, ec, o.Payment, tok)
 					continue
 				}
-				if r := o.PaymentRef; r == nil || r.ProviderPaymentID != obj.ID || r.ProviderReference != obj.Reference {
+				wantID := obj.ID
+				if f.name == FamilyPayU {
+					wantID = "" // mihpayid is outside PayU's reverse hash: never taken from a callback
+				}
+				if r := o.PaymentRef; r == nil || r.ProviderPaymentID != wantID || r.ProviderReference != obj.Reference {
 					t.Errorf("%s %s: payment ref %+v", f.name, ec, o.PaymentRef)
 				}
 			case "refund":

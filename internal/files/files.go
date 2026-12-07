@@ -54,6 +54,14 @@ const ChunkSize = 256 << 10
 // bound applies to dispute evidence unless configured otherwise).
 const DefaultMaxUpload int64 = 1 << 20
 
+// Default per-environment upload quota (Service.QuotaFiles, QuotaBytes): far above normal use
+// (one evidence bundle per dispute, one report per provider and day), it bounds what one
+// tenant's credentials can put into the shared database.
+const (
+	DefaultQuotaFiles int64 = 50000
+	DefaultQuotaBytes int64 = 5 << 30
+)
+
 // DefaultReconciliationRetention is how long reconciliation files are kept (15 §15.8).
 const DefaultReconciliationRetention = 2 * 365 * 24 * time.Hour
 
@@ -109,6 +117,12 @@ type Service struct {
 	MaxUpload map[string]int64
 	// ReconciliationRetention sets expires_at of reconciliation uploads (default 2 years).
 	ReconciliationRetention time.Duration
+	// QuotaFiles and QuotaBytes bound the unexpired uploads of one tenant environment
+	// (defaults DefaultQuotaFiles, DefaultQuotaBytes).
+	QuotaFiles, QuotaBytes int64
+	// Scan, when set, inspects every upload before it is stored (an antivirus or content
+	// policy hook); an error refuses the upload with 400.
+	Scan func(ctx context.Context, purpose, contentType string, data []byte) error
 	// Now is the clock (tests).
 	Now func() time.Time
 }

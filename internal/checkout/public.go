@@ -63,6 +63,9 @@ type sessionState struct {
 	cs       *session
 	payment  *payments.Object
 	eligible []EligibleMethod
+	// linkClosed: the session came from a payment link that no longer takes payments
+	// (completed, deactivated or expired), so no new payment may start in it.
+	linkClosed bool
 }
 
 // loadState reads a session, its current payment and (while open) its eligible methods.
@@ -70,7 +73,12 @@ func (s *Service) loadState(ctx context.Context, sc db.Scope, id string) (*sessi
 	st := &sessionState{}
 	err := s.db.TenantRead(ctx, sc, func(tx db.Tx) error {
 		var err error
-		st.cs, err = loadSession(ctx, tx, sc, id, false)
+		if st.cs, err = loadSession(ctx, tx, sc, id, false); err != nil {
+			return err
+		}
+		if st.cs.PaymentLinkID != "" && st.cs.Status == StatusOpen {
+			st.linkClosed, err = linkClosed(ctx, tx, st.cs, s.now())
+		}
 		return err
 	})
 	if errors.Is(err, db.ErrNotFound) {
@@ -85,7 +93,7 @@ func (s *Service) loadState(ctx context.Context, sc db.Scope, id string) (*sessi
 		}
 	}
 	st.eligible = []EligibleMethod{}
-	if st.cs.Status == StatusOpen && !st.cs.expiredAt(s.now()) {
+	if st.cs.Status == StatusOpen && !st.cs.expiredAt(s.now()) && !st.linkClosed {
 		all, err := s.eligibleMethods(ctx, sc, eligQuery{Amount: st.cs.Amount, Currency: st.cs.Currency})
 		if err != nil {
 			return nil, err
@@ -136,6 +144,10 @@ type PayOptions struct {
 //     "Pay" shows the existing next action instead of failing;
 //   - any other in-flight payment: 409.
 //
+// A session opened from a payment link that has since been used up (max_uses), deactivated or
+// expired starts nothing new (checkout_session_closed); only its payment already waiting for
+// the customer may still complete.
+//
 // Requests for one session are serialised with an advisory lock (409 in progress, retryable).
 func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.PaymentMethod, o PayOptions) (*PublicSession, error) {
 	if pm == nil {
@@ -160,10 +172,19 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 	if cs.expiredAt(s.now()) {
 		return nil, apierr.New("checkout_session_closed", "this checkout session has expired")
 	}
+	cur := st.payment
+	if st.linkClosed {
+		// The link was used up (max_uses), deactivated or expired after this session opened: no
+		// new payment and no new method. A payment already waiting for the customer may finish,
+		// so a repeated "Pay" shows it unchanged.
+		if cur != nil && cur.Status == string(sm.PaymentRequiresCustomerAction) {
+			return st.public(), nil
+		}
+		return nil, apierr.New("checkout_session_closed", "the payment link of this checkout session no longer accepts payments")
+	}
 	if err := resolveMethod(cs, st.eligible, pm); err != nil {
 		return nil, err
 	}
-	cur := st.payment
 	switch {
 	case cur == nil || terminalFailure(cur.Status):
 		if err := s.newPayment(ctx, sc, cs, pm, o); err != nil {

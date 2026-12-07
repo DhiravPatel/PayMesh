@@ -79,12 +79,18 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 		return apierr.New("permission_denied", "the support role can refund only up to a limit set on your membership, and none is set; ask an owner or admin to set refund_limit")
 	}
 	sc := httpx.Scope(r)
-	if err := s.refundReauth(r, p, sc, req); err != nil {
-		return err
-	}
+	// The engine enforces both limits below over the actor's refunds of the last 24 hours.
 	rp := payments.RefundParams{PaymentID: req.PaymentID, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
 		RefundReference: req.RefundReference, Metadata: req.Metadata, IdempotencyKey: IdempotencyKey(r.Context()),
 		ActorID: p.ActorID(), RefundLimit: p.RefundLimit}
+	if p.Kind == auth.KindAPIKey && s.cfg.Keys != nil {
+		// 09 §9.3 "refund limits per day per key".
+		if rp.RefundLimit, err = s.cfg.Keys.DailyRefundLimit(r.Context(), p.KeyID); err != nil {
+			return err
+		}
+		rp.RefundLimitHolder = "this API key's"
+	}
+	s.refundReauth(r, p, &rp)
 	o, err := s.cfg.Payments.CreateRefund(r.Context(), sc, rp)
 	if err != nil {
 		return err
@@ -95,35 +101,20 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 	return nil
 }
 
-// refundReauth requires recent re-authentication for dashboard refunds above the tenant's
-// approval threshold in live (09 §9.4 "refunds above threshold").
-func (s *Server) refundReauth(r *http.Request, p *auth.Principal, sc db.Scope, req refundRequest) error {
+// refundReauth sets the re-authentication threshold for dashboard refunds in live (09 §9.4
+// "refunds above threshold"). The engine compares it with the user's refunds of the last 24
+// hours plus this one, under the same lock as the refund limits, so splitting a large refund
+// into small ones does not avoid re-authentication.
+func (s *Server) refundReauth(r *http.Request, p *auth.Principal, rp *payments.RefundParams) {
 	if p.Kind != auth.KindUser || p.Environment != "live" || s.cfg.Tenants == nil {
-		return nil
+		return
 	}
 	t, err := s.cfg.Tenants.Get(r.Context(), p.TenantID)
 	if err != nil || t.Settings.RefundApprovalThreshold <= 0 {
-		return nil
+		return
 	}
-	amount, err := s.refundAmount(r.Context(), sc, req)
-	if err != nil {
-		return nil // the engine reports the real problem (missing payment, ...)
-	}
-	if amount > t.Settings.RefundApprovalThreshold {
-		return httpx.RequireReauth(r, s.cfg.Now())
-	}
-	return nil
-}
-
-func (s *Server) refundAmount(ctx context.Context, sc db.Scope, req refundRequest) (int64, error) {
-	if req.Amount != nil {
-		return *req.Amount, nil
-	}
-	o, err := s.cfg.Payments.Get(ctx, sc, req.PaymentID, payments.Expand{})
-	if err != nil {
-		return 0, err
-	}
-	return o.AmountCaptured - o.AmountRefunded - o.AmountRefundPending, nil
+	rp.ReauthThreshold = t.Settings.RefundApprovalThreshold
+	rp.Reauthenticated = p.RecentlyReauthenticated(s.cfg.Now())
 }
 
 func (s *Server) getRefund(w http.ResponseWriter, r *http.Request) error {

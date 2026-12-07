@@ -14,7 +14,9 @@
 //     discrepancies are kept);
 //   - analytics rollups: minute rows after 7 days, hour and day rows after 25 months;
 //   - simulated provider state of the test environment (sandbox_webhooks after 30 days,
-//     settled sandbox_objects after 90 days).
+//     settled sandbox_objects after 90 days);
+//   - checkout sessions that expired or were cancelled without any payment, 30 days after
+//     their expiry.
 //
 // Payments, attempts, refunds, disputes, events, webhook deliveries, inbound payloads and
 // audit events are retained by their owning packages. A sweep stops after Config.Budget and

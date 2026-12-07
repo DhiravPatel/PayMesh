@@ -89,15 +89,24 @@ func TestWebhookVerify(t *testing.T) {
 	if _, err := a.VerifyWebhook(context.Background(), conn, input([]byte(tampered))); !errors.Is(err, sdk.ErrInvalidSignature) {
 		t.Fatal("amount tamper accepted")
 	}
-	// Multiple items: all must verify; dedupe key covers all of them.
+	// Several items, even each validly signed: JSON webhooks carry one item, so a body built by
+	// recombining items captured from separate notifications is rejected.
 	two := notificationBody("false", itemJSON(defaultItem("AUTHORISATION", "true"), testHMAC), itemJSON(defaultItem("CAPTURE", "true"), testHMAC))
-	v2, err := a.VerifyWebhook(context.Background(), conn, input(two))
-	if err != nil || v2.DedupeKey == "" || v2.DedupeKey == v.DedupeKey {
-		t.Fatalf("two items %+v %v", v2, err)
+	if _, err := a.VerifyWebhook(context.Background(), conn, input(two)); !errors.Is(err, sdk.ErrInvalidSignature) {
+		t.Fatalf("two items: %v", err)
 	}
 	bad := notificationBody("false", itemJSON(defaultItem("AUTHORISATION", "true"), testHMAC), itemJSON(defaultItem("CAPTURE", "true"), strings.Repeat("CD", 32)))
 	if _, err := a.VerifyWebhook(context.Background(), conn, input(bad)); !errors.Is(err, sdk.ErrInvalidSignature) {
 		t.Fatal("one bad item must reject the request")
+	}
+	// The dedupe key ignores unsigned fields: a replay with an edited eventDate, reason or
+	// additionalData is the same webhook.
+	edited := defaultItem("AUTHORISATION", "true")
+	edited.reason = "edited"
+	edited.extra = map[string]string{"metadata.note": "replayed"}
+	body2 := []byte(strings.Replace(string(notificationBody("true", itemJSON(edited, testHMAC))), "2026-12-04T10:00:00", "2027-01-01T00:00:00", 1))
+	if v3, err := a.VerifyWebhook(context.Background(), conn, input(body2)); err != nil || v3.DedupeKey != v.DedupeKey {
+		t.Fatalf("edited unsigned fields: %+v %v", v3, err)
 	}
 	for _, b := range []string{``, `{}`, `{"notificationItems":[]}`, `[accepted]`,
 		`{"notificationItems":[{"NotificationRequestItem":{"pspReference":"1","eventCode":"X","success":"true"}}]}`} {

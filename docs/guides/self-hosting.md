@@ -88,7 +88,8 @@ Requirements for any proxy:
   `PAYMESH_TRUSTED_PROXIES` (only those CIDRs may set `X-Forwarded-For`).
 - `PAYMESH_PUBLIC_BASE_URL` must be the external HTTPS URL; it is used to build provider webhook
   URLs (`/hooks/{provider_code}/{connection_id}`), checkout URLs and return URLs.
-- `/metrics` and `/health/details` should not be exposed publicly.
+- `/metrics` and `/health/details` should not be exposed publicly. Set `PAYMESH_METRICS_TOKEN`
+  so `/metrics` also needs a bearer token.
 
 ## Configuration essentials
 
@@ -98,7 +99,7 @@ override `paymesh.yaml`; startup fails closed on invalid configuration.
 | Variable | Production guidance |
 |---|---|
 | `PAYMESH_ENVIRONMENT_MODE` | `production` (default). `development` enables the sandbox by default and permits an `http://` public URL. |
-| `PAYMESH_DATABASE_URL` | PostgreSQL 15+ DSN with TLS where the network is shared |
+| `PAYMESH_DATABASE_URL` | PostgreSQL 15+ DSN for the application role (not a superuser, no `BYPASSRLS`; migrations run as a separate owner role, see [database roles](../operations/database-roles.md)), with `sslmode=verify-full` where the network is shared |
 | `PAYMESH_PUBLIC_BASE_URL` | External HTTPS URL |
 | `PAYMESH_KEK_PROVIDER` / `PAYMESH_MASTER_KEY_FILE` | `file` with a 32-byte key file, mode `0400`, owned by the service user; or `vault_transit` |
 | `PAYMESH_SECRET_PEPPER` | Required in production. Server pepper for API key verifiers (at least 32 random bytes, base64). Changing it invalidates every API key, so back it up. |
@@ -124,7 +125,7 @@ the key, and a backup that contains both defeats the encryption. A restore drill
 Rotate data keys with `paymesh keys rotate-dek --all`: fields are re-encrypted and retired keys
 destroyed. To change the KEK, configure the new master key and run
 `paymesh keys rewrap --old-master-key-file <previous key>`, which re-wraps every data and lookup
-key. Backups made before the change stay encrypted under the previous key: keep it in the secret
+key and the audit key. Backups made before the change stay encrypted under the previous key: keep it in the secret
 store for as long as you retain those backups (30 days by default), and restore them with
 `paymesh backup restore --old-master-key-file <previous key>`. `paymesh keys reindex-lookups --all --rotate` replaces the keys behind e-mail and phone
 search hashes (see the [threat model](../security/threat-model.md), "Key hierarchy and rotation").
@@ -146,6 +147,17 @@ search hashes (see the [threat model](../security/threat-model.md), "Key hierarc
   master key that was active when the backup was taken and the pepper. See
   [backup and restore](../operations/backup-restore.md); invariants after restore with
   `paymesh verify invariants`.
+- Audit log: every event is hash-chained to the previous one and signed with an HMAC under the
+  audit key, a random key wrapped by the master key (so a database administrator cannot re-sign
+  a rewritten chain). `paymesh audit verify` checks the links, the row hashes and the MACs; it
+  needs the master key (the full configuration), and exits 1 on any problem. Events from before
+  the upgrade that introduced MACs are reported as legacy rows and are covered by the first
+  signed event after them. Deleting the newest events leaves a valid shorter chain: anchors kept
+  outside the database detect that. `paymesh audit anchor` prints the head of the chain as JSON
+  (`seq`, `hash`, `mac`, `created_at`), and the worker logs an `audit anchor` line with the
+  same values (hash and MAC as 16-digit prefixes) every hour, so shipped logs keep one. Save
+  either in a file and run `paymesh audit verify --anchor <file>`: the anchored event must still
+  be in the chain, unchanged.
 - Upgrades: [upgrading](upgrading.md).
 - Incidents: [runbooks](../operations/runbooks/README.md). SLO guidance:
   [SLOs](../operations/slo.md).

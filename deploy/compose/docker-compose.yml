@@ -5,7 +5,9 @@
 #   sudo chown 65532:65532 secrets/master.key        # Linux hosts only (container runs as UID 65532)
 #   docker compose up -d
 #
-# Default services: postgres -> migrate (one-shot `paymesh migrate up`) -> paymesh (`serve all`, :8080).
+# Default services: postgres -> migrate (one-shot `paymesh migrate up`, as the schema owner POSTGRES_USER)
+# -> db-roles (one-shot: creates/updates the restricted role POSTGRES_APP_USER) -> paymesh (`serve all`, :8080,
+# connected as POSTGRES_APP_USER so row-level security and the audit triggers apply; docs/operations/database-roles.md).
 # Optional profiles:
 #   --profile redis          Redis 7 (not used by this release; PayMesh logs that PAYMESH_REDIS_URL is ignored)
 #   --profile rabbitmq       RabbitMQ 3.13 (not used by this release; PAYMESH_RABBITMQ_URL is ignored)
@@ -21,21 +23,28 @@ x-paymesh-env: &paymesh-env
   PAYMESH_ENVIRONMENT_MODE: ${PAYMESH_ENVIRONMENT_MODE:-development}
   PAYMESH_HTTP_ADDR: ":8080"
   PAYMESH_PUBLIC_BASE_URL: ${PAYMESH_PUBLIC_BASE_URL:-http://localhost:8080}
-  PAYMESH_DATABASE_URL: postgres://${POSTGRES_USER:-paymesh}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-paymesh}?sslmode=disable
+  # The restricted application role (NOSUPERUSER NOBYPASSRLS, not the owner), set up by db-roles. The
+  # database is reached only on the compose network, so TLS is off; see docs/operations/database-roles.md
+  # for an external database (sslmode=verify-full).
+  PAYMESH_DATABASE_URL: postgres://${POSTGRES_APP_USER:-paymesh_app}:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env (see deploy/compose/README.md, Upgrading)}@postgres:5432/${POSTGRES_DB:-paymesh}?sslmode=disable
   PAYMESH_DATABASE_MAX_CONNS: ${PAYMESH_DATABASE_MAX_CONNS:-20}
   PAYMESH_KEK_PROVIDER: file
   PAYMESH_MASTER_KEY_FILE: /run/secrets/paymesh_master_key
   PAYMESH_SECRET_PEPPER: ${PAYMESH_SECRET_PEPPER:?set PAYMESH_SECRET_PEPPER in .env}
   PAYMESH_DATA_DIR: /var/lib/paymesh
   PAYMESH_SANDBOX_ENABLED: ${PAYMESH_SANDBOX_ENABLED:-true}
-  PAYMESH_SESSION_SECURE_COOKIE: ${PAYMESH_SESSION_SECURE_COOKIE:-false}
+  # Empty means the default: Secure when PAYMESH_PUBLIC_BASE_URL is https:// (the caddy profile).
+  PAYMESH_SESSION_SECURE_COOKIE: ${PAYMESH_SESSION_SECURE_COOKIE:-}
   PAYMESH_LOG_LEVEL: ${PAYMESH_LOG_LEVEL:-info}
   PAYMESH_WORKER_CONCURRENCY: ${PAYMESH_WORKER_CONCURRENCY:-32}
   PAYMESH_WEBHOOK_MAX_ATTEMPTS: ${PAYMESH_WEBHOOK_MAX_ATTEMPTS:-9}
   PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS: ${PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS:-false}
   PAYMESH_IDEMPOTENCY_RETENTION: ${PAYMESH_IDEMPOTENCY_RETENTION:-720h}
   PAYMESH_INBOUND_PAYLOAD_RETENTION: ${PAYMESH_INBOUND_PAYLOAD_RETENTION:-720h}
-  PAYMESH_TRUSTED_PROXIES: ${PAYMESH_TRUSTED_PROXIES:-}
+  # Only the Caddy container (fixed address on the compose network, see `networks` below) may set
+  # X-Forwarded-For / X-Forwarded-Proto. Set it yourself when another proxy is in front.
+  PAYMESH_TRUSTED_PROXIES: ${PAYMESH_TRUSTED_PROXIES:-${PAYMESH_PROXY_IP:-172.28.80.250}}
+  PAYMESH_METRICS_TOKEN: ${PAYMESH_METRICS_TOKEN:-}
   PAYMESH_REDIS_URL: ${PAYMESH_REDIS_URL:-}
   PAYMESH_RABBITMQ_URL: ${PAYMESH_RABBITMQ_URL:-}
   PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT: ${PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT:-}
@@ -85,12 +94,41 @@ services:
     <<: [*paymesh-image, *hardening]
     command: ["migrate", "up"]
     restart: "no"
-    environment: *paymesh-env
+    environment:
+      <<: *paymesh-env
+      # Migrations run as the schema owner (DDL); the server does not.
+      PAYMESH_DATABASE_URL: postgres://${POSTGRES_USER:-paymesh}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-paymesh}?sslmode=disable
     secrets:
       - paymesh_master_key
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      disable: true
+
+  # One-shot: creates or updates POSTGRES_APP_USER (NOSUPERUSER NOBYPASSRLS, not the owner) and grants it data
+  # privileges on the tables migrate created (postgres/paymesh-app-role.sh). Runs on every `up`, so existing
+  # installations are converted too.
+  db-roles:
+    <<: *hardening
+    image: ${POSTGRES_IMAGE:-postgres:16}
+    entrypoint: ["sh", "/scripts/paymesh-app-role.sh"]
+    restart: "no"
+    user: postgres
+    environment:
+      PGHOST: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_USER: ${POSTGRES_USER:-paymesh}
+      POSTGRES_DB: ${POSTGRES_DB:-paymesh}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-paymesh_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env (see deploy/compose/README.md, Upgrading)}
+    volumes:
+      - ./postgres/paymesh-app-role.sh:/scripts/paymesh-app-role.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       disable: true
 
@@ -109,6 +147,8 @@ services:
       postgres:
         condition: service_healthy
       migrate:
+        condition: service_completed_successfully
+      db-roles:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "/paymesh", "healthcheck"]
@@ -209,9 +249,21 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+    networks:
+      default:
+        # PAYMESH_TRUSTED_PROXIES defaults to this address: PayMesh trusts X-Forwarded-* from Caddy only.
+        ipv4_address: ${PAYMESH_PROXY_IP:-172.28.80.250}
     depends_on:
       paymesh:
         condition: service_healthy
+
+networks:
+  default:
+    # A fixed subnet so the Caddy address above is known in advance. Change PAYMESH_NETWORK_SUBNET (and
+    # PAYMESH_PROXY_IP inside it) if it collides with a network on your host.
+    ipam:
+      config:
+        - subnet: ${PAYMESH_NETWORK_SUBNET:-172.28.80.0/24}
 
 secrets:
   paymesh_master_key:

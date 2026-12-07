@@ -147,6 +147,14 @@ func RoleScopes(role, env string) []string {
 // ValidRole reports a known role.
 func ValidRole(r string) bool { return slices.Contains(Roles, r) }
 
+// tenantWideScopes change state that both environments share: the tenant's users and roles and
+// its settings. API keys of the test environment never hold them, so a test key (handed to
+// developers and CI, and mintable by the developer role) can never reach live access (09 §9.4).
+var tenantWideScopes = []string{ScopeUsersWrite, ScopeTenantWrite}
+
+// TenantWideScope reports a scope that changes state shared by both environments.
+func TenantWideScope(scope string) bool { return slices.Contains(tenantWideScopes, scope) }
+
 // Principal kinds.
 const (
 	KindAPIKey   = "api_key"
@@ -179,13 +187,17 @@ type Principal struct {
 }
 
 // Can reports whether the principal holds a scope. Publishable keys and checkout clients hold
-// no scopes: their endpoints check the kind explicitly.
+// no scopes: their endpoints check the kind explicitly. Test-environment keys hold no
+// tenant-wide scope (TenantWideScope).
 func (p *Principal) Can(scope string) bool {
 	if p == nil {
 		return false
 	}
 	switch p.Kind {
 	case KindAPIKey:
+		if p.Environment != "live" && TenantWideScope(scope) {
+			return false
+		}
 		if p.KeyKind == "secret" {
 			return scope != ScopePlatformActAs && scope != ScopeTenantDangerous
 		}

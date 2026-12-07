@@ -151,17 +151,25 @@ func HTTPStatusError(status int, providerCode string, retryAfter time.Duration, 
 	return ae
 }
 
-// ParseRetryAfter parses a Retry-After header in seconds (HTTP-date is also accepted).
+// MaxRetryAfter caps a provider's Retry-After. Larger values (or values that would overflow a
+// time.Duration) are treated as this cap rather than trusted as given.
+const MaxRetryAfter = 24 * time.Hour
+
+// ParseRetryAfter parses a Retry-After header in seconds (HTTP-date is also accepted). The
+// result is never negative and never above MaxRetryAfter.
 func ParseRetryAfter(h string, now time.Time) time.Duration {
 	if h == "" {
 		return 0
 	}
-	if s, err := strconv.Atoi(h); err == nil && s >= 0 {
+	if s, err := strconv.ParseUint(h, 10, 64); err == nil {
+		if s >= uint64(MaxRetryAfter/time.Second) {
+			return MaxRetryAfter
+		}
 		return time.Duration(s) * time.Second
 	}
 	if t, err := http.ParseTime(h); err == nil {
 		if d := t.Sub(now); d > 0 {
-			return d
+			return min(d, MaxRetryAfter)
 		}
 	}
 	return 0

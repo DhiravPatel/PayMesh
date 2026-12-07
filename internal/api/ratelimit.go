@@ -4,12 +4,14 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ratelimit"
 )
 
@@ -165,6 +167,38 @@ func setRateHeaders(w http.ResponseWriter, d decision) {
 	h.Set("RateLimit-Limit", strconv.Itoa(d.limit))
 	h.Set("RateLimit-Remaining", strconv.Itoa(max(0, d.remaining)))
 	h.Set("RateLimit-Reset", strconv.Itoa(ceilSeconds(d.reset)))
+}
+
+// publicLimit applies a route's buckets (RoutePolicy.Public) to a caller that is not
+// authenticated to a tenant. IPv6 clients are bucketed by /64, the block one subscriber gets.
+func (s *Server) publicLimit(w http.ResponseWriter, r *http.Request, route string, lims []PublicLimit) error {
+	for _, l := range lims {
+		var v string
+		if l.By == "ip" {
+			ip := httpx.ClientIP(r)
+			if !ip.IsValid() {
+				continue
+			}
+			if ip.Is6() && !ip.Is4In6() {
+				v = netip.PrefixFrom(ip, 64).Masked().String()
+			} else {
+				v = ip.Unmap().String()
+			}
+		} else {
+			v = r.PathValue(l.By)
+		}
+		if v == "" {
+			continue
+		}
+		d := s.publicLimiter.take(r.Context(), route+"|"+l.By+"|"+v, l.Limit)
+		if !d.allowed {
+			setRateHeaders(w, d)
+			e := apierr.New("rate_limited", "too many requests; retry after the indicated delay")
+			e.RetryAfter = max(1, ceilSeconds(d.retryAfter))
+			return e
+		}
+	}
+	return nil
 }
 
 // limitLogin applies the brute-force limiter of unauthenticated credential endpoints. The

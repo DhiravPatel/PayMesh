@@ -104,7 +104,7 @@ func TestKeysAndSessions(t *testing.T) {
 	// Roll with zero overlap: old key stops immediately.
 	var rolled *APIKey
 	_ = d.Tenant(ctx, sc, func(tx db.Tx) error {
-		rolled, err = k.Roll(ctx, tx, "ten_a", created.ID, 0, "usr_x")
+		rolled, err = k.Roll(ctx, tx, "ten_a", "test", created.ID, 0, "usr_x")
 		return err
 	})
 	if err != nil {

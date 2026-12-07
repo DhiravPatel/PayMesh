@@ -403,12 +403,19 @@ func (e *Engine) observeRefund(ctx context.Context, conn *registry.Conn, o sdk.O
 // Return handles the customer's return from a provider redirect (GET /checkout/return/{attempt}). It
 // asks the provider for the latest status and returns where to send the browser. The status
 // in the URL is a non-authoritative hint: merchants must confirm server-side (REQ-API-007).
+//
+// The URL needs no credential, so the provider is asked only while the outcome is open (neither
+// the attempt nor the payment is final) and at most once per payment per 10 s per instance
+// (the Sync limiter, under its own key); other landings answer from PayMesh's state.
 func (e *Engine) Return(ctx context.Context, attemptID string) (string, error) {
 	var s db.Scope
 	var paymentID string
+	var attemptStatus sdk.AttemptState
+	var paymentStatus sm.PaymentStatus
 	err := e.DB.System(ctx, func(tx db.Tx) error {
-		return tx.QueryRow(ctx, `SELECT tenant_id, environment, payment_id FROM payment_attempts WHERE id=$1`, attemptID).
-			Scan(&s.TenantID, &s.Environment, &paymentID)
+		return tx.QueryRow(ctx, `SELECT a.tenant_id, a.environment, a.payment_id, a.status, p.status
+			FROM payment_attempts a JOIN payments p ON p.id = a.payment_id AND p.tenant_id = a.tenant_id WHERE a.id=$1`, attemptID).
+			Scan(&s.TenantID, &s.Environment, &paymentID, &attemptStatus, &paymentStatus)
 	})
 	if err != nil {
 		if errors.Is(db.NotFound(err), db.ErrNotFound) {
@@ -416,8 +423,11 @@ func (e *Engine) Return(ctx context.Context, attemptID string) (string, error) {
 		}
 		return "", err
 	}
-	if err := e.Inquire(ctx, s, attemptID, ""); err != nil && !errors.Is(err, errNoInfo) {
-		e.Log.Warn("return inquiry failed", "attempt_id", attemptID, "error", err)
+	if !sm.AttemptTerminal(attemptStatus) && !paymentStatus.Terminal() &&
+		limiter.allow("return|"+s.TenantID+"|"+paymentID, e.now()) {
+		if err := e.Inquire(ctx, s, attemptID, ""); err != nil && !errors.Is(err, errNoInfo) {
+			e.Log.Warn("return inquiry failed", "attempt_id", attemptID, "error", err)
+		}
 	}
 	var p *Payment
 	err = e.DB.TenantRead(ctx, s, func(tx db.Tx) error {

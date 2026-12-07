@@ -347,7 +347,7 @@ func TestPageEscapingAndCSP(t *testing.T) {
 		t.Fatal("inline script present")
 	}
 	for k, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-		"X-Content-Type-Options": "nosniff", "Strict-Transport-Security": "max-age=31536000"} {
+		"X-Content-Type-Options": "nosniff", "Strict-Transport-Security": "max-age=63072000; includeSubDomains"} {
 		if got := w.Header().Get(k); got != want {
 			t.Errorf("%s = %q, want %q", k, got, want)
 		}

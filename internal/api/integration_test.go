@@ -82,7 +82,7 @@ func newITest(t *testing.T) *itest {
 
 	it.srv, err = New(Config{
 		DB: d, Keys: auth.NewKeys(d, []byte("api-test-pepper-0123456789abcdef")), Users: &auth.Users{DB: d},
-		Idempotency: &idempotency.Store{DB: d, Retention: 24 * time.Hour, Lock: 30 * time.Second},
+		Idempotency: &idempotency.Store{DB: d, Retention: 24 * time.Hour, Lock: 30 * time.Second, Sealer: it.v},
 		Payments:    it.e, Tenants: tc, Sandbox: it.sbx, SandboxEnabled: true,
 		Logger: log, Metrics: metrics.NewRegistry(), BaseURL: "http://localhost:8080",
 		PageKey: []byte("api-test-page-key-0123456789abcdef"),

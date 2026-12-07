@@ -81,12 +81,14 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
       a restore drill using both has succeeded ([backup and restore](../operations/backup-restore.md)).
 - [ ] PostgreSQL has WAL archiving or regular dumps, a verified restore, and monitoring.
 - [ ] `paymesh doctor` passes with no warnings (configuration, `https` public URL, key file
-      permissions, database, migrations, clock skew, KEK and data keys, secret pepper, webhook
-      delivery to private networks off). It does not check provider egress or TLS: test those
+      permissions, database, migrations, database role, database TLS, clock skew, KEK, data keys
+      and audit key, secret pepper, metrics token, webhook delivery to private networks off).
+- [ ] PayMesh connects as the application role, not as the owner or a superuser, and migrations
+      run as the owner ([database roles](../operations/database-roles.md)). It does not check provider egress or TLS: test those
       with a live `POST /v1/admin/connections/{id}/validate` and an HTTPS request through your
       proxy.
 - [ ] NTP is running on every host (clock skew breaks webhook signature checks).
-- [ ] Prometheus scrapes `/metrics`; `/health/ready` is wired to the load balancer; runbooks are
+- [ ] Prometheus scrapes `/metrics` with `PAYMESH_METRICS_TOKEN`; `/health/ready` is wired to the load balancer; runbooks are
       known to on-call ([runbooks](../operations/runbooks/README.md)).
 - [ ] Egress from PayMesh is restricted to your providers' hosts where your platform allows it.
 

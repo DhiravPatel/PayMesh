@@ -847,7 +847,7 @@
       <ul class="checks">
         <li>A host name for the installation, for example <code>pay.example.com</code>, with DNS that points at the server or load balancer.</li>
         <li>A TLS certificate. Caddy obtains one automatically. With Nginx or an ingress controller, bring your own.</li>
-        <li>PostgreSQL 15 or later, with a database and a user for PayMesh.</li>
+        <li>PostgreSQL 15 or later, with a database, an owner role that runs the migrations and a restricted role that PayMesh runs as. Docker Compose creates both.</li>
         <li>Outbound HTTPS access from the server to your providers.</li>
         <li>NTP on every host. A wrong clock breaks webhook signature checks.</li>
         <li>A secret store (a password manager, a vault or an HSM) for the master key and the pepper.</li>
@@ -872,13 +872,13 @@
           </tr>
           <tr>
             <td>Pepper<br /><code>PAYMESH_SECRET_PEPPER</code></td>
-            <td>Protects the stored form of every API key.</td>
-            <td>Every API key of every tenant stops working. The same happens if you change it.</td>
+            <td>Protects the stored form of every API key and every dashboard password.</td>
+            <td>Every API key and every dashboard password stops working. The same happens if you change it.</td>
           </tr>
           <tr>
-            <td>Database password</td>
-            <td>Access to all payment data.</td>
-            <td>Reset it in PostgreSQL and in <code>PAYMESH_DATABASE_URL</code>.</td>
+            <td>Database passwords</td>
+            <td>Access to all payment data. The owner role runs migrations; PayMesh runs as a restricted role that cannot bypass row-level security or change the audit log.</td>
+            <td>Reset it in PostgreSQL and in the connection string that uses it.</td>
           </tr>
         </tbody>
       </table>
@@ -915,23 +915,28 @@ openssl rand -out secrets/master.key 32
 chmod 0400 secrets/master.key
 sudo chown 65532:65532 secrets/master.key   <span class="c"># the container runs as user 65532</span></code></pre>
       <p class="cap">2. Create the secrets and edit .env</p>
-      <pre><code>openssl rand -hex 24       <span class="c"># use the output as POSTGRES_PASSWORD</span>
-openssl rand -base64 32    <span class="c"># use the output as PAYMESH_SECRET_PEPPER</span></code></pre>
+      <pre><code>openssl rand -hex 24       <span class="c"># use the output as POSTGRES_PASSWORD (owner, migrations)</span>
+openssl rand -hex 24       <span class="c"># use the output as POSTGRES_APP_PASSWORD (PayMesh)</span>
+openssl rand -base64 32    <span class="c"># use the output as PAYMESH_SECRET_PEPPER</span>
+openssl rand -hex 32       <span class="c"># use the output as PAYMESH_METRICS_TOKEN</span></code></pre>
       <pre><code><span class="c"># deploy/compose/.env — the lines to change for production</span>
 PAYMESH_IMAGE=ghcr.io/paymesh/paymesh:&lt;version&gt;
-POSTGRES_PASSWORD=&lt;output of openssl rand -hex 24&gt;
+POSTGRES_PASSWORD=&lt;first output of openssl rand -hex 24&gt;
+POSTGRES_APP_PASSWORD=&lt;second output of openssl rand -hex 24&gt;
 PAYMESH_ENVIRONMENT_MODE=production
 PAYMESH_SANDBOX_ENABLED=false
 PAYMESH_SECRET_PEPPER=&lt;output of openssl rand -base64 32&gt;
+PAYMESH_METRICS_TOKEN=&lt;output of openssl rand -hex 32&gt;
 PAYMESH_DOMAIN=pay.example.com
 PAYMESH_PUBLIC_BASE_URL=https://pay.example.com
-PAYMESH_SESSION_SECURE_COOKIE=true
-<span class="c"># Leave PAYMESH_TRUSTED_PROXIES empty for the first start. Step 4 sets it.</span></code></pre>
+<span class="c"># Leave PAYMESH_TRUSTED_PROXIES empty: the stack trusts only its own Caddy container.</span></code></pre>
       <div class="call">
         <p>
-          <b>Set the pepper and the database password before the first start.</b> The pepper in <code>.env.example</code> is a
-          public placeholder. Changing the pepper later invalidates every API key. Changing <code>POSTGRES_PASSWORD</code> after
-          the database volume exists has no effect on the database, which keeps the first password.
+          <b>Set the pepper and both database passwords before the first start.</b> The values in <code>.env.example</code> are
+          public placeholders, and production mode refuses the example pepper. Changing the pepper later invalidates every API
+          key and dashboard password. Changing <code>POSTGRES_PASSWORD</code> after the database volume exists has no effect on
+          the database, which keeps the first password. (From the repository root, <code>make compose-up</code> generates the
+          pepper and both passwords when it creates <code>.env</code>.)
         </p>
       </div>
       <p class="cap">3. Verify the release image, then start</p>
@@ -942,13 +947,12 @@ PAYMESH_SESSION_SECURE_COOKIE=true
 
 docker compose pull paymesh migrate
 docker compose --profile caddy up -d
-docker compose ps -a     <span class="c"># migrate "exited (0)", paymesh "healthy"</span></code></pre>
-      <p class="cap">4. Trust only the proxy</p>
-      <pre><code>docker network inspect paymesh_default    <span class="c"># read the Subnet, for example 172.18.0.0/16</span>
-<span class="c"># put that range in PAYMESH_TRUSTED_PROXIES in .env, then recreate the container:</span>
-docker compose --profile caddy up -d</code></pre>
+docker compose ps -a     <span class="c"># migrate and db-roles "exited (0)", paymesh "healthy"</span></code></pre>
       <p>
-        Keep <code>PAYMESH_BIND=127.0.0.1</code>, so that port 8080 is reachable only through Caddy. After any change to a
+        Migrations run as the owner (<code>POSTGRES_USER</code>); the <code>db-roles</code> service then creates or updates the
+        restricted role <code>paymesh_app</code> that PayMesh connects as. The stack uses a fixed network and trusts forwarded
+        headers only from its Caddy container. Keep <code>PAYMESH_BIND=127.0.0.1</code>, so that port 8080 is reachable only
+        through Caddy. After any change to a
         <code>PAYMESH_*</code> value in <code>.env</code>, run <code>docker compose --profile caddy up -d</code> again.
       </p>
 
@@ -958,28 +962,49 @@ docker compose --profile caddy up -d</code></pre>
         before each install and upgrade. PostgreSQL 15 or later must already exist. Create the Secret yourself, so that the
         master key never appears in Helm values or in the release history.
       </p>
+      <p>
+        PayMesh runs as a restricted role, separate from the owner (<code>paymesh</code> below) that runs the migrations. Before
+        the first install, connect as the owner and create it, so that the tables the migration Job creates are granted to it:
+      </p>
+      <pre><code>CREATE ROLE paymesh_app LOGIN PASSWORD '&lt;password&gt;'
+  NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
+GRANT CONNECT ON DATABASE paymesh TO paymesh_app;
+GRANT USAGE ON SCHEMA public TO paymesh_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE paymesh IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO paymesh_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE paymesh IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO paymesh_app;</code></pre>
       <pre><code>openssl rand -out master.key 32          <span class="c"># 32 random bytes; store a copy in your secret store</span>
 PEPPER=$(openssl rand -base64 32)        <span class="c"># store this value in your secret store too</span>
-DB_URL='postgres://paymesh:&lt;password&gt;@&lt;db-host&gt;:5432/paymesh?sslmode=verify-full'
+DB_URL='postgres://paymesh_app:&lt;password&gt;@&lt;db-host&gt;:5432/paymesh?sslmode=verify-full'
+MIGRATION_DB_URL='postgres://paymesh:&lt;owner-password&gt;@&lt;db-host&gt;:5432/paymesh?sslmode=verify-full'
 
 kubectl create namespace paymesh
 kubectl -n paymesh create secret generic paymesh \
   --from-literal=database-url="$DB_URL" \
+  --from-literal=migration-database-url="$MIGRATION_DB_URL" \
   --from-file=master-key=./master.key \
-  --from-literal=secret-pepper="$PEPPER"
+  --from-literal=secret-pepper="$PEPPER" \
+  --from-literal=metrics-token="$(openssl rand -hex 32)"
 
 helm install paymesh deploy/helm/paymesh -n paymesh \
   --set image.tag=&lt;version&gt; \
   --set config.publicBaseUrl=https://pay.example.com \
-  --set secrets.existingSecret=paymesh
+  --set secrets.existingSecret=paymesh \
+  --set migrations.databaseUrlKey=migration-database-url \
+  --set metrics.requireToken=true
 
 kubectl -n paymesh rollout status deploy/paymesh-api</code></pre>
       <ul>
         <li>The chart defaults are production defaults: <code>config.environmentMode: production</code> and <code>config.sandboxEnabled: false</code>.</li>
+        <li>
+          After the first install, connect as the owner and run the three <code>REVOKE</code> statements in
+          <code>docs/operations/database-roles.md</code>: they keep the audit log append-only for <code>paymesh_app</code>.
+        </li>
         <li>Set <code>config.trustedProxies</code> to the address range of your ingress controller.</li>
         <li>
           For the ingress, allow request bodies of 1 MiB (needed by <code>/hooks/</code>), turn response buffering off and use a
-          long read timeout for <code>/v1/events/stream</code>, and do not route <code>/metrics</code>. The comments in
+          long read timeout for <code>/v1/events/stream</code>. The chart's ingress does not route <code>/metrics</code> or <code>/health/details</code>. The comments in
           <code>values.yaml</code> list the annotations for ingress-nginx.
         </li>
         <li>The probes use <code>/health/live</code> and <code>/health/ready</code>. Pods get 30 seconds to finish requests when they stop.</li>
@@ -996,6 +1021,7 @@ kubectl -n paymesh rollout status deploy/paymesh-api</code></pre>
 sudo install -m 0755 paymesh /usr/local/bin/paymesh
 sudo install -d -m 0750 -o root -g paymesh /etc/paymesh
 sudo install -m 0640 -o root -g paymesh paymesh.env /etc/paymesh/paymesh.env
+sudo install -m 0600 -o root -g root paymesh-migrate.env /etc/paymesh/paymesh-migrate.env
 
 sudo sh -c 'umask 077; openssl rand -out /etc/paymesh/master.key 32'
 sudo chown paymesh:paymesh /etc/paymesh/master.key
@@ -1003,10 +1029,13 @@ sudo chmod 0400 /etc/paymesh/master.key
 
 sudo cp paymesh-api.service paymesh-worker.service paymesh-migrate.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl start paymesh-migrate              <span class="c"># applies the migrations once</span>
+sudo systemctl start paymesh-migrate              <span class="c"># applies the migrations once, as the owner</span>
+<span class="c"># create paymesh_app with the SQL in docs/operations/database-roles.md, then:</span>
 sudo systemctl enable --now paymesh-api paymesh-worker</code></pre>
       <p>
-        PayMesh refuses a key file that the group or other users can read. The file must belong to the <code>paymesh</code> user
+        <code>paymesh.env</code> holds the restricted role's URL; <code>paymesh-migrate.env</code> holds only
+        <code>PAYMESH_DATABASE_URL</code> with the owner's URL, and only the migration unit reads it (chapter 3 has both
+        samples). PayMesh refuses a key file that the group or other users can read. The file must belong to the <code>paymesh</code> user
         with mode <code>0400</code>. Put Caddy or Nginx in front of <code>127.0.0.1:8080</code> with
         <code>deploy/caddy/Caddyfile</code> or <code>deploy/nginx/paymesh.conf</code>.
       </p>
@@ -1023,8 +1052,10 @@ kubectl -n paymesh exec deploy/paymesh-api -- paymesh doctor
 <span class="c"># systemd:</span>
 sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'</code></pre>
       <p>
-        <code>paymesh doctor</code> checks the configuration, the database connection, the migrations, the permissions of the key
-        file, that the stored keys can be read, the clock, the secret pepper and that the public address uses HTTPS. Run it
+        <code>paymesh doctor</code> checks the configuration, the database connection and role (it fails when PayMesh connects as
+        a superuser or a role that bypasses row-level security), the migrations, the permissions of the key file, that the
+        stored keys can be read, the clock, the secret pepper (it fails on an example value), the metrics token, database TLS
+        and that the public address uses HTTPS. Run it
         after every install and every upgrade, and fix everything it reports before you continue.
       </p>
     </section>
@@ -1110,8 +1141,9 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'<
       <p class="cap">Sample /etc/paymesh/paymesh.env (owner root:paymesh, mode 0640)</p>
       <pre><code><span class="c"># Required</span>
 PAYMESH_PUBLIC_BASE_URL=https://pay.example.com
-PAYMESH_DATABASE_URL=postgres://paymesh:CHANGE_ME@127.0.0.1:5432/paymesh?sslmode=require
+PAYMESH_DATABASE_URL=postgres://paymesh_app:CHANGE_ME@127.0.0.1:5432/paymesh?sslmode=require
 PAYMESH_SECRET_PEPPER=CHANGE_ME_openssl_rand_base64_32
+PAYMESH_METRICS_TOKEN=CHANGE_ME_openssl_rand_hex_32
 
 <span class="c"># Keys</span>
 PAYMESH_KEK_PROVIDER=file
@@ -1127,6 +1159,8 @@ PAYMESH_TRUSTED_PROXIES=127.0.0.1/32
 
 <span class="c"># Do not set PAYMESH_HTTP_ADDR here. The api unit listens on 127.0.0.1:8080 and the</span>
 <span class="c"># worker unit on 127.0.0.1:8081. A value in this file would give both the same port.</span></code></pre>
+      <p class="cap">Sample /etc/paymesh/paymesh-migrate.env (owner root:root, mode 0600)</p>
+      <pre><code>PAYMESH_DATABASE_URL=postgres://paymesh:CHANGE_ME_OWNER@127.0.0.1:5432/paymesh?sslmode=require</code></pre>
 
       <h2>TLS and the reverse proxy</h2>
       <p>
@@ -1139,7 +1173,7 @@ PAYMESH_TRUSTED_PROXIES=127.0.0.1/32
         <li>Limit request bodies to 256 KiB for the API and 1 MiB for <code>/hooks/</code>. PayMesh enforces the same limits and answers <code>413</code>.</li>
         <li>Turn response buffering off for <code>/v1/events/stream</code>, which <code>paymesh listen</code> uses.</li>
         <li>Pass <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code>, and list the proxy in <code>PAYMESH_TRUSTED_PROXIES</code>.</li>
-        <li>Keep <code>/metrics</code> and <code>/health/details</code> away from the internet.</li>
+        <li>Keep <code>/metrics</code> and <code>/health/details</code> away from the internet, and set <code>PAYMESH_METRICS_TOKEN</code>.</li>
         <li>Use <code>/health/ready</code> as the health check of the load balancer.</li>
       </ul>
 
@@ -2076,9 +2110,9 @@ curl -X POST http://localhost:8080/v1/payments/pay_.../sync \
         <li>TLS 1.2 or later ends at the proxy with HSTS. <code>PAYMESH_TRUSTED_PROXIES</code> lists only your proxies. <code>PAYMESH_PUBLIC_BASE_URL</code> is the public HTTPS address.</li>
         <li>The master key is backed up separately from the database backups, and a restore drill that uses both has succeeded.</li>
         <li>PostgreSQL has WAL archiving or regular dumps, a verified restore and monitoring.</li>
-        <li><code>paymesh doctor</code> passes.</li>
+        <li><code>paymesh doctor</code> passes. PayMesh connects as the restricted role, and migrations run as the owner.</li>
         <li>NTP runs on every host.</li>
-        <li>Prometheus scrapes <code>/metrics</code>, the load balancer checks <code>/health/ready</code>, and the on-call people know the runbooks.</li>
+        <li>Prometheus scrapes <code>/metrics</code> with the metrics token, the load balancer checks <code>/health/ready</code>, and the on-call people know the runbooks.</li>
         <li>Outbound traffic from PayMesh is restricted to your providers, where your platform allows it.</li>
       </ul>
 

@@ -7,6 +7,7 @@ import { describeError } from '../api/errors';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 import { TextField } from './Field';
+import { PasswordField } from './PasswordField';
 
 const ReauthContext = createContext<(() => Promise<boolean>) | null>(null);
 
@@ -112,9 +113,8 @@ function ReauthDialog({
     <Dialog open={open} onClose={() => onDone(false)} title="Confirm it's you" size="sm" busy={busy}>
       <form onSubmit={submit} className="form">
         <p>This is a sensitive action. Enter your password to continue; the action will then be retried automatically.</p>
-        <TextField
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}

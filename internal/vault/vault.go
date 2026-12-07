@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
 )
@@ -582,6 +583,9 @@ var EncryptedColumns = [][3]string{
 	{"operations", "id", "payload_enc"},
 	{"inbound_webhooks", "id", "payload_enc"}, {"inbound_webhooks", "id", "headers_enc"},
 	{"users", "id", "mfa_secret_enc"},
+	// Stored idempotent responses: the key is unique per tenant and environment only, which the
+	// re-encryption UPDATE includes for every table.
+	{"idempotency_records", "key", "response_enc"},
 }
 
 // fileChunkField is the AAD field of a file_chunks row (internal/files chunkColumn); the AAD
@@ -648,7 +652,8 @@ func (v *Vault) ReencryptFields(ctx context.Context, tenant string) (int, error)
 					if err != nil {
 						return err
 					}
-					if _, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s = $2 WHERE %s::text = $1`, table, col, idCol), r.id, nb); err != nil {
+					if _, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s = $2 WHERE %s::text = $1 AND tenant_id = $3 AND environment = $4`, table, col, idCol),
+						r.id, nb, tenant, r.env); err != nil {
 						return err
 					}
 				}
@@ -794,9 +799,9 @@ func (v *Vault) DestroyRetired(ctx context.Context, tenant string) ([]int, error
 	return destroyed, err
 }
 
-// RewrapAll re-wraps every DEK and lookup key with the primary KEK (KEK rotation) and returns
-// how many keys it re-wrapped. The previous KEK must be configured as an extra KEK so the keys
-// can be unwrapped.
+// RewrapAll re-wraps every DEK, lookup key and audit key with the primary KEK (KEK rotation)
+// and returns how many keys it re-wrapped. The previous KEK must be configured as an extra KEK
+// so the keys can be unwrapped.
 func (v *Vault) RewrapAll(ctx context.Context) (int, error) {
 	n := 0
 	err := v.db.System(ctx, func(tx db.Tx) error {
@@ -842,7 +847,10 @@ func (v *Vault) RewrapAll(ctx context.Context) (int, error) {
 				n++
 			}
 		}
-		return nil
+		// The audit MAC key (internal/audit/key.go) is wrapped by the KEK too.
+		a, err := audit.RewrapKeys(ctx, tx, v.unwrap, v.primary)
+		n += a
+		return err
 	})
 	return n, err
 }

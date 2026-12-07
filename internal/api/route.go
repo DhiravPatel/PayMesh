@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
@@ -20,6 +21,7 @@ import (
 func (s *Server) route(pattern string, pol RoutePolicy, h http.Handler) http.Handler {
 	_, path := splitPattern(pattern)
 	api := strings.HasPrefix(path, "/v1/")
+	limitKey := normalizePattern(pattern)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st := stateOf(r.Context())
 		if st == nil { // handler used without the global middleware (tests)
@@ -29,6 +31,10 @@ func (s *Server) route(pattern string, pol RoutePolicy, h http.Handler) http.Han
 		st.objectID = firstPathValue(r, pattern)
 		if pol.CORS {
 			setCORSHeaders(w)
+		}
+		if pol.SameOrigin && s.crossSite(r) {
+			httpx.Error(w, r, apierr.New("permission_denied", "cross-site requests are not accepted on this endpoint"))
+			return
 		}
 
 		p, err := s.authenticate(r, pol)
@@ -62,8 +68,15 @@ func (s *Server) route(pattern string, pol RoutePolicy, h http.Handler) http.Han
 				return
 			}
 		}
+		if len(pol.Public) > 0 && !s.cfg.RateLimits.Disabled && (p == nil || p.TenantID == "") {
+			if err := s.publicLimit(w, r, limitKey, pol.Public); err != nil {
+				httpx.Error(w, r, err)
+				return
+			}
+		}
 
-		body, err := s.readBody(w, r, pol)
+		setBodyDeadline(w, r, pol)
+		body, err := s.readBody(w, r, pol, api)
 		if err != nil {
 			httpx.Error(w, r, err)
 			return
@@ -121,10 +134,39 @@ func (s *Server) resolveVersion(r *http.Request, p *auth.Principal) (string, err
 	return s.latest, nil
 }
 
-// readBody enforces the body limit, buffers JSON-like bodies (for the idempotency hash and
-// replay-safe handler reads) and rejects card numbers (REQ-PCI-001). Multipart uploads are
-// size-limited but streamed and not scanned.
-func (s *Server) readBody(w http.ResponseWriter, r *http.Request, pol RoutePolicy) ([]byte, error) {
+// Request body read deadlines (http.Server sets only ReadHeaderTimeout, so the SSE stream and
+// long polls are not cut off). A client that trickles its body is disconnected instead of
+// holding a connection and a goroutine indefinitely; a reverse proxy that streams bodies (Caddy
+// does) does not protect against that.
+var (
+	bodyReadTimeout = 30 * time.Second
+	// streamedBodyReadTimeout covers bodies a handler streams itself: file uploads (up to the
+	// upload limit over a slow link) and provider webhooks.
+	streamedBodyReadTimeout = 2 * time.Minute
+)
+
+// setBodyDeadline bounds the time to read the request body. It uses the wall clock (not
+// Config.Now, which tests may fix in the past), and is ignored by writers without a connection
+// (httptest).
+func setBodyDeadline(w http.ResponseWriter, r *http.Request, pol RoutePolicy) {
+	if r.Body == nil || r.Body == http.NoBody || r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return
+	}
+	d := bodyReadTimeout
+	if pol.BodyLimit < 0 {
+		d = streamedBodyReadTimeout
+	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(d))
+}
+
+// readBody enforces the body limit, buffers the body (for the idempotency hash and replay-safe
+// handler reads) and rejects card numbers (REQ-PCI-001). API (/v1/) bodies must be JSON: a
+// non-empty body with another declared media type is refused with 415, so no handler parses a
+// body the card-number scan treated as something else (the handlers decode JSON whatever the
+// header says), and a cross-site form (text/plain, urlencoded, multipart) cannot reach a JSON
+// endpoint. Routes with their own limit (BodyLimit -1: uploads, provider webhooks) are not
+// buffered here; multipart bodies elsewhere are size-limited and streamed.
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request, pol RoutePolicy, api bool) ([]byte, error) {
 	if pol.BodyLimit < 0 || r.Body == nil || r.Body == http.NoBody || r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return nil, nil
 	}
@@ -132,7 +174,7 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, pol RoutePolic
 		return nil, apierr.New("payload_too_large", "request body exceeds %d bytes", pol.BodyLimit)
 	}
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if strings.HasPrefix(ct, "multipart/") {
+	if strings.HasPrefix(ct, "multipart/") && !api {
 		r.Body = http.MaxBytesReader(w, r.Body, pol.BodyLimit)
 		return nil, nil
 	}
@@ -142,6 +184,9 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, pol RoutePolic
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
+	if api && r.Header.Get("Content-Type") != "" && !isJSONMediaType(ct) && len(bytes.TrimSpace(body)) > 0 {
+		return nil, apierr.New("unsupported_media_type", "request bodies must be JSON: send Content-Type: application/json")
+	}
 	if !pol.SkipPAN {
 		if field, found := FindPAN(ct, body); found {
 			httpx.Logger(r.Context()).Warn("card data rejected", "path", r.URL.Path, "field", field)
@@ -154,6 +199,29 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, pol RoutePolic
 		}
 	}
 	return body, nil
+}
+
+// isJSONMediaType reports application/json and the +json structured syntax suffix.
+func isJSONMediaType(ct string) bool {
+	return ct == "application/json" || strings.HasSuffix(ct, "+json")
+}
+
+// crossSite reports a browser request made by another site, for the routes that set or clear
+// the session cookie without a CSRF token. Sec-Fetch-Site, sent by every current browser, decides
+// when present: only same-origin and user-initiated ("none") requests pass, so a vite dev proxy
+// (same origin to the browser, another Host to the server) works. Without it, an Origin that is
+// not this server is cross-site. "Origin: null" (sent for same-origin posts from no-referrer
+// pages, which the dashboard is) and a missing Origin (non-browser clients, which carry no
+// victim cookies) pass; the JSON-only body rule still keeps cross-site forms out.
+func (s *Server) crossSite(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return false
+	case "same-site", "cross-site":
+		return true
+	}
+	o := r.Header.Get("Origin")
+	return o != "" && o != "null" && !s.sameOrigin(r)
 }
 
 // CORS for the checkout.js browser routes (IMPLEMENTATION_NOTES §9): any origin, no

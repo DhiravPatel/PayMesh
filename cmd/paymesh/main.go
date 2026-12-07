@@ -13,7 +13,7 @@
 //	paymesh connection|routing|payments   API helpers (use PAYMESH_API_KEY)
 //	paymesh keys rotate-dek|rewrap|reindex-lookups   vault key rotation
 //	paymesh license show|install          Enterprise licence
-//	paymesh audit verify                  verify the audit hash chain
+//	paymesh audit verify|anchor           verify the audit log (chain, MACs, anchor); print an anchor
 //	paymesh verify invariants             domain invariant checks (15.6)
 //	paymesh version
 package main
@@ -71,7 +71,7 @@ func commands() []command {
 		{"payments", "Inspect payments through the API", cmdPayments},
 		{"keys", "Vault key rotation", cmdKeys},
 		{"license", "Show or install the Enterprise licence", cmdLicense},
-		{"audit", "Verify the audit log hash chain", cmdAudit},
+		{"audit", "Verify the audit log or print an anchor of its head", cmdAudit},
 		{"verify", "Verify domain invariants", cmdVerify},
 		{"backup", "Create, verify and restore encrypted database backups", cmdBackup},
 		{"adapter", "Scaffold and test provider adapters (developer tool)", cmdAdapter},

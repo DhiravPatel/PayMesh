@@ -28,6 +28,16 @@ spec:
     - host: {{ .host | quote }}
       http:
         paths:
+          {{- /* C-6: operator-only paths go to a Service without endpoints, so the controller refuses them. */}}
+          {{- range $.Values.ingress.blockedPaths }}
+          - path: {{ . }}
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "paymesh.blockedServiceName" $ }}
+                port:
+                  number: 80
+          {{- end }}
           {{- range .paths }}
           - path: {{ .path }}
             pathType: {{ .pathType }}
@@ -38,4 +48,22 @@ spec:
                   name: http
           {{- end }}
     {{- end }}
+{{- if .Values.ingress.blockedPaths }}
+---
+# No selector and no Endpoints: the ingress controller has nowhere to send ingress.blockedPaths and answers them
+# itself (ingress-nginx: 503). Prometheus scrapes the pods directly, not through the ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "paymesh.blockedServiceName" . }}
+  labels:
+    {{- include "paymesh.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingress-blocked
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      protocol: TCP
+{{- end }}
 {{- end }}

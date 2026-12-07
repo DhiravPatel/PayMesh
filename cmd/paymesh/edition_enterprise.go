@@ -134,6 +134,10 @@ func licenseInstall(ctx context.Context, args []string) error {
 		return err
 	}
 	defer d.Close()
+	// The KEK signs the license.installed audit event (09 §9.4).
+	if _, err := buildKEK(c); err != nil {
+		return err
+	}
 	env, _ := json.Marshal(map[string]string{"key_id": l.File.KeyID, "payload": l.File.Payload})
 	err = d.System(ctx, func(tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO licenses (id, payload, signature, installed_by) VALUES ($1,$2,$3,'paymesh-cli')

@@ -90,6 +90,7 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	} else {
 		check("public base URL uses https", nil)
 	}
+	configChecks(c, check)
 	if c.KEKProvider == "file" && runtime.GOOS != "windows" {
 		st, err := os.Stat(c.MasterKeyFile)
 		if err == nil && st.Mode().Perm()&0o077 != 0 {
@@ -104,6 +105,9 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	}
 	defer d.Close()
 	check("database reachable", nil)
+	// A-3: row-level security and the audit triggers only bind a NOSUPERUSER NOBYPASSRLS role.
+	check("database role is subject to row-level security", databaseRoleProblem(ctx, d.Pool))
+	check("database role does not own the PayMesh tables", databaseOwnerProblem(ctx, d.Pool), true)
 	_, pending, err := d.MigrationStatus(ctx, migrations.FS)
 	if err == nil && len(pending) > 0 {
 		err = fmt.Errorf("%d pending (run 'paymesh migrate up')", len(pending))
@@ -123,10 +127,15 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	} else {
 		check("clock skew against the database", err)
 	}
-	v, _, err := openVault(ctx, c, d)
+	v, k, err := openVault(ctx, c, d)
 	check("key-encryption key usable", err)
 	if err == nil {
 		check("stored data keys decryptable with the configured KEK", v.CheckDecryptable(ctx))
+		if exists, aerr := auditKeyProblem(ctx, d.Pool, k); exists || aerr != nil {
+			check("audit key unwraps with the configured KEK", aerr)
+		} else {
+			check("audit key unwraps with the configured KEK (skipped: no audit key yet)", nil)
+		}
 	}
 	check("secret pepper configured", func() error {
 		if len(c.SecretPepper) == 0 {
@@ -386,37 +395,4 @@ func resealMFA(ctx context.Context, d *db.DB, v *vault.Vault) (int, error) {
 	return n, err
 }
 
-// cmdAudit verifies the audit hash chain (09 §9.4).
-func cmdAudit(ctx context.Context, args []string) error {
-	return subcommand(ctx, "audit", args, map[string]func(context.Context, []string) error{
-		"verify": func(ctx context.Context, args []string) error {
-			fs := newFlags("audit verify", "[-config file]")
-			file := fs.String("config", "", "config file")
-			if err := parseFlags(fs, args); err != nil {
-				return err
-			}
-			c, err := loadConfig(*file, true)
-			if err != nil {
-				return err
-			}
-			d, err := openDB(ctx, c, "paymesh-audit")
-			if err != nil {
-				return err
-			}
-			defer d.Close()
-			res, err := audit.Verify(ctx, d)
-			if err != nil {
-				return err
-			}
-			if res.OK {
-				stdout("audit chain intact: %d row(s), head %s\n", res.Rows, res.HeadHash)
-			} else {
-				stdout("audit chain BROKEN at seq %d: %s\n", res.BrokenAt, res.Reason)
-			}
-			if !res.OK {
-				return &exitError{code: 1, msg: "the audit hash chain is broken"}
-			}
-			return nil
-		},
-	})
-}
+// cmdAudit (paymesh audit verify|anchor) is in audit_anchor.go.

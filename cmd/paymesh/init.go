@@ -45,8 +45,8 @@ func cmdInit(ctx context.Context, args []string) error {
 	if pw == "" {
 		pw, generated = ids.Random(24), true
 	}
-	if len(pw) < 12 {
-		return errors.New("the admin password must be at least 12 characters")
+	if err := auth.CheckPassword(pw, *adminEmail); err != nil {
+		return fmt.Errorf("the admin password is refused: %w", err)
 	}
 	*country, *currency = strings.ToUpper(*country), strings.ToUpper(*currency)
 	if len(*country) != 2 || len(*currency) != 3 {

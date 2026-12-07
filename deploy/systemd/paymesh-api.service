@@ -17,6 +17,11 @@
 # The master key file must be owned by paymesh with mode 0400: PayMesh refuses a key file readable by group or
 # others (TST-SEC-005). systemd LoadCredential= is not used because its ACL makes the group bits read r--.
 # /etc/paymesh must be traversable by paymesh (0750 root:paymesh). EnvironmentFile= values override Environment=.
+#
+# Database roles: PAYMESH_DATABASE_URL in paymesh.env is the restricted application role (NOSUPERUSER NOBYPASSRLS,
+# not the table owner); the owner's DSN goes in /etc/paymesh/paymesh-migrate.env, read only by paymesh-migrate.
+# Row-level security and the append-only audit log do not bind a superuser or the owner (docs/operations/database-roles.md);
+# `paymesh doctor` fails when the role is privileged.
 
 [Unit]
 Description=PayMesh API
@@ -34,6 +39,8 @@ Environment=PAYMESH_HTTP_ADDR=127.0.0.1:8080
 Environment=PAYMESH_DATA_DIR=/var/lib/paymesh
 Environment=PAYMESH_KEK_PROVIDER=file
 Environment=PAYMESH_MASTER_KEY_FILE=/etc/paymesh/master.key
+# The schema owner's credentials are for paymesh-migrate only.
+InaccessiblePaths=-/etc/paymesh/paymesh-migrate.env
 ExecStart=/usr/local/bin/paymesh serve api
 Restart=on-failure
 RestartSec=5s

@@ -373,8 +373,11 @@ func (s *Store) Upsert(ctx context.Context, tx db.Tx, sc db.Scope, p Params) (*C
 	if p.Reference == nil || *p.Reference == "" {
 		return s.Create(ctx, tx, sc, p)
 	}
-	c, err := s.ByReference(ctx, tx, sc, *p.Reference)
-	if errors.Is(err, ErrNotFound) {
+	// Share lock, as GetForShare: an erasure in progress is waited for (an anonymised customer
+	// has no reference any more, so a new customer is created).
+	c, err := s.scan(ctx, tx, sc, tx.QueryRow(ctx, `SELECT `+cols+` FROM customers WHERE tenant_id=$1 AND environment=$2 AND reference=$3 FOR SHARE`,
+		sc.TenantID, sc.Environment, *p.Reference))
+	if errors.Is(db.NotFound(err), db.ErrNotFound) {
 		return s.Create(ctx, tx, sc, p)
 	}
 	if err != nil {
@@ -383,26 +386,12 @@ func (s *Store) Upsert(ctx context.Context, tx db.Tx, sc db.Scope, p Params) (*C
 	return c, nil
 }
 
-// Anonymise erases PII and detaches saved methods; payments are retained (04 §4.6).
+// Anonymise erases PII, detaches saved methods and scrubs the customer's stored idempotent
+// responses; payments are retained (04 §4.6). The copies in payments and blocklists are
+// erased by the caller (see Erase).
 func (s *Store) Anonymise(ctx context.Context, tx db.Tx, sc db.Scope, id string) (*Customer, error) {
-	tag, err := tx.Exec(ctx, `UPDATE customers SET name_enc=NULL, email_enc=NULL, phone_enc=NULL, email_hash=NULL, phone_hash=NULL,
-		reference=NULL, metadata='{}', anonymised_at=coalesce(anonymised_at, now()) WHERE id=$1 AND tenant_id=$2 AND environment=$3`,
-		id, sc.TenantID, sc.Environment)
-	if err != nil {
-		return nil, err
-	}
-	if tag.RowsAffected() == 0 {
-		return nil, ErrNotFound
-	}
-	if _, err := tx.Exec(ctx, `UPDATE payment_method_tokens SET status='detached'
-		WHERE customer_id=$1 AND tenant_id=$2 AND environment=$3 AND status='active'`, id, sc.TenantID, sc.Environment); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM sticky_routes WHERE customer_id=$1 AND tenant_id=$2 AND environment=$3`,
-		id, sc.TenantID, sc.Environment); err != nil {
-		return nil, err
-	}
-	return s.Get(ctx, tx, sc, id)
+	_, c, err := s.Erase(ctx, tx, sc, id)
+	return c, err
 }
 
 // ListFilter filters customers.

@@ -608,7 +608,10 @@ type APIKey struct {
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
+	// DailyRefundLimit caps the refunds this key may create in any 24 hours, in minor units
+	// of the refund's currency; nil means no limit.
+	DailyRefundLimit *int64    `json:"daily_refund_limit,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 // APIKeyCreateParams is the body of POST /v1/admin/api_keys.
@@ -620,6 +623,9 @@ type APIKeyCreateParams struct {
 	Scopes      []string   `json:"scopes,omitempty"`
 	IPAllowlist []string   `json:"ip_allowlist,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	// DailyRefundLimit sets a rolling 24-hour refund cap for the key (minor units); it can
+	// only be set at creation and is kept when the key is rolled.
+	DailyRefundLimit *int64 `json:"daily_refund_limit,omitempty"`
 }
 
 // APIKeyRollParams is the body of POST /v1/admin/api_keys/{id}/roll. The old key

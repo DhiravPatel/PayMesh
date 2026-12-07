@@ -134,9 +134,12 @@ compose-up: ## Start the Docker Compose stack (creates .env with a random pepper
 	@cd $(COMPOSE_DIR); \
 	if [ ! -f .env ]; then \
 	  pepper="$$(openssl rand -base64 32)"; \
-	  sed "s|^PAYMESH_SECRET_PEPPER=.*|PAYMESH_SECRET_PEPPER=$$pepper|" .env.example > .env; \
+	  owner_pw="$$(openssl rand -hex 24)"; app_pw="$$(openssl rand -hex 24)"; \
+	  (umask 077; sed -e "s|^PAYMESH_SECRET_PEPPER=.*|PAYMESH_SECRET_PEPPER=$$pepper|" \
+	      -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$$owner_pw|" \
+	      -e "s|^POSTGRES_APP_PASSWORD=.*|POSTGRES_APP_PASSWORD=$$app_pw|" .env.example > .env); \
 	  chmod 0600 .env; \
-	  echo "created $(COMPOSE_DIR)/.env with a random PAYMESH_SECRET_PEPPER (back it up)"; \
+	  echo "created $(COMPOSE_DIR)/.env with a random PAYMESH_SECRET_PEPPER and database passwords (back it up)"; \
 	fi; \
 	if [ ! -f secrets/master.key ]; then \
 	  mkdir -p secrets; \

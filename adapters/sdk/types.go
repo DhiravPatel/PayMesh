@@ -848,9 +848,13 @@ type VerifiedWebhook struct {
 	DedupeKey       string
 	ProviderEventID string
 	EventType       string // may be filled only if the signature scheme exposes it cheaply
-	Timestamp       time.Time
-	RawBody         []byte
-	Headers         http.Header
+	// Timestamp is a time covered by the signature (a signed delivery timestamp or event time),
+	// or the receive time when the scheme signs none. Never fill it from an unsigned header or
+	// field: the core drops webhooks whose time is older than the dedupe tombstone horizon.
+	// DedupeKey must likewise be derived only from signed content.
+	Timestamp time.Time
+	RawBody   []byte
+	Headers   http.Header
 	// AckStatus/AckBody override the default acknowledgement (HTTP 200, empty body).
 	AckStatus int
 	AckBody   string

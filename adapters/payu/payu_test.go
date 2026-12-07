@@ -591,6 +591,10 @@ func TestCreateRefundResolvesPayment(t *testing.T) {
 	ps := serve(t, map[string]func(url.Values) (int, any){
 		"verify_payment": func(url.Values) (int, any) { return 200, verifyResp(txnid, detail(mapped, status, nil)) },
 		"cancel_refund_transaction": func(f url.Values) (int, any) {
+			// The id comes from verify_payment (server to server), never from a callback.
+			if f.Get("var1") != "403993715521937565" {
+				t.Errorf("refund var1 = %q", f.Get("var1"))
+			}
 			return 200, map[string]any{"status": 1, "msg": "Refund Request Queued", "request_id": "9"}
 		},
 	})
@@ -784,6 +788,46 @@ func TestWebhookVerifyVariants(t *testing.T) {
 	}
 }
 
+// A callback is signed only over the reverse hash fields, and the payer's browser holds a
+// valid one (surl/furl). Changing unsigned fields (mihpayid, bank_ref_num, mode, ...) must
+// neither produce a new dedupe key nor reach the provider ids PayMesh refunds against.
+func TestWebhookUnsignedFieldsIgnored(t *testing.T) {
+	a := New()
+	conn := newConn(nil, nil)
+	genuine := callbackFieldsFor("success", "captured")
+	v1, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(genuine)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := callbackFieldsFor("success", "captured")
+	forged["mihpayid"], forged["bank_ref_num"], forged["mode"] = "999999999999999999", "000000000000", "CC"
+	v2, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(forged)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1.DedupeKey != v2.DedupeKey {
+		t.Fatal("unsigned fields changed the dedupe key")
+	}
+	if v1.DedupeKey != sdk.DedupeHash(Code, reverseHash(genuine, testSalt)) {
+		t.Fatalf("dedupe key %q is not derived from the reverse hash", v1.DedupeKey)
+	}
+	// Signed fields still separate events.
+	other := callbackFieldsFor("success", "captured")
+	other["amount"] = "2600.00"
+	other["hash"] = reverseHash(other, testSalt)
+	if v3, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(other))); err != nil || v3.DedupeKey == v1.DedupeKey {
+		t.Fatalf("a different signed amount shares the key: %v", err)
+	}
+	obs, err := a.ParseWebhook(context.Background(), conn, v2)
+	if err != nil || len(obs) != 1 || obs[0].Payment == nil {
+		t.Fatalf("obs=%+v err=%v", obs, err)
+	}
+	if p := obs[0].Payment; p.State != sdk.AttemptSucceeded || p.ProviderPaymentID != "" || p.RRN != "" || p.UTR != "" ||
+		obs[0].PaymentRef.ProviderPaymentID != "" || obs[0].PaymentRef.ProviderReference != attemptRef {
+		t.Fatalf("callback ids reached the observation: %+v %+v", p, obs[0].PaymentRef)
+	}
+}
+
 func TestParseWebhook(t *testing.T) {
 	a := New()
 	conn := newConn(nil, nil)
@@ -804,7 +848,8 @@ func TestParseWebhook(t *testing.T) {
 		}
 		o := obs[0]
 		if o.Ignored || o.Kind != sdk.ObsPayment || o.Payment.State != want || o.Payment.Source != sdk.SourceWebhook ||
-			o.PaymentRef.ProviderReference != attemptRef || o.PaymentRef.ProviderPaymentID != "403993715521937565" ||
+			o.PaymentRef.ProviderReference != attemptRef || o.PaymentRef.ProviderPaymentID != "" ||
+			o.Payment.ProviderPaymentID != "" || o.Payment.RRN != "" || o.Payment.UTR != "" ||
 			o.PaymentRef.Amount.Amount != 250000 {
 			t.Fatalf("%v: %+v %+v", k, o.Payment, o.PaymentRef)
 		}

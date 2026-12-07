@@ -99,16 +99,20 @@ func (s *Service) handleUpload(w http.ResponseWriter, r *http.Request) error {
 	if int64(len(form.data)) > s.maxUpload(purpose) {
 		return apierr.New("payload_too_large", "%s files are limited to %d bytes", APIPurpose(purpose), s.maxUpload(purpose))
 	}
-	ct := form.contentType
-	if ct == "" || ct == "application/octet-stream" {
-		ct = http.DetectContentType(form.data)
+	ct, err := contentTypeFor(purpose, form.data)
+	if err != nil {
+		return err
 	}
-	if mt, _, err := mime.ParseMediaType(ct); err == nil {
-		ct = mt
-	} else {
-		ct = "application/octet-stream"
+	if s.Scan != nil {
+		if err := s.Scan(r.Context(), purpose, ct, form.data); err != nil {
+			httpx.Logger(r.Context()).Warn("upload refused by the content scanner", "purpose", purpose, "error", err)
+			return apierr.Invalid("file", "the file was refused by the content scanner")
+		}
 	}
 	sc := httpx.Scope(r)
+	if err := s.checkQuota(r.Context(), sc, int64(len(form.data))); err != nil {
+		return err
+	}
 	pp := PutParams{Purpose: purpose, Filename: sanitizeFilename(form.filename), ContentType: ct, UploadedBy: p.ActorID()}
 	if purpose == PurposeReconciliation && s.ReconciliationRetention > 0 {
 		exp := s.now().Add(s.ReconciliationRetention).UTC()
@@ -130,6 +134,55 @@ func (s *Service) handleUpload(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	httpx.Created(w, f.Render())
+	return nil
+}
+
+// evidenceTypes are the dispute evidence formats payment providers accept.
+var evidenceTypes = map[string]bool{"application/pdf": true, "image/png": true, "image/jpeg": true}
+
+// contentTypeFor checks an upload's bytes against its purpose and returns the type to store.
+// The type is decided by the contents (http.DetectContentType), never by the declared type or
+// the file name: dispute evidence is forwarded to payment providers and must be a PDF or an
+// image, and reconciliation reports are parsed as CSV text.
+func contentTypeFor(purpose string, data []byte) (string, error) {
+	sniffed, _, err := mime.ParseMediaType(http.DetectContentType(data))
+	if err != nil {
+		sniffed = "application/octet-stream"
+	}
+	if purpose == PurposeDisputeEvidence {
+		if !evidenceTypes[sniffed] {
+			return "", apierr.Invalid("file", "dispute evidence must be a PDF, PNG or JPEG file")
+		}
+		return sniffed, nil
+	}
+	if sniffed != "text/plain" {
+		return "", apierr.Invalid("file", "reconciliation reports must be CSV text")
+	}
+	return "text/csv", nil
+}
+
+// checkQuota refuses an upload that would take the environment's stored uploads (unexpired,
+// exports excluded) past QuotaFiles or QuotaBytes. Concurrent uploads may overshoot by the
+// files in flight; the quota bounds abuse of shared storage, it is not an accounting limit.
+func (s *Service) checkQuota(ctx context.Context, sc db.Scope, size int64) error {
+	maxFiles, maxBytes := s.QuotaFiles, s.QuotaBytes
+	if maxFiles <= 0 {
+		maxFiles = DefaultQuotaFiles
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultQuotaBytes
+	}
+	var n, total int64
+	if err := s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*), coalesce(sum(size_bytes),0)::bigint FROM files
+			WHERE tenant_id=$1 AND environment=$2 AND purpose <> 'export' AND (expires_at IS NULL OR expires_at > now())`,
+			sc.TenantID, sc.Environment).Scan(&n, &total)
+	}); err != nil {
+		return err
+	}
+	if n+1 > maxFiles || total+size > maxBytes {
+		return apierr.New("payload_too_large", "the file storage quota of this environment (%d files, %d bytes) is used up", maxFiles, maxBytes)
+	}
 	return nil
 }
 

@@ -31,6 +31,8 @@ var (
 	ErrKeyExpired     = errors.New("API key expired or revoked")
 	ErrIPNotAllowed   = errors.New("request IP not in the key's allowlist")
 	ErrEnvironmentKey = errors.New("key environment does not match")
+	// ErrKeyRolled: a key is rolled once; its replacement is rolled next (REQ-AUTH-003).
+	ErrKeyRolled = errors.New("API key was already rolled")
 )
 
 // Keys manages API keys.
@@ -94,6 +96,9 @@ type NewKeySpec struct {
 	IPAllowlist []netip.Prefix
 	ExpiresAt   *time.Time
 	CreatedBy   string
+	// DailyRefundLimit caps the refunds the key may create over any 24 hours, per currency, in
+	// minor units (09 §9.3 "refund limits per day per key"); nil means no limit.
+	DailyRefundLimit *int64
 }
 
 // APIKey is the stored key (never the secret).
@@ -112,6 +117,10 @@ type APIKey struct {
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
 	CreatedBy   string     `json:"created_by,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
+	// DailyRefundLimit: see NewKeySpec.
+	DailyRefundLimit *int64 `json:"daily_refund_limit"`
+	// RolledTo is the replacement key's id once the key was rolled.
+	RolledTo string `json:"-"`
 	// Secret is set only in the create/roll response (shown once, REQ-AUTH-001).
 	Secret string `json:"secret,omitempty"`
 }
@@ -136,6 +145,9 @@ func (k *Keys) Create(ctx context.Context, tx db.Tx, s NewKeySpec) (*APIKey, err
 	if s.Kind != "restricted" {
 		s.Scopes = []string{}
 	}
+	if s.DailyRefundLimit != nil && (*s.DailyRefundLimit < 0 || s.Kind == "publishable") {
+		return nil, errors.New("daily refund limit must be at least 0, on a secret or restricted key")
+	}
 	if len(k.Pepper) == 0 {
 		return nil, errors.New("server pepper not configured")
 	}
@@ -148,14 +160,17 @@ func (k *Keys) Create(ctx context.Context, tx db.Tx, s NewKeySpec) (*APIKey, err
 		cidrs = append(cidrs, p.Masked())
 	}
 	var createdAt time.Time
-	err := tx.QueryRow(ctx, `INSERT INTO api_keys (id, lookup_id, tenant_id, environment, kind, name, display, verifier, scopes, ip_allowlist, expires_at, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')) RETURNING created_at`,
-		id, lookup, s.TenantID, s.Environment, s.Kind, s.Name, display, k.verifier(raw), s.Scopes, nilIfEmpty(cidrs), s.ExpiresAt, s.CreatedBy).Scan(&createdAt)
+	err := tx.QueryRow(ctx, `INSERT INTO api_keys (id, lookup_id, tenant_id, environment, kind, name, display, verifier, scopes, ip_allowlist,
+			expires_at, created_by, daily_refund_limit)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13) RETURNING created_at`,
+		id, lookup, s.TenantID, s.Environment, s.Kind, s.Name, display, k.verifier(raw), s.Scopes, nilIfEmpty(cidrs), s.ExpiresAt, s.CreatedBy,
+		s.DailyRefundLimit).Scan(&createdAt)
 	if err != nil {
 		return nil, err
 	}
 	out := &APIKey{ID: id, Object: "api_key", Name: s.Name, Kind: s.Kind, Environment: s.Environment, Livemode: s.Environment == "live",
-		Display: display, Scopes: s.Scopes, ExpiresAt: s.ExpiresAt, CreatedBy: s.CreatedBy, CreatedAt: createdAt, Secret: raw}
+		Display: display, Scopes: s.Scopes, ExpiresAt: s.ExpiresAt, CreatedBy: s.CreatedBy, CreatedAt: createdAt, Secret: raw,
+		DailyRefundLimit: s.DailyRefundLimit}
 	for _, p := range cidrs {
 		out.IPAllowlist = append(out.IPAllowlist, p.String())
 	}
@@ -219,6 +234,17 @@ func (k *Keys) Authenticate(ctx context.Context, raw string, ip netip.Addr) (*Pr
 	return &Principal{Kind: KindAPIKey, TenantID: tenant, Environment: env, KeyID: id, KeyKind: kind, Scopes: scopes}, nil
 }
 
+// DailyRefundLimit returns the daily_refund_limit of the key with id (nil: no limit). It reads
+// by id outside the tenant scope, as Authenticate does: a platform key acting on a sub-tenant
+// belongs to the platform's tenant, not the request's.
+func (k *Keys) DailyRefundLimit(ctx context.Context, id string) (*int64, error) {
+	var limit *int64
+	err := k.DB.System(ctx, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT daily_refund_limit FROM api_keys WHERE id = $1`, id).Scan(&limit)
+	})
+	return limit, db.NotFound(err)
+}
+
 // touch updates last_used_at at most once a minute per key, asynchronously.
 func (k *Keys) touch(ctx context.Context, id string) {
 	k.mu.Lock()
@@ -243,13 +269,14 @@ func (k *Keys) touch(ctx context.Context, id string) {
 	}()
 }
 
-const keyColumns = `id, name, kind, environment, display, scopes, ip_allowlist, expires_at, revoked_at, last_used_at, coalesce(created_by,''), created_at`
+const keyColumns = `id, name, kind, environment, display, scopes, ip_allowlist, expires_at, revoked_at, last_used_at, coalesce(created_by,''), created_at,
+	daily_refund_limit, coalesce(rolled_to,'')`
 
 func scanKey(row pgx.Row) (*APIKey, error) {
 	var a APIKey
 	var allow []netip.Prefix
 	if err := row.Scan(&a.ID, &a.Name, &a.Kind, &a.Environment, &a.Display, &a.Scopes, &allow, &a.ExpiresAt, &a.RevokedAt,
-		&a.LastUsedAt, &a.CreatedBy, &a.CreatedAt); err != nil {
+		&a.LastUsedAt, &a.CreatedBy, &a.CreatedAt, &a.DailyRefundLimit, &a.RolledTo); err != nil {
 		return nil, db.NotFound(err)
 	}
 	a.Object = "api_key"
@@ -263,9 +290,14 @@ func scanKey(row pgx.Row) (*APIKey, error) {
 	return &a, nil
 }
 
-// ListKeys returns the tenant's keys in the transaction's environment (tenant-scoped transaction).
-func ListKeys(ctx context.Context, tx db.Tx, tenantID string) ([]*APIKey, error) {
-	rows, err := tx.Query(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE tenant_id = $1 ORDER BY created_at DESC`, tenantID)
+// The statements below filter on environment as well as tenant_id: row-level security does
+// the same, but it does not apply to a superuser or BYPASSRLS connection, and a key of the
+// other environment must then still be a plain resource_missing (REQ-AUTH-002).
+
+// ListKeys returns the tenant's keys in env (tenant-scoped transaction).
+func ListKeys(ctx context.Context, tx db.Tx, tenantID, env string) ([]*APIKey, error) {
+	rows, err := tx.Query(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE tenant_id = $1 AND environment = $2 ORDER BY created_at DESC`,
+		tenantID, env)
 	if err != nil {
 		return nil, err
 	}
@@ -281,29 +313,36 @@ func ListKeys(ctx context.Context, tx db.Tx, tenantID string) ([]*APIKey, error)
 	return out, rows.Err()
 }
 
-// GetKey returns one key of a tenant.
-func GetKey(ctx context.Context, tx db.Tx, tenantID, id string) (*APIKey, error) {
-	return scanKey(tx.QueryRow(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE id = $1 AND tenant_id = $2`, id, tenantID))
+// GetKey returns one key of a tenant in env.
+func GetKey(ctx context.Context, tx db.Tx, tenantID, env, id string) (*APIKey, error) {
+	return scanKey(tx.QueryRow(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
+		id, tenantID, env))
 }
 
-// Revoke revokes a key of a tenant now (or at `at`).
-func Revoke(ctx context.Context, tx db.Tx, tenantID, id string, at time.Time) (*APIKey, error) {
-	return scanKey(tx.QueryRow(ctx, `UPDATE api_keys SET revoked_at = LEAST(coalesce(revoked_at, $2), $2) WHERE id = $1 AND tenant_id = $3 RETURNING `+keyColumns,
-		id, at, tenantID))
+// Revoke revokes a key of a tenant in env now (or at `at`). It never extends a key's life.
+func Revoke(ctx context.Context, tx db.Tx, tenantID, env, id string, at time.Time) (*APIKey, error) {
+	return scanKey(tx.QueryRow(ctx, `UPDATE api_keys SET revoked_at = LEAST(coalesce(revoked_at, $2), $2)
+		WHERE id = $1 AND tenant_id = $3 AND environment = $4 RETURNING `+keyColumns,
+		id, at, tenantID, env))
 }
 
 // Roll creates a replacement key with the same properties; the old key expires after overlap
-// (0–7 days, REQ-AUTH-003).
-func (k *Keys) Roll(ctx context.Context, tx db.Tx, tenantID, id string, overlap time.Duration, by string) (*APIKey, error) {
+// (0–7 days, REQ-AUTH-003). A key is rolled once (ErrKeyRolled): rolling it again would
+// otherwise move its expiry and keep a superseded, possibly leaked, key alive indefinitely.
+// For the same reason the old key's expiry only ever moves earlier.
+func (k *Keys) Roll(ctx context.Context, tx db.Tx, tenantID, env, id string, overlap time.Duration, by string) (*APIKey, error) {
 	if overlap < 0 || overlap > 7*24*time.Hour {
 		return nil, errors.New("old key expiry must be between 0 and 168 hours")
 	}
-	old, err := GetKey(ctx, tx, tenantID, id)
+	old, err := GetKey(ctx, tx, tenantID, env, id)
 	if err != nil {
 		return nil, err
 	}
 	if old.RevokedAt != nil && !old.RevokedAt.After(time.Now()) {
 		return nil, ErrKeyExpired
+	}
+	if old.RolledTo != "" {
+		return nil, ErrKeyRolled
 	}
 	var allow []netip.Prefix
 	for _, s := range old.IPAllowlist {
@@ -312,13 +351,20 @@ func (k *Keys) Roll(ctx context.Context, tx db.Tx, tenantID, id string, overlap 
 		}
 	}
 	nk, err := k.Create(ctx, tx, NewKeySpec{TenantID: tenantID, Environment: old.Environment, Kind: old.Kind, Name: old.Name,
-		Scopes: old.Scopes, IPAllowlist: allow, ExpiresAt: old.ExpiresAt, CreatedBy: by})
+		Scopes: old.Scopes, IPAllowlist: allow, ExpiresAt: old.ExpiresAt, CreatedBy: by, DailyRefundLimit: old.DailyRefundLimit})
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE api_keys SET revoked_at = $2, rolled_to = $3 WHERE id = $1 AND tenant_id = $4`,
-		id, time.Now().Add(overlap), nk.ID, tenantID); err != nil {
+	// rolled_to IS NULL also settles two concurrent rolls: the second updates no row and its
+	// transaction (with its new key) is rolled back.
+	tag, err := tx.Exec(ctx, `UPDATE api_keys SET revoked_at = LEAST(coalesce(revoked_at, $2), $2), rolled_to = $3
+		WHERE id = $1 AND tenant_id = $4 AND environment = $5 AND rolled_to IS NULL`,
+		id, time.Now().Add(overlap), nk.ID, tenantID, env)
+	if err != nil {
 		return nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, ErrKeyRolled
 	}
 	return nk, nil
 }

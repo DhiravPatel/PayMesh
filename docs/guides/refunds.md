@@ -66,12 +66,23 @@ customers asking where their money is. `speed_processed` can differ from `speed_
 - Only `succeeded` payments are refundable. A refund on a disputed payment is allowed only if the
   provider permits it.
 - In the dashboard, refunds require a role with refund permission; large refunds require recent
-  re-authentication (and a second approver in Enterprise).
-- The support role may refund only up to a per-user limit, and cannot refund at all until an owner or
-  admin sets one: **Settings → Users & roles → Refund limit**, or
+  re-authentication (and a second approver in Enterprise). In live mode the re-authentication
+  threshold (`refund_approval_threshold`) applies to the user's refunds of the last 24 hours plus
+  the new one, so several small refunds cannot add up past it without re-authenticating.
+- The support role may refund only up to a per-user limit per 24 hours, and cannot refund at all
+  until an owner or admin sets one: **Settings → Users & roles → Refund limit per 24 hours**, or
   `PATCH /v1/admin/users/{id}` with `{"refund_limit": <minor units>}`. Changing the limit requires
-  recent re-authentication and is audited as `user.refund_limit_changed`. The limit is compared with
-  each refund's amount in minor units, whatever the payment's currency.
+  recent re-authentication and is audited as `user.refund_limit_changed`.
+- An API key may carry a `daily_refund_limit` (minor units), set when the key is created
+  (`POST /v1/admin/api_keys`, or the dashboard's **Developers → API keys** form). Rolling the key
+  keeps it; it cannot be changed otherwise. Useful for restricted keys with `refunds:write`.
+- Both limits are rolling 24-hour caps per user or per key, in the payment's environment and
+  currency: a refund is refused with
+  [`permission_denied`](../reference/errors/permission_denied.md) when it would take the total of
+  that user's or key's refunds created in the last 24 hours above the limit. Pending, processing,
+  unknown and succeeded refunds count; failed and cancelled ones do not. Splitting a refund into
+  smaller ones does not get around the limit. The limit is a plain number of minor units,
+  whatever the payment's currency.
 
 ## Lifecycle
 

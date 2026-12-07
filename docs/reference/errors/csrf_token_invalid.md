@@ -32,7 +32,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 ## Common causes
 
-- Custom tooling that uses the `paymesh_session` cookie but does not send `X-CSRF-Token`.
+- Custom tooling that uses the session cookie but does not send `X-CSRF-Token`. The cookie is `paymesh_session` over plain HTTP and `__Host-paymesh_session` over HTTPS (`PAYMESH_SESSION_SECURE_COOKIE`); tooling that copies the cookie must use the name the server set.
 - Stale token after logout/login in another tab.
 
 ## How to fix

@@ -53,16 +53,25 @@ func (it notificationItem) signedPayload() string {
 		it.MerchantReference, it.Amount.Value.String(), it.Amount.Currency, it.EventCode, it.Success}, ":")
 }
 
+// dedupeKey uses three of the signed fields, so an edit of unsigned fields (eventDate, reason,
+// additionalData) cannot make a replay look new.
 func (it notificationItem) dedupeKey() string {
 	return it.PSPReference + ":" + it.EventCode + ":" + it.Success
 }
 
-// VerifyWebhook verifies every NotificationRequestItem: additionalData.hmacSignature must equal
-// base64(HMAC-SHA256(hex-decoded HMAC key, signedPayload)). One bad item rejects the request.
+// VerifyWebhook verifies the NotificationRequestItem: additionalData.hmacSignature must equal
+// base64(HMAC-SHA256(hex-decoded HMAC key, signedPayload)).
 //
 // Only the eight signed fields are authenticated by Adyen's scheme; the rest of the body
 // (live, eventDate, reason, other additionalData) is not, and ParseWebhook never lets those
 // fields upgrade a state (see captureFromWebhook).
+//
+// "JSON and HTTP POST webhooks contain only one NotificationRequestItem object in the
+// notificationItems array" [Verified 2026-12,
+// https://docs.adyen.com/development-resources/webhooks/webhook-types] (only SOAP batches up to
+// six). A body with several items is therefore rejected: each item is signed on its own, so
+// items captured from separate notifications could otherwise be recombined into a new body
+// with a new dedupe key and processed again. The dedupe key is built from signed fields only.
 func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk.WebhookInput) (sdk.VerifiedWebhook, error) {
 	if conn.Credentials == nil {
 		return sdk.VerifiedWebhook{}, fmt.Errorf("adyen: %w", sdk.ErrMissingSecret)
@@ -84,31 +93,19 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 	if err := json.Unmarshal(in.RawBody, &nt); err != nil || len(nt.NotificationItems) == 0 {
 		return sdk.VerifiedWebhook{}, fmt.Errorf("adyen: malformed notification: %w", sdk.ErrInvalidSignature)
 	}
-	ok := true
-	keys := make([]string, 0, len(nt.NotificationItems))
-	for _, w := range nt.NotificationItems {
-		it := w.Item
-		sig := it.data("hmacSignature")
-		if it.PSPReference == "" || it.EventCode == "" || it.Success == "" || sig == "" {
-			ok = false
-			continue
-		}
-		if !sdk.EqualBase64(sdk.HMACSHA256(key, []byte(it.signedPayload())), sig) {
-			ok = false
-		}
-		keys = append(keys, it.dedupeKey())
+	if len(nt.NotificationItems) != 1 {
+		return sdk.VerifiedWebhook{}, fmt.Errorf("adyen: %d notification items (Adyen sends one): %w",
+			len(nt.NotificationItems), sdk.ErrInvalidSignature)
 	}
-	if !ok {
+	it := nt.NotificationItems[0].Item
+	sig := it.data("hmacSignature")
+	if it.PSPReference == "" || it.EventCode == "" || it.Success == "" || sig == "" ||
+		!sdk.EqualBase64(sdk.HMACSHA256(key, []byte(it.signedPayload())), sig) {
 		return sdk.VerifiedWebhook{}, fmt.Errorf("adyen: %w", sdk.ErrInvalidSignature)
 	}
-	v := sdk.VerifiedWebhook{RawBody: in.RawBody, Headers: in.Headers, AckStatus: 200, AckBody: ackBody}
-	if len(keys) == 1 {
-		v.DedupeKey = keys[0] // no event ID in Standard webhooks; ProviderEventID stays empty
-		v.EventType = nt.NotificationItems[0].Item.EventCode
-	} else {
-		v.DedupeKey = sdk.DedupeHash(keys...)
-	}
-	return v, nil
+	// No event ID in Standard webhooks: ProviderEventID stays empty.
+	return sdk.VerifiedWebhook{RawBody: in.RawBody, Headers: in.Headers, AckStatus: 200, AckBody: ackBody,
+		DedupeKey: it.dedupeKey(), EventType: it.EventCode}, nil
 }
 
 // ParseWebhook implements sdk.Provider. Items for another merchant account, or whose live flag

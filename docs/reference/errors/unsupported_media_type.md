@@ -7,7 +7,7 @@
 | Retryable | no |
 | Source | Implementation (`internal/apierr` catalogue) |
 
-The request body has a content type the endpoint does not accept. `POST /v1/admin/files` accepts only `multipart/form-data` with the fields `file` and `purpose`.
+The request body has a content type the endpoint does not accept. Every `/v1` endpoint takes JSON: a non-empty body sent with any other `Content-Type` (`text/plain`, a form, XML, `application/octet-stream`) is refused before it is read as JSON. This keeps card-number detection and the decoder looking at the same document, and keeps cross-site HTML forms away from the sign-in endpoints. The one exception is `POST /v1/admin/files`, which accepts only `multipart/form-data` with the fields `file` and `purpose`.
 
 ## Example response
 
@@ -32,11 +32,14 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 ## Common causes
 
+- `curl -d '{...}'` without `-H 'Content-Type: application/json'`: curl then labels the body as a form.
+- A hand-written HTTP client that sends JSON as `text/plain`.
 - Sending a file upload as JSON or as a raw body.
 - A `multipart/form-data` content type without a `boundary` parameter (usually a hand-written header).
 
 ## How to fix
 
+- Send `Content-Type: application/json` (a `charset` parameter is fine) with JSON bodies. The official SDKs do.
 - Let your HTTP client build the multipart body and its `Content-Type` header; do not set the header yourself.
 
 ## Related codes

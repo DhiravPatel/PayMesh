@@ -11,7 +11,9 @@ import { Callout, Mono, SecretOnceDialog } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { dateInputToIso, formatDateTime, humanize } from '../../lib/format';
+import { formatMoney, parseMajorToMinor } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
+import { useTenant } from '../../lib/queries';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
 
@@ -37,8 +39,14 @@ export function ApiKeysTab() {
   const [rolling, setRolling] = useState<ApiKey | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
   const [overlap, setOverlap] = useState('24');
-  const [form, setForm] = useState({ name: '', kind: 'restricted' as 'secret' | 'restricted' | 'publishable', scopes: ['payments:read'], ips: '', expires: '' });
+  const emptyForm = { name: '', kind: 'restricted' as 'secret' | 'restricted' | 'publishable', scopes: ['payments:read'], ips: '', expires: '', refundLimit: '' };
+  const [form, setForm] = useState(emptyForm);
   const ipParse = parseIpList(form.ips);
+  const currency = useTenant().data?.default_currency ?? '';
+  // Daily refund limit (09 §9.3): entered in the tenant's default currency, sent in minor units.
+  const canRefund = form.kind !== 'publishable';
+  const refundLimit = canRefund && form.refundLimit.trim() && currency ? parseMajorToMinor(form.refundLimit, currency) : undefined;
+  const refundLimitInvalid = refundLimit === null;
 
   const create = useApiMutation({
     fn: (body: CreateApiKeyRequest, key) => apiKeys.create(body, key),
@@ -46,7 +54,7 @@ export function ApiKeysTab() {
     successMessage: 'API key created.',
     onSuccess: (k) => {
       setCreating(false);
-      setForm({ name: '', kind: 'restricted', scopes: ['payments:read'], ips: '', expires: '' });
+      setForm(emptyForm);
       if (k.secret) setSecret(k.secret);
     },
   });
@@ -66,7 +74,7 @@ export function ApiKeysTab() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim() || ipParse.invalid.length) return;
+    if (!form.name.trim() || ipParse.invalid.length || refundLimitInvalid) return;
     create.mutate({
       name: form.name.trim(),
       environment,
@@ -74,6 +82,7 @@ export function ApiKeysTab() {
       scopes: form.kind === 'restricted' ? form.scopes : [],
       ip_allowlist: ipParse.ips,
       ...(form.expires ? { expires_at: dateInputToIso(form.expires, true) } : {}),
+      ...(refundLimit != null ? { daily_refund_limit: refundLimit } : {}),
     });
   };
   const hours = Number(overlap);
@@ -106,6 +115,11 @@ export function ApiKeysTab() {
             },
             { header: 'Scopes', cell: (k) => (k.kind === 'restricted' ? k.scopes.join(', ') : k.kind === 'secret' ? 'Full access' : 'Checkout only'), priority: 'low' },
             { header: 'IP allowlist', cell: (k) => (k.ip_allowlist.length ? k.ip_allowlist.join(', ') : 'Any'), priority: 'low' },
+            {
+              header: 'Refund limit per 24 hours',
+              cell: (k) => (k.kind === 'publishable' ? '—' : k.daily_refund_limit != null ? formatMoney(k.daily_refund_limit, currency) : 'None'),
+              priority: 'low',
+            },
             { header: 'Last used', cell: (k) => formatDateTime(k.last_used_at) },
             { header: 'Expires', cell: (k) => formatDateTime(k.expires_at), priority: 'low' },
             {
@@ -152,9 +166,19 @@ export function ApiKeysTab() {
             error={ipParse.invalid.length ? `Not an IP or CIDR: ${ipParse.invalid.join(', ')}` : null}
           />
           <TextField label="Expires on (optional)" type="date" value={form.expires} onChange={(e) => setForm({ ...form, expires: e.target.value })} />
+          {canRefund && (
+            <TextField
+              label={`Daily refund limit (optional${currency ? `, ${currency}` : ''})`}
+              inputMode="decimal"
+              value={form.refundLimit}
+              onChange={(e) => setForm({ ...form, refundLimit: e.target.value })}
+              error={refundLimitInvalid ? `Enter an amount in ${currency}, such as 500 or 500.00.` : null}
+              hint="The most this key may refund in any 24 hours, all its refunds in a currency added up. Empty means no limit. It cannot be changed later."
+            />
+          )}
           <div className="form-actions">
             <Button onClick={() => setCreating(false)}>Cancel</Button>
-            <Button type="submit" variant="primary" loading={create.isPending} disabled={!form.name.trim() || ipParse.invalid.length > 0 || (form.kind === 'restricted' && form.scopes.length === 0)}>
+            <Button type="submit" variant="primary" loading={create.isPending} disabled={!form.name.trim() || ipParse.invalid.length > 0 || refundLimitInvalid || (form.kind === 'restricted' && form.scopes.length === 0)}>
               Create key
             </Button>
           </div>

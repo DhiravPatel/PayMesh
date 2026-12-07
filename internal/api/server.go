@@ -195,19 +195,20 @@ const CurrentAPIVersion = "2026-12-01"
 
 // Server is the HTTP server handler.
 type Server struct {
-	cfg          Config
-	log          *slog.Logger
-	mux          *http.ServeMux
-	handler      http.Handler
-	policies     map[string]RoutePolicy
-	versions     map[string]bool
-	latest       string
-	pageKey      []byte
-	httpm        metrics.HTTP
-	limiter      *bucketLimiter
-	loginLimiter *bucketLimiter
-	reqlog       *requestLogWriter
-	mig          migCache
+	cfg           Config
+	log           *slog.Logger
+	mux           *http.ServeMux
+	handler       http.Handler
+	policies      map[string]RoutePolicy
+	versions      map[string]bool
+	latest        string
+	pageKey       []byte
+	httpm         metrics.HTTP
+	limiter       *bucketLimiter
+	loginLimiter  *bucketLimiter
+	publicLimiter *bucketLimiter
+	reqlog        *requestLogWriter
+	mig           migCache
 
 	mu       sync.Mutex
 	regErrs  []string
@@ -294,6 +295,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.limiter = newBucketLimiter("api", cfg.Now, shared)
 	s.loginLimiter = newBucketLimiter("login", cfg.Now, shared)
+	s.publicLimiter = newBucketLimiter("public", cfg.Now, shared)
 	if cfg.DB != nil {
 		pool := cfg.DB.Pool
 		cfg.Metrics.NewGaugeFunc(metrics.DBPoolInUse, "Database connections currently acquired from the pool.",

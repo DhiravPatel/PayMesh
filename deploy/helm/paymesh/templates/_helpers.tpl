@@ -72,10 +72,31 @@ app.kubernetes.io/component: {{ .component }}
 {{- $_ := required "secrets.databaseUrl is required when secrets.existingSecret is empty" .Values.secrets.databaseUrl -}}
 {{- $_ := required "secrets.masterKey (base64 of 32 bytes) is required when secrets.existingSecret is empty" .Values.secrets.masterKey -}}
 {{- $_ := required "secrets.secretPepper is required when secrets.existingSecret is empty" .Values.secrets.secretPepper -}}
+{{- if .Values.metrics.requireToken -}}
+{{- $_ := required "secrets.metricsToken is required when metrics.requireToken is true and secrets.existingSecret is empty" .Values.secrets.metricsToken -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
-{{/* PAYMESH_* environment shared by api, worker and the migration job; call with (dict "ctx" . "mode" "api"). */}}
+{{/* Endpoint-less Service behind ingress.blockedPaths. */}}
+{{- define "paymesh.blockedServiceName" -}}
+{{- printf "%s-blocked" (include "paymesh.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* Secret key the migration Job reads PAYMESH_DATABASE_URL from: the schema owner's DSN when one is configured
+(docs/operations/database-roles.md), else the same DSN as the pods. */}}
+{{- define "paymesh.migrationDatabaseUrlKey" -}}
+{{- if .Values.migrations.databaseUrlKey -}}
+{{- .Values.migrations.databaseUrlKey -}}
+{{- else if and (not .Values.secrets.existingSecret) .Values.secrets.migrationDatabaseUrl -}}
+migration-database-url
+{{- else -}}
+database-url
+{{- end -}}
+{{- end -}}
+
+{{/* PAYMESH_* environment shared by api, worker and the migration job; call with (dict "ctx" . "mode" "api"),
+optionally with "dbKey" (the Secret key of PAYMESH_DATABASE_URL, default database-url). */}}
 {{- define "paymesh.env" -}}
 {{- $v := .ctx.Values -}}
 - name: PAYMESH_MODE
@@ -90,7 +111,7 @@ app.kubernetes.io/component: {{ .component }}
   valueFrom:
     secretKeyRef:
       name: {{ include "paymesh.secretName" .ctx }}
-      key: database-url
+      key: {{ .dbKey | default "database-url" }}
 - name: PAYMESH_DATABASE_MAX_CONNS
   value: {{ $v.config.databaseMaxConns | quote }}
 - name: PAYMESH_KEK_PROVIDER
@@ -140,6 +161,13 @@ app.kubernetes.io/component: {{ .component }}
   value: {{ $v.config.otlpEndpoint | quote }}
 - name: PAYMESH_TELEMETRY
   value: {{ $v.config.telemetry | quote }}
+{{- if $v.metrics.requireToken }}
+- name: PAYMESH_METRICS_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "paymesh.secretName" .ctx }}
+      key: metrics-token
+{{- end }}
 {{- if $v.secrets.licenseSecret }}
 - name: PAYMESH_LICENSE_FILE
   value: /etc/paymesh/license/license
@@ -164,6 +192,9 @@ app.kubernetes.io/component: {{ .component }}
 - name: license
   mountPath: /etc/paymesh/license
   readOnly: true
+{{- end }}
+{{- with .Values.extraVolumeMounts }}
+{{ toYaml . }}
 {{- end }}
 {{- end -}}
 
@@ -202,6 +233,9 @@ app.kubernetes.io/component: {{ .component }}
   secret:
     secretName: {{ $v.secrets.licenseSecret }}
     defaultMode: 0440
+{{- end }}
+{{- with $v.extraVolumes }}
+{{ toYaml . }}
 {{- end }}
 {{- end -}}
 
@@ -243,6 +277,10 @@ lifecycle:
 {{/* Pod annotations that roll pods when chart-managed secrets change. */}}
 {{- define "paymesh.checksums" -}}
 {{- if not .Values.secrets.existingSecret }}
-checksum/secret: {{ printf "%s|%s|%s" .Values.secrets.databaseUrl .Values.secrets.masterKey .Values.secrets.secretPepper | sha256sum }}
+{{- $sum := printf "%s|%s|%s" .Values.secrets.databaseUrl .Values.secrets.masterKey .Values.secrets.secretPepper }}
+{{- if or .Values.secrets.migrationDatabaseUrl .Values.secrets.metricsToken }}
+{{- $sum = printf "%s|%s|%s" $sum .Values.secrets.migrationDatabaseUrl .Values.secrets.metricsToken }}
+{{- end }}
+checksum/secret: {{ $sum | sha256sum }}
 {{- end }}
 {{- end -}}

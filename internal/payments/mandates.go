@@ -415,11 +415,17 @@ func (e *Engine) CreateMandate(ctx context.Context, s db.Scope, p CreateMandateP
 	}
 	var opID, mandateID string
 	err := e.DB.Tenant(ctx, s, func(tx db.Tx) error {
-		if _, err := e.Customers.Get(ctx, tx, s, p.CustomerID); err != nil {
+		// FOR SHARE: an erasure running at the same time waits for this
+		// mandate row, then scrubs it with the customer's other mandates.
+		cu, err := e.Customers.GetForShare(ctx, tx, s, p.CustomerID)
+		if err != nil {
 			if errors.Is(err, customers.ErrNotFound) {
 				return apierr.Missing("customer", p.CustomerID)
 			}
 			return err
+		}
+		if cu.Anonymised {
+			return apierr.Invalid("customer_id", "customer %s was deleted", p.CustomerID)
 		}
 		conn, caps, err := e.mandateConnection(ctx, tx, s, &p)
 		if err != nil {

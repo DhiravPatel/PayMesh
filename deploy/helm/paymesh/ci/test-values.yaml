@@ -6,6 +6,10 @@ secrets:
   # base64 of 32 bytes; CI only.
   masterKey: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
   secretPepper: Y2ktb25seS1wZXBwZXItbm90LWZvci1wcm9kdWN0aW9uIQ==
+  migrationDatabaseUrl: postgres://paymesh_owner:ci-only@postgres:5432/paymesh?sslmode=disable
+  metricsToken: ci-only-metrics-token-0123456789
+metrics:
+  requireToken: true
 ingress:
   enabled: true
   className: nginx

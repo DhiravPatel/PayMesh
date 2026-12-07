@@ -70,7 +70,9 @@ func loadTenant(ctx context.Context, tx db.Tx, id string, lock bool) (*tenantOut
 }
 
 func (s *Server) getTenant(w http.ResponseWriter, r *http.Request) error {
-	p, err := requireMerchant(r)
+	// The contract lists no scopes: open to every dashboard role and to unrestricted secret
+	// keys, closed to restricted keys (IMPLEMENTATION_NOTES §10.8).
+	p, err := adminAccess(r, "", false)
 	if err != nil {
 		return err
 	}
@@ -150,7 +152,8 @@ func jsonEqual(a, b json.RawMessage) bool {
 }
 
 func (s *Server) updateTenant(w http.ResponseWriter, r *http.Request) error {
-	// Authorize before validating the body (09 §9.4).
+	// Authorize before validating the body (09 §9.4). Settings apply to both environments, so
+	// test-mode keys are refused (tenant:write is tenant-wide, auth.TenantWideScope).
 	p, err := adminAccess(r, auth.ScopeTenantWrite, false, auth.RoleOwner, auth.RoleAdmin)
 	if err != nil {
 		return err

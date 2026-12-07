@@ -72,6 +72,20 @@ func (l *link) effectiveStatus(now time.Time) string {
 	return l.Status
 }
 
+// linkClosed reports whether the payment link session cs came from no longer takes payments
+// (completed, deactivated, expired or deleted).
+func linkClosed(ctx context.Context, tx db.Tx, cs *session, now time.Time) (bool, error) {
+	l, err := scanLink(tx.QueryRow(ctx, `SELECT `+linkCols+` FROM payment_links WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
+		cs.PaymentLinkID, cs.TenantID, cs.Environment))
+	if errors.Is(err, db.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return l.effectiveStatus(now) != LinkActive, nil
+}
+
 // NotifyInput is customer_notify: contacts the link is meant for. The stored and returned copy
 // is masked; the original is encrypted (customer_notify_enc) for a future notifier.
 type NotifyInput struct {
@@ -317,8 +331,8 @@ func (s *Service) ListLinks(ctx context.Context, sc db.Scope, pg httpx.Page) ([]
 	return out, hasMore, nil
 }
 
-// DeactivateLink stops a link from starting new checkouts. Sessions already opened from it stay
-// payable until they expire.
+// DeactivateLink stops a link from starting new checkouts. Sessions already opened from it can
+// no longer start a payment (Pay); a payment already waiting for the customer may complete.
 func (s *Service) DeactivateLink(ctx context.Context, sc db.Scope, id string, actor *audit.Event) (*LinkObject, error) {
 	var l *link
 	err := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
@@ -356,8 +370,10 @@ func (s *Service) linkByToken(ctx context.Context, token string) (*link, error) 
 
 // StartLinkCheckout opens a checkout session for a payment link and returns its hosted URL
 // (with the client secret). Uses are counted when a session completes (hook), so abandoned
-// visits do not consume a single-use link; concurrent customers of a link close to max_uses can
-// overshoot it by the number of sessions open at the same time.
+// visits do not consume a single-use link. Once the link completes, sessions opened earlier
+// cannot start a payment; customers whose payment was already in flight can still finish it,
+// so max_uses can be overshot by the payments in flight at that moment. Unpaid sessions are
+// purged 30 days after they expire (internal/retention).
 func (s *Service) StartLinkCheckout(ctx context.Context, token string) (string, error) {
 	l, err := s.linkByToken(ctx, token)
 	if err != nil {

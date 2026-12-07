@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +29,10 @@ import (
 // statements internal/db issues (begin, the set_config calls, commit/rollback); it is a
 // pgx.QueryTracer and pgx.BatchTracer installed on the pool, so it needs no product hook.
 //
+// Statements on the tables in envTables must also bind the scope's environment next to an
+// environment reference: a test credential must not reach live API keys or request logs even
+// on a connection that bypasses row-level security (a superuser DSN).
+//
 // A violating statement is rejected before it reaches the server (its context is cancelled,
 // so the caller sees a "context already done" error) and recorded; the test fails at cleanup
 // with every distinct violation.
@@ -43,21 +48,28 @@ type TenantGuard struct {
 	seen       map[string]bool
 }
 
-// Violation is a tenant-scoped statement on a tenant table without the tenant_id parameter.
+// Violation is a tenant-scoped statement on a tenant table without the tenant_id parameter
+// (or, on an envTables table, without the environment parameter).
 type Violation struct {
 	TenantID string
 	Tables   []string
 	SQL      string
+	// Missing is the predicate the statement lacks: "tenant_id" or "environment".
+	Missing string
 }
 
 func (v Violation) String() string {
-	return fmt.Sprintf("tenant %s, tables %v: %s", v.TenantID, v.Tables, oneLine(v.SQL))
+	return fmt.Sprintf("tenant %s, tables %v, missing %s: %s", v.TenantID, v.Tables, v.Missing, oneLine(v.SQL))
 }
 
 type connScope struct {
 	system bool
 	tenant string
+	env    string
 }
+
+// envTables are tenant tables whose statements must also filter on the scope's environment.
+var envTables = map[string]bool{"api_keys": true, "request_logs": true}
 
 // ErrTenantGuard is the cause recorded for rejected statements.
 var ErrTenantGuard = errors.New("testdb: tenant guard rejected a statement on a tenant table without a tenant_id parameter")
@@ -172,8 +184,8 @@ func (g *TenantGuard) check(conn *pgx.Conn, sql string, args []any) bool {
 		g.conns[conn] = connScope{system: true}
 		return true
 	case strings.Contains(head, "set_config('app.tenant_id'"):
-		t, _ := firstString(args)
-		g.conns[conn] = connScope{tenant: t}
+		t, env := scopeArgs(args)
+		g.conns[conn] = connScope{tenant: t, env: env}
 		return true
 	}
 	sc, ok := g.conns[conn]
@@ -185,15 +197,40 @@ func (g *TenantGuard) check(conn *pgx.Conn, sql string, args []any) bool {
 		return true
 	}
 	g.checked++
-	if strings.Contains(strings.ToLower(sql), "tenant_id") && bindsValue(args, sc.tenant) {
+	lower := strings.ToLower(sql)
+	missing := ""
+	switch {
+	case !strings.Contains(lower, "tenant_id") || !bindsValue(args, sc.tenant):
+		missing = "tenant_id"
+	case sc.env != "" && slices.ContainsFunc(tables, func(t string) bool { return envTables[t] }) &&
+		(!strings.Contains(lower, "environment") || !bindsValue(args, sc.env)):
+		missing = "environment"
+	default:
 		return true
 	}
 	key := sql
 	if !g.seen[key] {
 		g.seen[key] = true
-		g.violations = append(g.violations, Violation{TenantID: sc.tenant, Tables: tables, SQL: sql})
+		g.violations = append(g.violations, Violation{TenantID: sc.tenant, Tables: tables, SQL: sql, Missing: missing})
 	}
 	return !g.Reject
+}
+
+// scopeArgs returns the tenant id and environment bound by the scope's set_config statement.
+func scopeArgs(args []any) (tenant, env string) {
+	var strs []string
+	for _, a := range args {
+		if s, ok := a.(string); ok {
+			strs = append(strs, s)
+		}
+	}
+	if len(strs) > 0 {
+		tenant = strs[0]
+	}
+	if len(strs) > 1 {
+		env = strs[1]
+	}
+	return tenant, env
 }
 
 var (
@@ -235,15 +272,6 @@ func (g *TenantGuard) referenced(sql string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func firstString(args []any) (string, bool) {
-	for _, a := range args {
-		if s, ok := a.(string); ok {
-			return s, true
-		}
-	}
-	return "", false
 }
 
 // bindsValue reports whether one of the bound arguments is (or contains) want.

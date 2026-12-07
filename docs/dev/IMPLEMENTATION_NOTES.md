@@ -37,7 +37,7 @@ Base URL `http(s)://<host>`. All JSON is `snake_case`. All list endpoints return
 |---|---|
 | Server (secret/restricted key) | `Authorization: Bearer sk_test_...` / `rk_test_...` |
 | Browser checkout | `PayMesh-Client-Secret: cs_..._secret_...` header (or `client_secret` query param); optional `Authorization: Bearer pk_test_...` |
-| Dashboard | Cookie `paymesh_session` (HttpOnly, SameSite=Lax, Secure when served over HTTPS) + header `X-CSRF-Token: <csrf_token>` on every non-GET request |
+| Dashboard | Cookie `__Host-paymesh_session` over HTTPS (`paymesh_session` over plain HTTP; HttpOnly, SameSite=Lax, Path=/) + header `X-CSRF-Token: <csrf_token>` on every non-GET request. Sessions end after 30 min idle or 12 h (`PAYMESH_SESSION_IDLE_TIMEOUT`, `PAYMESH_SESSION_MAX_AGE`) |
 
 Dashboard requests choose context with:
 
@@ -55,6 +55,12 @@ Dashboard auth endpoints (no API key):
 | POST | `/v1/auth/password` | `{current_password, new_password}` | `204` |
 | POST | `/v1/auth/mfa/setup` | — | `200 {secret, otpauth_url}` |
 | POST | `/v1/auth/mfa/enable` | `{totp_code}` | `204` |
+| POST | `/v1/auth/invitations/accept` | `{token, password, totp_code?}` | `200` like login. `totp_code` is needed when the invitation joins an existing account with MFA |
+| GET | `/v1/auth/sessions` | — | `200 {data:[{id, current, created_at, last_seen_at, expires_at, ip, user_agent}]}` (at most 100) |
+| DELETE | `/v1/auth/sessions/{id}` | — | `204`. Ending another session needs a recent re-authentication; ending the current one logs out |
+
+Login, logout and invitation acceptance refuse cross-site requests (`Sec-Fetch-Site`
+`same-site`/`cross-site`, or an `Origin` that is not this server) with `403 permission_denied`.
 
 Sensitive dashboard actions return `403 reauthentication_required` when the last
 (re)authentication is older than 10 minutes (09 §9.4). The dashboard then calls
@@ -458,8 +464,13 @@ self-contradictory. Each names the module that owns it.
 - **Blocklists:**
   - Lists are addressed by name; a list named after a kind is created on first use.
   - Adding an entry is an upsert.
-  - Values are stored normalised but not hashed, because matching needs CIDR, prefix and suffix
-    comparison. The audit log never records list values.
+  - Email, phone and VPA values are stored as a keyed hash (HMAC-SHA256 under a key derived
+    from the secret pepper, bound to tenant, environment and kind) plus a masked display value
+    (`value_masked`); `value` is deprecated and empty for them. IPs, CIDRs, BINs and email
+    domains stay in clear, because matching needs CIDR and prefix/suffix comparison (equality on
+    `right()`/`left()`, never `LIKE`). Entries written before migration 0013 are converted by the
+    hourly `risk.list_backfill` job and matched in clear until then. The audit log never records
+    list values.
 
 ### 10.5 Editions and licensing
 
@@ -547,7 +558,12 @@ self-contradictory. Each names the module that owns it.
     are predictable within a millisecond.
   - `GET` serves a landing page whose form is auto-submitted by script, so link-preview bots
     never create sessions. Closed links answer `410`.
-  - Uses are counted when a session completes. Concurrent sessions can overshoot `max_uses`.
+  - Uses are counted when a session completes. When a link reaches `max_uses`, its other open
+    sessions are expired (`FOR UPDATE SKIP LOCKED`), and Pay on a used-up, deactivated or expired
+    link is refused with `checkout_session_closed`. A payment already in flight at that moment
+    can still complete, so `uses` can exceed `max_uses` by the payments in flight.
+  - `POST /pay/{token}` is limited per IP and per token (see the public page limits in 10.14).
+    Unpaid sessions are purged 30 days after they close.
   - `customer_notify` is stored masked, with the original encrypted; no notification sender is
     built yet.
   - No `payment_link.*` events exist in the catalogue, so create and deactivate are audited
@@ -577,10 +593,13 @@ self-contradictory. Each names the module that owns it.
     as in `api/openapi.yaml`.
   - A wrong current password on `POST /v1/auth/password` is `400` (`current_password`) rather
     than `401`, so the dashboard session is not dropped.
-  - Account lockout looks exactly like a bad password.
+  - At sign-in, account lockout looks exactly like a bad password. On re-authentication,
+    password change and MFA enable a locked account gets `429 rate_limited` with
+    `Retry-After: 900`.
 - **Routes added beyond the specification:**
-  - `POST /v1/auth/invitations/accept {token, password}`. The invite link is
+  - `POST /v1/auth/invitations/accept {token, password, totp_code?}`. The invite link is
     `<base>/dashboard/accept-invite#token=...`.
+  - `GET /v1/auth/sessions` and `DELETE /v1/auth/sessions/{id}` (see 2.1).
   - `GET /v1/admin/api_keys/{id}` and `GET /v1/admin/users/{id}`.
 - **API keys:**
   - Key objects add `status`, `display` and `livemode`.
@@ -592,6 +611,14 @@ self-contradictory. Each names the module that owns it.
   - Restricted keys cannot grant scopes they do not hold; owners may grant `platform:act_as`.
   - Dashboard users are checked against their role's scopes in the *target* environment, so a
     developer manages test keys only.
+  - Tenant-wide scopes (`users:write`, `tenant:write`) are refused to test-mode keys: users and
+    tenant settings are the same in both environments, so a test key would otherwise change
+    live access. Only owners and admins mint secret keys; other roles mint restricted keys
+    within their own scopes, or publishable keys.
+  - `GET /v1/admin/tenant` uses the admin access check (restricted keys get `403`). Only an
+    owner changes another owner's status or refund limit.
+  - The audit list for an API key shows only its own environment's events (and events without
+    an environment); dashboard sessions see both and can filter with `environment`.
 - **Re-authentication** is required for:
   - creating, rolling or revoking live keys;
   - every user change and tenant `PATCH`;
@@ -607,7 +634,16 @@ self-contradictory. Each names the module that owns it.
     `test`, `files`, `audit/verify`, checkout `otp`).
   - Responses `5xx`, `400/401/403/404/405/408/413/415/429` release the key. Other `4xx`
     responses are stored and replayed.
-  - Secrets (`secret`, `invite_url`) are removed from stored responses.
+  - Secrets (`secret`, `invite_url`, `client_secret`, and a `client_secret=` query in `url`) are
+    removed from stored responses. Stored responses are encrypted with the tenant DEK
+    (`response_enc`, migration 0015) and listed in `vault.EncryptedColumns`, so
+    `paymesh keys rotate-dek` re-encrypts them and keeps a retired DEK until none uses it.
+  - Keys sent with a checkout client secret are stored as `cs:<session>:<key>`, so an anonymous
+    checkout caller can neither occupy nor probe the merchant's keys.
+  - The request hash covers the method, the path, the query string (when there is one) and the
+    canonical body. With a query string it also records whether the caller holds
+    `customers:read_pii`, so a caller without it cannot replay a response that shows personal
+    data. Requests without a query hash as before.
 - **Request logs:**
   - They hold metadata only (no bodies); `request_id` equals the row id.
   - They are written asynchronously in batches. When the queue is full, rows are dropped and
@@ -790,7 +826,9 @@ self-contradictory. Each names the module that owns it.
   - Periods are operator-level (`retention.Defaults()`), the same for every tenant: request
     logs 7 days, minute rollups 7 days, hour/day rollups 25 months, closed reconciliation data
     2 years, sandbox webhooks 30 days, settled sandbox objects 90 days.
-  - Purges run hourly in batches. Customer anonymisation is a separate, explicit operation.
+  - Purges run hourly in batches. Unpaid checkout sessions are purged 30 days after they close.
+    Inbound webhook dedupe keys are kept as tombstones for max(400 days, the inbound retention).
+    Customer erasure is a separate, explicit operation (10.14).
 
 ### 10.10 Health sharing between replicas
 
@@ -898,9 +936,13 @@ Decisions taken while implementing the 12 §12.5, 06 §6.12, 07 §7.4 and 08 §8
 - Support refunds "≤ limit" (09 §9.4): the limit is the membership's `refund_limit`, set with
   `PATCH /v1/admin/users/{id} {"refund_limit": n}` (owner/admin, re-authentication, audited as
   `user.refund_limit_changed`) or from Settings → Users & roles in the dashboard. Without a limit,
-  support cannot refund (fail closed). The limit is a plain minor-unit number compared with the
-  refund amount, whatever the payment's currency; the dashboard enters and shows it in the tenant's
-  default currency.
+  support cannot refund (fail closed). The limit caps the user's refunds over a rolling 24 hours
+  (per environment and currency; failed and cancelled refunds do not count), so splitting a refund
+  does not get around it. API keys have the same cap as `daily_refund_limit`, set at creation and
+  kept when the key is rolled. Both are checked under a transaction-level advisory lock per
+  actor, and the re-authentication threshold applies to the rolling total too. The limit is a
+  plain minor-unit number, whatever the payment's currency; the dashboard enters and shows it in
+  the tenant's default currency.
 - The return-URL redirect carries only the merchant's own parameters, `payment_id` and a
   non-authoritative `status` hint (TST-WHK-008).
 
@@ -1085,3 +1127,195 @@ settings, and `PAYMESH_RATE_LIMIT_STORE=postgres` makes them hold across API rep
   `TestErrorCodes` (docscheck) requires every code passed as a literal to `apierr.New` or
   `apierr.Param` to be in the catalogue, in the OpenAPI `ErrorCode` enum and in
   `docs/reference/errors/`; the enum gained the eight emitted codes it lacked.
+
+### 10.14 Security hardening (phase 6)
+
+Phase 6 reviewed the code against OWASP ASVS 4.0.3 Level 2 (REQ-SEC-001) and extended fuzzing
+(REQ-SEC-006). Four reviewers proved each finding with a test or a run against a live instance;
+every confirmed finding was fixed with a regression test. The checklist, the findings and the
+requirements still open are in [the ASVS checklist](../security/asvs-l2.md). Migrations 0010 to
+0015 belong to this phase.
+
+**Request handling**
+
+- A non-empty `/v1` body must have a JSON media type (`application/json` or `+json`), otherwise
+  `415 unsupported_media_type`. Only the upload route (`POST /v1/admin/files`) takes multipart.
+  The card-number filter (REQ-PCI-001) scans every other body whatever its type, so a
+  `text/plain` body no longer slips past it.
+- `\u0000` in a JSON string is `400 invalid_request`, and a PostgreSQL "cannot store this text"
+  error (SQLSTATE 22021, 22P05) maps to `400` instead of a retryable `500`.
+- A request body must arrive within 30 s (2 minutes for the streamed upload), set with
+  `http.ResponseController.SetReadDeadline`; a slow client is cut off, not held.
+- Login, logout and invitation acceptance (`RoutePolicy.SameOrigin`) refuse cross-site requests:
+  `Sec-Fetch-Site: same-site` or `cross-site` is refused and `same-origin` or `none` accepted;
+  without it, an `Origin` that is not this server is refused. `Origin: null` passes, because
+  pages under `Referrer-Policy: no-referrer` send it on same-origin posts; the JSON-only rule
+  already stops a cross-site form there.
+- Public pages are limited per client address (a /64 for IPv6, mapped IPv4 unwrapped, after
+  `PAYMESH_TRUSTED_PROXIES`) and per object, in the store `PAYMESH_RATE_LIMIT_STORE` selects
+  (scope `public`). A refusal is `429 rate_limited` with `Retry-After`.
+
+  | Route | Per address | Per object |
+  |---|---|---|
+  | `POST /pay/{token}` | 10/min, burst 20 | token: 1/s, burst 30 |
+  | `GET /checkout/return/{attempt_id}` | 1/s, burst 30 | attempt: one per 5 s, burst 5 |
+  | `POST /checkout/{cs_id}/pay` | 1/s, burst 20 | — |
+  | `GET /pay/{token}`, `GET /checkout/{cs_id}`, `GET /checkout/pay/{payment_id}` | 5/s, burst 60 | — |
+  | `GET /checkout/pay/{payment_id}/status` | 10/s, burst 100 | — |
+  | `POST /hooks/{provider_code}/{connection_id}` | — | connection: 100/s, burst 1000 |
+
+- Uploads: the type is sniffed from the content and the declared type ignored. Dispute evidence
+  must be PDF, PNG or JPEG; reconciliation reports must be text and are stored as `text/csv`.
+  `files.Service.Scan` is a hook that runs before storage (no scanner ships). Each environment
+  may keep 50 000 unexpired uploads and 5 GiB (`413 payload_too_large`); concurrent uploads can
+  overshoot by the files in flight.
+- Merchant webhook SSRF filter: IPv4-compatible IPv6 (`::/96`, except `::` and `::1`), Teredo
+  (`2001::/32`) and the local-use NAT64 prefix (`64:ff9b:1::/48`, unwrapped like
+  `64:ff9b::/96`) are blocked too.
+
+**Dashboard accounts and sessions**
+
+- One failure counter per account covers every check: password and TOTP at sign-in, password
+  and code at re-authentication, the current password at a password change and the code at MFA
+  enable. Ten failures lock the account for 15 minutes. An empty code at re-authentication is
+  `mfa_required` and is not counted.
+- Every failure path runs a dummy Argon2id verification, so timing does not reveal whether an
+  address has an account.
+- New passwords (`internal/auth/policy.go`): 12 to 128 characters, no composition rules; refused
+  when they are one short sequence repeated, contain "paymesh" or the e-mail address, consist of
+  the letters of the e-mail's local part (repeated or not), or match the embedded list of common
+  passwords (compared in lower case,
+  also without trailing digits and symbols and with common substitutions undone). With
+  `PAYMESH_PASSWORD_BREACH_CHECK=hibp` they are also looked up in the Have I Been Pwned range API
+  (5-character SHA-1 prefix, `Add-Padding: true`, 3 s timeout, fails open with a warning).
+  The policy applies to password changes, invitations that set a password, and `paymesh init`.
+- Peppered password hashes (`internal/auth/password.go`):
+  `$argon2id-hmac1$v=19$m=65536,t=3,p=2$<salt>$<mac>`, where mac is HMAC-SHA256 over the
+  Argon2id output under HMAC-SHA256(pepper, "paymesh-password-v1"). Argon2id keeps the
+  REQ-SEC-004 parameters. A legacy `$argon2id$` hash still verifies and is rewritten in the new
+  format at the next sign-in, re-authentication or invitation acceptance. Without
+  `PAYMESH_SECRET_PEPPER` (development) new hashes stay in the legacy format, so setting a real
+  pepper later locks nobody out. Changing the pepper invalidates every peppered password.
+- Sessions end after `PAYMESH_SESSION_IDLE_TIMEOUT` (default 30 min, at least 5 min) without a
+  request or `PAYMESH_SESSION_MAX_AGE` (default 12 h, 15 min to 720 h) after sign-in. Over HTTPS
+  the cookie is `__Host-paymesh_session`; the old name is cleared, so HTTPS sessions from before
+  the upgrade end once. A session works only while its user is an active member of an active
+  tenant; sign-in opens the oldest active membership.
+- Invitations are bound to one user, tenant and role. A token sets a password only on a
+  never-activated account created by its own tenant; joining an existing account needs that
+  account's current password (and TOTP code when MFA is on). Wrong passwords count against the
+  token (5 attempts) and the account lockout. Inviting an existing address answers exactly like
+  a new one and adds no membership until the user accepts. Accepting deletes the tenant's other
+  unused tokens for that user.
+- Audit events: `user.login_failed` (reason `bad_credentials`, `locked`, `mfa_failed` or
+  `tenant_inactive`; an unknown address is recorded as an HMAC), `user.locked`,
+  `user.reauth_failed`, `user.mfa_failed`, `user.session_revoked`.
+- Dashboard: password fields have a Show/Hide toggle, new passwords a strength meter, and
+  Settings → Security lists active sessions with an End action.
+
+**API keys and refund limits**
+
+- Key and request-log statements filter on environment themselves instead of relying on RLS,
+  and the test hook rejects statements on `api_keys` and `request_logs` that omit it.
+- A key can be rolled once (`409 state_transition_invalid` after that); the old key's expiry can
+  only shrink.
+- Refund limits are rolling 24-hour totals (see the support refunds bullet in 10.12).
+
+**Provider webhooks and the payment flow**
+
+- Dedupe keys come only from signed content: Razorpay a hash of the signed body (its signed
+  `created_at` is the event time), Cashfree a body hash, PayU a hash of the verified reverse
+  hash (never `mihpayid` or `bank_ref_num`), Adyen `pspReference:eventCode:success` (a
+  notification with more than one item is refused). Keys are kept as tombstones
+  (`inbound_webhook_tombstones`, migration 0012) for max(400 days, the inbound retention); a
+  webhook whose signed time is older than that is acknowledged and dropped.
+- A callback in the same state never replaces a stored provider payment ID, order ID, UTR, RRN
+  or ARN; a different value triggers an inquiry. A success without a provider ID is inquired.
+  A PayU refund without a stored provider ID resolves it through `verify_payment`.
+- The return landing skips terminal attempts and paces inquiries per payment (per process).
+- Hosted pages send `Strict-Transport-Security: max-age=63072000; includeSubDomains`.
+
+**Personal data**
+
+`DELETE /v1/customers/{id}` anonymises the customer, blanks the display value of blocklist
+entries matching its identifiers and writes the audit event in one transaction, then erases the
+copies in batches of 200 (detached from the
+request, at most 10 minutes; repeating the DELETE resumes). Creating a payment, a checkout
+session or a mandate for a customer takes a share lock on the customer row, so an erasure
+either waits for it and then erases what it wrote, or runs first and the create is refused.
+
+| Copy of personal data | Protection | On erasure |
+|---|---|---|
+| `customers` | Encrypted fields, lookup hashes | Cleared; tokens detached; sticky routes dropped |
+| `payments.details_enc` (customer, billing, shipping, browser, IP, VPA) | Tenant DEK | Scrubbed and re-encrypted under the same AAD |
+| `checkout_sessions.customer_enc` | Tenant DEK | Cleared |
+| `idempotency_records` responses | Tenant DEK (`response_enc`); secrets removed | Rewritten without the data |
+| `request_logs.ip` | Clear, 7 days | Browser IPs nulled; merchant-server IPs kept |
+| Mandate set-up operation payloads (VPA) | Tenant DEK | Scrubbed |
+| `blocklist_entries` email, phone, VPA | Keyed hash + mask | Display value blanked; hash kept, so blocks still work |
+| Exports | Tenant DEK, 7 days | Kept until they expire |
+| Dispute evidence, provider-side data | Tenant DEK / provider | Kept |
+
+Reading unmasked personal data (`expand[]=customer_pii`) writes a `customer.pii_read` audit event
+in the same transaction and fails closed.
+
+**Audit log**
+
+- Each row carries a MAC: `0x01 | key version | HMAC-SHA256(audit key, "paymesh-audit-mac-v1"
+  0 version seq hash)`. The audit key is 256 random bits wrapped by the KEK in `audit_keys`
+  (migration 0011; DELETE and TRUNCATE refused by a trigger), so database access alone cannot
+  sign a rewritten row. `buildKEK` registers the KEK (`audit.UseKEK`); `paymesh keys rewrap`
+  re-wraps audit keys; a process that should sign fails closed instead of writing unsigned rows.
+- Verify checks links, hashes, MACs and gaps, and reports MAC-checked, legacy and unsigned rows.
+  If an audit key is lost, Write creates the next version and Verify fails on rows of the lost
+  version.
+- Deleting the newest rows leaves a valid shorter chain, so it is caught against an anchor kept
+  outside the database: `paymesh audit anchor` prints one, `paymesh audit verify --anchor`
+  checks it, and the hourly `audit.anchor` job logs `audit anchor` (sequence, hash and MAC
+  prefixes) for the log pipeline to keep.
+
+**Deployment and supply chain**
+
+- Two database roles: the owner runs migrations; PayMesh runs as an application role without
+  CREATE, superuser or `BYPASSRLS`, which cannot change the audit tables
+  ([database roles](../operations/database-roles.md)). Compose (`db-roles` service), Helm and
+  systemd use separate migration DSNs. Because PostgreSQL checks CREATE on the schema even for
+  `CREATE TABLE IF NOT EXISTS`, the migrator looks `schema_migrations` up first.
+- `paymesh doctor` fails on a superuser or `BYPASSRLS` role, a published pepper, a plain-HTTP
+  Vault address and an audit key the KEK cannot unwrap. It warns when the role owns the tables,
+  when a remote database connection does not verify the server certificate, and when the
+  metrics token is unset. `serve` logs the role and TLS problems once at startup but starts.
+- `PAYMESH_METRICS_TOKEN` protects `/metrics` on api and worker processes (workers now serve it).
+  The Helm ingress sends `/metrics` and `/health/details` to an endpoint-less service.
+- Production refuses the peppers published in this repository (`publishedPeppers`;
+  `TestPublishedPeppersAreDenied` fails when a new example pepper appears anywhere without being
+  added) and a Vault Transit address that is not `https` unless the host is loopback.
+- The shipped Caddy and nginx configurations add security headers only when PayMesh did not set
+  them, and drop client secrets, page tokens, contact values and the Authorization, Cookie,
+  PayMesh-Client-Secret and Referer headers from access logs.
+- CI pins every action by commit SHA (slsa-github-generator by tag, as it requires), the
+  Dockerfile pins base images by digest, an `npm-audit` job covers web/dashboard, web/checkout
+  and sdks/node, and Dependabot watches actions, Go modules, npm and Docker. Trivy is pinned to
+  trivy-action v0.35.0 and trivy v0.69.3 (see GHSA-69fq-xp46-6x23 before moving either).
+- `make compose-up` generates the pepper and both database passwords when it creates `.env`.
+
+**Fuzzing (REQ-SEC-006).** Fifteen targets: JSON decoding (`FuzzDecodeBytes`, now with NUL seeds
+and the invariant that an accepted string holds no NUL), the multipart form parser, the routing
+policy parser, the reconciliation CSV parser, every adapter's webhook parser, and money and
+`Retry-After` parsing in the adapter SDK. The nightly workflow discovers them and runs each for
+30 minutes; `make fuzz` runs them locally.
+
+**Changes clients and operators notice**
+
+- API bodies must be JSON (`415`), and NUL in strings is refused (`400`).
+- An Idempotency-Key retry must repeat the query string too.
+- Test-mode keys cannot manage users or the tenant; only owners and admins create secret keys.
+  A key can be rolled once.
+- Dashboard sessions are shorter, HTTPS sessions from before the upgrade end once, and a locked
+  account gets `429` on re-authentication.
+- Production refuses the published example peppers and a plain-HTTP Vault address; changing the
+  pepper invalidates API keys and peppered passwords.
+- Compose needs `POSTGRES_APP_PASSWORD` and one `docker compose down` (fixed subnet); the
+  Dockerfile no longer takes `GO_VERSION` or `NODE_VERSION`.
+- Blocklist entries' `value` is deprecated (use `value_masked`); Adyen notifications with more
+  than one item are refused.

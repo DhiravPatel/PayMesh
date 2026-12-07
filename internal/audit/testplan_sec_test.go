@@ -94,8 +94,9 @@ func TestAuditChainDetectsModifiedRow(t *testing.T) {
 
 	t.Run("modified row with recomputed hash", func(t *testing.T) {
 		d, _ := seedChain(t, 6)
-		// The attacker edits row 3 and recomputes its hash from row 2's: row 3 verifies, row 4's
-		// prev_hash no longer matches.
+		// The attacker edits row 3 and recomputes its hash from row 2's: row 3's hash verifies,
+		// but not its MAC (the attacker has no audit key), and row 4's prev_hash no longer
+		// matches.
 		var (
 			id, tenant, env, at, aid, action, ot, oid, ip, rid string
 			prev                                               []byte
@@ -125,7 +126,8 @@ func TestAuditChainDetectsModifiedRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := Verify(ctx, d)
-		if err != nil || res.OK || res.BrokenAt != 4 || !strings.Contains(res.Reason, "prev_hash") {
+		if err != nil || res.OK || res.BrokenAt != 3 || !strings.Contains(res.Reason, "MAC mismatch") ||
+			len(res.Problems) < 2 || res.Problems[1].Seq != 4 || !strings.Contains(res.Problems[1].Reason, "prev_hash") {
 			t.Fatalf("recomputed hash not detected: %+v %v", res, err)
 		}
 	})

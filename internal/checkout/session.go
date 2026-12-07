@@ -465,7 +465,10 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 		}
 		if c := p.Customer; c != nil {
 			if c.ID != "" {
-				cu, err := s.engine.Customers.Get(ctx, tx, sc, c.ID)
+				// FOR SHARE holds off a concurrent erasure until this
+				// session row is written, so it cannot link a customer
+				// that is anonymised a moment later.
+				cu, err := s.engine.Customers.GetForShare(ctx, tx, sc, c.ID)
 				if errors.Is(err, customers.ErrNotFound) {
 					return apierr.Param("resource_missing", "customer.id", "no such customer: '%s'", c.ID)
 				}

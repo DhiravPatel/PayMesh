@@ -490,7 +490,9 @@ func (e *Engine) attachCustomer(ctx context.Context, tx db.Tx, s db.Scope, pay *
 		return nil
 	}
 	if cp.ID != "" {
-		c, err := e.Customers.Get(ctx, tx, s, cp.ID)
+		// Share lock: a concurrent erasure either waits for this payment (and then erases its
+		// copy of the details) or has committed (and the customer is refused below).
+		c, err := e.Customers.GetForShare(ctx, tx, s, cp.ID)
 		if errors.Is(err, customers.ErrNotFound) {
 			return apierr.Param("resource_missing", "customer.id", "no such customer: '%s'", cp.ID)
 		}

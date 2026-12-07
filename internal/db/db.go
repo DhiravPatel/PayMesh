@@ -204,6 +204,14 @@ func IsCheckViolation(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "23514"
 }
 
+// IsUnstorableText reports text PostgreSQL cannot store: a NUL character (22021
+// character_not_in_repertoire in text, 22P05 untranslatable_character in jsonb) or a byte
+// sequence invalid in the database encoding.
+func IsUnstorableText(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (pg.Code == "22021" || pg.Code == "22P05")
+}
+
 // ErrNotFound is returned by helpers when no row matches.
 var ErrNotFound = errors.New("not found")
 

@@ -36,7 +36,9 @@ export const auth = {
     api.post<void>('/v1/auth/password', body),
   mfaSetup: () => api.post<T.MfaSetupResponse>('/v1/auth/mfa/setup'),
   mfaEnable: (totp_code: string) => api.post<void>('/v1/auth/mfa/enable', { totp_code }),
-  acceptInvitation: (body: { token: string; password: string }) =>
+  sessions: () => api.get<T.ListResponse<T.DashboardSession>>('/v1/auth/sessions'),
+  revokeSession: (id: string) => api.delete<void>(`/v1/auth/sessions/${enc(id)}`),
+  acceptInvitation: (body: { token: string; password: string; totp_code?: string }) =>
     api.post<void>('/v1/auth/invitations/accept', body, { skipAuthRedirect: true, skipReauth: true }),
 };
 

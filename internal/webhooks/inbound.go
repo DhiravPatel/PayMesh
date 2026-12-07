@@ -130,6 +130,14 @@ func (s *Service) receive(ctx context.Context, providerCode, connID string, in s
 		}
 		return sdk.VerifiedWebhook{}, fmt.Errorf("verify webhook: %w", err)
 	}
+	if s.staleSignedTime(vw) {
+		// Older than any dedupe record kept for it: acknowledged like a duplicate (the provider
+		// stops retrying), never stored or processed.
+		s.inboundDup.Add(1)
+		s.log.Warn("inbound webhook dropped: signed event time is past the dedupe horizon", "provider", c.AdapterCode,
+			"connection_id", c.ID, "tenant_id", c.TenantID, "signed_at", vw.Timestamp)
+		return vw, nil
+	}
 	dup, err := s.store(ctx, c, vw, in)
 	if err != nil {
 		return sdk.VerifiedWebhook{}, err
@@ -249,8 +257,18 @@ func nullable(s string, n int) *string {
 	return &s
 }
 
+// staleSignedTime reports a webhook whose Timestamp is older than the dedupe horizon. Adapters
+// set Timestamp to a signed time when the scheme has one (a signed delivery timestamp, or a
+// signed event time such as Razorpay's created_at) and to the receive time otherwise, so only
+// a signed time can make a webhook stale. Its tombstone may already be gone, so a replay of it
+// could not be told from a first delivery.
+func (s *Service) staleSignedTime(vw sdk.VerifiedWebhook) bool {
+	return !vw.Timestamp.IsZero() && vw.Timestamp.Before(s.now().Add(-s.tombstoneHorizon()))
+}
+
 // store inserts the dedupe row, encrypts body and metadata with the tenant's data key and
-// enqueues processing, atomically. dup reports an existing (connection, dedupe key) row.
+// enqueues processing, atomically. dup reports an existing (connection, dedupe key) row, or a
+// tombstone left by the retention purge for that key (retention.go).
 func (s *Service) store(ctx context.Context, c *registry.Conn, vw sdk.VerifiedWebhook, in sdk.WebhookInput) (bool, error) {
 	sc := c.Scope()
 	key := dedupeKey(vw.DedupeKey, in.RawBody)
@@ -271,7 +289,9 @@ func (s *Service) store(ctx context.Context, c *registry.Conn, vw sdk.VerifiedWe
 		dup = false
 		var id int64
 		err := tx.QueryRow(ctx, `INSERT INTO inbound_webhooks (tenant_id, environment, connection_id, dedupe_key, event_type,
-			provider_event_id, status, received_at) VALUES ($1,$2,$3,$4,$5,$6,'received',$7)
+			provider_event_id, status, received_at) SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, 'received', $7::timestamptz
+			WHERE NOT EXISTS (SELECT 1 FROM inbound_webhook_tombstones t
+				WHERE t.connection_id = $3 AND t.dedupe_key = $4 AND t.tenant_id = $1)
 			ON CONFLICT (connection_id, dedupe_key) DO NOTHING RETURNING id`,
 			sc.TenantID, sc.Environment, c.ID, key, nullable(vw.EventType, 200), nullable(vw.ProviderEventID, 200),
 			in.ReceivedAt).Scan(&id)

@@ -6,6 +6,7 @@ import { describeError, isApiError } from '../api/errors';
 import { useSession } from '../lib/session';
 import { Button } from '../components/Button';
 import { TextField } from '../components/Field';
+import { PasswordField } from '../components/PasswordField';
 import { AuthLayout } from '../layout/AuthLayout';
 
 export default function Login() {
@@ -63,9 +64,8 @@ export default function Login() {
           required
           autoFocus
         />
-        <TextField
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}

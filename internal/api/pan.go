@@ -14,9 +14,10 @@ import (
 // (a Luhn-valid run of 13–19 digits, REQ-PCI-001) and where. JSON bodies are walked
 // structurally: every object key and string value is scanned (digits may be separated by
 // spaces or dashes) and every integer literal of 13–19 digits is checked, so a PAN sent as a
-// number is caught too. Form bodies are scanned per value, text/plain as a whole; other
-// media types (uploads) are not scanned. The returned field is a path such as
-// "metadata.note" or "items[2]"; the value itself is never returned or logged.
+// number is caught too. Form bodies are scanned per value, and any other body as text
+// (multipart uploads never reach this: they are streamed to their handler). The returned
+// field is a path such as "metadata.note" or "items[2]"; the value itself is never returned
+// or logged.
 func FindPAN(mediaType string, body []byte) (field string, found bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -49,10 +50,10 @@ func FindPAN(mediaType string, body []byte) (field string, found bool) {
 				}
 			}
 		}
-	case strings.HasPrefix(mediaType, "text/"):
-		return "", sdk.ContainsPAN(string(trimmed))
 	}
-	return "", false
+	// text/plain, XML, unknown or missing types: a handler might still interpret the bytes, so
+	// the whole body is scanned.
+	return "", sdk.ContainsPAN(string(trimmed))
 }
 
 func walkPAN(v any, path string) (string, bool) {

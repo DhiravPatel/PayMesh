@@ -22,8 +22,16 @@ var subscribedEvents = []string{
 }
 
 // VerifyWebhook checks X-Razorpay-Signature = hex(HMAC-SHA256(raw body, webhook secret))
-// [Verified 2026-12]. The dedupe key is x-razorpay-event-id, unique per event [Verified
-// 2026-12]; when absent the key is a hash of the raw body. No business field is read.
+// [Verified 2026-12].
+//
+// The dedupe key is a hash of the signed raw body. x-razorpay-event-id is unique per event
+// [Verified 2026-12] but it is a header outside the signature: keyed on it, one captured
+// webhook replayed with a new id was stored and processed again. A redelivery carries the
+// same body, so it still dedupes. The header is kept as ProviderEventID for support only.
+//
+// Timestamp is the event's created_at, which the signature covers; the core drops webhooks
+// whose signed time is older than its dedupe horizon (07 §7.1.2). Razorpay sends no signed
+// delivery time, so there is no replay window. No other business field is read.
 func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk.WebhookInput) (sdk.VerifiedWebhook, error) {
 	if conn.Credentials == nil {
 		return sdk.VerifiedWebhook{}, sdk.ErrMissingSecret
@@ -39,15 +47,19 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 	if sig == "" || !sdk.EqualHex(expected, sig) {
 		return sdk.VerifiedWebhook{}, sdk.ErrInvalidSignature
 	}
-	eventID := strings.TrimSpace(in.Headers.Get(headerEventID))
-	dedupe := eventID
-	if dedupe == "" {
-		dedupe = sdk.DedupeHash(Code, string(in.RawBody))
+	at := in.ReceivedAt
+	var head struct {
+		CreatedAt int64 `json:"created_at"`
+	}
+	if json.Unmarshal(in.RawBody, &head) == nil {
+		if t := unixTime(head.CreatedAt); !t.IsZero() {
+			at = t
+		}
 	}
 	return sdk.VerifiedWebhook{
-		DedupeKey:       dedupe,
-		ProviderEventID: eventID,
-		Timestamp:       in.ReceivedAt,
+		DedupeKey:       sdk.DedupeHash(Code, string(in.RawBody)),
+		ProviderEventID: strings.TrimSpace(in.Headers.Get(headerEventID)),
+		Timestamp:       at,
 		RawBody:         in.RawBody,
 		Headers:         in.Headers,
 	}, nil

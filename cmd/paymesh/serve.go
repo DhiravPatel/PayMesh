@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"github.com/paymesh/paymesh/internal/admin"
 	"github.com/paymesh/paymesh/internal/analytics"
 	"github.com/paymesh/paymesh/internal/api"
+	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/checkout"
 	"github.com/paymesh/paymesh/internal/config"
@@ -33,6 +35,7 @@ import (
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/jobs"
+	"github.com/paymesh/paymesh/internal/metrics"
 	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/ratelimit"
 	"github.com/paymesh/paymesh/internal/recon"
@@ -333,8 +336,8 @@ func (s *stack) apiServer() (*api.Server, error) {
 	cfg := api.Config{
 		DB:          d,
 		Keys:        auth.NewKeys(d, pep),
-		Users:       &auth.Users{DB: d, EncryptMFA: enc, DecryptMFA: dec},
-		Idempotency: &idempotency.Store{DB: d, Retention: s.c.IdempotencyRetention},
+		Users:       &auth.Users{DB: d, EncryptMFA: enc, DecryptMFA: dec, IdleTimeout: s.c.SessionIdleTimeout, MaxAge: s.c.SessionMaxAge, Pepper: s.c.SecretPepper, Breach: auth.NewBreachChecker(s.c.PasswordBreachCheck, s.log)},
+		Idempotency: &idempotency.Store{DB: d, Retention: s.c.IdempotencyRetention, Sealer: s.v},
 		Payments:    s.eng,
 		Tenants:     s.tenants,
 		Sandbox:     s.sbx,
@@ -375,6 +378,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 		}
 	}
 	cfg.ApplyConfig(s.c)
+	cfg.MetricsToken = s.c.MetricsToken
 	return api.New(cfg)
 }
 
@@ -400,6 +404,10 @@ func (s *stack) worker() *jobs.Runner {
 	s.retain.Register(r)
 	// Idle rows of the shared rate-limit store (PAYMESH_RATE_LIMIT_STORE=postgres), every minute.
 	ratelimit.Register(r, s.d, s.log)
+	audit.Register(r, s.d, s.log) // hourly "audit anchor" log line: an off-database anchor (09 §9.4)
+	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
+	// hashes plus a mask, hourly until none is left.
+	risk.Register(r, s.d, pepper(s.c, s.kek), s.log)
 	// Previous secret versions (credential and webhook-secret rotation overlap) are destroyed
 	// once their overlap ends (09 §9.1.4).
 	r.Handle("vault.expire_previous", time.Minute, func(ctx context.Context, _ *jobs.Job) error {
@@ -435,6 +443,7 @@ func serve(ctx context.Context, c *config.Config) error {
 	if st.Problem != "" {
 		log.Warn("licence problem", "problem", st.Problem)
 	}
+	warnDatabaseSecurity(ctx, c, s.d, log)
 
 	runCtx, cancelRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelRun()
@@ -563,6 +572,9 @@ func workerHealth(s *stack) http.Handler {
 		}
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
+	// Workers export their own job, delivery and outbox metrics: the Helm ServiceMonitor scrapes
+	// every api and worker pod.
+	mux.Handle("GET /metrics", metricsHandler(s.c.MetricsToken))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/health/") {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -571,4 +583,23 @@ func workerHealth(s *stack) http.Handler {
 		http.NotFound(w, r)
 	})
 	return mux
+}
+
+// metricsHandler serves this process's Prometheus registry. With PAYMESH_METRICS_TOKEN set the
+// scrape must send "Authorization: Bearer <token>", compared in constant time like the API
+// listener's /metrics.
+func metricsHandler(token string) http.Handler {
+	h := metrics.Default.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if token != "" {
+			got := strings.TrimSpace(r.Header.Get("Authorization"))
+			if len(got) <= 7 || !strings.EqualFold(got[:7], "bearer ") ||
+				subtle.ConstantTimeCompare([]byte(strings.TrimSpace(got[7:])), []byte(token)) != 1 {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
+				http.Error(w, "metrics require the configured bearer token", http.StatusUnauthorized)
+				return
+			}
+		}
+		h.ServeHTTP(w, r)
+	})
 }

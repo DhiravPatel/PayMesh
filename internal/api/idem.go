@@ -17,6 +17,12 @@ import (
 // maxStoredResponse bounds the response body kept for replay.
 const maxStoredResponse = 4 << 20
 
+// checkoutKeyPrefix namespaces the Idempotency-Keys of checkout client-secret callers. A
+// merchant's own key cannot collide: API keys are stored as sent, and this prefix contains ":"
+// after a session id, which no merchant key can produce for another session's id by accident
+// and which only matters within the tenant's own namespace anyway.
+const checkoutKeyPrefix = "cs:"
+
 // releasable lists 4xx statuses that mean "the request was refused before doing anything":
 // the key is released so the client may correct the request and reuse it. Other 4xx results
 // (409 state conflicts, 422 business errors, 402 declines) are deterministic outcomes and are
@@ -49,9 +55,15 @@ func (s *Server) idempotent(w http.ResponseWriter, r *http.Request, st *reqState
 		return
 	}
 	sc := db.Scope{TenantID: p.TenantID, Environment: p.Environment}
+	if p.Kind == auth.KindCheckout {
+		// A checkout client secret is held by an anonymous browser: its keys live in their own
+		// namespace per session, so it can neither take a merchant's key before the merchant
+		// uses it nor learn from the replies which keys the merchant has used (B-1).
+		key = checkoutKeyPrefix + p.CheckoutSessionID + ":" + key
+	}
 	ctx := r.Context()
 	path := r.URL.Path
-	hash := idempotency.RequestHash(r.Method, path, body)
+	hash := idempotency.RequestHash(r.Method, hashTarget(r, p), body)
 	res, err := s.cfg.Idempotency.Begin(ctx, sc, key, r.Method, path, hash)
 	if err != nil {
 		httpx.Error(w, r, err)
@@ -113,6 +125,23 @@ func (s *Server) idempotent(w http.ResponseWriter, r *http.Request, st *reqState
 			httpx.Logger(ctx).Error("idempotency: storing response failed", "error", err)
 		}
 	}
+}
+
+// hashTarget is the request target the idempotency hash covers. It is the path, plus, when
+// the request has a query, the query and whether the caller may see unmasked customer data: a
+// response can depend on both (expand[]=customer_pii), and a replay must only go to a caller who
+// would have received the same response (a key without customers:read_pii replaying another
+// caller's expanded customer gets idempotency_key_reused, not the personal data). Requests
+// without a query hash as before, so records stored by older versions still replay.
+func hashTarget(r *http.Request, p *auth.Principal) string {
+	if r.URL.RawQuery == "" {
+		return r.URL.Path
+	}
+	pii := "0"
+	if p.Can(auth.ScopeCustomersPII) {
+		pii = "1"
+	}
+	return r.URL.Path + "?" + r.URL.RawQuery + "\x00pii=" + pii
 }
 
 func (s *Server) releaseKey(ctx context.Context, sc db.Scope, key string) {
@@ -296,17 +325,22 @@ func (c *captureWriter) Flush() {
 func (c *captureWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // unreplayableFields are top-level response fields that are shown once and never stored for
-// replay: API key secrets (REQ-AUTH-001 "shown once") and invitation links. A replay returns
-// the object without them; the client that lost the original response rolls the key or
-// re-sends the invitation instead.
-var unreplayableFields = []string{"secret", "invite_url"}
+// replay: API key secrets (REQ-AUTH-001 "shown once"), invitation links and checkout session
+// client secrets (the session stores only a hash of its secret; a stored response would keep a
+// usable one in plaintext). A replay returns the object without them, and a "url" that embeds
+// the client secret loses its query; the client that lost the original response rolls the
+// key, re-sends the invitation or creates a new checkout session instead.
+var unreplayableFields = []string{"secret", "invite_url", "client_secret"}
+
+// secretQuery marks a URL that carries a checkout client secret.
+const secretQuery = "client_secret="
 
 // scrubStored removes unreplayableFields from a stored JSON object response.
 func scrubStored(b []byte) []byte {
 	if len(b) == 0 || b[0] != '{' {
 		return b
 	}
-	found := false
+	found := bytes.Contains(b, []byte(secretQuery))
 	for _, f := range unreplayableFields {
 		if bytes.Contains(b, []byte(`"`+f+`"`)) {
 			found = true
@@ -325,6 +359,14 @@ func scrubStored(b []byte) []byte {
 			delete(m, f)
 			changed = true
 		}
+	}
+	var u string
+	if raw, ok := m["url"]; ok && json.Unmarshal(raw, &u) == nil && strings.Contains(u, secretQuery) {
+		if i := strings.IndexByte(u, '?'); i >= 0 {
+			u = u[:i]
+		}
+		m["url"], _ = json.Marshal(u)
+		changed = true
 	}
 	if !changed {
 		return b

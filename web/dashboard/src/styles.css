@@ -1078,6 +1078,54 @@ select.input {
   min-height: 5rem;
   resize: vertical;
 }
+/* Password inputs: a show/hide toggle inside the control, and a strength meter below it. */
+.password-input {
+  position: relative;
+}
+.password-input .input {
+  padding-right: 4.2rem;
+}
+.password-input__toggle {
+  position: absolute;
+  top: 50%;
+  right: 0.35rem;
+  transform: translateY(-50%);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.18rem 0.55rem;
+  cursor: pointer;
+}
+.password-input__toggle:hover {
+  background: var(--primary-soft);
+}
+.password-input__toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-ring);
+  border-color: var(--primary);
+}
+.password-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.password-meter__bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.password-meter__bar span {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+}
+.password-meter__bar span.is-on {
+  background: var(--primary);
+}
 /* Only the control is monospaced; its label and hint keep the interface font. */
 .mono-input .input,
 .input.mono-input,

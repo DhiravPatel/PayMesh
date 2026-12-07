@@ -21,6 +21,8 @@ Environment=PAYMESH_HTTP_ADDR=127.0.0.1:8081
 Environment=PAYMESH_DATA_DIR=/var/lib/paymesh
 Environment=PAYMESH_KEK_PROVIDER=file
 Environment=PAYMESH_MASTER_KEY_FILE=/etc/paymesh/master.key
+# The schema owner's credentials are for paymesh-migrate only (see paymesh-api.service).
+InaccessiblePaths=-/etc/paymesh/paymesh-migrate.env
 ExecStart=/usr/local/bin/paymesh serve worker
 Restart=on-failure
 RestartSec=5s

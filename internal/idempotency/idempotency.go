@@ -50,7 +50,27 @@ type Store struct {
 	// Lock is how long an in-progress record blocks concurrent requests before it is considered
 	// abandoned by a crashed process.
 	Lock time.Duration
+	// Sealer, when set (*vault.Vault in production), encrypts stored responses with the
+	// tenant's data key: replays can hold customer data, which must not sit in the database in
+	// plaintext (09 §9.2). Without one, bodies are stored as before (tests, tools).
+	Sealer Sealer
 }
+
+// Sealer is field encryption bound to a tenant scope (*vault.Vault).
+type Sealer interface {
+	EncryptField(ctx context.Context, tx db.Tx, s db.Scope, table, id, column string, plaintext []byte) ([]byte, error)
+	DecryptField(ctx context.Context, tx db.Tx, s db.Scope, table, id, column string, blob []byte) ([]byte, error)
+}
+
+// SealTable and SealColumn are the field encryption coordinates of a stored response (the AAD
+// also binds tenant, environment and the key as row id). They name the real table and column,
+// as vault.EncryptedColumns lists them, so DEK rotation re-encrypts stored responses and keeps
+// their DEK version until none is left. Code that rewrites stored responses (customer erasure)
+// must use the same ones.
+const (
+	SealTable  = "idempotency_records"
+	SealColumn = "response_enc"
+)
 
 // RequestHash canonicalises method + path + body (object keys sorted, whitespace removed).
 func RequestHash(method, path string, body []byte) []byte {
@@ -100,20 +120,20 @@ func (s *Store) Begin(ctx context.Context, sc db.Scope, key, method, path string
 		var storedHash []byte
 		var state string
 		var status *int
-		var body []byte
+		var body, sealed []byte
 		var resource *string
 		var lockedUntil *time.Time
 		var expired bool
-		err = tx.QueryRow(ctx, `SELECT request_hash, state, response_status, response_body, resource_id, locked_until, expires_at < now()
+		err = tx.QueryRow(ctx, `SELECT request_hash, state, response_status, response_body, response_enc, resource_id, locked_until, expires_at < now()
 			FROM idempotency_records WHERE tenant_id = $1 AND environment = $2 AND key = $3 FOR UPDATE`,
-			sc.TenantID, sc.Environment, key).Scan(&storedHash, &state, &status, &body, &resource, &lockedUntil, &expired)
+			sc.TenantID, sc.Environment, key).Scan(&storedHash, &state, &status, &body, &sealed, &resource, &lockedUntil, &expired)
 		if err != nil {
 			return err
 		}
 		if expired {
 			// Past retention: treat as a fresh key.
 			_, err := tx.Exec(ctx, `UPDATE idempotency_records SET request_hash = $4, method = $5, path = $6, state = 'in_progress',
-				response_status = NULL, response_body = NULL, resource_id = NULL, locked_until = now() + $7::interval,
+				response_status = NULL, response_body = NULL, response_enc = NULL, resource_id = NULL, locked_until = now() + $7::interval,
 				created_at = now(), expires_at = now() + $8::interval
 				WHERE tenant_id = $1 AND environment = $2 AND key = $3`,
 				sc.TenantID, sc.Environment, key, hash, method, path, interval(lock), interval(ret))
@@ -131,6 +151,17 @@ func (s *Store) Begin(ctx context.Context, sc db.Scope, key, method, path string
 			res.Outcome = Replay
 			if status != nil {
 				res.Status = *status
+			}
+			if sealed != nil {
+				if s.Sealer == nil {
+					return errors.New("idempotency: stored response is encrypted but no sealer is configured")
+				}
+				plain, err := s.Sealer.DecryptField(ctx, tx, sc, SealTable, key, SealColumn, sealed)
+				if err != nil {
+					return err
+				}
+				res.Body = plain
+				return nil
 			}
 			res.Body = storedBody(body)
 			return nil
@@ -168,9 +199,17 @@ func AttachResource(ctx context.Context, tx db.Tx, sc db.Scope, key, resourceID 
 // Complete stores the final response.
 func (s *Store) Complete(ctx context.Context, sc db.Scope, key string, status int, body []byte, resourceID string) error {
 	return s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		plain, sealed := jsonOrNull(body), []byte(nil)
+		if s.Sealer != nil && plain != nil {
+			var err error
+			if sealed, err = s.Sealer.EncryptField(ctx, tx, sc, SealTable, key, SealColumn, body); err != nil {
+				return err
+			}
+			plain = nil
+		}
 		_, err := tx.Exec(ctx, `UPDATE idempotency_records SET state = 'completed', response_status = $4, response_body = $5,
-			resource_id = COALESCE(NULLIF($6,''), resource_id), locked_until = NULL
-			WHERE tenant_id = $1 AND environment = $2 AND key = $3`, sc.TenantID, sc.Environment, key, status, jsonOrNull(body), resourceID)
+			response_enc = $6, resource_id = COALESCE(NULLIF($7,''), resource_id), locked_until = NULL
+			WHERE tenant_id = $1 AND environment = $2 AND key = $3`, sc.TenantID, sc.Environment, key, status, plain, sealed, resourceID)
 		return err
 	})
 }

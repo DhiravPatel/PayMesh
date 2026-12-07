@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
@@ -105,9 +107,22 @@ func TestReturnLandingRunsInquiryWithoutWebhook(t *testing.T) {
 	if got, _ := h.e.Get(h.ctx, h.s, p.ID, payments.Expand{}); got.Status != "requires_customer_action" {
 		t.Fatalf("payment moved by a forged return: %s", got.Status)
 	}
+	// The URL needs no credential: repeated landings within 10 s ask the provider at most once.
+	before = inquiries()
+	for range 5 {
+		u, raw = land("")
+		checkRedirect(u, raw, "requires_customer_action")
+	}
+	if inquiries() != before {
+		t.Fatalf("repeated landings ran %d inquiries", inquiries()-before)
+	}
 
-	// The customer completes the provider page; the provider's webhook has not arrived.
+	// The customer completes the provider page; the provider's webhook has not arrived. The
+	// landing comes after the 10 s window.
 	h.sim(p.ID, "approve")
+	var shift atomic.Int64
+	h.e.Now = func() time.Time { return time.Now().Add(time.Duration(shift.Load())) }
+	shift.Store(int64(11 * time.Second))
 	before = inquiries()
 	u, raw = land("")
 	if inquiries() <= before {
@@ -131,5 +146,15 @@ func TestReturnLandingRunsInquiryWithoutWebhook(t *testing.T) {
 	}
 	if evs := h.events(p.ID); !slices.Contains(evs, "payment.succeeded") {
 		t.Fatalf("events %v", evs)
+	}
+	// A final payment is never inquired again from the return URL, whatever the window.
+	before = inquiries()
+	for i := range 3 {
+		shift.Store(int64(time.Duration(i+2) * 11 * time.Second))
+		u, raw = land("")
+		checkRedirect(u, raw, "succeeded")
+	}
+	if inquiries() != before {
+		t.Fatalf("landings on a succeeded payment ran %d inquiries", inquiries()-before)
 	}
 }

@@ -61,6 +61,24 @@ type RoutePolicy struct {
 	CORS bool
 	// NoRateLimit exempts the route from the per-tenant API rate limit.
 	NoRateLimit bool
+	// SameOrigin refuses cross-site browser requests (Sec-Fetch-Site: cross-site, or an Origin
+	// that is not this server). It guards the unauthenticated endpoints that set or clear the
+	// session cookie, where a cross-site form could otherwise sign a victim in to an account
+	// the attacker controls (login CSRF) or sign them out.
+	SameOrigin bool
+	// Public limits callers that are not authenticated to a tenant, per client IP or per path
+	// value: it bounds what an anonymous caller can make PayMesh do (open checkout sessions, ask
+	// providers for a status, store webhooks). See publicLimits.
+	Public []PublicLimit
+}
+
+// PublicLimit is one token bucket of an unauthenticated route.
+type PublicLimit struct {
+	// By is "ip" (the client address, httpx.ClientIP: configure PAYMESH_TRUSTED_PROXIES behind a
+	// proxy, or every client shares the proxy's bucket) or the name of a path wildcard of the
+	// route ("token", "connection_id"), which bounds one object whoever calls.
+	By    string
+	Limit RateLimit
 }
 
 // IdempotencyAllowlist lists the mutating POST routes on which Idempotency-Key is optional
@@ -88,6 +106,25 @@ var clientSecretRoutes = []string{
 	"POST /v1/checkout/sessions/{id}/otp",
 }
 
+// publicLimits bound the hosted pages (no API authentication). A customer's real use is a few
+// page loads, one session per payment link visit, one return from the provider and status polls
+// (page.js, every few seconds); the per-object buckets stop one link or attempt from being
+// driven at volume from many addresses.
+var publicLimits = map[string][]PublicLimit{
+	// Opening a checkout session from a payment link creates rows: 10 a minute per address
+	// (burst 20) and 1 a second per link (burst 30).
+	"POST /pay/{token}": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "token", Limit: RateLimit{Rate: 1, Burst: 30}}},
+	// The provider return asks the provider for the status: once a second per address (burst
+	// 30) and one every 5 s per attempt (burst 5).
+	"GET /checkout/return/{attempt_id}": {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 30}}, {By: "attempt_id", Limit: RateLimit{Rate: 0.2, Burst: 5}}},
+	// The hosted form post starts a payment.
+	"POST /checkout/{cs_id}/pay":            {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 20}}},
+	"GET /pay/{token}":                      {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
+	"GET /checkout/{cs_id}":                 {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
+	"GET /checkout/pay/{payment_id}":        {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
+	"GET /checkout/pay/{payment_id}/status": {{By: "ip", Limit: RateLimit{Rate: 10, Burst: 100}}},
+}
+
 // builtinPolicies are the non-default policies, keyed by normalised pattern.
 func builtinPolicies() map[string]RoutePolicy {
 	m := map[string]RoutePolicy{}
@@ -105,15 +142,26 @@ func builtinPolicies() map[string]RoutePolicy {
 		m[normalizePattern(p)] = pol
 	}
 	// Dashboard authentication (no Idempotency-Key: these are not merchant API mutations).
-	m[normalizePattern("POST /v1/auth/login")] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true}
-	m[normalizePattern("POST /v1/auth/invitations/accept")] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true}
-	m[normalizePattern("POST /v1/auth/logout")] = RoutePolicy{Auth: AuthOptional, Idempotency: IdemNone, NoRateLimit: true}
+	// Login, invitation acceptance and logout set or clear the session cookie without a CSRF
+	// token, so they refuse cross-site requests (and non-JSON bodies, like every /v1 route).
+	m[normalizePattern("POST /v1/auth/login")] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
+	m[normalizePattern("POST /v1/auth/invitations/accept")] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
+	m[normalizePattern("POST /v1/auth/logout")] = RoutePolicy{Auth: AuthOptional, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
 	for _, p := range []string{"GET /v1/auth/session", "POST /v1/auth/reauth", "POST /v1/auth/password",
-		"POST /v1/auth/mfa/setup", "POST /v1/auth/mfa/enable"} {
+		"POST /v1/auth/mfa/setup", "POST /v1/auth/mfa/enable", "GET /v1/auth/sessions", "DELETE /v1/auth/sessions/{id}"} {
 		m[normalizePattern(p)] = RoutePolicy{Auth: AuthSession, Idempotency: IdemNone, NoRateLimit: true}
 	}
 	// Provider webhooks: public, provider-authored bodies with their own 1 MiB limit.
-	m[normalizePattern("POST /hooks/{provider_code}/{connection_id}")] = RoutePolicy{Auth: AuthNone, BodyLimit: -1, SkipPAN: true}
+	// The per-connection bucket bounds the storage and jobs a replayed or flooded webhook URL can
+	// cause; it is far above any provider's delivery rate, including retry bursts after an outage
+	// (a refused delivery is retried by the provider).
+	m[normalizePattern("POST /hooks/{provider_code}/{connection_id}")] = RoutePolicy{Auth: AuthNone, BodyLimit: -1, SkipPAN: true,
+		Public: []PublicLimit{{By: "connection_id", Limit: RateLimit{Rate: 100, Burst: 1000}}}}
+	for p, lims := range publicLimits {
+		pol := m[normalizePattern(p)]
+		pol.Public = lims
+		m[normalizePattern(p)] = pol
+	}
 	// Health details: admin principal (checked by the handler) or a config flag.
 	m[normalizePattern("GET /health/details")] = RoutePolicy{Auth: AuthOptional, NoRateLimit: true}
 	return m

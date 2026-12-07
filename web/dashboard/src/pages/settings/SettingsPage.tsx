@@ -4,11 +4,12 @@ import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { audit, auth, exportsApi, license, users } from '../../api/endpoints';
 import { useCursorList } from '../../api/pagination';
-import type { AuditEvent, AuditVerifyResult, DataExport, MfaSetupResponse, Tenant, User } from '../../api/types';
+import type { AuditEvent, AuditVerifyResult, DashboardSession, DataExport, MfaSetupResponse, Tenant, User } from '../../api/types';
 import { Badge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { CheckboxGroup, SelectField, TextAreaField, TextField } from '../../components/Field';
+import { PasswordField } from '../../components/PasswordField';
 import { Callout, CopyButton, DescriptionList, JsonViewer, Mono, PageHeader, SecretOnceDialog, Section } from '../../components/Misc';
 import { EmptyState, ErrorState, Loading, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
@@ -102,7 +103,7 @@ function UsersTab() {
   const create = useApiMutation({
     fn: (b: { email: string; role: string }, key) => users.invite(b, key),
     invalidate: [['users']],
-    successMessage: (u: User) => (u.invite_url ? `Invitation created for ${u.email}.` : `${u.email} was added to this account.`),
+    successMessage: (u: User) => `Invitation created for ${u.email}.`,
     onSuccess: (u: User) => {
       setInviting(false);
       setInvite({ email: '', role: 'developer' });
@@ -174,7 +175,7 @@ function UsersTab() {
             { header: 'Status', cell: (u) => <StatusBadge status={u.status} /> },
             { header: '2FA', cell: (u) => (u.mfa_enabled ? <Badge tone="success">Enabled</Badge> : <Badge tone="warning">Off</Badge>) },
             {
-              header: 'Refund limit',
+              header: 'Refund limit per 24 hours',
               cell: (u) => {
                 if (u.role !== 'support') return <span className="muted">—</span>;
                 const shown = u.refund_limit != null ? formatMoney(u.refund_limit, currency) : <Badge tone="warning">Not set (cannot refund)</Badge>;
@@ -224,8 +225,9 @@ function UsersTab() {
         secret={invited?.invite_url}
         description={
           <>
-            Send this link to <strong>{invited?.email}</strong> over a channel you trust. It lets them choose a password and join as{' '}
-            <strong>{humanize(invited?.role)}</strong>, and it expires in 72 hours.
+            Send this link to <strong>{invited?.email}</strong> over a channel you trust. The link lets them join as{' '}
+            <strong>{humanize(invited?.role)}</strong>, with a new password, or with their existing PayMesh password if they already have an
+            account. It expires in 72 hours.
           </>
         }
       />
@@ -244,10 +246,11 @@ function UsersTab() {
           </p>
         }
       />
-      <Dialog open={limitFor !== null} onClose={() => setLimitFor(null)} title="Refund limit" size="sm" busy={setLimit.isPending}>
+      <Dialog open={limitFor !== null} onClose={() => setLimitFor(null)} title="Refund limit per 24 hours" size="sm" busy={setLimit.isPending}>
         <form className="form" onSubmit={submitLimit} noValidate>
           <p>
-            The largest single refund <strong>{limitFor?.email}</strong> may issue. A support user without a limit cannot refund at all.
+            The most <strong>{limitFor?.email}</strong> may refund in any 24 hours, all their refunds added up (failed and cancelled refunds do
+            not count). A support user without a limit cannot refund at all.
           </p>
           <TextField
             label={`Limit${currency ? ` (${currency})` : ''}`}
@@ -255,7 +258,7 @@ function UsersTab() {
             value={limitInput}
             onChange={(e) => setLimitInput(e.target.value)}
             error={limitError}
-            hint="Compared with each refund's amount in minor units; for a payment in another currency the same number of minor units applies. Changing it requires recent re-authentication and is audited."
+            hint="A new refund is refused when it would take their refunds of the last 24 hours in its currency above this amount (in minor units: for a payment in another currency the same number of minor units applies). Changing it requires recent re-authentication and is audited."
             required
             autoFocus
           />
@@ -448,14 +451,15 @@ function SecurityTab() {
       auth.session().then(establish, () => undefined);
     },
   });
-  const pwError = pw.next && pw.next.length < 12 ? 'Use at least 12 characters' : pw.confirm && pw.confirm !== pw.next ? 'Passwords do not match' : null;
+  const pwChars = [...pw.next].length;
+  const pwError = pw.next && pwChars < 12 ? 'Use at least 12 characters' : pwChars > 128 ? 'Use at most 128 characters' : pw.confirm && pw.confirm !== pw.next ? 'Passwords do not match' : null;
   return (
     <div className="grid-2">
       <Section title="Change password" id="sec-pw">
         <form className="form" onSubmit={(e) => { e.preventDefault(); if (!pwError) change.mutate({ current_password: pw.current, new_password: pw.next }); }}>
-          <TextField label="Current password" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required />
-          <TextField label="New password" type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required minLength={12} />
-          <TextField label="Confirm new password" type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required error={pwError} />
+          <PasswordField label="Current password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required />
+          <PasswordField label="New password" autoComplete="new-password" meter value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required minLength={12} />
+          <PasswordField label="Confirm new password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required error={pwError} />
           <div className="form-actions">
             <Button type="submit" variant="primary" loading={change.isPending} disabled={Boolean(pwError) || !pw.current || !pw.next}>
               Change password
@@ -498,6 +502,60 @@ function SecurityTab() {
   );
 }
 
+/** The signed-in user's own dashboard sessions; any other than this one can be signed out. */
+function ActiveSessions() {
+  const q = useQuery({ queryKey: ['auth-sessions'], queryFn: () => auth.sessions() });
+  const [revoking, setRevoking] = useState<DashboardSession | null>(null);
+  const revoke = useApiMutation({
+    fn: (id: string) => auth.revokeSession(id),
+    invalidate: [['auth-sessions']],
+    silentError: true,
+    successMessage: 'Session signed out.',
+  });
+  const rows = q.data?.data ?? [];
+  return (
+    <Section title="Active sessions" id="sec-sessions">
+      <p className="muted">Where you are signed in to the dashboard. Sign out any session you do not recognise, then change your password.</p>
+      <QueryState query={q} isEmpty={rows.length === 0} empty={<EmptyState title="No active sessions" />}>
+        <Table
+          caption="Active sessions"
+          captionHidden
+          rows={rows}
+          rowKey={(s) => s.id}
+          columns={[
+            { header: 'Signed in', cell: (s) => <>{formatDateTime(s.created_at)}{s.current && <> <Badge tone="info">This session</Badge></>}</> },
+            { header: 'Last active', cell: (s) => formatDateTime(s.last_seen_at) },
+            { header: 'IP address', cell: (s) => (s.ip ? <Mono>{s.ip}</Mono> : <span className="muted">—</span>) },
+            { header: 'Browser', cell: (s) => <span className="small break">{s.user_agent || '—'}</span>, priority: 'low' },
+            {
+              header: <span className="sr-only">Actions</span>,
+              cell: (s) =>
+                s.current ? null : (
+                  <Button size="sm" variant="danger" onClick={() => setRevoking(s)} aria-label={`Sign out the session signed in ${formatDateTime(s.created_at)}`}>
+                    Sign out
+                  </Button>
+                ),
+            },
+          ]}
+        />
+      </QueryState>
+      <ConfirmDialog
+        open={revoking !== null}
+        onClose={() => setRevoking(null)}
+        title="Sign out session"
+        confirmLabel="Sign out session"
+        onConfirm={() => revoke.mutateAsync(revoking!.id)}
+        effect={
+          <p>
+            The session signed in {revoking ? formatDateTime(revoking.created_at) : ''}
+            {revoking?.ip ? <> from <Mono>{revoking.ip}</Mono></> : null} ends immediately. Whoever uses it must sign in again.
+          </p>
+        }
+      />
+    </Section>
+  );
+}
+
 export default function SettingsPage() {
   const { tab = 'tenant' } = useParams();
   const navigate = useNavigate();
@@ -515,7 +573,7 @@ export default function SettingsPage() {
           { id: 'audit', label: 'Audit log', content: <AuditTab /> },
           { id: 'exports', label: 'Data export', content: <ExportsTab /> },
           { id: 'license', label: 'Licence', content: <LicenseTab /> },
-          { id: 'security', label: 'Security', content: <SecurityTab /> },
+          { id: 'security', label: 'Security', content: <><SecurityTab /><ActiveSessions /></> },
         ]}
       />
     </>

@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 #
 # PayMesh container image (spec 15.4): static Go binary on distroless, non-root, read-only-root-FS friendly.
 #
@@ -15,15 +15,16 @@
 #   * writable paths: /tmp (mount a tmpfs) and PAYMESH_DATA_DIR=/var/lib/paymesh (mount a volume);
 #     everything else can be read-only (`docker run --read-only`, Kubernetes readOnlyRootFilesystem);
 #   * listens on PAYMESH_HTTP_ADDR=:8080; health: /health/live, /health/ready; metrics: /metrics.
-
-ARG GO_VERSION=1.26.11
-ARG NODE_VERSION=22
+#
+# Base images are pinned by digest (multi-arch index) as well as tag: a re-pushed tag cannot change the build.
+# Dependabot (.github/dependabot.yml, ecosystem docker) proposes new tags and digests. To change the Go or Node
+# version, edit the tag and the digest together (`docker buildx imagetools inspect golang:<tag>`).
 
 # ---------------------------------------------------------------------------------------------
 # Stage 1: web assets (dashboard SPA and checkout.js), built only when their package.json exists.
 # The resulting dist/ directories are embedded into the Go binary by the core.
 # ---------------------------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 WORKDIR /src
 COPY web/ web/
 RUN --mount=type=cache,target=/root/.npm \
@@ -42,7 +43,7 @@ RUN --mount=type=cache,target=/root/.npm \
 # ---------------------------------------------------------------------------------------------
 # Stage 2: Go build (cross-compiled for the target platform, no cgo).
 # ---------------------------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -68,7 +69,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # ---------------------------------------------------------------------------------------------
 # Stage 3: runtime.
 # ---------------------------------------------------------------------------------------------
-FROM gcr.io/distroless/static:nonroot
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 ARG VERSION=dev
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="PayMesh" \

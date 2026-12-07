@@ -12,8 +12,12 @@ ticket, client-side code).
 
 ## Severity
 
-- SEV-1 for live secret keys with `refunds:write` or admin scopes.
-- SEV-2 for test keys or narrowly scoped restricted keys.
+- SEV-1 for live secret keys with `refunds:write` or admin scopes. A live secret key can also
+  invite users and change roles and tenant settings, so treat it as an account takeover until the
+  recovery review below is done.
+- SEV-2 for test keys or narrowly scoped restricted keys. Test-mode keys cannot create, change or
+  remove users or change tenant settings (both apply to live too), and only owners and admins can
+  create secret keys, so a test key cannot be turned into live access.
 
 ## Immediate containment
 
@@ -40,10 +44,23 @@ ticket, client-side code).
 
 1. Audit the key's API log for the exposure window: refunds created, customer reads (especially
    `expand[]=customer_pii`), connection or webhook endpoint changes.
-2. Reverse damage: cancel pending refunds where possible (`POST /v1/refunds/{id}/cancel`), remove
+2. Review users and keys the leaked key created. In the audit log, filter on the key as actor
+   (`GET /v1/admin/audit_events?actor=<key id>`) for `user.invited`, `user.role_changed`,
+   `user.refund_limit_changed`, `user.removed`, `tenant.updated` and `api_key.created`. In the key
+   list (`GET /v1/admin/api_keys?environment=live` and `test`), look for keys whose `created_by`
+   is the leaked key's id.
+   - Remove every user it invited (`DELETE /v1/admin/users/{id}`, with the id from the
+     `user.invited` event): this cancels a pending invitation, or removes the member if it was
+     accepted. Undo role and refund-limit changes (`PATCH /v1/admin/users/{id}`).
+   - Revoke every key it created (`DELETE /v1/admin/api_keys/{id}`), and roll keys it may have
+     seen.
+   - Revert tenant settings it changed (`tenant.updated` details list the fields).
+   - Test-mode keys cannot make these user or tenant changes, so for a leaked test key only the
+     keys it created need this review.
+3. Reverse damage: cancel pending refunds where possible (`POST /v1/refunds/{id}/cancel`), remove
    attacker-added webhook endpoints (`DELETE /v1/admin/webhook_endpoints/{id}`), rotate webhook
    secrets if endpoints were viewed.
-3. Remove the key from the leak location (and from git history).
+4. Remove the key from the leak location (and from git history).
 
 ## Reconciliation
 

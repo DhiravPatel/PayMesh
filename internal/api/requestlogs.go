@@ -56,7 +56,11 @@ func (s *Server) listRequestLogs(w http.ResponseWriter, r *http.Request) error {
 		args = append(args, v)
 		where = append(where, fmt.Sprintf(cond, len(args)))
 	}
-	add("l.tenant_id = $%d", httpx.Scope(r).TenantID)
+	// Tenant and environment predicates in the query itself, not only row-level security (which
+	// a superuser or BYPASSRLS connection skips): a test credential never sees live logs.
+	sc := httpx.Scope(r)
+	add("l.tenant_id = $%d", sc.TenantID)
+	add("l.environment = $%d", sc.Environment)
 	if v := q.Get("request_id"); v != "" {
 		add("l.id = $%d", v)
 	}
@@ -93,7 +97,7 @@ func (s *Server) listRequestLogs(w http.ResponseWriter, r *http.Request) error {
 		add("l.created_at <= $%d", *to)
 	}
 	if pg.StartingAfter != "" {
-		add("(l.created_at, l.id) < (SELECT created_at, id FROM request_logs WHERE id = $%d AND tenant_id = $1)", pg.StartingAfter)
+		add("(l.created_at, l.id) < (SELECT created_at, id FROM request_logs WHERE id = $%d AND tenant_id = $1 AND environment = $2)", pg.StartingAfter)
 	}
 	args = append(args, pg.Limit+1)
 	query := `SELECT l.id, l.method, l.path, l.status, l.duration_ms, l.environment, coalesce(l.api_key_id,''), coalesce(k.display,''),
@@ -104,7 +108,7 @@ func (s *Server) listRequestLogs(w http.ResponseWriter, r *http.Request) error {
 		LEFT JOIN users u ON u.id = l.user_id
 		WHERE ` + strings.Join(where, " AND ") + fmt.Sprintf(` ORDER BY l.created_at DESC, l.id DESC LIMIT $%d`, len(args))
 	var out []requestLogOut
-	err = s.cfg.DB.TenantRead(r.Context(), httpx.Scope(r), func(tx db.Tx) error {
+	err = s.cfg.DB.TenantRead(r.Context(), sc, func(tx db.Tx) error {
 		rows, err := tx.Query(r.Context(), query, args...)
 		if err != nil {
 			return err

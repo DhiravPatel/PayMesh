@@ -9,6 +9,12 @@ rule_files:
 scrape_configs:
   - job_name: paymesh
     metrics_path: /metrics
+    # Scrapes PayMesh directly on the compose network (Caddy blocks /metrics publicly). With PAYMESH_METRICS_TOKEN
+    # set, write the same token to secrets/metrics-token, mount it into the prometheus service
+    # (./secrets/metrics-token:/etc/prometheus/metrics-token:ro) and uncomment:
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /etc/prometheus/metrics-token
     static_configs:
       - targets: ["paymesh:8080"]
         labels:

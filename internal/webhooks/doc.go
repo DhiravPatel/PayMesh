@@ -11,6 +11,12 @@
 // data key and enqueues a processing job, all before acknowledging. Invalid signatures get
 // 401, a counter and a security log line without the body; nothing is stored.
 //
+// Adapters build the dedupe key from signed content only, so a replay with edited unsigned
+// headers or fields is a duplicate. The retention purge keeps the key of a purged row as a
+// tombstone for 400 days (inbound_webhook_tombstones), and a webhook whose signed time is
+// older than that is acknowledged without being stored, so captured webhooks of providers
+// without a signed delivery time cannot be replayed after the purge either.
+//
 // The JobInboundProcess worker calls the adapter's ParseWebhook and hands every non-ignored
 // observation to Config.Apply. Parse errors are retried at most 5 times, then the row is
 // 'failed'; observations for which Config.IsUnmatched reports true are retried for about 4 h,

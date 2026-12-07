@@ -24,3 +24,10 @@ Prefer secrets.existingSecret managed out of band. Back up the master key separa
 
 NOTE: the sandbox is enabled (config.sandboxEnabled=true).
 {{- end }}
+{{- if and (eq (include "paymesh.migrationDatabaseUrlKey" .) "database-url") (not .Values.migrations.databaseUrlKey) }}
+
+NOTE: the pods connect with the same database role as the migration Job. Row-level security and the
+append-only audit log only bind a role that is not the table owner, not a superuser and not BYPASSRLS:
+set secrets.migrationDatabaseUrl (or migrations.databaseUrlKey) to the owner and point the database URL at
+a restricted role (docs/operations/database-roles.md). `paymesh doctor` checks this.
+{{- end }}

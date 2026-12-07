@@ -42,7 +42,7 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["migrate", "up"]
           env:
-            {{- include "paymesh.env" (dict "ctx" . "mode" "all") | nindent 12 }}
+            {{- include "paymesh.env" (dict "ctx" . "mode" "all" "dbKey" (include "paymesh.migrationDatabaseUrlKey" .)) | nindent 12 }}
           {{- with .Values.extraEnvFrom }}
           envFrom:
             {{- toYaml . | nindent 12 }}

@@ -384,6 +384,8 @@ class ApiKeyCreateParams(RequestOptions, total=False):
     scopes: Sequence[str]
     ip_allowlist: Sequence[str]
     expires_at: Timestamp
+    # Minor units; caps the key's refunds over any 24 hours, per currency. Omit for no limit.
+    daily_refund_limit: int
 
 
 class ApiKeyRollParams(RequestOptions, total=False):

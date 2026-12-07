@@ -36,6 +36,10 @@ type Config struct {
 	// SandboxObjects: simulated provider-side objects of the test environment that have no
 	// pending transition or webhook.
 	SandboxObjects time.Duration
+	// CheckoutSessions: checkout sessions that expired (or were cancelled) without any payment.
+	// Payment links open one per visit and nothing else references them; sessions with a
+	// payment are kept with the payment.
+	CheckoutSessions time.Duration
 	// OrphanChunks: grace period before chunks of an abandoned streamed file write are removed.
 	// It must exceed the longest file write (the export build timeout is 30 min).
 	OrphanChunks time.Duration
@@ -49,15 +53,16 @@ type Config struct {
 // Defaults returns the 15 §15.8 defaults.
 func Defaults() Config {
 	return Config{
-		RequestLogs:     7 * 24 * time.Hour,
-		Reconciliation:  730 * 24 * time.Hour,
-		Rollups:         762 * 24 * time.Hour, // 25 months of 30.5 days
-		MinuteRollups:   7 * 24 * time.Hour,
-		SandboxWebhooks: 30 * 24 * time.Hour,
-		SandboxObjects:  90 * 24 * time.Hour,
-		OrphanChunks:    24 * time.Hour,
-		BatchSize:       5000,
-		Budget:          90 * time.Second,
+		RequestLogs:      7 * 24 * time.Hour,
+		Reconciliation:   730 * 24 * time.Hour,
+		Rollups:          762 * 24 * time.Hour, // 25 months of 30.5 days
+		MinuteRollups:    7 * 24 * time.Hour,
+		SandboxWebhooks:  30 * 24 * time.Hour,
+		SandboxObjects:   90 * 24 * time.Hour,
+		CheckoutSessions: 30 * 24 * time.Hour,
+		OrphanChunks:     24 * time.Hour,
+		BatchSize:        5000,
+		Budget:           90 * time.Second,
 	}
 }
 
@@ -152,6 +157,14 @@ func (s *Service) tasks() []task {
 	add(c.Rollups, task{name: "analytics_rollups", step: s.deleteOlder(
 		`DELETE FROM analytics_rollups WHERE ctid = ANY(ARRAY(SELECT ctid FROM analytics_rollups
 			WHERE granularity IN ('hour','day') AND bucket < $1 LIMIT $2))`, c.Rollups)})
+	// Sessions an unpaid payment-link visit or abandoned checkout left behind (C-5): only ones
+	// that never had a payment (none linked, none referencing them).
+	add(c.CheckoutSessions, task{name: "checkout_sessions", step: s.deleteOlder(
+		`DELETE FROM checkout_sessions WHERE id IN (SELECT cs.id FROM checkout_sessions cs
+			WHERE cs.status IN ('expired','cancelled') AND cs.payment_id IS NULL AND cs.expires_at < $1
+			AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.tenant_id = cs.tenant_id AND p.environment = cs.environment
+				AND p.checkout_session_id = cs.id)
+			ORDER BY cs.expires_at LIMIT $2)`, c.CheckoutSessions)})
 	add(c.SandboxWebhooks, task{name: "sandbox_webhooks", step: s.deleteOlder(
 		`DELETE FROM sandbox_webhooks WHERE id IN (SELECT id FROM sandbox_webhooks WHERE environment = 'test' AND created_at < $1
 			AND (delivered_at IS NOT NULL OR deliver_at < $1) ORDER BY created_at LIMIT $2)`, c.SandboxWebhooks)})

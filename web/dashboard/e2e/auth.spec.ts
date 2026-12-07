@@ -9,7 +9,7 @@ test('sign in with the keyboard only; sign-in page meets WCAG 2.2 AA', async ({ 
   await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
   await expectAccessible(page, 'sign-in page');
 
-  // Email has initial focus; Tab moves Email → Password → Sign in.
+  // Email has initial focus; Tab moves Email → Password → Show password → Sign in.
   await expect(page.getByLabel(/^Email/)).toBeFocused();
   await page.keyboard.type(LOCAL_OWNER_EMAIL);
   await page.keyboard.press('Tab');
@@ -22,6 +22,10 @@ test('sign in with the keyboard only; sign-in page meets WCAG 2.2 AA', async ({ 
   await page.getByLabel(/^Password/).focus();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type(LOCAL_PASSWORD);
+  await page.keyboard.press('Tab');
+  const toggle = page.getByRole('button', { name: 'Show password' });
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeFocused();
   await page.keyboard.press('Enter');

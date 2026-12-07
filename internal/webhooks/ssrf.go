@@ -54,6 +54,7 @@ var blockedPrivate = []netip.Prefix{
 	netip.MustParsePrefix("::/128"),          // unspecified
 	netip.MustParsePrefix("::1/128"),         // loopback
 	netip.MustParsePrefix("100::/64"),        // discard-only
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64 (RFC 8215): a translator into a local network
 	netip.MustParsePrefix("2001:db8::/32"),   // documentation
 	netip.MustParsePrefix("fc00::/7"),        // unique local (ULA)
 	netip.MustParsePrefix("fe80::/10"),       // link-local
@@ -65,8 +66,14 @@ var blockedPrivate = []netip.Prefix{
 // 64:ff9b::a00:1 (NAT64 of 10.0.0.1) or 2002:7f00:1:: (6to4 of 127.0.0.1) cannot smuggle a
 // private destination through a public-looking IPv6 literal.
 var (
-	nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
-	sixToFour   = netip.MustParsePrefix("2002::/16")
+	nat64Prefix      = netip.MustParsePrefix("64:ff9b::/96")
+	nat64LocalPrefix = netip.MustParsePrefix("64:ff9b:1::/48") // local-use NAT64 (RFC 8215), also blockedPrivate; /96 layout unwrapped
+	sixToFour        = netip.MustParsePrefix("2002::/16")
+	// IPv4-compatible addresses (::a.b.c.d, deprecated by RFC 4291 2.5.5.1) and Teredo
+	// (2001::/32, whose client address is obfuscated) are not valid destinations of a merchant
+	// endpoint and are refused outright rather than unwrapped.
+	ipv4Compatible = netip.MustParsePrefix("::/96")
+	teredo         = netip.MustParsePrefix("2001::/32")
 )
 
 // checkAddr reports whether addr may be dialled.
@@ -81,10 +88,13 @@ func checkAddr(addr netip.Addr, allowPrivate bool) error {
 		}
 	}
 	if addr.Is6() {
+		if (ipv4Compatible.Contains(addr) && addr != netip.IPv6Unspecified() && addr != netip.IPv6Loopback()) || teredo.Contains(addr) {
+			return fmt.Errorf("%w: %s embeds an IPv4 address in a deprecated form", ErrBlockedAddress, addr)
+		}
 		b := addr.As16()
 		var embedded netip.Addr
 		switch {
-		case nat64Prefix.Contains(addr):
+		case nat64Prefix.Contains(addr), nat64LocalPrefix.Contains(addr):
 			embedded = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 		case sixToFour.Contains(addr):
 			embedded = netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})

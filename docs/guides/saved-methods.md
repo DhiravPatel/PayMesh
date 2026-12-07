@@ -94,6 +94,25 @@ Consequences of a non-portable token:
 
 ## Deleting a customer
 
-`DELETE /v1/customers/{id}` anonymises the customer's PII (`anonymised: true`) while keeping
-amounts and references required for accounting and disputes. Payments are retained under the
-retention policy.
+`DELETE /v1/customers/{id}` erases the customer's personal data (data-subject erasure, spec
+09 §9.6) and returns the customer with `anonymised: true`. Amounts and references needed for
+accounting and disputes are kept, and payments stay under the retention policy.
+
+What is removed:
+
+- the customer's name, e-mail, phone and saved-method links, and its sticky routes;
+- the copies in its payments (customer, billing and shipping details, browser data, IP, VPA),
+  checkout sessions and mandate set-ups;
+- stored idempotent responses that show the customer, so replaying the original request returns
+  the anonymised customer;
+- browser IP addresses in request logs;
+- the display values of blocklist entries for its e-mail, phone and VPA. The entries keep their
+  keyed hash, so a block still applies to a returning fraudster.
+
+The customer is anonymised at once; the copies are erased in the background in batches. If a
+customer has a very large history, repeat the DELETE to finish (it is safe to repeat). An
+anonymised customer cannot be used for new payments, checkout sessions or mandates (`400`).
+
+Not removed: dispute evidence, exports until they expire, data held by the provider, and payment
+data sent inline without a customer object. Erase those through the provider and your own
+systems. See [known limitations](../operations/known-limitations.md#security-and-privacy).

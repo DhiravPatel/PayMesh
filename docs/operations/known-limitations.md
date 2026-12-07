@@ -21,8 +21,12 @@ updated with every release.
   `payment.duplicate_detected` is sent; refund the duplicate in the provider dashboard.
 - **Dispute acceptance and dispute listing** are recorded in PayMesh only: no adapter exposes a
   provider operation for them.
-- **No out-of-process adapter plugins** beyond the documented protocol have been exercised
-  against a third-party plugin.
+- **No out-of-process adapter plugins.** The plugin host of spec 05 §5.6 is not built. Every
+  adapter is compiled in and runs in the PayMesh process with its privileges; the per-adapter
+  egress allowlist is enforced by the HTTP client adapters are given, not by the operating
+  system, so review third-party adapter code and restrict egress at the network.
+- **Adyen notifications must carry one item each.** A notification with more than one
+  `NotificationRequestItem` is refused, because its dedupe key would not cover every item.
 
 ## Operations
 
@@ -32,7 +36,9 @@ updated with every release.
   default) shares them, but while the database fails or does not answer within 50 ms each
   request is decided by its own process's buckets again (watch
   `paymesh_rate_limit_fallback_total`). Buckets start full after a PostgreSQL crash or failover
-  (the table is unlogged). The per-payment `sync` limit (once per 10 s) is always per process.
+  (the table is unlogged). The public page limits use the same store. The per-payment `sync`
+  limit (once per 10 s) and the pacing of return-landing inquiries per payment are always per
+  process.
 - **Restores are single-process.** `paymesh backup restore` streams the decrypted archive into
   one `pg_restore` (no `-j`, which needs a seekable plaintext file). For large databases, use WAL
   archiving / point-in-time recovery as the primary restore path.
@@ -50,6 +56,62 @@ updated with every release.
   traces; no trace headers are sent to providers or merchant endpoints.
 - **Offline adapter tests block network access through proxy settings only.** A test that opens
   raw sockets is not stopped by `paymesh adapter test --suite offline`.
+
+## Security and privacy
+
+The [ASVS Level 2 checklist](../security/asvs-l2.md) lists the requirements still open. In
+addition:
+
+- **No notification channel.** Users are not told about new sign-ins, password or MFA changes;
+  these are in the audit log only. There is no WebAuthn, MFA cannot be required for owners and
+  admins, and there are no MFA recovery codes.
+- **Lockout can be caused by others.** Anyone who knows a user's address can lock the account
+  for 15 minutes with ten wrong passwords. Failed sign-ins are audited only in the user's
+  default tenant.
+- **The secret pepper cannot be rotated.** Changing `PAYMESH_SECRET_PEPPER` invalidates every API
+  key, every peppered dashboard password, payment-page and CSRF tokens, and blocklist hashes
+  (re-add email, phone and VPA entries). Dashboard accounts created before a pepper was set, or by
+  `paymesh init`, keep the older hash format until their next sign-in.
+- **The breached-password check fails open.** With `PAYMESH_PASSWORD_BREACH_CHECK=hibp`, a
+  timeout or error of the lookup service accepts the password (with a warning log). It needs
+  outbound HTTPS to that service.
+- **Dashboard activity keeps sessions alive.** Any authenticated request, including the
+  dashboard's background refreshes, counts as activity for the idle timeout. The session list
+  shows at most 100 sessions. Upgrading ends existing HTTPS sessions once (the cookie name
+  changed).
+- **Invitations without e-mail.** A tenant can invite an address nobody uses yet and so create
+  its account; a later invitation from another tenant then needs that account's password. This
+  cannot take over memberships, but the address is claimed.
+- **Database protections are warnings.** A role that is a superuser or has `BYPASSRLS` makes
+  `paymesh doctor` fail, but `paymesh serve` only logs it. A remote database connection without
+  certificate verification is a warning. The Compose stack keeps plaintext on its private
+  network.
+- **Audit log deletion.** Deleting the newest audit rows is detected only against an anchor kept
+  outside the database (`paymesh audit anchor`, the hourly `audit anchor` log line), so detection
+  is bounded by the anchor interval. Losing the audit key makes the rows signed with it
+  unverifiable. Rows written by a process without the master key are unsigned until a later
+  signed row covers them.
+- **Refund limits.** A platform key acting on sub-tenants has a separate budget in each
+  sub-tenant; rolling a key starts a fresh budget for the new key; the limit is in minor units
+  whatever the currency; a key's `daily_refund_limit` is set at creation only.
+- **Webhook replay after 400 days.** A provider scheme without a signed timestamp can be replayed
+  once its dedupe tombstone expires; it can only re-apply facts the payment already moved past.
+  PayU's failure code and mode fields are not covered by its hash and are still read.
+- **Payment links.** Payments already in flight when a link reaches `max_uses` can still
+  complete, so `uses` can exceed `max_uses` by those payments.
+- **Uploads are not scanned for malware.** Types are checked by content, but no scanner ships;
+  `files.Service.Scan` is a code hook only. The upload quota can be overshot by uploads in
+  flight.
+- **What erasure keeps.** `DELETE /v1/customers/{id}` does not remove: payment data given inline
+  without a customer object, dispute evidence, exports until they expire (7 days), the masked
+  method details of payment attempts, data held by providers (or the sandbox provider), the VPA
+  of mandate set-ups still pending, IP blocklist entries (kept in clear for CIDR matching),
+  request-log IPs of merchant servers, and the unsalted SHA-256 request hashes of idempotency
+  records. Payments in flight lose the customer data failover would need. A very large erasure
+  stops after 10 minutes; repeat the DELETE to finish it.
+- **Client secrets in URLs.** Hosted checkout pages and payment-link redirects carry the client
+  secret in the query, so it stays in browser history for the session's lifetime. App and
+  shipped proxy logs drop it.
 
 ## Sandbox
 

@@ -118,6 +118,21 @@ func TestTenantGuardRejectsUnscopedStatements(t *testing.T) {
 		b.Queue(`SELECT count(*) FROM payment_attempts WHERE payment_id = $1`, "pay_ga")
 		return tx.SendBatch(ctx, b).Close()
 	}, tenant)
+	// API keys and request logs also need the scope's environment (a test key must not see
+	// live ones on a connection that bypasses RLS).
+	reject("api_keys without environment", func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE tenant_id = $1`, sa.TenantID).Scan(&n)
+	}, read)
+	reject("request_logs with another environment", func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM request_logs WHERE tenant_id = $1 AND environment = $2`, sa.TenantID, "live").Scan(&n)
+	}, read)
+	g.Reset()
+	if err := d.TenantRead(ctx, sa, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM request_logs l LEFT JOIN api_keys k ON k.id = l.api_key_id
+			WHERE l.tenant_id = $1 AND l.environment = $2`, sa.TenantID, sa.Environment).Scan(&n)
+	}); err != nil || len(g.Violations()) != 0 {
+		t.Fatalf("environment-scoped query: %v %v", err, g.Violations())
+	}
 	g.Reset()
 
 	// Rejected statements never reached the server.

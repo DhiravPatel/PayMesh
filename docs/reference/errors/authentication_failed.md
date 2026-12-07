@@ -39,8 +39,8 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 - Missing `Authorization: Bearer ...` header, or the key was copied with whitespace.
 - The key was rolled and the old key's expiry passed, or it was deleted (`DELETE /v1/admin/api_keys/{id}`).
 - A publishable key (`pk_...`) used on a server endpoint, or a restricted key outside its IP allowlist.
-- Dashboard: wrong email/password on `POST /v1/auth/login`, or an expired `paymesh_session` cookie.
-- The server's `PAYMESH_SECRET_PEPPER` was changed, which invalidates every API key verifier.
+- Dashboard: wrong email/password on `POST /v1/auth/login`, or an expired session cookie (`paymesh_session`; over HTTPS it is named `__Host-paymesh_session`). A session ends after `PAYMESH_SESSION_IDLE_TIMEOUT` without use or `PAYMESH_SESSION_MAX_AGE` after sign-in, and when its tenant is suspended.
+- The server's `PAYMESH_SECRET_PEPPER` was changed, which invalidates every API key verifier and every dashboard password hashed with it.
 
 ### How to fix
 

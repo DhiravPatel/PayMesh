@@ -30,6 +30,9 @@ type Config struct {
 
 	DatabaseURL      string
 	DatabaseMaxConns int32
+	// DatabaseTLSProblem is non-empty when the connection to a remote PostgreSQL does not verify
+	// the server certificate (sslmode below verify-ca). It is a warning, never a refusal.
+	DatabaseTLSProblem string
 
 	KEKProvider     string
 	MasterKeyFile   string
@@ -40,6 +43,13 @@ type Config struct {
 	SecretPepper    []byte
 
 	SessionSecureCookie bool
+	// SessionIdleTimeout ends a dashboard session unused for this long; SessionMaxAge ends any
+	// session this long after sign-in (ASVS V3.3.2).
+	SessionIdleTimeout time.Duration
+	SessionMaxAge      time.Duration
+	// PasswordBreachCheck is "off" or "hibp": new dashboard passwords are looked up in the Have I
+	// Been Pwned range API (k-anonymity) and refused when found (ASVS V2.1.7).
+	PasswordBreachCheck string
 
 	RedisURL    string
 	RabbitMQURL string
@@ -62,6 +72,9 @@ type Config struct {
 
 	TrustedProxies []netip.Prefix
 	OTLPEndpoint   string
+	// MetricsToken, when set, is the bearer token /metrics requires (scrapers send
+	// "Authorization: Bearer <token>").
+	MetricsToken string
 
 	// Source records where each key was read from (env, file, default) for `paymesh doctor`.
 	Source map[string]string
@@ -222,6 +235,7 @@ func Load(o Options) (*Config, error) {
 		l.fail("PAYMESH_DATABASE_URL is required")
 	}
 	c.DatabaseMaxConns = int32(l.integer("DATABASE_MAX_CONNS", 20, 2, 1000))
+	c.DatabaseTLSProblem = databaseTLSProblem(c.DatabaseURL, getenv)
 
 	if !o.RequireDatabaseOnly {
 		base := l.get("PUBLIC_BASE_URL", "")
@@ -263,6 +277,9 @@ func Load(o Options) (*Config, error) {
 			if c.VaultToken == "" {
 				l.fail("PAYMESH_VAULT_TOKEN is required for vault_transit")
 			}
+			if p := vaultAddrProblem(c.VaultAddr, c.EnvironmentMode == "production"); p != "" && c.VaultAddr != "" {
+				l.fail("%s", p)
+			}
 		case "aws_kms", "gcp_kms", "azure_kv", "pkcs11":
 			l.fail("PAYMESH_KEK_PROVIDER=%s requires the Enterprise edition build", c.KEKProvider)
 		default:
@@ -274,6 +291,10 @@ func Load(o Options) (*Config, error) {
 			b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pep))
 			if err != nil || len(b) < 32 {
 				l.fail("PAYMESH_SECRET_PEPPER: must be base64 of at least 32 random bytes")
+			} else if PublishedPepper(b) && c.EnvironmentMode == "production" {
+				// The sandbox quick start uses the published value on purpose; production never may.
+				l.fail("PAYMESH_SECRET_PEPPER: this is an example value published in the PayMesh repository, so anyone " +
+					"can compute API key verifiers with it: generate your own (openssl rand -base64 32)")
 			}
 			c.SecretPepper = b
 		} else if c.EnvironmentMode == "production" {
@@ -282,6 +303,22 @@ func Load(o Options) (*Config, error) {
 
 		secureDefault := c.PublicBaseURL != nil && c.PublicBaseURL.Scheme == "https"
 		c.SessionSecureCookie = l.boolean("SESSION_SECURE_COOKIE", secureDefault)
+		// Sessions are refreshed at most once a minute, so shorter idle timeouts are not exact.
+		c.SessionIdleTimeout = l.duration("SESSION_IDLE_TIMEOUT", 30*time.Minute)
+		c.SessionMaxAge = l.duration("SESSION_MAX_AGE", 12*time.Hour)
+		if c.SessionIdleTimeout < 5*time.Minute {
+			l.fail("PAYMESH_SESSION_IDLE_TIMEOUT: minimum is 5m")
+		}
+		if c.SessionMaxAge < 15*time.Minute || c.SessionMaxAge > 720*time.Hour {
+			l.fail("PAYMESH_SESSION_MAX_AGE: must be between 15m and 720h")
+		}
+		if c.SessionIdleTimeout > c.SessionMaxAge {
+			l.fail("PAYMESH_SESSION_IDLE_TIMEOUT: must not exceed PAYMESH_SESSION_MAX_AGE")
+		}
+		c.PasswordBreachCheck = strings.ToLower(l.get("PASSWORD_BREACH_CHECK", "off"))
+		if c.PasswordBreachCheck != "off" && c.PasswordBreachCheck != "hibp" {
+			l.fail("PAYMESH_PASSWORD_BREACH_CHECK: must be off or hibp, got %q", c.PasswordBreachCheck)
+		}
 
 		c.RedisURL = l.get("REDIS_URL", "")
 		c.RabbitMQURL = l.get("RABBITMQ_URL", "")
@@ -319,6 +356,10 @@ func Load(o Options) (*Config, error) {
 			c.TrustedProxies = append(c.TrustedProxies, p.Masked())
 		}
 		c.OTLPEndpoint = l.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+		c.MetricsToken = strings.TrimSpace(l.get("METRICS_TOKEN", ""))
+		if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
+			l.fail("PAYMESH_METRICS_TOKEN: use at least 16 random characters (openssl rand -hex 32)")
+		}
 	}
 	if len(l.errs) > 0 {
 		return nil, &Error{Problems: l.errs}
@@ -367,11 +408,13 @@ func (c *Config) Redacted() map[string]string {
 		"KEK_PROVIDER": c.KEKProvider, "MASTER_KEY_FILE": c.MasterKeyFile, "MASTER_KEY": red(len(c.MasterKey) > 0),
 		"VAULT_ADDR": c.VaultAddr, "VAULT_TRANSIT_KEY": c.VaultTransitKey, "VAULT_TOKEN": red(c.VaultToken != ""),
 		"SECRET_PEPPER": red(len(c.SecretPepper) > 0), "SESSION_SECURE_COOKIE": strconv.FormatBool(c.SessionSecureCookie),
-		"REDIS_URL": red(c.RedisURL != ""), "RABBITMQ_URL": red(c.RabbitMQURL != ""),
+		"SESSION_IDLE_TIMEOUT": c.SessionIdleTimeout.String(), "SESSION_MAX_AGE": c.SessionMaxAge.String(),
+		"PASSWORD_BREACH_CHECK": c.PasswordBreachCheck, "REDIS_URL": red(c.RedisURL != ""), "RABBITMQ_URL": red(c.RabbitMQURL != ""),
 		"WORKER_CONCURRENCY": strconv.Itoa(c.WorkerConcurrency), "WEBHOOK_MAX_ATTEMPTS": strconv.Itoa(c.WebhookMaxAttempts),
 		"WEBHOOK_ALLOW_PRIVATE_NETWORKS": strconv.FormatBool(c.WebhookAllowPrivateNetworks),
 		"IDEMPOTENCY_RETENTION":          c.IdempotencyRetention.String(), "INBOUND_PAYLOAD_RETENTION": c.InboundPayloadRetention.String(),
 		"SANDBOX_ENABLED": strconv.FormatBool(c.SandboxEnabled), "OTEL_EXPORTER_OTLP_ENDPOINT": c.OTLPEndpoint,
+		"METRICS_TOKEN":        red(c.MetricsToken != ""),
 		"RATE_LIMIT_STORE":     c.RateLimitStore,
 		"RATE_LIMIT_WRITE_RPS": strconv.Itoa(c.RateLimitWrite.RPS), "RATE_LIMIT_WRITE_BURST": strconv.Itoa(c.RateLimitWrite.Burst),
 		"RATE_LIMIT_READ_RPS": strconv.Itoa(c.RateLimitRead.RPS), "RATE_LIMIT_READ_BURST": strconv.Itoa(c.RateLimitRead.Burst),

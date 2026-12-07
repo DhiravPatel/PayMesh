@@ -684,13 +684,20 @@ func TestWebhookVerifyEdgeCases(t *testing.T) {
 	if _, err := a.VerifyWebhook(ctx, noSecret, webhookInput(body, false)); !errors.Is(err, sdk.ErrMissingSecret) {
 		t.Fatalf("missing secret err = %v", err)
 	}
-	// Dedupe: x-webhook-id when present; otherwise stable across timestamps.
-	in = webhookInput(body, false)
-	in.Headers.Set("X-Webhook-Id", "wh_1")
-	if v, _ := a.VerifyWebhook(ctx, newConn(nil, nil), in); v.DedupeKey != "wh_1" {
-		t.Fatalf("dedupe = %q", v.DedupeKey)
-	}
+	// Dedupe: a hash of the signed body. The unsigned x-webhook-id header is recorded but never
+	// changes the key (a replay inside the window with new ids is still one webhook), and the
+	// key is stable across redeliveries with new timestamps.
 	v1, _ := a.VerifyWebhook(ctx, newConn(nil, nil), webhookInput(body, false))
+	for _, id := range []string{"wh_1", "wh_forged_2"} {
+		in = webhookInput(body, false)
+		in.Headers.Set("X-Webhook-Id", id)
+		if v, err := a.VerifyWebhook(ctx, newConn(nil, nil), in); err != nil || v.DedupeKey != v1.DedupeKey || v.ProviderEventID != id {
+			t.Fatalf("x-webhook-id %s: dedupe = %q, event id %q, err %v", id, v.DedupeKey, v.ProviderEventID, err)
+		}
+	}
+	if v1.DedupeKey != sdk.DedupeHash(Code, string(body)) {
+		t.Fatalf("dedupe = %q", v1.DedupeKey)
+	}
 	ts2 := strconv.FormatInt(t0.Unix()+30, 10)
 	in2 := sdk.WebhookInput{RawBody: body, Headers: http.Header{"X-Webhook-Timestamp": {ts2}, "X-Webhook-Signature": {sign(ts2, body, testClientSecret, false)}}}
 	v2, err := a.VerifyWebhook(ctx, newConn(nil, nil), in2)

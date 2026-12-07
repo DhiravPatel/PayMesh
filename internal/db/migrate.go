@@ -92,6 +92,15 @@ func (d *DB) MigrationStatus(ctx context.Context, fsys fs.FS) (applied []Applied
 }
 
 func (d *DB) ensureMigrationsTable(ctx context.Context) error {
+	// PostgreSQL checks CREATE on the schema even when the table exists, and the application
+	// role has no CREATE (docs/operations/database-roles.md): create the table only when missing.
+	var exists bool
+	if err := d.Pool.QueryRow(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
 	_, err := d.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`)
 	return err

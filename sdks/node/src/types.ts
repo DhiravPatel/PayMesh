@@ -868,6 +868,8 @@ export interface ApiKey {
   last_used_at?: Timestamp;
   revoked_at?: Timestamp;
   created_at: Timestamp;
+  /** Most the key may refund over any 24 hours, per currency, in minor units; null: no limit. */
+  daily_refund_limit?: number | null;
 }
 
 export interface ApiKeyCreateParams {
@@ -877,6 +879,8 @@ export interface ApiKeyCreateParams {
   scopes?: string[];
   ip_allowlist?: string[];
   expires_at?: Timestamp;
+  /** Minor units; caps the key's refunds over any 24 hours, per currency. Omit for no limit. */
+  daily_refund_limit?: number;
 }
 
 /** Roll parameters. The spec allows an old-key expiry of 0–7 days but does not name the field. */

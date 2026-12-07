@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/config"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/vault"
@@ -80,8 +81,20 @@ func openLookupDB(ctx context.Context, c *config.Config, app string) (*db.DB, er
 	return d, nil
 }
 
-// buildKEK constructs the key-encryption key from configuration (09 §9.1).
+// buildKEK constructs the key-encryption key from configuration (09 §9.1) and hands it to the
+// audit log, so the events this process writes are signed and their MACs can be checked
+// (09 §9.4, internal/audit/key.go).
 func buildKEK(c *config.Config) (vault.KEK, error) {
+	k, err := configuredKEK(c)
+	if err != nil {
+		return nil, err
+	}
+	audit.UseKEK(k)
+	return k, nil
+}
+
+// configuredKEK constructs the key-encryption key from configuration.
+func configuredKEK(c *config.Config) (vault.KEK, error) {
 	switch c.KEKProvider {
 	case "file":
 		raw, err := vault.LoadKeyFile(c.MasterKeyFile)

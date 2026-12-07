@@ -14,7 +14,7 @@ Post-incident review.
 | PayMesh API key leak | [api-key-leak.md](api-key-leak.md) | Secret scanning alert |
 | Database failover | [database-failover.md](database-failover.md) | `/health/ready` 503, `PayMeshInstanceDown` |
 | Bad migration | [bad-migration.md](bad-migration.md) | Errors right after a deploy |
-| Malicious or compromised adapter plugin | [malicious-adapter-plugin.md](malicious-adapter-plugin.md) | Egress violations, signature failures |
+| Malicious or compromised adapter | [malicious-adapter-plugin.md](malicious-adapter-plugin.md) | Egress violations, observations that disagree with status inquiries |
 | Cross-tenant exposure | [cross-tenant-exposure.md](cross-tenant-exposure.md) | Test failure, external report |
 | Clock skew | [clock-skew.md](clock-skew.md) | `paymesh doctor`, signature failures |
 

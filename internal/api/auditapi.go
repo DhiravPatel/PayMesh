@@ -51,6 +51,9 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 	}
 	q := r.URL.Query()
 	f := audit.Filter{TenantID: p.TenantID, Actor: q.Get("actor"), Action: q.Get("action"), ObjectID: q.Get("object_id"), Limit: pg.Limit}
+	if f.Environment, err = auditEnvironment(p, q.Get("environment")); err != nil {
+		return err
+	}
 	from, to, err := httpx.TimeRange(r, "created")
 	if err != nil {
 		return err
@@ -100,6 +103,23 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// auditEnvironment is the environment an audit listing is limited to (with the tenant-level
+// events of no environment). An API key reads its own environment only, like every other
+// resource: a test key must not see live keys, refunds or settings changes. Dashboard sessions
+// see every environment unless they filter.
+func auditEnvironment(p *auth.Principal, param string) (string, error) {
+	if param != "" && param != "test" && param != "live" {
+		return "", apierr.Invalid("environment", "environment must be test or live")
+	}
+	if p.Kind != auth.KindAPIKey {
+		return param, nil
+	}
+	if param != "" && param != p.Environment {
+		return "", apierr.New("permission_denied", "a %s API key reads only %s audit events", p.Environment, p.Environment)
+	}
+	return p.Environment, nil
+}
+
 type auditVerifyRequest struct {
 	FromSeq *int64 `json:"from_seq"`
 	ToSeq   *int64 `json:"to_seq"`
@@ -108,12 +128,13 @@ type auditVerifyRequest struct {
 // auditVerifyLimit bounds chain verification (a full scan of audit_events) per tenant.
 var auditVerifyLimit = RateLimit{Rate: 1.0 / 60, Burst: 3}
 
-// verifyAudit recomputes the hash chain. The chain is global (every tenant's events link into
-// one chain, internal/audit), so verification always covers the whole chain; from_seq/to_seq
-// are accepted for contract compatibility and validated only. Counts and sequence numbers in
-// the response refer to the caller's own events so other tenants' activity is not disclosed.
-// The response carries the contract fields (valid, rows_checked, ...) and the dashboard's
-// spelling (checked, first_invalid_seq, message).
+// verifyAudit recomputes the hash chain and the row MACs (09 §9.4). The chain is global (every
+// tenant's events link into one chain, internal/audit), so verification always covers the
+// whole chain; from_seq/to_seq are accepted for contract compatibility and validated only.
+// Counts in the response refer to the caller's own events so other tenants' activity is not
+// disclosed; broken_at_seq and gaps are chain positions. The response carries the contract
+// fields (valid, rows_checked, ...) and the dashboard's spelling (checked, first_invalid_seq,
+// message).
 func (s *Server) verifyAudit(w http.ResponseWriter, r *http.Request) error {
 	p, err := auditReader(r)
 	if err != nil {
@@ -135,7 +156,7 @@ func (s *Server) verifyAudit(w http.ResponseWriter, r *http.Request) error {
 		e.RetryAfter = max(1, ceilSeconds(d.retryAfter))
 		return e
 	}
-	res, err := audit.Verify(r.Context(), s.cfg.DB)
+	res, err := audit.VerifyWith(r.Context(), s.cfg.DB, audit.VerifyOptions{TenantID: p.TenantID})
 	if err != nil {
 		return err
 	}
@@ -148,9 +169,15 @@ func (s *Server) verifyAudit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	gaps := res.Gaps
+	if gaps == nil {
+		gaps = []audit.Gap{}
+	}
 	out := map[string]any{
 		"valid": res.OK, "rows_checked": rows, "checked": rows, "checked_at": Time(s.cfg.Now()),
 		"first_seq": first, "last_seq": last, "scope": "global_chain",
+		"mac_checked": res.Tenant.MACChecked, "mac_unchecked": res.Tenant.MACUnchecked,
+		"legacy_rows": res.Tenant.LegacyRows, "unsigned_rows": res.Tenant.UnsignedRows, "gaps": gaps,
 	}
 	if res.OK {
 		out["message"] = "The audit log hash chain is intact."

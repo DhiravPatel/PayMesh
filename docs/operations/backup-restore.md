@@ -200,8 +200,11 @@ docker compose exec -T postgres pg_dump -U paymesh --format=custom paymesh | age
 # master key is deploy/compose/secrets/master.key: copy it to your secret store, not next to the dump
 ```
 
-Restore into a fresh stack: start only `postgres`, `pg_restore` into it, then start `migrate`
-and `paymesh` with the **same** master key and pepper.
+Restore into a fresh stack: start only `postgres`, `pg_restore` into it as `POSTGRES_USER` (the
+schema owner), then `docker compose up -d` with the **same** master key and pepper. `migrate`
+brings the schema up to date and `db-roles` grants the application role
+(`POSTGRES_APP_USER`) its privileges on the restored tables
+([database roles](database-roles.md)).
 
 ### Kubernetes / Helm
 

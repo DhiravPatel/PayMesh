@@ -160,6 +160,9 @@ func DecodeBytes(body []byte, v any) error {
 	if len(bytes.TrimSpace(body)) == 0 {
 		body = []byte("{}")
 	}
+	if hasNULEscape(body) {
+		return apierr.New("invalid_request", `strings must not contain the NUL character (\u0000)`)
+	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
@@ -173,6 +176,22 @@ func DecodeBytes(body []byte, v any) error {
 		return apierr.New("invalid_request", "request body must be a single JSON object")
 	}
 	return nil
+}
+
+// hasNULEscape reports a \u0000 escape in a JSON text. PostgreSQL text and jsonb cannot hold
+// NUL, so a decoded string with one would fail at the database and surface as a 500; raw control
+// bytes are already invalid JSON. An escaped backslash ("\\u0000", the text \u0000) is not one.
+func hasNULEscape(b []byte) bool {
+	for i := 0; i+1 < len(b); i++ {
+		if b[i] != '\\' {
+			continue
+		}
+		if b[i+1] == 'u' && i+6 <= len(b) && string(b[i+2:i+6]) == "0000" {
+			return true
+		}
+		i++ // the escaped character
+	}
+	return false
 }
 
 func jsonError(err error) error {
@@ -364,6 +383,11 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 		ae = apierr.New("resource_missing", "no such object")
 	default:
 		ae = apierr.Internal(err)
+	}
+	if ae.Spec().Status >= 500 && db.IsUnstorableText(err) {
+		// Input the database cannot store (a NUL in a form value or query parameter) is the
+		// caller's error, not a server fault to retry.
+		ae = apierr.New("invalid_request", "the request contains characters that cannot be stored (such as NUL)").Wrap(err)
 	}
 	spec := ae.Spec()
 	ctx := r.Context()

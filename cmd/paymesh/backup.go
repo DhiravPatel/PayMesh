@@ -441,6 +441,7 @@ func backupKEKs(c *config.Config, oldKeyFile string) (vault.KEK, []vault.KEK, er
 	if err != nil {
 		return nil, nil, fmt.Errorf("--old-master-key-file: %w", err)
 	}
+	audit.UseKEK(k, old) // the restored audit key may still be wrapped by the previous KEK
 	return k, []vault.KEK{old}, nil
 }
 
@@ -668,7 +669,8 @@ func restoreAndCheck(ctx context.Context, c *config.Config, bin string, b *backu
 	if err == nil {
 		err = d.System(ctx, func(tx db.Tx) error {
 			return tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM data_keys WHERE status <> 'destroyed' AND kek_id <> $1)
-				+ (SELECT count(*) FROM lookup_keys WHERE status <> 'destroyed' AND kek_id <> $1)`, k.ID()).Scan(&oldWrapped)
+				+ (SELECT count(*) FROM lookup_keys WHERE status <> 'destroyed' AND kek_id <> $1)
+				+ (SELECT count(*) FROM audit_keys WHERE kek_id <> $1)`, k.ID()).Scan(&oldWrapped)
 		})
 	}
 	keyCheck := "the configured master key opens the restored data keys"
@@ -677,7 +679,7 @@ func restoreAndCheck(ctx context.Context, c *config.Config, bin string, b *backu
 	}
 	check(keyCheck, err)
 	if err == nil && oldWrapped > 0 {
-		stdout("  note  %d data/lookup key(s) in the restored database are still wrapped by the previous KEK: before running PayMesh on it with only the current master key (%s), run 'paymesh keys rewrap --old-master-key-file <file>' with PAYMESH_DATABASE_URL set to the restored database\n", oldWrapped, k.ID())
+		stdout("  note  %d data/lookup/audit key(s) in the restored database are still wrapped by the previous KEK: before running PayMesh on it with only the current master key (%s), run 'paymesh keys rewrap --old-master-key-file <file>' with PAYMESH_DATABASE_URL set to the restored database\n", oldWrapped, k.ID())
 	}
 	if failed > 0 {
 		return &exitError{code: 1, msg: fmt.Sprintf("%d check(s) failed after restore", failed)}

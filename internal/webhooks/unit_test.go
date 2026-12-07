@@ -116,6 +116,15 @@ func TestCheckAddr(t *testing.T) {
 		{"64:ff9b::5db8:d822", true, true}, // NAT64 of 93.184.216.34
 		{"2002:7f00:1::", false, true},     // 6to4 of 127.0.0.1
 		{"2002:a9fe:a9fe::", false, false}, // 6to4 of 169.254.169.254
+		// Other IPv4-embedding forms (review finding): IPv4-compatible and Teredo addresses are
+		// refused outright, local-use NAT64 is a local network whose /96 layout is unwrapped.
+		{"::7f00:1", false, false},                             // ::127.0.0.1
+		{"::a9fe:a9fe", false, false},                          // ::169.254.169.254
+		{"::5db8:d822", false, false},                          // ::93.184.216.34, still deprecated
+		{"64:ff9b:1::a00:1", false, true},                      // local NAT64 of 10.0.0.1
+		{"64:ff9b:1::a9fe:a9fe", false, false},                 // local NAT64 of the metadata address
+		{"2001:0:4136:e378:8000:63bf:80ff:fffe", false, false}, // Teredo
+		{"2001:4860:4860::8888", true, true},                   // outside Teredo's 2001::/32
 	}
 	for _, c := range cases {
 		a := netip.MustParseAddr(c.ip)

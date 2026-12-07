@@ -45,7 +45,9 @@ func (p *PGFacts) Velocity(ctx context.Context, tenantID string, env sdk.Environ
 }
 
 // InList reports list membership. Lists are referenced by name; the list kind decides the
-// match semantics (CIDR for IPs, prefix for BINs, domain suffix for email domains).
+// match semantics (CIDR for IPs, prefix for BINs, domain suffix for email domains, lookup hash
+// for emails, phones and VPAs). Prefix and suffix matches compare substrings rather than use
+// LIKE, so a '%' or '_' in a stored entry is not a wildcard.
 func (p *PGFacts) InList(ctx context.Context, tenantID string, env sdk.Environment, list, field, value string) (bool, bool, error) {
 	var member, ok bool
 	err := p.DB.TenantRead(ctx, db.Scope{TenantID: tenantID, Environment: string(env)}, func(tx db.Tx) error {
@@ -66,7 +68,7 @@ func (p *PGFacts) InList(ctx context.Context, tenantID string, env sdk.Environme
 				AND tenant_id=$4 AND environment=$5 AND (expires_at IS NULL OR expires_at > $3))`,
 				id, strings.TrimSpace(value), now, tenantID, string(env)).Scan(&member)
 		case KindBIN:
-			return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM blocklist_entries WHERE list_id=$1 AND $2 LIKE value || '%'
+			return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM blocklist_entries WHERE list_id=$1 AND left($2, length(value)) = value
 				AND tenant_id=$4 AND environment=$5 AND (expires_at IS NULL OR expires_at > $3))`,
 				id, value, now, tenantID, string(env)).Scan(&member)
 		case KindEmailDomain:
@@ -75,8 +77,20 @@ func (p *PGFacts) InList(ctx context.Context, tenantID string, env sdk.Environme
 				v = d
 			}
 			return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM blocklist_entries WHERE list_id=$1
-				AND ($2 = value OR $2 LIKE '%.' || value) AND tenant_id=$4 AND environment=$5 AND (expires_at IS NULL OR expires_at > $3))`,
+				AND ($2 = value OR right($2, length(value) + 1) = '.' || value) AND tenant_id=$4 AND environment=$5
+				AND (expires_at IS NULL OR expires_at > $3))`,
 				id, v, now, tenantID, string(env)).Scan(&member)
+		case KindEmail, KindPhone, KindVPA:
+			norm, nerr := NormalizeEntry(kind, value)
+			if nerr != nil {
+				return nil
+			}
+			// Entries written before value hashes (value_hash NULL) still match on the plaintext
+			// until the backfill converts them.
+			return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM blocklist_entries WHERE list_id=$1
+				AND (value_hash = $6 OR (value_hash IS NULL AND value = $2))
+				AND tenant_id=$4 AND environment=$5 AND (expires_at IS NULL OR expires_at > $3))`,
+				id, norm, now, tenantID, string(env), p.ListValueHash(tenantID, string(env), kind, norm)).Scan(&member)
 		default:
 			norm, nerr := NormalizeEntry(kind, value)
 			if nerr != nil {

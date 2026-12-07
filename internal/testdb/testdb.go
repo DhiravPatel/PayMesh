@@ -160,7 +160,7 @@ func newDB(t testing.TB, guarded bool) *db.DB {
 			delete(guards, d)
 			guardsMu.Unlock()
 			for _, v := range g.Violations() {
-				t.Errorf("TST-TEN-003 tenant guard: statement on a tenant table without a tenant_id parameter: %s", v)
+				t.Errorf("TST-TEN-003 tenant guard: statement on a tenant table without its scope parameter: %s", v)
 			}
 		})
 	}

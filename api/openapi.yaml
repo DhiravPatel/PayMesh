@@ -18,6 +18,8 @@ info:
     * Absent optional fields are omitted, not `null`, unless documented.
     * **Unknown request fields are rejected** with `400 unknown_field` (all request schemas set `additionalProperties: false`).
       Unknown response fields and unknown enum values MUST be ignored/tolerated by clients.
+    * Request bodies are JSON: a non-empty body sent with another `Content-Type` is refused with `415 unsupported_media_type`
+      (file uploads use `multipart/form-data`). Strings must not contain NUL (`\u0000`).
     * Max request body 256 KiB (`413 payload_too_large`); provider webhooks 1 MiB.
     * `Idempotency-Key` is required on every mutating `POST` (see the parameter). Responses replayed from the idempotency
       store carry `PayMesh-Idempotent-Replayed: true`.
@@ -38,7 +40,7 @@ info:
     | `currency_amount_precision` | 400 | `invalid_request_error` | no | Reserved: amount not representable for the currency exponent at the provider. |
     | `order_id_duplicate` | 409 | `invalid_request_error` | no | `order_id` already used (when uniqueness is on). |
     | `idempotency_key_required` | 400 | `invalid_request_error` | no | Add the `Idempotency-Key` header. |
-    | `idempotency_key_reused` | 422 | `invalid_request_error` | no | Same key, different body. |
+    | `idempotency_key_reused` | 422 | `invalid_request_error` | no | Same key, different request (method, path, query or body). |
     | `idempotency_request_in_progress` | 409 | `invalid_request_error` | yes | Wait (`Retry-After: 1`) and retry with the same key. |
     | `authentication_failed` | 401 | `authentication_error` | no | Bad, expired or revoked key or credentials. |
     | `mfa_required` | 401 | `authentication_error` | no | Dashboard login: TOTP is enabled and `totp_code` is missing. |
@@ -5745,7 +5747,11 @@ paths:
       - Administration
       x-paymesh-scopes:
       - reconciliation:write
-      description: Multipart upload (`file`, `purpose`). SHA-256 recorded; re-importing the same checksum is a no-op for reconciliation.
+      description: |
+        Multipart upload (`file`, `purpose`). SHA-256 recorded; re-importing the same checksum is a no-op for reconciliation.
+        The stored `content_type` is detected from the file's bytes, not taken from the request: dispute evidence must be
+        a PDF, PNG or JPEG file and reconciliation reports CSV text (`400 invalid_request`, `param: file` otherwise).
+        Each environment holds at most 50,000 unexpired uploads and 5 GiB (`413 payload_too_large` beyond that).
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6358,8 +6364,9 @@ paths:
       - owner
       - admin
       - developer (test only)
-      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`. The secret
-        is returned once. Live key creation requires recent re-authentication.
+      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`. The
+        secret is returned once. Live key creation requires recent re-authentication. Only owners and admins create
+        `secret` keys; other roles create `restricted` keys within their own role's scopes, or `publishable` keys.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6471,7 +6478,9 @@ paths:
       - admin
       - developer (test only)
       description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`. Issues a
-        new secret; the old key expires after `expires_in_hours` (0 = immediately).
+        new secret; the old key expires after `expires_in_hours` (0 = immediately). A key is rolled only once; rolling a key
+        that was already rolled is refused with `state_transition_invalid` (roll its replacement instead), so the old
+        key's expiry is never extended.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6646,7 +6655,12 @@ paths:
       x-paymesh-dashboard-roles:
       - owner
       - admin
-      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`.
+      description: Requires a live unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`,
+        with recent re-authentication. Test-mode API keys are refused, since users, roles and tenant settings apply to
+        both environments. Always answers with an invitation (`status` `invited`, a one-time `invite_url` valid 72
+        hours), whether or not the address already has a PayMesh account. A new address gets an account whose password
+        the invitee chooses on the invitation page; an existing account joins only when its owner accepts with the
+        account's current password. Nothing about an existing account is returned.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6707,8 +6721,10 @@ paths:
       x-paymesh-dashboard-roles:
       - owner
       - admin
-      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`. Role changes
-        require recent re-authentication.
+      description: Requires a live unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`,
+        with recent re-authentication. Test-mode API keys are refused, since users, roles and tenant settings apply to
+        both environments. Only owners change an owner's role, status or refund limit. On a pending invitation, `role`
+        and `refund_limit` change the membership the invitation will create.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6772,7 +6788,9 @@ paths:
       x-paymesh-dashboard-roles:
       - owner
       - admin
-      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`.
+      description: Requires a live unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`,
+        with recent re-authentication. Test-mode API keys are refused, since users, roles and tenant settings apply to
+        both environments. Only owners remove an owner. On a pending invitation, cancels it.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6828,6 +6846,7 @@ paths:
       tags:
       - Administration
       x-paymesh-scopes: []
+      description: Requires an unrestricted secret key or a dashboard session; closed to restricted keys.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6873,7 +6892,9 @@ paths:
       x-paymesh-dashboard-roles:
       - owner
       - admin
-      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`.
+      description: Requires a live unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`,
+        with recent re-authentication. Test-mode API keys are refused, since users, roles and tenant settings apply to
+        both environments.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -7054,6 +7075,15 @@ paths:
         required: false
         schema:
           type: string
+      - name: environment
+        in: query
+        required: false
+        description: Only events of this environment and the tenant-level events that belong to none (users, tenant settings). API keys always see only their own environment; asking for the other one is `permission_denied`. Dashboard sessions see every environment unless they set it.
+        schema:
+          type: string
+          enum:
+          - test
+          - live
       - $ref: '#/components/parameters/From'
       - $ref: '#/components/parameters/To'
       - $ref: '#/components/parameters/PayMeshVersion'
@@ -7597,8 +7627,11 @@ paths:
       summary: Log in
       tags:
       - Dashboard authentication
-      description: Returns the session and a CSRF token; sets the `paymesh_session` cookie. `401 authentication_failed`; `401
-        mfa_required` when TOTP is enabled and missing.
+      description: Returns the session and a CSRF token; sets the session cookie (`__Host-paymesh_session` over HTTPS,
+        `paymesh_session` on plain-http development). The session opens in the user's oldest active tenant. `401
+        authentication_failed` for a wrong password or code, a locked account (10 consecutive failed passwords or codes
+        lock it for 15 minutes) or a user with no active tenant; `401 mfa_required` when TOTP is enabled and missing.
+        Failures are audited as `user.login_failed`.
       security: []
       requestBody:
         required: true
@@ -7611,7 +7644,8 @@ paths:
           description: OK
           headers:
             Set-Cookie:
-              description: '`paymesh_session=...; HttpOnly; SameSite=Lax; Path=/` (+ `Secure` over HTTPS).'
+              description: '`__Host-paymesh_session=...; HttpOnly; Secure; SameSite=Lax; Path=/` over HTTPS;
+                `paymesh_session=...; HttpOnly; SameSite=Lax; Path=/` on plain-http development.'
               schema:
                 type: string
           content:
@@ -7699,6 +7733,79 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/auth/sessions:
+    get:
+      operationId: listDashboardSessions
+      summary: List your sessions
+      tags:
+      - Dashboard authentication
+      description: The caller's own active dashboard sessions, newest first (at most 100, no pagination). `current` marks
+        the session making the request.
+      security:
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSessionList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/auth/sessions/{id}:
+    delete:
+      operationId: revokeDashboardSession
+      summary: Revoke one of your sessions
+      tags:
+      - Dashboard authentication
+      description: Ends one of the caller's own sessions (revoking the current one also clears its cookie, like logging
+        out). Ending a session other than the current one requires a recent re-authentication (`403
+        reauthentication_required`). Any other id, including another user's session, is `404 resource_missing`. Audited
+        as `user.session_revoked`.
+      security:
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ses_[0-9A-Z]{26}$
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '204':
+          description: No content.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/auth/reauth:
     post:
       operationId: reauthenticate
@@ -7706,6 +7813,8 @@ paths:
       tags:
       - Dashboard authentication
       description: Required before sensitive actions when the last authentication is older than 10 minutes (`403 reauthentication_required`).
+        Wrong passwords and codes count towards the account lockout and are audited as `user.reauth_failed`; a locked
+        account gets `429 rate_limited` until the lockout ends.
       security:
       - sessionCookie: []
         csrfToken: []
@@ -9669,7 +9778,10 @@ components:
       type: apiKey
       in: cookie
       name: paymesh_session
-      description: Dashboard session cookie (HttpOnly, SameSite=Lax, Secure over HTTPS). Context via `PayMesh-Tenant` and
+      description: Dashboard session cookie (HttpOnly, SameSite=Lax). Over HTTPS it is Secure and named
+        `__Host-paymesh_session` (Path=/, no Domain); `paymesh_session` is used only on plain-http development. Sessions
+        end after 30 minutes without use or 12 hours after sign-in by default (`PAYMESH_SESSION_IDLE_TIMEOUT`,
+        `PAYMESH_SESSION_MAX_AGE`), or when the session's tenant is suspended. Context via `PayMesh-Tenant` and
         `PayMesh-Environment` headers.
     csrfToken:
       type: apiKey
@@ -9682,8 +9794,11 @@ components:
       in: header
       required: true
       description: 'Required on every mutating POST (REQ-IDM-001). Max 255 characters; UUID v4 recommended. Same key + same
-        body replays the stored response with `PayMesh-Idempotent-Replayed: true`; same key + different body → 422 `idempotency_key_reused`;
-        while in progress → 409 `idempotency_request_in_progress`. Scope: tenant + environment. Retained 30 days.'
+        request (method, path, query string and body) replays the stored response with `PayMesh-Idempotent-Replayed: true`;
+        same key + a different request → 422 `idempotency_key_reused`. With a query string, whether the caller may read personal
+        data (`customers:read_pii`) is part of the request too. While in progress → 409 `idempotency_request_in_progress`.
+        Scope: tenant + environment; keys sent with a checkout client secret are scoped to that checkout session. Retained 30
+        days.'
       schema:
         type: string
         minLength: 1
@@ -11510,11 +11625,13 @@ components:
             $ref: '#/components/schemas/PaymentMethodType'
         url:
           type: string
-          description: Hosted checkout page.
+          description: Hosted checkout page. In the create response it carries `client_secret` in its query; elsewhere,
+            and in idempotent replays of the create, it does not.
           format: uri
         client_secret:
           type: string
-          description: Returned only in the create response. Give it to the browser; scoped to this session.
+          description: Returned only in the create response, never in an idempotent replay of it (PayMesh keeps only a
+            hash). Give it to the browser; scoped to this session. A server that lost the response creates a new session.
           pattern: ^cs_[0-9A-Za-z]+_secret_[0-9A-Za-z]+$
         payment_id:
           type: string
@@ -13449,8 +13566,28 @@ components:
           type: string
           examples:
           - blocked_vpas
+        kind:
+          type: string
+          enum:
+          - vpa
+          - email
+          - email_domain
+          - phone
+          - ip
+          - card_bin
+          - customer_id
+          - country
+          - card_fingerprint
         value_masked:
           type: string
+          description: Display form of the entry. Emails, phones and VPAs are personal data and are stored only as a keyed hash
+            (which list membership is matched on) plus this masked form, e.g. `fr***@example.com`, `*********3210`,
+            `mu****@okbank`; it is empty once a customer with that identifier was erased (the entry keeps matching). Other
+            kinds show the normalised value.
+        value:
+          type: string
+          deprecated: true
+          description: Same as `value_masked`; kept for existing clients.
         note:
           type: string
         expires_at:
@@ -14183,6 +14320,13 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        daily_refund_limit:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Most the key may refund over any rolling 24 hours, per currency, in minor units (09 §9.3); null
+            when the key has no limit. Set at creation; a roll keeps it.
     ApiKeyCreateRequest:
       type: object
       required:
@@ -14217,6 +14361,15 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        daily_refund_limit:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000000000
+          description: Optional cap, in minor units, on the refunds the key may create over any rolling 24 hours, per
+            currency (09 §9.3). Refunds that would take the key's total of the last 24 hours (pending, processing,
+            unknown and succeeded refunds) above it are refused with `permission_denied`. Secret and restricted keys
+            only; omit for no limit. It cannot be changed later (a roll keeps it); create a new key instead.
       additionalProperties: false
     ApiKeyRollRequest:
       type: object
@@ -14230,6 +14383,9 @@ components:
       additionalProperties: false
     User:
       type: object
+      description: A member of the tenant, or an invitation that has not been accepted yet (`status` `invited`). An
+        invitation shows what the inviter sent (email, role, refund limit), never the profile, status, MFA or sign-ins
+        of an account the address may already have.
       required:
       - id
       - object
@@ -14242,6 +14398,9 @@ components:
         id:
           type: string
           pattern: ^usr_[0-9A-Za-z]+$
+          description: The user's id. An invitation of an address that already had an account has an id of its own
+            until it is accepted; it keeps resolving to the member afterwards, who is then listed under the account's
+            id.
         object:
           type: string
           const: user
@@ -14257,8 +14416,8 @@ components:
           - integer
           - 'null'
           format: int64
-          description: Per-refund maximum in minor units for the `support` role; null when unset (support cannot
-            refund).
+          description: Rolling 24-hour refund maximum for the `support` role (minor units, same currency; failed
+            and cancelled refunds do not count); null when unset (support cannot refund).
         status:
           type: string
           enum:
@@ -14296,8 +14455,8 @@ components:
           format: int64
           minimum: 0
           maximum: 1000000000000000
-          description: Per-refund maximum in minor units for the `support` role (09 §9.4). Support cannot refund until
-            it is set.
+          description: Rolling 24-hour refund maximum for the `support` role (09 §9.4; minor units, same currency;
+            failed and cancelled refunds do not count). Support cannot refund until it is set.
       additionalProperties: false
       minProperties: 1
     TenantSettings:
@@ -14475,6 +14634,33 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        mac_checked:
+          type: integer
+          description: The caller's signed events whose HMAC under the audit key verified.
+        mac_unchecked:
+          type: integer
+          description: The caller's signed events whose audit key is missing or cannot be unwrapped; the chain is then not valid.
+        legacy_rows:
+          type: integer
+          description: The caller's unsigned events from before audit MACs existed; the next signed event authenticates them.
+        unsigned_rows:
+          type: integer
+          description: The caller's unsigned events written after signing began (by a process without the master key), each authenticated by a later signed event.
+        gaps:
+          type: array
+          description: Chain positions where events are missing. The event at `before_seq` does not link to the one at `after_seq` (0 is the start of the chain). `seq` alone also skips after rolled-back writes, which is not a gap.
+          items:
+            type: object
+            required:
+            - after_seq
+            - before_seq
+            properties:
+              after_seq:
+                type: integer
+                minimum: 0
+              before_seq:
+                type: integer
+                minimum: 1
     AuditVerifyRequest:
       type: object
       properties:
@@ -14770,6 +14956,65 @@ components:
         csrf_token:
           type: string
           description: Send as `X-CSRF-Token` on every non-GET dashboard request.
+    DashboardSession:
+      type: object
+      description: One of the caller's own active dashboard sessions.
+      required:
+      - id
+      - object
+      - created_at
+      - last_seen_at
+      - expires_at
+      - current
+      properties:
+        id:
+          type: string
+          pattern: ^ses_[0-9A-Z]{26}$
+        object:
+          type: string
+          const: dashboard_session
+        created_at:
+          type: string
+          format: date-time
+          description: Sign-in time. RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        last_seen_at:
+          type: string
+          format: date-time
+          description: Last use, recorded at most once a minute.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the session ends at the latest (sign-in + `PAYMESH_SESSION_MAX_AGE`); it ends earlier after
+            `PAYMESH_SESSION_IDLE_TIMEOUT` without use.
+        ip:
+          type: string
+          description: Client IP address at sign-in, when known.
+        user_agent:
+          type: string
+          description: User-Agent at sign-in (at most 512 bytes), when sent.
+        current:
+          type: boolean
+          description: True for the session making this request.
+    DashboardSessionList:
+      type: object
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DashboardSession'
+        has_more:
+          type: boolean
+          const: false
+        next_cursor:
+          type: 'null'
     LoginRequest:
       type: object
       required:
@@ -14822,7 +15067,10 @@ components:
         new_password:
           type: string
           minLength: 12
-          maxLength: 1024
+          maxLength: 128
+          description: 12 to 128 characters. Common passwords, one character or a short sequence repeated, the
+            account's e-mail address or its name, and "paymesh" are refused with `invalid_request` (param
+            `new_password`), as is a password found in a known breach when `PAYMESH_PASSWORD_BREACH_CHECK=hibp`.
       additionalProperties: false
     MfaSetup:
       type: object

@@ -35,6 +35,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 - More than the configured rate per tenant and environment: by default 100 req/s sustained with a burst of 200 for writes, and 200 req/s with a burst of 400 for reads.
 - Tight polling loops on `GET /v1/payments/{id}` instead of using webhooks.
 - Calling `sync` twice within 10 s for the same payment (TST-PAY-023).
+- On the public pages, which carry no API key: opening more than 20 checkout sessions from one payment link at once from one address (then 10 a minute), more than 30 at once on one link from all addresses (then 1 a second), reloading the provider return page of one attempt more than 5 times in a burst, or more than 1,000 webhook deliveries in a burst to one connection (then 100 a second). These limits apply per client address. Behind a reverse proxy, set `PAYMESH_TRUSTED_PROXIES` so PayMesh sees each customer's address rather than the proxy's.
 
 ## How to fix
 

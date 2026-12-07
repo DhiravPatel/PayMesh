@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
@@ -45,6 +47,28 @@ func showPII(r *http.Request) (bool, error) {
 	return true, nil
 }
 
+// auditPIIRead records, inside tx, that unmasked personal data of customers was returned
+// (09 §9.6): the principal, environment and customer ids, never the data itself. Reads that
+// return it run in a read-write transaction with the event, so no unaudited read succeeds.
+func auditPIIRead(ctx context.Context, tx db.Tx, r *http.Request, ids ...string) error {
+	switch len(ids) {
+	case 0:
+		return nil
+	case 1:
+		return auditTx(ctx, tx, r, "customer.pii_read", "customer", ids[0], nil)
+	}
+	return auditTx(ctx, tx, r, "customer.pii_read", "customer", "", map[string]any{"customer_ids": ids, "count": len(ids)})
+}
+
+// readTx runs fn in a read transaction, or in a read-write one when it must write the
+// customer.pii_read audit event.
+func (s *Server) readTx(ctx context.Context, sc db.Scope, write bool, fn func(tx db.Tx) error) error {
+	if write {
+		return s.cfg.DB.Tenant(ctx, sc, fn)
+	}
+	return s.cfg.DB.TenantRead(ctx, sc, fn)
+}
+
 func customerErr(err error, id string) error {
 	if errors.Is(err, customers.ErrNotFound) {
 		return apierr.Missing("customer", id)
@@ -71,8 +95,10 @@ func (s *Server) createCustomer(w http.ResponseWriter, r *http.Request) error {
 	var c *customers.Customer
 	err = s.cfg.DB.Tenant(r.Context(), sc, func(tx db.Tx) error {
 		var err error
-		c, err = s.cfg.Customers.Create(r.Context(), tx, sc, req.params())
-		return err
+		if c, err = s.cfg.Customers.Create(r.Context(), tx, sc, req.params()); err != nil || !full {
+			return err
+		}
+		return auditPIIRead(r.Context(), tx, r, c.ID)
 	})
 	if err != nil {
 		return err
@@ -95,10 +121,12 @@ func (s *Server) getCustomer(w http.ResponseWriter, r *http.Request) error {
 	}
 	sc := httpx.Scope(r)
 	var c *customers.Customer
-	err = s.cfg.DB.TenantRead(r.Context(), sc, func(tx db.Tx) error {
+	err = s.readTx(r.Context(), sc, full, func(tx db.Tx) error {
 		var err error
-		c, err = s.cfg.Customers.Get(r.Context(), tx, sc, id)
-		return err
+		if c, err = s.cfg.Customers.Get(r.Context(), tx, sc, id); err != nil || !full {
+			return err
+		}
+		return auditPIIRead(r.Context(), tx, r, c.ID)
 	})
 	if err != nil {
 		return customerErr(err, id)
@@ -125,10 +153,16 @@ func (s *Server) listCustomers(w http.ResponseWriter, r *http.Request) error {
 	sc := httpx.Scope(r)
 	var list []*customers.Customer
 	var more bool
-	err = s.cfg.DB.TenantRead(r.Context(), sc, func(tx db.Tx) error {
+	err = s.readTx(r.Context(), sc, full, func(tx db.Tx) error {
 		var err error
-		list, more, err = s.cfg.Customers.List(r.Context(), tx, sc, f)
-		return err
+		if list, more, err = s.cfg.Customers.List(r.Context(), tx, sc, f); err != nil || !full {
+			return err
+		}
+		ids := make([]string, 0, len(list))
+		for _, c := range list {
+			ids = append(ids, c.ID)
+		}
+		return auditPIIRead(r.Context(), tx, r, ids...)
 	})
 	if err != nil {
 		return err
@@ -182,7 +216,10 @@ func (s *Server) updateCustomer(w http.ResponseWriter, r *http.Request) error {
 				fields = append(fields, name)
 			}
 		}
-		return auditTx(r.Context(), tx, r, "customer.updated", "customer", id, map[string]any{"fields": fields})
+		if err := auditTx(r.Context(), tx, r, "customer.updated", "customer", id, map[string]any{"fields": fields}); err != nil || !full {
+			return err
+		}
+		return auditPIIRead(r.Context(), tx, r, id)
 	})
 	if err != nil {
 		return customerErr(err, id)
@@ -191,8 +228,11 @@ func (s *Server) updateCustomer(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// deleteCustomer anonymises the customer (09 §9.6); payments are retained. The response is
-// the anonymised customer (IMPLEMENTATION_NOTES §8).
+// deleteCustomer erases the customer (09 §9.6): the customer row is anonymised and the
+// personal data copied from it, or collected with its payments, is removed from payments,
+// checkout sessions, mandates, stored idempotent responses, request logs and blocklist display
+// values; payments themselves are retained. The response is the anonymised customer
+// (IMPLEMENTATION_NOTES §8). Repeating the request completes an interrupted erasure.
 func (s *Server) deleteCustomer(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Require(r, auth.ScopeCustomersWrite); err != nil {
 		return err
@@ -207,14 +247,32 @@ func (s *Server) deleteCustomer(w http.ResponseWriter, r *http.Request) error {
 	sc := httpx.Scope(r)
 	var c *customers.Customer
 	err = s.cfg.DB.Tenant(r.Context(), sc, func(tx db.Tx) error {
-		var err error
-		if c, err = s.cfg.Customers.Anonymise(r.Context(), tx, sc, id); err != nil {
+		before, after, err := s.cfg.Customers.Erase(r.Context(), tx, sc, id)
+		if err != nil {
 			return err
+		}
+		c = after
+		if s.cfg.Payments != nil {
+			if _, err := s.cfg.Payments.EraseSubjectLists(r.Context(), tx, sc, before); err != nil {
+				return err
+			}
 		}
 		return auditTx(r.Context(), tx, r, "customer.anonymised", "customer", id, nil)
 	})
 	if err != nil {
 		return customerErr(err, id)
+	}
+	if s.cfg.Payments != nil {
+		// Batched, each batch committed: a client that goes away does not stop the erasure.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
+		defer cancel()
+		sum, err := s.cfg.Payments.EraseCustomerData(ctx, sc, id)
+		if err != nil {
+			return err
+		}
+		httpx.Logger(r.Context()).Info("customer erased", "customer_id", id, "payments", sum.Payments, "checkout_sessions", sum.Sessions,
+			"operations", sum.Operations, "stored_responses", sum.StoredResponses, "request_log_ips", sum.RequestLogIPs,
+			"blocklist_entries", sum.BlocklistEntries)
 	}
 	httpx.OK(w, c.Render(false))
 	return nil

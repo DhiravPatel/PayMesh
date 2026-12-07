@@ -299,6 +299,52 @@ func TestUploadHandler(t *testing.T) {
 	if rec, _ := call(finance, "multipart/form-data; boundary="+bd, body); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("too large: %d %s", rec.Code, rec.Body)
 	}
+	// The stored type comes from the bytes, and each purpose accepts only its formats (B-7):
+	// evidence is forwarded to providers, reports are parsed as CSV.
+	pdf := []byte("%PDF-1.4\n1 0 obj<<>>endobj\n")
+	bd, body = multipartBody(t, map[string]string{"purpose": "dispute_evidence"}, "receipt.html", pdf)
+	if rec, m := call(finance, "multipart/form-data; boundary="+bd, body); rec.Code != http.StatusCreated || m["content_type"] != "application/pdf" {
+		t.Fatalf("pdf evidence: %d %s", rec.Code, rec.Body)
+	}
+	for name, data := range map[string][]byte{
+		"html":  []byte("<html><script>alert(1)</script></html>"),
+		"text":  []byte("plain words"),
+		"zip":   []byte("PK\x03\x04 archive"),
+		"empty": {0, 0, 0, 1},
+	} {
+		bd, body = multipartBody(t, map[string]string{"purpose": "dispute_evidence"}, "e.pdf", data)
+		if rec, _ := call(finance, "multipart/form-data; boundary="+bd, body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s evidence: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	bd, body = multipartBody(t, map[string]string{"purpose": "reconciliation_report"}, "r.csv", []byte("\x89PNG\r\n\x1a\n...."))
+	if rec, _ := call(finance, "multipart/form-data; boundary="+bd, body); rec.Code != http.StatusBadRequest {
+		t.Fatalf("binary report: %d %s", rec.Code, rec.Body)
+	}
+	// The scan hook can refuse a file.
+	e.s.Scan = func(_ context.Context, purpose, ct string, data []byte) error {
+		if bytes.Contains(data, []byte("EICAR")) {
+			return errors.New("signature match")
+		}
+		return nil
+	}
+	bd, body = multipartBody(t, map[string]string{"purpose": "reconciliation_report"}, "r.csv", []byte("reference,EICAR\n"))
+	if rec, _ := call(finance, "multipart/form-data; boundary="+bd, body); rec.Code != http.StatusBadRequest {
+		t.Fatalf("scanner: %d %s", rec.Code, rec.Body)
+	}
+	e.s.Scan = nil
+	// The per-environment quota: two files are stored so far.
+	e.s.QuotaFiles = 3
+	bd, body = multipartBody(t, map[string]string{"purpose": "reconciliation_report"}, "r2.csv", []byte("reference,amount\nB,2\n"))
+	if rec, _ := call(finance, "multipart/form-data; boundary="+bd, body); rec.Code != http.StatusCreated {
+		t.Fatalf("within quota: %d %s", rec.Code, rec.Body)
+	}
+	bd, body = multipartBody(t, map[string]string{"purpose": "reconciliation_report"}, "r3.csv", []byte("reference,amount\nC,3\n"))
+	if rec, _ := call(finance, "multipart/form-data; boundary="+bd, body); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("over quota: %d %s", rec.Code, rec.Body)
+	}
+	e.s.QuotaFiles = 0
+
 	// A developer holds neither reconciliation:write nor disputes:write.
 	dev := &auth.Principal{Kind: auth.KindUser, TenantID: e.sc.TenantID, Environment: "test", UserID: "usr_dev", Role: "developer"}
 	bd, body = multipartBody(t, map[string]string{"purpose": "reconciliation_report"}, "a.csv", []byte("x"))

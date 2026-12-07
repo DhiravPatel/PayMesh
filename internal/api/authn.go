@@ -134,7 +134,7 @@ func (s *Server) actAs(r *http.Request, p *auth.Principal) error {
 // (X-CSRF-Token). PayMesh-Tenant / PayMesh-Environment select the request's context among the
 // user's memberships without changing the stored session.
 func (s *Server) authSession(r *http.Request) (*auth.Principal, error) {
-	c, err := r.Cookie(auth.CookieName)
+	c, err := r.Cookie(s.sessionCookieName(r))
 	if err != nil || c.Value == "" || s.cfg.Users == nil {
 		return nil, errNoCredential
 	}

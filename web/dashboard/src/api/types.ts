@@ -100,6 +100,18 @@ export interface MfaSetupResponse {
   otpauth_url: string;
 }
 
+/** One of the signed-in user's own sessions (GET /v1/auth/sessions). */
+export interface DashboardSession {
+  id: string;
+  object: 'dashboard_session';
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  ip?: string;
+  user_agent?: string;
+  current: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Payments
 // ---------------------------------------------------------------------------
@@ -902,6 +914,8 @@ export interface ApiKey {
   last_used_at?: Timestamp;
   revoked_at?: Timestamp;
   created_at: Timestamp;
+  /** Most the key may refund over any 24 hours, per currency, in minor units; null: no limit. */
+  daily_refund_limit?: number | null;
 }
 
 export interface CreateApiKeyRequest {
@@ -911,6 +925,8 @@ export interface CreateApiKeyRequest {
   scopes: string[];
   ip_allowlist: string[];
   expires_at?: Timestamp;
+  /** Minor units; omit for no limit (09 §9.3). */
+  daily_refund_limit?: number;
 }
 
 export interface RequestLog {
@@ -943,7 +959,8 @@ export interface User {
   status: Open<'active' | 'invited' | 'disabled'>;
   created_at: Timestamp;
   /**
-   * Largest refund, in minor units of the account's default currency, that a support user may issue. Null when no
+   * Most a support user may refund in any 24 hours (all their refunds in a currency added up), in minor units of
+   * the account's default currency. Null when no
    * limit is set: a support user without a limit cannot refund at all. Ignored for every other role.
    */
   refund_limit?: number | null;

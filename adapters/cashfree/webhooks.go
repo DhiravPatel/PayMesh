@@ -14,7 +14,7 @@ import (
 const (
 	headerTimestamp = "x-webhook-timestamp"
 	headerSignature = "x-webhook-signature"
-	headerWebhookID = "x-webhook-id" // [Unverified] used for dedupe only when present
+	headerWebhookID = "x-webhook-id" // [Unverified] unsigned: recorded as ProviderEventID, never the dedupe key
 	replayWindow    = 5 * time.Minute
 )
 
@@ -69,15 +69,11 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 	if err := sdk.CheckReplayWindow(at, conn.Now(), replayWindow); err != nil {
 		return sdk.VerifiedWebhook{}, err
 	}
-	id := strings.TrimSpace(in.Headers.Get(headerWebhookID))
-	dedupe := id
-	if dedupe == "" {
-		// Hash of the raw body only, so a redelivery with a new timestamp still dedupes.
-		dedupe = sdk.DedupeHash(Code, string(in.RawBody))
-	}
 	return sdk.VerifiedWebhook{
-		DedupeKey:       dedupe,
-		ProviderEventID: id,
+		// A hash of the raw body only: a redelivery with a new timestamp still dedupes, and the
+		// unsigned x-webhook-id header cannot turn a replay inside the window into a new key.
+		DedupeKey:       sdk.DedupeHash(Code, string(in.RawBody)),
+		ProviderEventID: strings.TrimSpace(in.Headers.Get(headerWebhookID)),
 		Timestamp:       at,
 		RawBody:         in.RawBody,
 		Headers:         in.Headers,

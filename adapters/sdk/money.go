@@ -3,6 +3,7 @@ package adaptersdk
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -132,14 +133,17 @@ func ParseDecimal(s, cur string) (int64, error) {
 	if num == "" {
 		num = "0"
 	}
-	v, err := strconv.ParseInt(num, 10, 64)
-	if err != nil {
+	// Parse the magnitude unsigned so that the most negative int64 (whose magnitude is one more
+	// than the largest positive) round-trips with FormatDecimal.
+	u, err := strconv.ParseUint(num, 10, 64)
+	switch {
+	case err != nil, !neg && u > math.MaxInt64, neg && u > -math.MinInt64:
 		return 0, fmt.Errorf("amount %q out of range", s)
+	case neg:
+		// u <= 1<<63 is checked above; two's complement gives the negative value (MinInt64 too).
+		return int64(-u), nil
 	}
-	if neg {
-		v = -v
-	}
-	return v, nil
+	return int64(u), nil
 }
 
 // ValidateAmount checks API bounds (REQ-MNY-003).

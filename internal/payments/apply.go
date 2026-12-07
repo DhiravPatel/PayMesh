@@ -153,6 +153,36 @@ func mergeObservation(a *Attempt, o sdk.PaymentObservation) {
 	}
 }
 
+// keepProviderIDs clears from o the provider identifiers the attempt already has, so that
+// mergeObservation keeps the stored ones, and reports whether any of them differed. Used for
+// same-state webhooks: a replayed or partly unsigned callback (PayU's mihpayid is outside the
+// reverse hash) must not change the ids that refunds, captures and reconciliation use. A state
+// change, a status inquiry or a sync response still updates them.
+func keepProviderIDs(a *Attempt, o *sdk.PaymentObservation) bool {
+	differs := false
+	keep := func(stored string, got *string) {
+		if stored == "" || *got == "" {
+			return
+		}
+		if *got != stored {
+			differs = true
+		}
+		*got = ""
+	}
+	keep(a.ProviderPaymentID, &o.ProviderPaymentID)
+	keep(a.ProviderOrderID, &o.ProviderOrderID)
+	keep(a.UTR, &o.UTR)
+	keep(a.RRN, &o.RRN)
+	keep(a.ARN, &o.ARN)
+	return differs
+}
+
+// enqueueInquiry schedules one status inquiry of the attempt (deduplicated by unique key).
+func enqueueInquiry(ctx context.Context, tx db.Tx, a *Attempt) error {
+	return jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobAttemptInquire, TenantID: a.TenantID, Environment: a.Environment,
+		Payload: map[string]string{"attempt_id": a.ID}, UniqueKey: "attempt.inquire:" + a.ID})
+}
+
 func mergeDetails(dst *sdk.MethodDetails, src sdk.MethodDetails) {
 	set := func(d *string, s string) {
 		if s != "" {
@@ -263,7 +293,17 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 		if dec.Reason == "same_state" {
 			// Same state with new facts (e.g. provider ids, a refreshed next action).
 			before := a.NextAction
-			mergeObservation(a, in.Obs)
+			obs := in.Obs
+			if in.Source == sdk.SourceWebhook && keepProviderIDs(a, &obs) {
+				// A webhook that repeats the state cannot re-point the attempt at another
+				// provider payment (refunds and captures are sent against it): ask the
+				// provider instead ("inquiry beats webhook", 07 §7.1.2).
+				e.Log.Warn("webhook carries other provider ids than the attempt; resolving by inquiry", "attempt_id", a.ID)
+				if err := enqueueInquiry(ctx, tx, a); err != nil {
+					return out, err
+				}
+			}
+			mergeObservation(a, obs)
 			if err := saveAttempt(ctx, tx, a); err != nil {
 				return out, err
 			}
@@ -346,6 +386,14 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 	}
 	if err := saveAttempt(ctx, tx, a); err != nil {
 		return out, err
+	}
+	if in.Source == sdk.SourceWebhook && a.ProviderPaymentID == "" && caps.Status.ByProviderReference &&
+		(a.Status == sdk.AttemptSucceeded || a.Status == sdk.AttemptAuthorized) {
+		// The webhook proved the outcome but carried no trustworthy provider payment id (PayU's
+		// callback): learn it from the provider now rather than at the first refund.
+		if err := enqueueInquiry(ctx, tx, a); err != nil {
+			return out, err
+		}
 	}
 	if err := settleModifications(ctx, tx, a, now); err != nil {
 		return out, err

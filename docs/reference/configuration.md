@@ -15,15 +15,27 @@ PayMesh is configured with environment variables, an optional `paymesh.yaml` fil
    unknown `PAYMESH_KEK_PROVIDER`, a malformed CIDR in `PAYMESH_TRUSTED_PROXIES`.
 3. **Durations** use Go syntax: `90s`, `15m`, `720h`. **Booleans** are `true` / `false`.
 4. **Secrets** (`PAYMESH_DATABASE_URL` with a password, `PAYMESH_MASTER_KEY`,
-   `PAYMESH_SECRET_PEPPER`) should come from a secret store (Docker secret, Kubernetes Secret,
-   systemd `EnvironmentFile` with mode 0600). They are never logged.
+   `PAYMESH_SECRET_PEPPER`, `PAYMESH_VAULT_TOKEN`, `PAYMESH_METRICS_TOKEN`) should come from a
+   secret store (Docker secret, Kubernetes Secret, systemd `EnvironmentFile` with mode 0600).
+   They are never logged.
 5. `paymesh doctor` checks that the configuration loads, that `PAYMESH_PUBLIC_BASE_URL` uses
-   `https` (a failure in `production`, a warning otherwise), the master key file permissions
-   (`file` provider), that the database is reachable and every migration is applied, the clock
-   skew between the host and the database (a warning above 2 s, a failure above 30 s), that the
-   key-encryption key works and decrypts the stored data keys, and, as warnings, that
-   `PAYMESH_SECRET_PEPPER` is set and `PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS` is off. It exits
-   non-zero when a check fails. It does not test connections to providers or TLS.
+   `https` (a failure in `production`, a warning otherwise), that `PAYMESH_SECRET_PEPPER` is not
+   an example value published in this repository and that `PAYMESH_VAULT_ADDR` uses `https`
+   (both refused by the configuration in `production`, warnings in `development`), the master
+   key file permissions (`file` provider), that the database is reachable, that the database
+   role is not a superuser and has no `BYPASSRLS` (a failure: row-level security and the audit
+   triggers would not apply, see [database roles](../operations/database-roles.md)), that every
+   migration is applied, the clock skew between the host and the database (a warning above 2 s,
+   a failure above 30 s), that the key-encryption key works and decrypts the stored data keys
+   and the audit key, and, as warnings, that the database role does not own the PayMesh tables, that a remote
+   database connection verifies the server certificate (`sslmode=verify-full` or `verify-ca`),
+   that the session cookie is `Secure` on an `https` installation, that
+   `PAYMESH_METRICS_TOKEN` is set, that `PAYMESH_SECRET_PEPPER` is set and that
+   `PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS` is off. It exits non-zero when a check fails. It does
+   not test connections to providers.
+6. **Startup warnings.** `paymesh serve` logs once at startup, without refusing to start, when
+   the database role is a superuser or has `BYPASSRLS` (level `ERROR` in `production`) and, in
+   `production`, when a remote database connection does not verify the server certificate.
 
 ## Variables
 
@@ -52,7 +64,7 @@ The **Source** column says where the name comes from:
 
 | Variable | Default | Source | Description |
 |---|---|---|---|
-| `PAYMESH_DATABASE_URL` | required | 15.3 | PostgreSQL 15+ DSN, for example `postgres://paymesh:secret@db:5432/paymesh?sslmode=verify-full`. PostgreSQL is the only component required for correctness (REQ-ARC-001). |
+| `PAYMESH_DATABASE_URL` | required | 15.3 | PostgreSQL 15+ DSN, for example `postgres://paymesh_app:secret@db:5432/paymesh?sslmode=verify-full&sslrootcert=/etc/paymesh/db-ca.pem`. PostgreSQL is the only component required for correctness (REQ-ARC-001). Connect as a role that is not a superuser, has no `BYPASSRLS` and, ideally, does not own the tables, and run `paymesh migrate up` as the owner instead ([database roles](../operations/database-roles.md)): row-level security and the append-only audit triggers do not bind a superuser. For a database that is not on loopback or a Unix socket use `sslmode=verify-full` (or `verify-ca`) with `sslrootcert`: `require` encrypts but does not verify the server, so anyone on the network path can impersonate it. `paymesh doctor` and the startup log warn about both. |
 | `PAYMESH_DATABASE_MAX_CONNS` | `20` | 15.3 | Main connection pool size **per process**. Each process also keeps a fixed lookup pool of up to 4 connections (connection and tenant cache misses), so a process uses at most this value + 4. Total connections = sum over all api and worker replicas (plus the migration job); size PostgreSQL `max_connections` or PgBouncer accordingly. |
 | `PAYMESH_TEST_DATABASE_URL` | — | **Notes** | Tests only (`make test-integration`). Never read by `paymesh serve`. Point it at a disposable database: tests create and drop schemas. |
 
@@ -63,11 +75,14 @@ The **Source** column says where the name comes from:
 | `PAYMESH_KEK_PROVIDER` | `file` | 15.3 | Key-encryption-key provider for the credential vault: `file`, `env`, `vault_transit` (Community); `aws_kms`, `gcp_kms`, `azure_kv`, `pkcs11` (Enterprise). |
 | `PAYMESH_MASTER_KEY_FILE` | — | 15.3 | For `file`: path to the 32-byte master key (random bytes). The file must be readable only by the PayMesh user (mode `0400`). Docker Compose mounts it as `/run/secrets/paymesh_master_key`, Helm as `/etc/paymesh/keys/master.key`, systemd installs use `/etc/paymesh/master.key`. Back it up **separately** from database backups. |
 | `PAYMESH_MASTER_KEY` | — | **Notes** | For `env`: the master key as base64 of 32 bytes. Spec 15.3 lists the `env` provider but names no variable; this name is inferred. Discouraged on shared hosts because the environment of a process is visible to other tools. |
-| `PAYMESH_VAULT_ADDR` | — | 15.3 | For `vault_transit`: HashiCorp Vault / OpenBao address. |
+| `PAYMESH_VAULT_ADDR` | — | 15.3 | For `vault_transit`: HashiCorp Vault / OpenBao address, an absolute `https://` URL. The token and each data key in clear travel to it, so `production` refuses `http://` except for a loopback listener (a Vault Agent on the same host or pod, for example `http://127.0.0.1:8100`); `development` accepts it with a doctor warning. |
 | `PAYMESH_VAULT_TRANSIT_KEY` | — | 15.3 | For `vault_transit`: Transit key name used to wrap DEKs. |
 | `PAYMESH_VAULT_TOKEN` | — (required for `vault_transit`) | **Notes** | For `vault_transit`: Vault/OpenBao token with `encrypt` and `decrypt` on `transit/<key>` only. 15.3 does not specify Vault authentication; this release supports token auth (issue a periodic, renewable token scoped to the Transit key; AppRole/Kubernetes auth are not built in). Startup fails closed when the token cannot wrap and unwrap a probe key. |
-| `PAYMESH_SECRET_PEPPER` | — (required in `production`) | **Notes** | Server-side pepper for the HMAC-SHA256 verifiers of API keys (REQ-AUTH-001). At least 32 random bytes, base64-encoded (`openssl rand -base64 32`). It is not stored in the database. **Changing it invalidates every API key** of every tenant; treat it like the master key (backed up, never rotated casually). |
-| `PAYMESH_SESSION_SECURE_COOKIE` | `true` if `PAYMESH_PUBLIC_BASE_URL` starts with `https://`, else `false` | **Notes** | Sets the `Secure` flag on the dashboard `paymesh_session` cookie (HttpOnly, SameSite=Lax). Leave the default; set `true` explicitly when TLS terminates at a proxy but the base URL is still configured as `http://` by mistake. |
+| `PAYMESH_SECRET_PEPPER` | — (required in `production`) | **Notes** | Server-side pepper for the HMAC-SHA256 verifiers of API keys (REQ-AUTH-001). At least 32 random bytes, base64-encoded (`openssl rand -base64 32`). It is not stored in the database. **Changing it invalidates every API key** of every tenant, and every dashboard password hashed with it; treat it like the master key (backed up, never rotated casually). When it is set, dashboard password hashes are also keyed with it (Argon2id, then HMAC-SHA256 with a key derived from the pepper), so a database copy alone cannot be used to guess passwords; older hashes are converted at the user's next sign-in. `production` refuses the example values published in this repository (the Compose quick-start placeholder and the Helm CI value), because anyone could compute API key verifiers with them; generate your own before you create API keys. |
+| `PAYMESH_SESSION_SECURE_COOKIE` | `true` if `PAYMESH_PUBLIC_BASE_URL` starts with `https://`, else `false` | **Notes** | Sets the `Secure` flag on the dashboard session cookie (HttpOnly, SameSite=Lax). A Secure cookie is named `__Host-paymesh_session` (Path=/, no Domain, so other subdomains cannot set or shadow it); over plain-http development it is `paymesh_session`. Only the name that applies to the request is read, so upgrading from a release that used `paymesh_session` over https signs users out once. Leave the default; set `true` explicitly when TLS terminates at a proxy but the base URL is still configured as `http://` by mistake. |
+| `PAYMESH_SESSION_IDLE_TIMEOUT` | `30m` | **Notes** | A dashboard session not used for this long ends (Go duration, minimum `5m`, at most `PAYMESH_SESSION_MAX_AGE`). Activity is recorded at most once a minute. Any authenticated dashboard request counts as use, including the dashboard's own background refreshes. |
+| `PAYMESH_SESSION_MAX_AGE` | `12h` | **Notes** | A dashboard session ends this long after sign-in, however active (Go duration, `15m` to `720h`). Lowering it also shortens sessions issued before the change. The defaults follow OWASP ASVS 4.0 V3.3.2 (re-authentication after 30 minutes idle or 12 hours). |
+| `PAYMESH_PASSWORD_BREACH_CHECK` | `off` | **Notes** | `off` or `hibp`. With `hibp`, a new dashboard password (password change, accepted invitation) is also looked up in the Have I Been Pwned "Pwned Passwords" range API and refused when it appears in a known breach. Only the first 5 hex digits of the password's SHA-1 leave the server, with the `Add-Padding` header; the server needs outbound HTTPS to `api.pwnedpasswords.com`. The lookup times out after 3 seconds and fails open: the password is accepted and a `WARN` line is logged. A built-in list of common passwords is always applied. |
 
 ### Redis and RabbitMQ (not used in this release)
 
@@ -123,6 +138,7 @@ The limits apply per process with `memory` and to the whole installation with `p
 | `PAYMESH_TRUSTED_PROXIES` | empty | 15.3 | Comma-separated CIDRs whose `X-Forwarded-For` / `X-Forwarded-Proto` headers are trusted (your load balancer or reverse proxy). Empty means the socket peer address is used. Client IPs feed rate limits, risk rules, API key IP allowlists and audit records, so set this precisely. |
 | `PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT` | empty | 15.3 | OTLP endpoint (for example `http://jaeger:4318`). Empty disables tracing. Spans (15 §15.1.3) are exported over OTLP/HTTP with JSON encoding: `POST <endpoint>/v1/traces`, `Content-Type: application/json` (the path is not appended twice when the URL already ends in `/v1/traces`). gRPC and protobuf encoding are not supported; point it at the collector's HTTP receiver (port 4318). Batches go out every 5 s or at 512 spans; at most 2048 spans wait in memory and the rest are dropped (never blocking requests); failed exports are not retried. Only allow-listed attributes are exported (ids, codes, HTTP method, status and route pattern, provider, outcome classes): never bodies, query strings, VPAs, e-mail addresses, card data or secrets. Incoming W3C `traceparent` headers are continued, and outbox rows store the trace context so webhook delivery spans join the originating trace. Metrics are always exposed in Prometheus format at `/metrics`. |
 | `PAYMESH_OTEL_TRACES_SAMPLER_ARG` | `1` | Notes | Sampling ratio for root spans, from `0` to `1` (for example `0.1` keeps 10% of traces). Spans that have a parent (an incoming `traceparent`, or the trace context stored on an outbox event) follow the parent's sampled flag. Read from the environment only (no YAML key) and only used when the OTLP endpoint is set; an invalid value stops `paymesh serve`. |
+| `PAYMESH_METRICS_TOKEN` | empty | **Notes** | Bearer token `/metrics` requires (api and worker processes): scrapers send `Authorization: Bearer <token>`, compared in constant time; without it the answer is `401`. At least 16 characters (`openssl rand -hex 32`). Empty leaves `/metrics` open to anyone who can reach the listener: the proxy configurations in `deploy/` (Caddy, nginx, the Helm ingress) block `/metrics` and `/health/details` publicly either way, so set a token whenever anything other than your Prometheus can reach port 8080. The Helm chart wires it with `metrics.requireToken` (Secret key `metrics-token`, also used by the ServiceMonitor). |
 
 ## Names not in spec 15.3
 
@@ -132,6 +148,8 @@ The limits apply per process with `memory` and to the whole installation with `p
 | `PAYMESH_DATA_DIR` | Uploaded reconciliation files and exports need a storage location; 15.3 does not define one. |
 | `PAYMESH_SECRET_PEPPER` | REQ-AUTH-001 requires an HMAC verifier "with server pepper"; 15.3 has no variable for it. |
 | `PAYMESH_SESSION_SECURE_COOKIE` | Implementation notes §2.1: Secure cookie "when served over HTTPS". |
+| `PAYMESH_SESSION_IDLE_TIMEOUT`, `PAYMESH_SESSION_MAX_AGE` | 09 §9.5 requires dashboard sessions but 15.3 names no lifetime settings; the defaults follow OWASP ASVS V3.3.2. |
+| `PAYMESH_PASSWORD_BREACH_CHECK` | OWASP ASVS V2.1.7 (passwords checked against breached-password sets); 15.3 has no variable for it. Off by default because it needs outbound network access. |
 | `PAYMESH_MASTER_KEY` | 15.3 lists the `env` KEK provider but no variable name. |
 | `PAYMESH_VAULT_TOKEN` | 15.3 lists `vault_transit` but no authentication setting. |
 | `PAYMESH_API_KEY`, `PAYMESH_API_BASE` | CLI only: the commands that call the API (`listen`, `trigger`, `connection`, `routing`, `payments`). |
@@ -141,6 +159,7 @@ The limits apply per process with `memory` and to the whole installation with `p
 | `PAYMESH_RATE_LIMIT_WRITE_RPS`, `PAYMESH_RATE_LIMIT_WRITE_BURST`, `PAYMESH_RATE_LIMIT_READ_RPS`, `PAYMESH_RATE_LIMIT_READ_BURST` | 04 §4.1.5: "Self-hosted operators configure limits"; 15.3 names no variables for them. |
 | `PAYMESH_TEST_DATABASE_URL` | Integration tests (implementation notes §5). |
 | `PAYMESH_CONFIG_FILE` | 15.3 allows a `paymesh.yaml` but does not say where it is read from. |
+| `PAYMESH_METRICS_TOKEN` | 15.1.2 exposes `/metrics` for operators but 15.3 has no way to authenticate the scrape. |
 
 ## Sample `paymesh.yaml`
 
@@ -189,7 +208,9 @@ mode `0640`.
 ```sh
 # Required
 PAYMESH_PUBLIC_BASE_URL=https://pay.example.com
-PAYMESH_DATABASE_URL=postgres://paymesh:CHANGE_ME@127.0.0.1:5432/paymesh?sslmode=require
+# The restricted application role (docs/operations/database-roles.md). For a database on
+# another host: sslmode=verify-full&sslrootcert=/etc/paymesh/db-ca.pem
+PAYMESH_DATABASE_URL=postgres://paymesh_app:CHANGE_ME@127.0.0.1:5432/paymesh?sslmode=require
 PAYMESH_SECRET_PEPPER=CHANGE_ME_openssl_rand_base64_32
 
 # Keys
@@ -208,9 +229,21 @@ PAYMESH_TRUSTED_PROXIES=127.0.0.1/32
 # worker unit on 127.0.0.1:8081. A value in this file would give both the same port.
 
 # Optional
+#PAYMESH_METRICS_TOKEN=CHANGE_ME_openssl_rand_hex_32
 #PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 #PAYMESH_OTEL_TRACES_SAMPLER_ARG=0.1
 #PAYMESH_LICENSE_FILE=/etc/paymesh/license.json
+```
+
+The `paymesh-migrate` unit also reads `/etc/paymesh/paymesh-migrate.env` when it exists. Put the
+schema owner's DSN there, so migrations run as the owner and the api and worker units as the
+restricted role. Make it `root:root` mode `0600`: systemd reads `EnvironmentFile=` before it
+switches to the `paymesh` user, so the api and worker processes cannot read the owner password
+([database roles](../operations/database-roles.md)):
+
+```sh
+# /etc/paymesh/paymesh-migrate.env
+PAYMESH_DATABASE_URL=postgres://paymesh:CHANGE_ME_OWNER@127.0.0.1:5432/paymesh?sslmode=require
 ```
 
 `PAYMESH_MODE` and `PAYMESH_HTTP_ADDR` are not set in the file: each unit sets them with

@@ -61,6 +61,11 @@
 // (checkout_session.expired), cancelling an unconfirmed payment, and leaves sessions whose
 // payment is in flight to the hook, which expires them if that payment then fails.
 //
+// A session opened from a payment link takes no new payment once the link is no longer active
+// (max_uses reached, deactivated or expired); when a payment completes the link, the hook
+// expires the link's other open sessions that have no payment in flight. Unpaid closed
+// sessions are purged 30 days after expiry (internal/retention).
+//
 // The client secret is returned only by the create call (client_secret and url); only a
 // SHA-256 verifier is stored.
 package checkout

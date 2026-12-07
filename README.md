@@ -92,11 +92,11 @@ Edition rules:
  │       ├─► Operation journal (idempotent external operations)                  │
  │       ├─► Refund engine            Reconciliation engine                      │
  │       └─► Outbox ─► Webhook delivery (signed)      Analytics rollups          │
- │ Credential vault (envelope encryption)             Audit log (hash chain)     │
+ │ Credential vault (envelope encryption)       Audit log (hash chain + MAC)     │
  └──────────────────────────────┬────────────────────────────────────────────────┘
                                 │ Adapter contract 2.0 (adapters/sdk)
      ┌──────────┬─────────┬─────┴────┬─────────┬─────────┬──────────┐
-  Razorpay  Cashfree    PayU      Stripe     Adyen    Sandbox   gRPC plugin
+  Razorpay  Cashfree    PayU      Stripe     Adyen    Sandbox    PhonePe
                                 │
                           PostgreSQL (system of record; this release does not use Redis or RabbitMQ)
 ```
