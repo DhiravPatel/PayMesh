@@ -589,6 +589,8 @@ export interface Mandate {
   /** Page where the customer approves the mandate. */
   checkout_url?: string;
   /** The provider has not confirmed the revocation yet. */
+  /** Until then the customer can start the approval again. */
+  approve_by?: Timestamp;
   revoke_requested_at?: Timestamp;
   failure_code?: string;
   failure_message?: string;
@@ -606,6 +608,8 @@ export interface MandateCreateParams {
   start_at?: Timestamp;
   end_at?: Timestamp;
   first_payment?: { amount: number };
+  /** Until when the customer can approve: at most 30 days ahead, default 7 days. */
+  approve_by?: Timestamp;
   return_url?: string;
   metadata?: Metadata;
 }
@@ -694,6 +698,8 @@ export interface SubscriptionCharge {
   next_attempt_at?: Timestamp;
   payment_id?: string;
   duplicate_payment_id?: string;
+  /** A page where the customer can pay this failed charge now. */
+  pay_url?: string;
   failure_code?: string;
   failure_message?: string;
   paid_at?: Timestamp;

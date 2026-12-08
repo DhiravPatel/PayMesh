@@ -311,22 +311,24 @@ type Charge struct {
 	FailureCode        string      `json:"failure_code,omitempty"`
 	FailureMessage     string      `json:"failure_message,omitempty"`
 	PaidAt             *stamp.Time `json:"paid_at,omitempty"`
+	PayURL             string      `json:"pay_url,omitempty"` // where the customer can pay it themselves
 	Livemode           bool        `json:"livemode"`
 	CreatedAt          stamp.Time  `json:"created_at"`
 
+	payToken    string
 	nextAttempt *time.Time // next_attempt_at; also set while a debit is being sent
 	version     int
 }
 
 const chargeCols = `id, environment, subscription_id, plan_id, cycle, period_start, period_end, amount, currency, status, attempts, next_attempt_at,
-	coalesce(payment_id,''), coalesce(duplicate_payment_id,''), coalesce(failure_code,''), coalesce(failure_message,''), paid_at, created_at, version`
+	coalesce(payment_id,''), coalesce(duplicate_payment_id,''), coalesce(failure_code,''), coalesce(failure_message,''), paid_at, created_at, version, coalesce(pay_token,'')`
 
 func scanCharge(row pgx.Row) (*Charge, error) {
 	c := Charge{Object: "subscription_charge"}
 	var env string
 	var paid *time.Time
 	if err := row.Scan(&c.ID, &env, &c.SubscriptionID, &c.PlanID, &c.Cycle, &c.PeriodStart, &c.PeriodEnd, &c.Amount, &c.Currency, &c.Status,
-		&c.Attempts, &c.nextAttempt, &c.PaymentID, &c.DuplicatePaymentID, &c.FailureCode, &c.FailureMessage, &paid, &c.CreatedAt, &c.version); err != nil {
+		&c.Attempts, &c.nextAttempt, &c.PaymentID, &c.DuplicatePaymentID, &c.FailureCode, &c.FailureMessage, &paid, &c.CreatedAt, &c.version, &c.payToken); err != nil {
 		return nil, db.NotFound(err)
 	}
 	c.Livemode, c.PaidAt = env == "live", stamp.Ptr(paid)
@@ -345,19 +347,20 @@ func saveCharge(ctx context.Context, tx db.Tx, sc db.Scope, c *Charge) error {
 	c.version++
 	c.render()
 	_, err := tx.Exec(ctx, `UPDATE subscription_charges SET status=$3, attempts=$4, next_attempt_at=$5, payment_id=NULLIF($6,''),
-		duplicate_payment_id=NULLIF($7,''), failure_code=NULLIF($8,''), failure_message=NULLIF($9,''), paid_at=$10, version=$11
+		duplicate_payment_id=NULLIF($7,''), failure_code=NULLIF($8,''), failure_message=NULLIF($9,''), paid_at=$10, version=$11, pay_token=NULLIF($12,'')
 		WHERE id=$1 AND tenant_id=$2`, c.ID, sc.TenantID, c.Status, c.Attempts, c.nextAttempt, c.PaymentID, c.DuplicatePaymentID,
-		c.FailureCode, c.FailureMessage, c.PaidAt.Std(), c.version)
+		c.FailureCode, c.FailureMessage, c.PaidAt.Std(), c.version, c.payToken)
 	return err
 }
 
 // emitCharge saves the charge and sends an event about it.
-func emitCharge(ctx context.Context, tx db.Tx, sc db.Scope, c *Charge, typ string) error {
+func (s *Service) emitCharge(ctx context.Context, tx db.Tx, x *sub, c *Charge, typ string) error {
+	sc := x.scope()
 	if err := saveCharge(ctx, tx, sc, c); err != nil {
 		return err
 	}
 	_, err := outbox.Emit(ctx, tx, sc, outbox.Event{Type: typ, ObjectType: "subscription_charge", ObjectID: c.ID,
-		Sequence: int64(c.version), Object: c})
+		Sequence: int64(c.version), Object: s.show(x, c)})
 	return err
 }
 

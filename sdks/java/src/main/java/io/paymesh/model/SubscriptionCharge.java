@@ -16,6 +16,7 @@ public class SubscriptionCharge extends ApiResource {
   private String nextAttemptAt;
   private String paymentId;
   private String duplicatePaymentId;
+  private String payUrl;
   private String failureCode;
   private String failureMessage;
   private String paidAt;
@@ -76,6 +77,11 @@ public class SubscriptionCharge extends ApiResource {
 
   public String getDuplicatePaymentId() {
     return duplicatePaymentId;
+  }
+
+  /** A page where the customer can pay this failed charge now. */
+  public String getPayUrl() {
+    return payUrl;
   }
 
   public String getFailureCode() {

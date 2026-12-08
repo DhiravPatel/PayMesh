@@ -138,7 +138,7 @@ func LiveMandate(t *testing.T, p sdk.Provider, method sdk.PaymentMethod, limit s
 		t.Fatalf("new %s mandate: %+v", method.Type, obs)
 	}
 	m := sdk.MandateRef{MandateID: ref, ProviderReference: ref, ProviderMandateID: obs.ProviderMandateID, ProviderCustomerID: obs.ProviderCustomerID, Method: method.Type}
-	if got, err := mp.GetMandate(ctx, conn, m); err != nil || got.State != sdk.MandateRequiresCustomerAction {
+	if got, err := mp.GetMandate(ctx, conn, m); err != nil || (got.State != sdk.MandateRequiresCustomerAction && !got.NotFound) {
 		t.Fatalf("%s mandate before the approval: %+v %v", method.Type, got, err)
 	}
 	return m

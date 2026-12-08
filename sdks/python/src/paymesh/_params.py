@@ -228,6 +228,7 @@ class MandateCreateParams(_MandateCreateRequired, RequestOptions, total=False):
     start_at: Timestamp
     end_at: Timestamp
     first_payment: Mapping[str, Any]
+    approve_by: Timestamp
     return_url: str
     metadata: Mapping[str, str]
 

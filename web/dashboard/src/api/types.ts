@@ -532,6 +532,9 @@ export interface Mandate {
   next_action?: NextAction;
   /** Page where the customer approves the mandate. */
   checkout_url?: string;
+  setup_payment_id?: Id;
+  /** Until then the customer can start the approval again. */
+  approve_by?: Timestamp;
   /** The provider accepted a revocation and has not confirmed it yet. */
   revoke_requested_at?: Timestamp;
   failure_code?: string;
@@ -593,6 +596,7 @@ export interface SubscriptionCharge {
   next_attempt_at?: Timestamp;
   payment_id?: Id;
   duplicate_payment_id?: Id;
+  pay_url?: string;
   failure_code?: string;
   failure_message?: string;
 }

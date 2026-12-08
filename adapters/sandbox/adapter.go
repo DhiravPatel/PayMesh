@@ -292,7 +292,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Status: sdk.StatusCaps{ByProviderReference: p.byReference(), ByProviderID: true, VisibilityDelay: p.VisibilityDelay,
 			ConsistentRead: true, RefundStatus: true},
 		Mandates: &sdk.MandateCaps{Methods: []sdk.MethodType{sdk.MethodUPI, sdk.MethodCard}, MaxAmountNoAuth: map[string]int64{"INR": 1_500_000},
-			FirstPayment: true, SetupWithPayment: true, ScheduleAhead: 90 * 24 * time.Hour},
+			SetupWithPayment: true, ScheduleAhead: 90 * 24 * time.Hour},
 		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
 		Disputes:   &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true},
 		Sandbox:    true,

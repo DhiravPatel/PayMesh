@@ -25,6 +25,9 @@ type mandateProvider struct {
 	state   sdk.MandateObservation
 	debit   sdk.AttemptState
 	debited []sdk.ExecuteMandateRequest
+	setups  []string // references sent to CreateMandate
+	refuse  bool
+	slow    func()
 	asked   []sdk.PaymentRef
 }
 
@@ -45,7 +48,14 @@ func (p *mandateProvider) Capabilities(ctx context.Context, c sdk.Connection) (s
 	return caps, err
 }
 
-func (p *mandateProvider) CreateMandate(context.Context, sdk.Connection, sdk.CreateMandateRequest) (sdk.MandateObservation, error) {
+func (p *mandateProvider) CreateMandate(_ context.Context, _ sdk.Connection, req sdk.CreateMandateRequest) (sdk.MandateObservation, error) {
+	p.set(func() { p.setups = append(p.setups, req.ProviderReference) })
+	if p.slow != nil {
+		p.slow()
+	}
+	if p.refuse {
+		return sdk.MandateObservation{}, &sdk.AdapterError{Class: sdk.ErrBadRequest, ReachedProvider: sdk.ReachYes, NotProcessed: true, Err: errors.New("refused")}
+	}
 	if p.lost {
 		return sdk.MandateObservation{}, &sdk.AdapterError{Class: sdk.ErrTimeout, ReachedProvider: sdk.ReachMaybe, Err: errors.New("timeout")}
 	}
@@ -252,7 +262,7 @@ func TestMandateRevokedLater(t *testing.T) {
 	}
 }
 
-// A set-up request that never arrived ends as failed instead of waiting for good.
+// A set-up request that never arrived: the customer gets the link and starts a new one.
 func TestMandateSetupLost(t *testing.T) {
 	h, p := newMandateHarness(t)
 	h.addConn(0, nil)
@@ -261,11 +271,168 @@ func TestMandateSetupLost(t *testing.T) {
 	if err != nil || m.Status != sdk.MandateCreated || m.CheckoutURL != "" {
 		t.Fatalf("%+v %v", m, err)
 	}
-	for range 20 {
+	for range 4 {
 		h.checkMandates()
 	}
-	if got := h.mandate(m.ID); got.Status != sdk.MandateFailed || got.FailureCode == "" {
+	if got := h.mandate(m.ID); got.Status != sdk.MandateRequiresCustomerAction || got.CheckoutURL == "" || got.NextAction != nil {
 		t.Fatalf("%+v", got)
+	}
+	p.lost = false
+	h.renew(m.ID)
+	if got := h.mandate(m.ID); got.NextAction == nil || len(p.setups) != 2 || p.setups[0] == p.setups[1] {
+		t.Fatalf("%+v %v", got, p.setups)
+	}
+}
+
+// renew is the customer pressing Continue, when no earlier request can still be answered.
+func (h *harness) renew(id string) {
+	h.t.Helper()
+	h.sql(`UPDATE operations SET created_at = created_at - interval '2 minutes' WHERE target_id=$1`, id)
+	if err := h.e.RenewMandate(h.ctx, id); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+var ended = sdk.MandateObservation{State: sdk.MandateExpired}
+
+func TestMandateApprovedOnSecondTry(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m, err := h.newMandate()
+	if err != nil || m.ApproveBy == nil {
+		t.Fatalf("%+v %v", m, err)
+	}
+	for i, end := range []sdk.MandateObservation{ended, {State: sdk.MandateFailed, Failure: sdk.NewFailure(sdk.FailUPICustomerDeclined, "", "declined")}} {
+		p.set(func() { p.state = end })
+		h.checkMandates()
+		got := h.mandate(m.ID)
+		if got.Status != sdk.MandateRequiresCustomerAction || got.NextAction != nil || got.CheckoutURL == "" || (got.FailureCode == "") != (end.Failure == nil) {
+			t.Fatalf("try %d: %+v", i, got)
+		}
+		h.checkMandates() // nothing to ask the provider about
+		h.renew(m.ID)
+		if got = h.mandate(m.ID); got.NextAction == nil || got.FailureCode != "" || len(p.setups) != i+2 {
+			t.Fatalf("try %d renewed: %+v %v", i, got, p.setups)
+		}
+	}
+	h.renew(m.ID) // the page is open: no second set-up
+	if len(p.setups) != 3 {
+		t.Fatalf("%v", p.setups)
+	}
+	// A late answer about the first set-up does not count.
+	conn, err := h.e.Registry.Get(h.ctx, h.s, m.ConnectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.e.ApplyObservation(h.ctx, conn, sdk.Observation{Kind: sdk.ObsMandate, Mandate: &ended, MandateRef: &sdk.MandateRef{ProviderReference: p.setups[0]}})
+	if !errors.Is(err, ErrUnmatched) {
+		t.Fatalf("old reference: %v", err)
+	}
+	p.set(func() { p.state = sdk.MandateObservation{State: sdk.MandateActive, ProviderMandateID: "token_1"} })
+	h.checkMandates()
+	if got := h.mandate(m.ID); got.Status != sdk.MandateActive || got.CheckoutURL != "" {
+		t.Fatalf("%+v", got)
+	}
+	if ev := h.events(m.ID); contains2(ev, "mandate.failed") || contains2(ev, "mandate.expired") {
+		t.Errorf("events %v", ev)
+	}
+}
+
+func TestMandateApprovalEnds(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m, err := h.newMandate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.set(func() { p.state = ended })
+	h.checkMandates()
+	h.sql(`UPDATE mandates SET approve_by = now() - interval '1 second' WHERE id=$1`, m.ID)
+	h.renew(m.ID)
+	if len(p.setups) != 1 {
+		t.Fatal("started after approve_by")
+	}
+	h.checkMandates()
+	if got := h.mandate(m.ID); got.Status != sdk.MandateExpired || got.CheckoutURL != "" {
+		t.Fatalf("%+v", got)
+	}
+	for _, d := range []time.Duration{-time.Minute, 31 * 24 * time.Hour} {
+		at := time.Now().Add(d)
+		if _, err := h.newMandate(func(c *CreateMandateParams) { c.ApproveBy = &at }); code(err) == "" {
+			t.Errorf("approve_by in %v accepted", d)
+		}
+	}
+}
+
+// Two tabs press Continue at the same time, and the provider refuses or does not answer.
+func TestMandateRenewalFailures(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m, err := h.newMandate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.set(func() { p.state = ended })
+	h.checkMandates()
+	p.slow = func() { // the second tab, while the first request is at the provider
+		p.slow = nil
+		if err := h.e.RenewMandate(h.ctx, m.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	p.refuse = true
+	h.sql(`UPDATE operations SET created_at = created_at - interval '2 minutes' WHERE target_id=$1`, m.ID)
+	if err := h.e.RenewMandate(h.ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.mandate(m.ID); len(p.setups) != 2 || got.Status != sdk.MandateRequiresCustomerAction || got.FailureCode == "" || got.CheckoutURL == "" {
+		t.Fatalf("refused: %+v %v", got, p.setups)
+	}
+	p.refuse, p.lost = false, true
+	h.renew(m.ID)
+	if got := h.mandate(m.ID); got.Status != sdk.MandateRequiresCustomerAction || got.NextAction != nil || got.FailureCode == "" {
+		t.Fatalf("lost: %+v", got)
+	}
+	for range maxSetups {
+		h.sql(`UPDATE operations SET created_at = created_at - interval '2 minutes' WHERE target_id=$1`, m.ID)
+		_ = h.e.RenewMandate(h.ctx, m.ID)
+	}
+	if len(p.setups) != maxSetups {
+		t.Fatalf("%d set-ups", len(p.setups))
+	}
+}
+
+func TestMandateWithdrawn(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m, err := h.newMandate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The provider's page is still open: an approval there is revoked at once.
+	if got, err := h.e.RevokeMandate(h.ctx, h.s, m.ID); err != nil || got.RevokeRequestedAt == nil || got.CheckoutURL != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	p.set(func() { p.state = sdk.MandateObservation{State: sdk.MandateActive, ProviderMandateID: "token_1"} })
+	h.checkMandates()
+	if _, err := h.e.ExecuteMandate(h.ctx, h.s, m.ID, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_")}); code(err) != "mandate_not_active" {
+		t.Fatalf("debit of a withdrawn mandate: %v", err)
+	}
+	var n int
+	if err := h.d.TenantRead(h.ctx, h.s, func(tx db.Tx) error {
+		return tx.QueryRow(h.ctx, `SELECT count(*) FROM operations WHERE target_id=$1 AND kind=$2 AND tenant_id=$3`, m.ID, opMandateRevoke, h.s.TenantID).Scan(&n)
+	}); err != nil || n != 1 {
+		t.Fatalf("%d revocations %v", n, err)
+	}
+
+	// No page is open: it ends now.
+	p.set(func() { p.state = ended })
+	if m, err = h.newMandate(); err != nil {
+		t.Fatal(err)
+	}
+	h.checkMandates()
+	if got, err := h.e.RevokeMandate(h.ctx, h.s, m.ID); err != nil || got.Status != sdk.MandateFailed || got.FailureCode != string(sdk.FailCancelled) {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
 
@@ -275,6 +442,7 @@ func TestMandateConnectionLimits(t *testing.T) {
 	h.addConn(0, nil)
 	p.caps = func(c *sdk.MandateCaps) {
 		c.NeedsContact = true
+		c.MaxAmount = map[string]int64{"INR": 1500000}
 		c.Frequencies = map[sdk.MethodType][]string{sdk.MethodUPI: {"monthly"}}
 		c.Currencies = map[sdk.MethodType][]string{sdk.MethodCard: {"USD"}}
 	}
@@ -286,6 +454,7 @@ func TestMandateConnectionLimits(t *testing.T) {
 			c.Method = sdk.PaymentMethod{Type: sdk.MethodWallet, Wallet: &sdk.WalletMethod{Provider: "paytm"}}
 		},
 		"first payment": func(c *CreateMandateParams) { c.FirstPayment = &first },
+		"max amount":    func(c *CreateMandateParams) { c.MaxAmount = 1500001 },
 	} {
 		if _, err := h.newMandate(mut); code(err) != "routing_no_eligible_provider" {
 			t.Errorf("%s: %v", name, err)

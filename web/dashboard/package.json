@@ -16,6 +16,7 @@
     "lint": "eslint . --max-warnings=0",
     "e2e": "playwright test",
     "e2e:local": "playwright test -c playwright.local.config.ts",
+    "site": "rm -rf site && PAYMESH_SITE=1 vite build --outDir site/dashboard && mv site/dashboard/landing.html site/index.html && mv site/dashboard/help.html site/help.html",
     "guide": "node scripts/build-guide.mjs"
   },
   "dependencies": {

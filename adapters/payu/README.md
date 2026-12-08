@@ -85,6 +85,11 @@ Not supported, for two reasons:
 PayU's [recurring API](https://docs.payu.in/reference/recurring_payment_api) is a mandate: it needs
 a registration payment and a notice before each debit. It is not a saved card.
 
+Mandates are not supported because the documentation (read 2026-12-08) leaves open what decides about
+double charges: what a repeated `si_transaction` with the same `txnid` does, and which of its two
+documented forms PayU applies. The notice period is given as 24, 25, 36, 37 and 48 hours. The signed
+callback does not say whether the mandate exists (`payment_source` is outside the hash).
+
 ## Checked sources
 
 On [docs.payu.in](https://docs.payu.in): `docs/hashing-request-and-response`,

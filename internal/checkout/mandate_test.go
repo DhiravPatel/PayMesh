@@ -3,6 +3,7 @@ package checkout
 import (
 	"html"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -95,10 +96,34 @@ func TestMandatePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.advance(5 * time.Second)
-	w = h.do("GET", "/checkout/mandate/"+m.ID+"/done", nil, nil)
-	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "https://shop.example/subscribed?mandate_id="+m.ID+"&plan=1&status=failed" {
+	path = "/checkout/mandate/" + m.ID
+	fb := h.browser(true)
+	w = fb.get(path + "/done") // declined: they can try again
+	fb.wantPage(w, path, "The last try did not work")
+	if !strings.Contains(html.UnescapeString(w.Body.String()), "https://shop.example/subscribed?mandate_id="+m.ID+"&plan=1&status=requires_customer_action") {
+		t.Errorf("no way back to the merchant: %s", w.Body)
+	}
+	if w := h.do("POST", path+"/start", nil, nil); w.Code != http.StatusNotFound {
+		t.Errorf("start without the token: %d", w.Code)
+	}
+	if err := h.d.System(h.ctx, func(tx db.Tx) error {
+		_, err := tx.Exec(h.ctx, `UPDATE operations SET created_at = created_at - interval '2 minutes' WHERE target_id=$1`, m.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w = fb.post(path+"/start", url.Values{"token": {h.e.PageToken(m.ID)}})
+	fb.wantPage(w, path, "/sandbox/")
+	again, err := h.e.GetMandate(h.ctx, h.s, m.ID)
+	if err != nil || again.ProviderMandateID == m.ProviderMandateID || !strings.Contains(w.Body.String(), `data-action-ref="redirect:mdt_`) {
+		t.Fatalf("second set-up: %+v %v", again, err)
+	}
+	if _, err := h.sbx.SimAct(h.ctx, again.ProviderMandateID, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(5 * time.Second)
+	w = h.do("GET", path+"/done", nil, nil)
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "https://shop.example/subscribed?mandate_id="+m.ID+"&plan=1&status=active" {
 		t.Errorf("return: %d %s", w.Code, loc)
 	}
-	fb := h.browser(true)
-	fb.wantPage(fb.get("/checkout/mandate/"+m.ID+"?token="+h.e.PageToken(m.ID)), "/checkout/mandate/"+m.ID, "Recurring payments were not approved")
 }

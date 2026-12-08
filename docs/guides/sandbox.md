@@ -61,7 +61,7 @@ The last two digits of the amount (in minor units) select the behaviour.
 | Amount ending `14` | `250014` | Malformed webhook (bad signature, claiming the payment failed) followed by the valid one |
 | Amount ending `15` | `250015` | Status inquiry returns not-found for 60 s, then succeeded (visibility delay) |
 | Amount ending `16` | `250016` | 3DS challenge required |
-| Amount ending `17` | `250017` | `authentication_required` soft decline, then success with 3DS: a create without 3DS data is soft-declined; PayMesh's 3DS re-attempt on the same connection (or a create with `browser_info`) gets the 3DS challenge page, which `approve` completes |
+| Amount ending `17` | `250017` | `authentication_required` soft decline, then success with 3DS: a create without 3DS data is soft-declined; PayMesh's 3DS re-attempt on the same connection (or a create with `browser_info`) gets the 3DS challenge page, which `approve` completes. Debits of a mandate are declined, and the customer can pay a subscription charge of this amount themselves |
 | Amount ending `18` | `250018` | Manual capture: authorized; capture succeeds |
 | Amount ending `19` | `250019` | Authorization expires after 7 simulated days |
 | Amount ending `20` | `250020` | `upi_bank_unavailable`, definitive, reported a few seconds after the customer was asked to pay |

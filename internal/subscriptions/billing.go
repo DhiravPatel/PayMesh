@@ -147,6 +147,13 @@ func debitable(m *payments.Mandate, now time.Time) bool {
 // bill is Bill. With force, the next retry or period is billed now, whatever its date (test mode).
 func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) error {
 	var send []debit
+	due := s.now()
+	if force {
+		due = due.Add(366 * day)
+	}
+	if err := s.closeCustomerPages(ctx, sc, id, "", due); err != nil {
+		return err
+	}
 	err := s.locked(ctx, sc, id, func(tx db.Tx, x *sub, m *payments.Mandate) error {
 		now := s.now()
 		if !x.ended() {
@@ -167,7 +174,7 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 		case StatusPaused:
 			return s.save(ctx, tx, x)
 		}
-		usable := debitable(m, now)
+		usable, waiting := debitable(m, now), false
 		due, err := charges(ctx, tx, x, `next_attempt_at IS NOT NULL`)
 		if err != nil {
 			return err
@@ -194,6 +201,17 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 					return err
 				}
 			case c.Status == ChargeRetrying:
+				if paying, _, err := customerPayment(ctx, tx, sc, c.ID); err != nil {
+					return err
+				} else if paying != "" {
+					t := now.Add(customerWait)
+					c.nextAttempt = &t
+					if err := saveCharge(ctx, tx, sc, c); err != nil {
+						return err
+					}
+					waiting = true
+					continue
+				}
 				if err := s.newDebit(ctx, tx, x, c); err != nil {
 					return err
 				}
@@ -201,7 +219,7 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 			}
 		}
 		next := x.billing() && x.NextBillingAt != nil
-		if next && ((force && len(send) == 0) || !now.Before(*x.NextBillingAt)) {
+		if next && ((force && len(send) == 0 && !waiting) || !now.Before(*x.NextBillingAt)) {
 			switch {
 			case x.CancelAtPeriodEnd:
 				return s.end(ctx, tx, x, StatusCancelled, x.CancelReason)
@@ -395,19 +413,19 @@ func (s *Service) onDebit(ctx context.Context, tx db.Tx, p *payments.Payment) er
 }
 
 // paid settles a charge with the money of a payment. A second payment for a paid charge can only
-// come from a debit that was reported as failed first: the merchant is told to refund it.
+// come from a payment that was reported as failed first: the merchant is told to refund it.
 func (s *Service) paid(ctx context.Context, tx db.Tx, x *sub, c *Charge, paymentID string) error {
 	if c.Status == ChargePaid {
 		if c.PaymentID == paymentID || c.DuplicatePaymentID == paymentID {
 			return nil
 		}
-		s.Log.Warn("a second debit took money for a paid subscription charge", "charge_id", c.ID, "payment_id", c.PaymentID, "duplicate_payment_id", paymentID)
+		s.Log.Warn("a second payment took money for a paid subscription charge", "charge_id", c.ID, "payment_id", c.PaymentID, "duplicate_payment_id", paymentID)
 		c.DuplicatePaymentID = paymentID
-		return emitCharge(ctx, tx, x.scope(), c, "subscription_charge.duplicate_payment")
+		return s.emitCharge(ctx, tx, x, c, "subscription_charge.duplicate_payment")
 	}
 	now := stamp.At(s.now())
 	c.Status, c.PaymentID, c.PaidAt, c.nextAttempt, c.FailureCode, c.FailureMessage = ChargePaid, paymentID, &now, nil, "", ""
-	if err := emitCharge(ctx, tx, x.scope(), c, "subscription_charge.paid"); err != nil {
+	if err := s.emitCharge(ctx, tx, x, c, "subscription_charge.paid"); err != nil {
 		return err
 	}
 	return s.settle(ctx, tx, x)
@@ -418,6 +436,9 @@ func (s *Service) paid(ctx context.Context, tx db.Tx, x *sub, c *Charge, payment
 func (s *Service) fail(ctx context.Context, tx db.Tx, x *sub, c *Charge, code, msg string, uncertain bool) error {
 	now := s.now()
 	c.Status, c.nextAttempt, c.FailureCode, c.FailureMessage = ChargeUnpaid, nil, code, msg
+	if c.payToken == "" {
+		c.payToken = ids.Random(payTokenLen)
+	}
 	delays := retryDelays(x.Frequency)
 	if !uncertain && !finalCodes[code] && !x.ended() && c.Attempts <= len(delays) {
 		t := now.Add(delays[c.Attempts-1])
@@ -431,7 +452,7 @@ func (s *Service) fail(ctx context.Context, tx db.Tx, x *sub, c *Charge, code, m
 			c.Status, c.nextAttempt = ChargeRetrying, &t
 		}
 	}
-	if err := emitCharge(ctx, tx, x.scope(), c, "subscription_charge.failed"); err != nil {
+	if err := s.emitCharge(ctx, tx, x, c, "subscription_charge.failed"); err != nil {
 		return err
 	}
 	if !x.ended() && !uncertain {
@@ -555,6 +576,9 @@ func (s *Service) onMandate(ctx context.Context, tx db.Tx, m *payments.Mandate) 
 	case sdk.MandateActive:
 		switch {
 		case x.ended():
+			if m.RevokeRequestedAt != nil {
+				return nil // withdrawn: the engine revokes it
+			}
 			return s.queueRevoke(ctx, tx, x) // approved after the subscription was cancelled
 		case x.Status == StatusIncomplete:
 			return s.activate(ctx, tx, x, m)
@@ -591,7 +615,7 @@ func (s *Service) mailApproval(ctx context.Context, tx db.Tx, x *sub, url string
 }
 
 func (s *Service) mailFailed(ctx context.Context, tx db.Tx, x *sub, c *Charge) error {
-	return s.mail(ctx, tx, x, notify.Subscription{Amount: c.Amount, Failed: true, RetryAt: c.NextAttemptAt.Std()})
+	return s.mail(ctx, tx, x, notify.Subscription{Amount: c.Amount, Failed: true, RetryAt: c.NextAttemptAt.Std(), URL: s.show(x, c).PayURL})
 }
 
 // mail tells the customer about the subscription (notify_customer, live mode only).

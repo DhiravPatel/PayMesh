@@ -121,11 +121,12 @@ var publicLimits = map[string][]PublicLimit{
 	"POST /pay/{token}": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "token", Limit: RateLimit{Rate: 1, Burst: 30}}},
 	// The provider return asks the provider for the status: once a second per address (burst
 	// 30) and one every 5 s per attempt (burst 5).
-	"GET /checkout/return/{attempt_id}":        returnLimits,
-	"GET /checkout/return/{attempt_id}/done":   returnLimits,
-	"POST /checkout/return/{attempt_id}/done":  returnLimits,
-	"GET /checkout/mandate/{mandate_id}/done":  mandateReturnLimits,
-	"POST /checkout/mandate/{mandate_id}/done": mandateReturnLimits,
+	"GET /checkout/return/{attempt_id}":         returnLimits,
+	"GET /checkout/return/{attempt_id}/done":    returnLimits,
+	"POST /checkout/return/{attempt_id}/done":   returnLimits,
+	"POST /checkout/mandate/{mandate_id}/start": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}},
+	"GET /checkout/mandate/{mandate_id}/done":   mandateReturnLimits,
+	"POST /checkout/mandate/{mandate_id}/done":  mandateReturnLimits,
 	// The hosted form post starts a payment.
 	"POST /checkout/{cs_id}/pay": {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 20}}},
 	"GET /pay/{token}":           {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},

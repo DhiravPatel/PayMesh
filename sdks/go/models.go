@@ -536,6 +536,7 @@ type Mandate struct {
 	ProviderMandateID string         `json:"provider_mandate_id,omitempty"`
 	NextAction        *NextAction    `json:"next_action,omitempty"`
 	CheckoutURL       string         `json:"checkout_url,omitempty"`        // page where the customer approves the mandate
+	ApproveBy         *time.Time     `json:"approve_by,omitempty"`          // until then the customer can start the approval again
 	RevokeRequestedAt *time.Time     `json:"revoke_requested_at,omitempty"` // the provider has not confirmed the revocation yet
 	FailureCode       string         `json:"failure_code,omitempty"`
 	FailureMessage    string         `json:"failure_message,omitempty"`
@@ -776,11 +777,13 @@ type SubscriptionCharge struct {
 	NextAttemptAt      *time.Time `json:"next_attempt_at,omitempty"`
 	PaymentID          string     `json:"payment_id,omitempty"`
 	DuplicatePaymentID string     `json:"duplicate_payment_id,omitempty"`
-	FailureCode        string     `json:"failure_code,omitempty"`
-	FailureMessage     string     `json:"failure_message,omitempty"`
-	PaidAt             *time.Time `json:"paid_at,omitempty"`
-	Livemode           bool       `json:"livemode"`
-	CreatedAt          time.Time  `json:"created_at"`
+	// PayURL is a page where the customer can pay this failed charge now.
+	PayURL         string     `json:"pay_url,omitempty"`
+	FailureCode    string     `json:"failure_code,omitempty"`
+	FailureMessage string     `json:"failure_message,omitempty"`
+	PaidAt         *time.Time `json:"paid_at,omitempty"`
+	Livemode       bool       `json:"livemode"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 // Subscription decodes data.object as a Subscription.

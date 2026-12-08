@@ -17,4 +17,9 @@ func TestLive(t *testing.T) {
 	)
 }
 
+// TestLiveMandates needs the role "API tokenise payment details".
+func TestLiveMandates(t *testing.T) {
+	testkit.LiveMandate(t, New(), sdk.PaymentMethod{Type: sdk.MethodCard}, sdk.Money{Amount: 4900, Currency: "EUR"})
+}
+
 func TestLivePaid(t *testing.T) { testkit.RunLivePaid(t, New()) }

@@ -455,9 +455,10 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 			}
 			limit = *req.MaxAmount
 		}
+		approveBy := now.Add(approvalWindow)
 		_, err = s.Engine.CreateMandate(ctx, sc, payments.CreateMandateParams{CustomerID: req.CustomerID, ConnectionID: req.ConnectionID, Method: *req.Method,
 			AmountRule: "max", MaxAmount: limit, Currency: plan.Currency, Frequency: plan.Frequency, ReturnURL: req.ReturnURL,
-			Metadata: map[string]string{"subscription_id": id}, OnCreate: insert})
+			ApproveBy: &approveBy, Metadata: map[string]string{"subscription_id": id}, OnCreate: insert})
 	}
 	if err != nil {
 		return err
@@ -730,7 +731,8 @@ func (s *Service) listCharges(w http.ResponseWriter, r *http.Request) error {
 	ctx, sc := r.Context(), httpx.Scope(r)
 	var out []*Charge
 	err = s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
-		if _, err := readSub(ctx, tx, sc, id); err != nil {
+		x, err := readSub(ctx, tx, sc, id)
+		if err != nil {
 			return err
 		}
 		q, args, err := page(ctx, tx, sc, "subscription_charges", "t", `SELECT `+chargeCols+` FROM subscription_charges t
@@ -748,7 +750,7 @@ func (s *Service) listCharges(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
-			out = append(out, c)
+			out = append(out, s.show(x, c))
 		}
 		return rows.Err()
 	})
@@ -779,6 +781,9 @@ func (s *Service) changeCharge(w http.ResponseWriter, r *http.Request, action st
 	}
 	ctx, sc := r.Context(), httpx.Scope(r)
 	var send *debit
+	if err := s.closeCustomerPages(ctx, sc, id, chargeID, time.Time{}); err != nil {
+		return err
+	}
 	err = s.locked(ctx, sc, id, func(tx db.Tx, x *sub, m *payments.Mandate) error {
 		c, err := readCharge(ctx, tx, sc, chargeID)
 		if err == nil && c.SubscriptionID != id {
@@ -789,6 +794,11 @@ func (s *Service) changeCharge(w http.ResponseWriter, r *http.Request, action st
 		}
 		if c.Status != ChargeUnpaid && c.Status != ChargeRetrying {
 			return apierr.Transition("charge %s is %s", c.ID, c.Status)
+		}
+		if paying, uncertain, err := customerPayment(ctx, tx, sc, c.ID); err != nil {
+			return err
+		} else if paying != "" && (!uncertain || action == "retried") {
+			return errCustomerPaying(c.ID, paying, uncertain)
 		}
 		if send, err = fn(ctx, tx, x, m, c); err != nil {
 			return err
@@ -808,8 +818,13 @@ func (s *Service) changeCharge(w http.ResponseWriter, r *http.Request, action st
 	}
 	var c *Charge
 	if err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
-		var err error
-		c, err = readCharge(ctx, tx, sc, chargeID)
+		x, err := readSub(ctx, tx, sc, id)
+		if err != nil {
+			return err
+		}
+		if c, err = readCharge(ctx, tx, sc, chargeID); err == nil {
+			s.show(x, c)
+		}
 		return err
 	}); err != nil {
 		return err

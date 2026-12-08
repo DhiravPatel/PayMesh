@@ -20,7 +20,8 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 | Disputes | Read from webhooks; answer them in the Customer Area |
 | Saved cards | **No**, see below |
 | Payouts | Upload the settlement details report, see [payouts](../../docs/guides/payouts.md) |
-| Status lookup, mandates | No |
+| [Mandates](../../docs/guides/recurring-payments.md) | Cards, not in INR, see below |
+| Status lookup | No |
 
 ## What you must configure
 
@@ -38,6 +39,22 @@ are synthetic. The core keeps experimental methods out of live routing unless th
      `CHARGEBACK_REVERSED`, `SECOND_CHARGEBACK` and `PREARBITRATION_WON`/`LOST` to their dispute.
 4. **Delayed automatic capture**: a payment counts as succeeded when it is authorised. Use
    `capture_mode: manual` if that is too early for you.
+
+5. **Mandates**: give the API user the role **API tokenise payment details**.
+
+## Mandates
+
+The customer saves a card on the hosted page with a payment of zero and 3-D Secure. Debits use
+`shopperInteraction: ContAuth` and `recurringProcessingModel: UnscheduledCardOnFile`.
+
+- `shopperReference` is the PayMesh mandate ID, so every mandate has its own token.
+- The account must capture automatically (`capture_mode`), or nobody would capture a debit.
+- INR is not offered: Indian cards need a mandate object and a notice before each debit.
+- SEPA is not offered: Adyen does not check the account, and an unpaid debit arrives as a chargeback weeks later.
+- A refused debit that Adyen's Auto Rescue tries again stays `processing`.
+
+**[Unverified]**: a zero-value hosted session for this model on v71 (one page names only `CardOnFile`), and
+Adyen's answer for a shopper without a token.
 
 ## What is sent
 
@@ -81,7 +98,7 @@ Read on 2026-12-08 in the page named, unless marked **[Unverified]**.
 | Disputes | `CHARGEBACK_REVERSED` is not final (under review); `ISSUER_RESPONSE_TIMEFRAME_EXPIRED` means won; `DISPUTE_DEFENSE_PERIOD_ENDED` means lost. https://docs.adyen.com/risk-management/disputes-api/dispute-notifications |
 | Amounts | ISO decimals except CLP 2, CVE 0, IDR 0, ISK 2. ANG, BGN and LBP are not on the page, so they are not offered. https://docs.adyen.com/development-resources/currency-codes |
 | Metadata | 20 keys, 20 characters per key, 80 per value (v71 specification) |
-| Reference length | 80 characters **[Unverified: the specification gives no limit]**; PayMesh references are much shorter |
+| Reference length | 80 characters (v71 specification of `/payments`); PayMesh references are much shorter |
 | Rate limits | **[Unverified: no published limits found]**; the manifest is careful (20 creates and 10 changes a second) |
 | Currencies and methods per account | **[Unverified: only an account can tell]** |
 

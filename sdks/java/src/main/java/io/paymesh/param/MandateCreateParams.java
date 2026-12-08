@@ -29,6 +29,8 @@ public final class MandateCreateParams extends ApiParams {
     public Builder firstPaymentAmount(Long amount) {
       return set("first_payment", amount == null ? null : Collections.singletonMap("amount", amount));
     }
+    /** Until when the customer can approve: at most 30 days ahead, default 7 days. */
+    public Builder approveBy(String rfc3339) { return set("approve_by", rfc3339); }
     public Builder returnUrl(String v) { return set("return_url", v); }
 
     public MandateCreateParams build() {

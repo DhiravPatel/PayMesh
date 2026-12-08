@@ -2,8 +2,8 @@
 # with an Adyen test account before promoting maturity.
 code: adyen
 display_name: Adyen
-version: 0.3.0
-contract: "2.3"
+version: 0.4.0
+contract: "2.6"
 # No Adyen test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
 provider_api_version: "Checkout v71"
@@ -52,11 +52,17 @@ rate_limits:
   create_refund: { rps: 10, burst: 20 }
   capture: { rps: 10, burst: 20 }
   void: { rps: 10, burst: 20 }
+  create_mandate: { rps: 10, burst: 20 }
+  get_mandate: { rps: 10, burst: 20 }
+  execute_mandate: { rps: 20, burst: 40 }
+  revoke_mandate: { rps: 10, burst: 20 }
 deadlines:
   create_payment: 10s
   create_refund: 10s
   capture: 10s
   void: 10s
   validate_credentials: 10s
+  mandate_create: 10s
+  mandate_revoke: 15s
 pii_fields:
   card: [shopperEmail, telephoneNumber, shopperName, billingAddress, deliveryAddress, shopperIP]

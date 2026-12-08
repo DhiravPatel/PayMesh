@@ -49,9 +49,14 @@ func merchantAccount(conn sdk.Connection) (string, error) {
 	return ma, nil
 }
 
-// call POSTs a JSON body to the Checkout API. idemKey is sent as idempotency-key when set.
-// Non-2xx responses return the body and a classified *sdk.AdapterError.
+// call POSTs a JSON body to the Checkout API.
 func (a *Adapter) call(ctx context.Context, conn sdk.Connection, path string, body any, idemKey string) (int, []byte, error) {
+	return a.request(ctx, conn, http.MethodPost, path, body, idemKey)
+}
+
+// request sends one request to the Checkout API. idemKey is sent as idempotency-key when set.
+// Non-2xx responses return the body and a classified *sdk.AdapterError.
+func (a *Adapter) request(ctx context.Context, conn sdk.Connection, method, path string, body any, idemKey string) (int, []byte, error) {
 	base, err := baseURL(conn)
 	if err != nil {
 		return 0, nil, err
@@ -61,11 +66,14 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, path string, bo
 		return 0, nil, &sdk.AdapterError{Class: sdk.ErrAuthentication, ReachedProvider: sdk.ReachNo, NotProcessed: true,
 			Err: errors.New("adyen: api_key credential not configured")}
 	}
-	payload, err := json.Marshal(body) // map keys are sorted: same operation → same body
-	if err != nil {
-		return 0, nil, badRequest("cannot encode request")
+	var payload []byte
+	if body != nil {
+		if payload, err = json.Marshal(body); err != nil { // map keys are sorted: same operation → same body
+			return 0, nil, badRequest("cannot encode request")
+		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(payload))
+	op, _, _ := strings.Cut(method+" "+path, "?")
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
 	if err != nil {
 		return 0, nil, badRequest("cannot build request")
 	}
@@ -76,7 +84,7 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, path string, bo
 		req.Header.Set("idempotency-key", idemKey)
 	}
 	if a.logger != nil {
-		sdk.LogRedacted(ctx, a.logger, "adyen request", payload, "provider.operation", "POST "+path)
+		sdk.LogRedacted(ctx, a.logger, "adyen request", payload, "provider.operation", op)
 	}
 	resp, err := sdk.Do(ctx, conn.HTTPClient, req)
 	if err != nil {
@@ -94,7 +102,7 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, path string, bo
 		return resp.StatusCode, nil, ae
 	}
 	if a.logger != nil {
-		sdk.LogRedacted(ctx, a.logger, "adyen response", b, "provider.operation", "POST "+path, "http.status", resp.StatusCode)
+		sdk.LogRedacted(ctx, a.logger, "adyen response", b, "provider.operation", op, "http.status", resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return resp.StatusCode, b, httpError(conn, resp.StatusCode, resp.Header, b)

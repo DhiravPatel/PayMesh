@@ -169,7 +169,7 @@ func TestCreatePaymentRequestBytes(t *testing.T) {
 }
 
 func TestExpireAfter(t *testing.T) {
-	created, ok := referenceTime(attemptRef)
+	created, ok := sdk.ReferenceTime(attemptRef)
 	if !ok || created.Sub(t0).Abs() > time.Second {
 		t.Fatalf("referenceTime = %v %v", created.UTC(), ok)
 	}

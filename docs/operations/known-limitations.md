@@ -40,10 +40,14 @@ updated with every release.
   Cashfree.** Adyen disputes are shown but answered in the Customer Area: its Disputes API needs a
   defence reason for each dispute and cannot report a dispute's status. PayU and PhonePe disputes are
   not shown: PayU's dispute webhooks carry no signature, and PhonePe documents none.
-- **[Recurring payments](../guides/recurring-payments.md) work with Razorpay, Cashfree, Stripe and the
-  sandbox only**, and are untested with real accounts. PayMesh cannot pause a mandate at the provider.
+- **[Recurring payments](../guides/recurring-payments.md) do not work with PayU**, because its debit API is
+  not documented well enough to rule out double charges. At the other providers they are untested
+  with real accounts. A customer who approves at Razorpay in a tab
+  they left open for more than a day has a mandate at Razorpay that PayMesh does not use. PayMesh cannot pause a mandate at the provider.
 - **[Subscriptions](../guides/subscriptions.md#not-possible-yet) have no daily plans, proration, coupons,
-  taxes or invoices**, and cannot take the first payment together with the approval.
+  taxes or invoices**, and cannot take the first payment together with the approval. A customer whose
+  own payment of a failed charge was declined at Razorpay, PayU, PhonePe or Adyen might still pay on that
+  provider's page after a retry; you are told to refund it.
 - **Razorpay hides UPI mandates from accounts without `save_vpa`.** PayMesh then takes a paid approval as
   active after 30 minutes, and does not notice a lost cancellation webhook.
 - **Cashfree's INR 1 approval payments** can show up in reconciliation as missing in PayMesh. The

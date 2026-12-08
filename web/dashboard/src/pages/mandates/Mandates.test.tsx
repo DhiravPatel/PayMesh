@@ -21,7 +21,7 @@ it('creates a mandate and shows the link the customer approves with', async () =
   const { calls } = mockFetch({
     ...base,
     'POST /v1/mandates': { status: 201, body: MANDATE },
-    'GET /v1/mandates/mdt_1': { body: { ...MANDATE, status: 'requires_customer_action', checkout_url: url } },
+    'GET /v1/mandates/mdt_1': { body: { ...MANDATE, status: 'requires_customer_action', checkout_url: url, failure_code: 'upi_customer_declined', failure_message: 'Declined' } },
   });
   renderApp('/mandates');
   await user.click(await screen.findByRole('button', { name: 'Create mandate' }));
@@ -32,6 +32,8 @@ it('creates a mandate and shows the link the customer approves with', async () =
   await user.click(within(dialog).getByRole('button', { name: 'Create mandate' }));
   expect(await screen.findByText(url)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Withdraw' })).toBeInTheDocument();
+  expect(screen.getByText(/The last try did not work: Declined/)).toBeInTheDocument();
   expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
     customer_id: 'cus_1', method: { type: 'upi' }, amount_rule: 'max', max_amount: 49900, currency: 'INR', frequency: 'monthly',
   });

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +20,10 @@ const (
 	eventRefundFailed    = "pg.refund.failed"
 )
 
-var subscribedEvents = []string{eventOrderCompleted, eventOrderFailed, eventRefundCompleted, eventRefundFailed}
+// subscribedEvents: the set-up of a mandate uses the checkout.order events too. The events of a
+// single try of a debit are left out: PhonePe tries again, and only the order's state counts.
+var subscribedEvents = append([]string{eventOrderCompleted, eventOrderFailed, eventRefundCompleted, eventRefundFailed},
+	append(debitEvents, mandateEvents...)...)
 
 // VerifyWebhook checks Authorization = hex(SHA-256(username:password)) [Verified 2026-12-08,
 // api-reference/webhook and PhonePe's Java SDK]. The value is the same on every delivery and does
@@ -63,6 +67,7 @@ func (a *Adapter) ParseWebhook(ctx context.Context, conn sdk.Connection, v sdk.V
 		Event   string `json:"event"`
 		Payload struct {
 			MerchantOrderID  string `json:"merchantOrderId"`
+			SubscriptionID   string `json:"merchantSubscriptionId"`
 			MerchantRefundID string `json:"merchantRefundId"`
 		} `json:"payload"`
 	}
@@ -73,9 +78,19 @@ func (a *Adapter) ParseWebhook(ctx context.Context, conn sdk.Connection, v sdk.V
 	ignored[0].EventType = safeCode(ev.Event)
 	ctx, cancel := context.WithTimeout(ctx, webhookDeadline)
 	defer cancel()
-	switch ev.Event {
+	ref := ev.Payload.MerchantOrderID
+	if slices.Contains(mandateEvents, ev.Event) {
+		ref = ev.Payload.SubscriptionID
+	}
+	if isMandate(ref) && referenceRe.MatchString(ref) {
+		return a.mandateEvent(ctx, conn, ev.Event, ref)
+	}
+	event := ev.Event
+	if slices.Contains(debitEvents, event) {
+		event = eventOrderCompleted
+	}
+	switch event {
 	case eventOrderCompleted, eventOrderFailed:
-		ref := ev.Payload.MerchantOrderID
 		if !referenceRe.MatchString(ref) {
 			return ignored, nil
 		}
@@ -95,7 +110,7 @@ func (a *Adapter) ParseWebhook(ctx context.Context, conn sdk.Connection, v sdk.V
 			Amount: sdk.Money{Amount: int64(o.Amount), Currency: "INR"}}}}, nil
 	case eventRefundCompleted, eventRefundFailed:
 		// Some refund events lack our reference; the status checks settle those refunds.
-		ref := ev.Payload.MerchantRefundID
+		ref = ev.Payload.MerchantRefundID
 		if !referenceRe.MatchString(ref) {
 			return ignored, nil
 		}

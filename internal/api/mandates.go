@@ -35,6 +35,7 @@ type mandateRequest struct {
 		Amount int64 `json:"amount"`
 	} `json:"first_payment"`
 	ReturnURL    string            `json:"return_url"`
+	ApproveBy    *time.Time        `json:"approve_by"`
 	ConnectionID string            `json:"connection_id"`
 	Metadata     map[string]string `json:"metadata"`
 }
@@ -56,7 +57,7 @@ func (s *Server) createMandate(w http.ResponseWriter, r *http.Request) error {
 	}
 	mp := payments.CreateMandateParams{CustomerID: req.CustomerID, ConnectionID: req.ConnectionID, Method: *m,
 		AmountRule: req.AmountRule, MaxAmount: req.MaxAmount, Currency: req.Currency, Frequency: req.Frequency,
-		StartAt: req.StartAt, EndAt: req.EndAt, ReturnURL: req.ReturnURL, Metadata: req.Metadata}
+		StartAt: req.StartAt, EndAt: req.EndAt, ReturnURL: req.ReturnURL, ApproveBy: req.ApproveBy, Metadata: req.Metadata}
 	if req.FirstPayment != nil {
 		amt := req.FirstPayment.Amount
 		mp.FirstPayment = &amt

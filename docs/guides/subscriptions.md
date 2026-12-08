@@ -4,7 +4,7 @@ A **plan** is a price and how often it is billed. A **subscription** bills one c
 PayMesh debits the customer on every billing date, tries failed debits again, and tells you by webhook.
 
 Subscriptions debit a [mandate](recurring-payments.md), so they work with the same providers and need the
-same provider set-up: Razorpay, Cashfree, Stripe and the sandbox. Like mandates, they have **not been
+same provider set-up: Razorpay, Cashfree, PhonePe, Stripe, Adyen and the sandbox. Like mandates, they have **not been
 tested with real provider accounts yet**.
 
 API keys need the scopes `mandates:read` and `mandates:write`. In the dashboard, open **Subscriptions**.
@@ -35,7 +35,8 @@ Idempotency-Key: ...
 ```
 
 Send the customer to `checkout_url` to approve. The subscription is `incomplete` until then, and is
-cancelled if nobody approves within 30 days.
+cancelled if nobody approves within 30 days. The link works all that time: a customer who declines by
+mistake, or comes back after the provider's page has ended, can start again.
 
 - `mandate_id` instead of `method` uses a mandate the customer already approved. A mandate can have only
   one running subscription.
@@ -75,8 +76,18 @@ After an outage, PayMesh bills only the period that is running, not the ones it 
 A failed debit is tried again after 1, 2 and 3 more days (weekly plans: 1, 1 and 2), but never on or after the
 next billing date. Failures that cannot get better, such as an expired card, are not tried again.
 
+The customer can also pay the failed charge themselves, with any payment method and any of your
+providers. Send them its `pay_url`: it is in `subscription_charge.failed`, in the list of charges, in the
+dashboard (**Copy payment link**) and in the e-mail of `notify_customer`. When they pay, the charge becomes
+`paid` and billing continues. The mandate stays as it is, so the next period is debited as usual. Retries wait while the
+customer is paying.
+
+`pay_url` is missing while a payment would be wrong: during a debit, when a result is not known, and once the
+charge is paid or void or the subscription has ended.
+
 When the subscription is `unpaid`, choose one:
 
+- Send the customer the `pay_url`.
 - `POST /v1/subscriptions/{id}/charges/{charge_id}/retry` debits again.
 - `POST /v1/subscriptions/{id}/charges/{charge_id}/void` gives the charge up. Use it too when the
   customer paid another way.
@@ -88,8 +99,13 @@ When the subscription is `unpaid`, choose one:
 - A debit whose result is unknown is never repeated automatically. If the money arrives later, the
   charge becomes `paid`. You cannot retry such a charge either: check it at the provider, and void it
   if you settle it another way.
-- A provider can report a failure and still take the money later. If a retry was paid too, you get
-  `subscription_charge.duplicate_payment`: refund the payment in `duplicate_payment_id`.
+- A charge is never debited while the customer is paying it, and the other way round. Retry and void
+  are refused meanwhile.
+- A provider can report a failure and still take the money later. If the charge was paid again by then,
+  you get `subscription_charge.duplicate_payment`: refund the payment in `duplicate_payment_id`.
+- Before a retry, PayMesh closes the provider page on which the customer's own payment was declined.
+  Only Stripe and Cashfree allow this. At the others the customer could still pay on that page, which
+  is also reported as a duplicate.
 
 ## Change, pause, cancel
 
@@ -106,7 +122,8 @@ When the subscription is `unpaid`, choose one:
 
 - Daily plans, partial periods (proration), coupons, taxes and invoices.
 - Changing the frequency or the mandate: cancel, and create a new subscription with `start_at`.
-- Taking the first payment together with the approval.
+- Taking the first payment together with the approval. The providers do not document it well enough to do
+  it safely.
 - A UPI retry late in a month can use up the next month's debit. To avoid this, use an `as_presented`
   mandate with `mandate_id`.
 
@@ -115,3 +132,7 @@ When the subscription is `unpaid`, choose one:
 With a sandbox connection in test mode, open `checkout_url` and approve. Then
 `POST /v1/subscriptions/{id}/bill_now` bills the next period, or the next retry, without waiting. It works in
 test mode only.
+
+To test a failed payment, use a plan price that ends in `17`, such as `49917`: every debit is declined, and the
+customer can pay by card through `pay_url`. A price that ends in `01` is declined there too. Set `max_amount` to
+a round amount above the price, because the same endings apply to the approval.

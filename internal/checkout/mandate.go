@@ -18,6 +18,7 @@ import (
 // leads to the provider, where they approve it:
 //
 //	GET  /checkout/mandate/{mandate_id}[?token=]      terms, next step and result
+//	POST /checkout/mandate/{mandate_id}/start         new set-up, when the provider's page has ended
 //	GET  /checkout/mandate/{mandate_id}/status        status JSON polled by page.js
 //	GET  /checkout/mandate/{mandate_id}/provider/open provider's browser SDK (provider.go)
 //	GET  /checkout/mandate/{mandate_id}/done          return from the provider → 303
@@ -85,8 +86,21 @@ func (s *Service) handleMandatePage(w http.ResponseWriter, r *http.Request) erro
 	switch m.Status {
 	case sdk.MandateRequiresCustomerAction:
 		age = confirmingPageCookie
+		if m.RevokeRequestedAt != nil {
+			result("closed", "This approval is no longer valid", "No payments will be taken. Please return to "+v.MerchantOr+" to start again.")
+			break
+		}
 		if m.NextAction != nil {
 			s.actionView(v, t, &payments.Object{NextAction: m.NextAction}, m.Environment, page.providerPath(acc))
+			v.Root.ActionRef = mandateActionRef(m)
+			break
+		}
+		if s.engine.CanRenew(m) {
+			v.State, v.FormAction, v.ClientSecret, v.Heading = "start", page.path+"/start", acc.secret, "Approve recurring payments"
+			if m.FailureCode != "" {
+				v.Message = "The last try did not work. You can try again."
+			}
+			v.ReturnURL = s.engine.MandateReturnURL(r.Context(), m)
 			break
 		}
 		v.State, v.Root.Poll, v.Heading = "waiting", "fast", "Preparing your approval"
@@ -112,6 +126,39 @@ func (s *Service) handleMandatePage(w http.ResponseWriter, r *http.Request) erro
 	}
 	s.setPageCookie(w, page, acc.secret, age)
 	s.renderPage(w, v)
+	return nil
+}
+
+// mandateActionRef names the customer's next step for page.js, which continues to the provider by
+// itself once for each: a new set-up is a new step.
+func mandateActionRef(m *payments.Mandate) string {
+	if m.ProviderReference == m.ID {
+		return m.NextAction.Type
+	}
+	return m.NextAction.Type + ":" + m.ProviderReference
+}
+
+// handleMandateStart is POST /checkout/mandate/{mandate_id}/start. The token in the form proves that
+// our page sent it.
+func (s *Service) handleMandateStart(w http.ResponseWriter, r *http.Request) error {
+	id, token := r.PathValue("mandate_id"), r.PostFormValue("token")
+	if !ids.Valid(id, ids.Mandate) {
+		return notFoundPage()
+	}
+	if err := s.checkToken(id, token); err != nil {
+		countWrongSecret(token, err)
+		return err
+	}
+	if err := s.engine.RenewMandate(r.Context(), id); err != nil {
+		if ae, ok := apierr.As(err); !ok || ae.Status() >= http.StatusInternalServerError {
+			return err
+		}
+		s.log.Warn("mandate approval not started", "mandate_id", id, "error", err)
+		return &pageError{status: http.StatusConflict, heading: "You cannot approve this right now",
+			message: "Nothing was set up. Please contact the merchant for a new link."}
+	}
+	page := s.mandatePage(id)
+	redirectPage(w, r, page.url(token, s.hasPageCookie(r, page, token)))
 	return nil
 }
 
@@ -182,7 +229,7 @@ func (s *Service) handleMandateStatus(w http.ResponseWriter, r *http.Request) er
 	}
 	out := mandateStatus{ID: m.ID, Object: "mandate_public", Status: m.Status}
 	if m.Status == sdk.MandateRequiresCustomerAction && m.NextAction != nil {
-		out.NextAction = map[string]string{"type": m.NextAction.Type}
+		out.NextAction = map[string]string{"type": mandateActionRef(m)}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")

@@ -17,7 +17,7 @@ been deprecated and is no longer supported"
    no IP address). Choose the authentication type **SHA** and a username and password. Enter the
    same two values in PayMesh. For UAT, PhonePe's integration team sets the webhook up.
 3. Choose these events: `checkout.order.completed`, `checkout.order.failed`, `pg.refund.completed`,
-   `pg.refund.failed`.
+   `pg.refund.failed`. For mandates also the `subscription.*` events below.
 4. Register the website the customer pays from. It must be the domain of your PayMesh checkout page
    or, if you redirect customers from your own site, that site. PhonePe allows **one** website per
    merchant ID.
@@ -37,7 +37,8 @@ longer be looked up or refunded by PayMesh; finish them in PhonePe's dashboard.
 | Status check | by PayMesh reference |
 | Webhooks | yes, confirmed with PhonePe before use |
 | Manual capture, void, cancel | no (Standard Checkout has no such call) |
-| Saved cards, mandates | no, see below |
+| [Mandates](../../docs/guides/recurring-payments.md) | UPI AutoPay, see below |
+| Saved cards | no, see below |
 | 3-D Secure request | no (PhonePe's page decides) |
 | Settlements, disputes | no |
 
@@ -73,6 +74,17 @@ and tenure, card installments.
   failed. Wait for one refund to finish before you start another one for the same payment.
 - **Access tokens** are kept in memory only and renewed after half their life.
 
+## Mandates
+
+PhonePe must enable AutoPay for your account. Extra webhook events: `subscription.paused`,
+`subscription.unpaused`, `subscription.revoked`, `subscription.cancelled`, `subscription.notification.failed`,
+`subscription.redemption.order.completed`, `subscription.redemption.order.failed`.
+
+- The customer approves on PhonePe's page within an hour, with a penny drop of Rs. 2 that PhonePe
+  sends back. The subscription is `ON_DEMAND` and `VARIABLE`, up to Rs. 15,000.
+- A debit is one order with `autoDebit` and PhonePe's own retries (`STANDARD`). It cannot be cancelled.
+- The test environment needs PhonePe's simulator app with a "Subscription V2" template.
+
 ## Saved cards
 
 Not supported, for two reasons:
@@ -90,7 +102,7 @@ Not supported, for two reasons:
 Below `https://developer.phonepe.com/payment-gateway/website-integration/standard-checkout/api-integration/`:
 `api-reference/authorization`, `create-payment/initiate-payment`, `create-payment/configure-payment-modes`,
 `create-payment/supported-values`, `order-status`, `refund`, `webhook`; also `error-codes/common-errors`,
-`uat-testing-go-live/uat-checklist` and the sources of PhonePe's Java (2.2.2), Node (2.0.6) and Python
+`uat-testing-go-live/uat-checklist`, the AutoPay pages below `autopay/standard-checkout/` and the sources of PhonePe's Java (2.2.2), Node (2.0.6) and Python
 (3.0.1) SDKs.
 
 **[Unverified]**, only a PhonePe account can tell:
@@ -98,4 +110,7 @@ Below `https://developer.phonepe.com/payment-gateway/website-integration/standar
 - the answer for an unknown refund (until then such a refund stays open instead of failing);
 - the HTTP status of `INVALID_MERCHANT_ORDER_ID` (any non-5xx status is accepted, except 401, 403 and 429);
 - how long a new order takes to show up in the status API (60 seconds assumed), and rate limits;
+- mandates: the characters allowed in `merchantSubscriptionId` (PayMesh sends `mdt_...`), whether the set-up needs
+  `productType` (only PhonePe's code samples send it), the answer for an unknown subscription, and what
+  happens to a notified debit when the mandate is cancelled;
 - the algorithm of the **HMAC** webhook type. It is not documented, so it is not supported.

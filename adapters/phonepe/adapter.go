@@ -76,6 +76,7 @@ var (
 	_ sdk.Provider         = (*Adapter)(nil)
 	_ sdk.ManifestProvider = (*Adapter)(nil)
 	_ sdk.HealthProber     = (*Adapter)(nil)
+	_ sdk.MandateProvider  = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -144,11 +145,19 @@ func (a *Adapter) Capabilities(_ context.Context, _ sdk.Connection) (sdk.Capabil
 		Idempotency: sdk.IdempotencyCaps{
 			CreatePayment: sdk.IdempotencyWeak, // merchantOrderId is unique; a repeat is rejected
 			CreateRefund:  sdk.IdempotencyWeak, // merchantRefundId is unique
+			Mandate:       sdk.IdempotencyWeak, // as orders
 		},
 		Status: sdk.StatusCaps{
 			ByProviderReference: true,
 			VisibilityDelay:     60 * time.Second, // not documented; conservative
 			RefundStatus:        true,
+		},
+		Mandates: &sdk.MandateCaps{
+			Methods:          []sdk.MethodType{sdk.MethodUPI},
+			PreDebitLeadTime: 24 * time.Hour,
+			MaxAmount:        map[string]int64{"INR": maxMandate},
+			MaxAmountNoAuth:  map[string]int64{"INR": maxMandate},
+			DebitWindow:      debitWindow,
 		},
 		Limits:  limits,
 		Sandbox: true,

@@ -18,6 +18,7 @@ public class Mandate extends ApiResource {
   private String providerMandateId;
   private NextAction nextAction;
   private String checkoutUrl;
+  private String approveBy;
   private String revokeRequestedAt;
   private String failureCode;
   private String failureMessage;
@@ -92,6 +93,11 @@ public class Mandate extends ApiResource {
   /** Set while the provider has not confirmed a revocation yet. */
   public String getRevokeRequestedAt() {
     return revokeRequestedAt;
+  }
+
+  /** Until then the customer can start the approval again. */
+  public String getApproveBy() {
+    return approveBy;
   }
 
   public String getFailureCode() {

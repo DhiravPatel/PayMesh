@@ -113,7 +113,7 @@ type pageView struct {
 	Terms                             []termView
 	Root                              rootData
 	Alert                             string
-	State                             string // methods | action | waiting | link | error | success | failure | closed
+	State                             string // methods | action | start | waiting | link | error | success | failure | closed
 	Heading, Message                  string
 	Methods                           []methodView
 	FormAction, ClientSecret          string
@@ -1075,6 +1075,14 @@ func (s *Service) handleReturn(w http.ResponseWriter, r *http.Request) error {
 // submits the form automatically for people.
 func (s *Service) handleLinkLanding(w http.ResponseWriter, r *http.Request) error {
 	l, err := s.linkByToken(r.Context(), r.PathValue("token"))
+	if errors.Is(err, db.ErrNotFound) {
+		c, cerr := s.chargeByToken(r.Context(), r.PathValue("token"))
+		if cerr != nil {
+			return cerr
+		}
+		l, err = &link{TenantID: c.Scope.TenantID, Environment: c.Scope.Environment, Token: r.PathValue("token"), Status: LinkActive,
+			Amount: c.Amount, Currency: c.Currency, Description: c.Description}, nil
+	}
 	if err != nil {
 		return err
 	}
@@ -1097,6 +1105,13 @@ func (s *Service) handleLinkLanding(w http.ResponseWriter, r *http.Request) erro
 // handleLinkStart is POST /pay/{token}: opens a checkout session and redirects to it.
 func (s *Service) handleLinkStart(w http.ResponseWriter, r *http.Request) error {
 	o, err := s.startLinkSession(r.Context(), r.PathValue("token"))
+	if errors.Is(err, db.ErrNotFound) {
+		var page string
+		if o, page, err = s.startCharge(r.Context(), r.PathValue("token")); page != "" {
+			redirectPage(w, r, page)
+			return nil
+		}
+	}
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,9 @@ node_modules/
 # Build output, except the placeholder that keeps the go:embed path valid on a fresh clone.
 dist/*
 !dist/.gitkeep
+# Landing and Help pages alone (npm run site).
+site/
+.vercel/
 coverage/
 test-results/
 playwright-report/

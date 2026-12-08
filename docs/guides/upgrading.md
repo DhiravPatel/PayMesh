@@ -31,7 +31,7 @@
 A migration that builds an index blocks writes to that table until it finishes: well under a second
 on small tables, possibly minutes with tens of millions of payments. Migration 0021 builds indexes
 on `webhook_deliveries`, `payment_attempts` and `routing_decisions` (about 15 seconds with a million
-payments), migration 0026 on `payment_attempts`, migration 0018 on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens`
+payments), migration 0026 on `payment_attempts`, migration 0029 on `checkout_sessions`, migration 0018 on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens`
 and `reconciliation_items`. On a large installation, either upgrade in a quiet period or build them
 beforehand, as the table owner, with `psql` (not inside a transaction). Payments continue meanwhile:
 
@@ -55,6 +55,10 @@ CREATE INDEX CONCURRENTLY routing_decisions_list ON routing_decisions (tenant_id
 
 -- Migration 0026.
 CREATE INDEX CONCURRENTLY payment_attempts_captured ON payment_attempts (connection_id, completed_at) WHERE status = 'succeeded';
+
+-- Migration 0029.
+ALTER TABLE checkout_sessions ADD COLUMN IF NOT EXISTS subscription_charge_id text;
+CREATE INDEX CONCURRENTLY checkout_sessions_subscription_charge ON checkout_sessions (subscription_charge_id) WHERE subscription_charge_id IS NOT NULL;
 
 -- Migration 0018 again: payments is partitioned, so build each partition's index first.
 SELECT format('CREATE INDEX CONCURRENTLY %I ON %s (tenant_id, environment, token_id) WHERE token_id IS NOT NULL',
@@ -192,6 +196,29 @@ The release with migration 0022 changes the provider adapters. Check each provid
 - **Keys with `mandates:write`** can now create subscriptions too.
 - **New webhook events** start with `subscription.` and `subscription_charge.`. Endpoints that receive all
   events get them as soon as you use subscriptions.
+
+## Changes with migration 0029
+
+- **Customers can [pay a failed subscription charge](subscriptions.md#failed-payments) themselves.** The
+  e-mails of `notify_customer` now contain the link, and charges have the field `pay_url`. Charges that failed
+  before the upgrade get it when a debit fails again.
+- **Retry and void of a charge** answer 409 while the customer is paying it.
+- **The sandbox refuses `first_payment`** when you create a mandate, like every real provider. Before, it
+  accepted the field but charged nothing. It also declines debits of amounts that end in `17`.
+
+## Recurring payments with PhonePe and Adyen
+
+No migration. These [connections](recurring-payments.md#set-up-your-provider) can now take mandates: PhonePe
+needs AutoPay and more webhook events, Adyen one more role for the API user. A mandate without `connection_id`
+uses the first connection that can do it, which may now be one of them.
+
+## Changes with migration 0030
+
+- **[Approval links](recurring-payments.md#2-let-the-customer-approve) keep working until `approve_by`.** A declined or
+  expired approval no longer ends a new mandate or its subscription at once: the customer can try again,
+  and you get `mandate.expired` later instead of `mandate.failed`. Set `approve_by` for a shorter time.
+- **`POST /v1/mandates/{id}/revoke` withdraws a mandate that is not approved yet.** Before, it answered 409.
+- Mandates created before the upgrade behave as before.
 
 ## After the upgrade
 

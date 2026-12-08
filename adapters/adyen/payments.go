@@ -27,6 +27,13 @@ type sessionRequest struct {
 	AuthenticationData    *authData         `json:"authenticationData,omitempty"`
 	ShopperStatement      string            `json:"shopperStatement,omitempty"`
 
+	// Mandates only.
+	ExpiresAt                string `json:"expiresAt,omitempty"`
+	ShopperReference         string `json:"shopperReference,omitempty"`
+	ShopperInteraction       string `json:"shopperInteraction,omitempty"`
+	RecurringProcessingModel string `json:"recurringProcessingModel,omitempty"`
+	StorePaymentMethodMode   string `json:"storePaymentMethodMode,omitempty"`
+
 	// Cards only.
 	BillingAddress     *address                     `json:"billingAddress,omitempty"`
 	DeliveryAddress    *address                     `json:"deliveryAddress,omitempty"`
@@ -46,7 +53,7 @@ type paymentRequest struct {
 	MerchantAccount string            `json:"merchantAccount"`
 	Amount          amount            `json:"amount"`
 	Reference       string            `json:"reference"`
-	ReturnURL       string            `json:"returnUrl"`
+	ReturnURL       string            `json:"returnUrl,omitempty"`
 	CountryCode     string            `json:"countryCode,omitempty"`
 	Channel         string            `json:"channel,omitempty"`
 	PaymentMethod   map[string]string `json:"paymentMethod"`
@@ -54,6 +61,11 @@ type paymentRequest struct {
 	Metadata        map[string]string `json:"metadata,omitempty"`
 	// ShopperStatement: at most 22 characters on the customer's bank statement.
 	ShopperStatement string `json:"shopperStatement,omitempty"`
+
+	// Mandate debits only.
+	ShopperReference         string `json:"shopperReference,omitempty"`
+	ShopperInteraction       string `json:"shopperInteraction,omitempty"`
+	RecurringProcessingModel string `json:"recurringProcessingModel,omitempty"`
 }
 
 var shopperStatementRe = regexp.MustCompile(`^[A-Za-z0-9.,'_?+*/ -]{1,22}$`)
@@ -80,6 +92,7 @@ type paymentResponse struct {
 	MerchantReference string          `json:"merchantReference"`
 	RefusalReason     string          `json:"refusalReason"`
 	RefusalReasonCode string          `json:"refusalReasonCode"`
+	AdditionalData    map[string]any  `json:"additionalData"`
 	Action            json.RawMessage `json:"action"`
 }
 
@@ -281,6 +294,9 @@ func mapPaymentResult(conn sdk.Connection, r paymentResponse, cm sdk.CaptureMeth
 	}
 	obs := sdk.PaymentObservation{State: state, ProviderPaymentID: r.PSPReference, ProviderStatusRaw: r.ResultCode,
 		ObservedAt: conn.Now(), Source: sdk.SourceSyncResponse}
+	if state == sdk.AttemptFailed && rescued(r.AdditionalData) {
+		state, obs.State = sdk.AttemptProcessing, sdk.AttemptProcessing
+	}
 	switch state {
 	case sdk.AttemptAuthorized:
 		obs.AmountAuthorized = m.Amount

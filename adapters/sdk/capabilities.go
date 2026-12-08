@@ -143,6 +143,8 @@ type MandateCaps struct {
 	Pause            bool             `json:"pause"`
 	PreDebitLeadTime time.Duration    `json:"pre_debit_lead_time,omitempty"`
 	MaxAmountNoAuth  map[string]int64 `json:"max_amount_no_auth,omitempty"` // per currency; configurable data
+	// MaxAmount is the highest limit a mandate may have, per currency (contract 2.7).
+	MaxAmount map[string]int64 `json:"max_amount,omitempty"`
 	// Flows and Currencies limit a method; one not listed accepts all flows (types of
 	// international_apm) and all currencies of the connection.
 	Flows      map[MethodType][]string `json:"flows,omitempty"`

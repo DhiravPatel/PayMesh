@@ -58,6 +58,9 @@ type Service struct {
 	log      *slog.Logger
 	https    bool
 
+	// Charges lets customers pay failed subscription charges (set after New; may be nil).
+	Charges Charges
+
 	eligTTL time.Duration
 	eligMu  sync.Mutex
 	elig    map[string]eligEntry
@@ -141,6 +144,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	m.Handle("GET /checkout/{cs_id}/provider/open", s.pageHandler(s.handleSessionProvider))
 	m.Handle("GET /checkout/pay/{payment_id}/provider/open", s.pageHandler(s.handlePaymentProvider))
 	m.Handle("GET /checkout/mandate/{mandate_id}", s.pageHandler(s.handleMandatePage))
+	m.Handle("POST /checkout/mandate/{mandate_id}/start", s.pageHandler(s.handleMandateStart))
 	m.Handle("GET /checkout/mandate/{mandate_id}/status", httpx.Handler(s.handleMandateStatus))
 	m.Handle("GET /checkout/mandate/{mandate_id}/provider/open", s.pageHandler(s.handleMandateProvider))
 	m.Handle("GET /checkout/mandate/{mandate_id}/done", s.pageHandler(s.handleMandateReturn))

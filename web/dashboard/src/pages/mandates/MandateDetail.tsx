@@ -39,7 +39,7 @@ export default function MandateDetail() {
     invalidate: [['mandates']],
     silentError: true,
     successMessage: (r, a) =>
-      a === 'revoke' && r.status !== 'revoked' ? 'Revocation sent. The provider confirms it soon.' : `Mandate ${a === 'pause' ? 'paused' : a === 'resume' ? 'resumed' : 'revoked'}.`,
+      a === 'revoke' && !['active', 'paused', 'revoked'].includes(r.status) ? 'Approval withdrawn.' : a === 'revoke' && r.status !== 'revoked' ? 'Revocation sent. The provider confirms it soon.' : `Mandate ${a === 'pause' ? 'paused' : a === 'resume' ? 'resumed' : 'revoked'}.`,
   });
 
   if (q.isPending) return <Loading label="Loading mandate…" />;
@@ -47,10 +47,14 @@ export default function MandateDetail() {
   const m = q.data;
   const limit = formatMoney(m.max_amount, m.currency);
   const usable = ['active', 'paused'].includes(m.status) && !m.revoke_requested_at;
+  const open = ['created', 'requires_customer_action', 'pending_confirmation'].includes(m.status);
+  const withdrawable = open && !m.revoke_requested_at && !m.setup_payment_id;
   const effects: Record<Action, string> = {
     pause: `No new debits (up to ${limit} ${m.frequency}) can be made until you resume. The customer's approval stays in place at the provider.`,
     resume: `Debits of up to ${limit} (${m.frequency}) may be executed again on this mandate.`,
-    revoke: `The mandate is cancelled at the provider. No further debits are possible; the customer must set up a new mandate to pay recurringly again. This cannot be undone.`,
+    revoke: open
+      ? 'The approval link stops working. If the customer still approves on a provider page they have open, the mandate is cancelled at once.'
+      : `The mandate is cancelled at the provider. No further debits are possible; the customer must set up a new mandate to pay recurringly again. This cannot be undone.`,
   };
 
   return (
@@ -61,7 +65,7 @@ export default function MandateDetail() {
         subtitle={<Mono>{m.id}</Mono>}
         actions={
           canManage &&
-          usable && (
+          (usable || withdrawable) && (
             <>
               {m.status === 'active' && (
                 <Button variant="primary" onClick={() => setDebiting(true)}>
@@ -71,18 +75,19 @@ export default function MandateDetail() {
               {m.status === 'active' && <Button onClick={() => setPending('pause')}>Pause</Button>}
               {m.status === 'paused' && <Button onClick={() => setPending('resume')}>Resume</Button>}
               <Button variant="danger" onClick={() => setPending('revoke')}>
-                Revoke
+                {open ? 'Withdraw' : 'Revoke'}
               </Button>
             </>
           )
         }
       />
-      {m.revoke_requested_at && m.status !== 'revoked' && (
-        <Callout tone="warning">The provider is cancelling this mandate. It takes no more debits.</Callout>
+      {m.revoke_requested_at && (open || ['active', 'paused'].includes(m.status)) && (
+        <Callout tone="warning">{open ? 'The approval was withdrawn.' : 'The provider is cancelling this mandate. It takes no more debits.'}</Callout>
       )}
       {m.checkout_url && (
         <Section title="Approval link" id="mandate-approval">
-          <p>Send this link to the customer. They can be debited after they approve.</p>
+          <p>Send this link to the customer. They can be debited after they approve.{m.approve_by && ` It works until ${formatDateTime(m.approve_by)}.`}</p>
+          {m.failure_code && <p>The last try did not work: {m.failure_message || humanize(m.failure_code)}. The customer can use the same link again.</p>}
           <div className="secret-box">
             <span className="mono break">{m.checkout_url}</span>
             <CopyButton value={m.checkout_url} label="Copy link" />
@@ -102,7 +107,7 @@ export default function MandateDetail() {
             ['Start', formatDateTime(m.start_at)],
             ['End', formatDateTime(m.end_at)],
             ['Provider mandate ID', m.provider_mandate_id ?? '—'],
-            m.failure_message || m.failure_code ? ['Failure', m.failure_message || humanize(m.failure_code)] : null,
+            (m.failure_message || m.failure_code) && !m.checkout_url ? ['Failure', m.failure_message || humanize(m.failure_code)] : null,
             ['Created', formatDateTime(m.created_at)],
           ]}
         />
@@ -127,9 +132,9 @@ export default function MandateDetail() {
       <ConfirmDialog
         open={pending !== null}
         onClose={() => setPending(null)}
-        title={pending ? `${humanize(pending)} mandate` : ''}
+        title={pending ? (pending === 'revoke' && open ? 'Withdraw approval' : `${humanize(pending)} mandate`) : ''}
         tone={pending === 'resume' ? 'primary' : 'danger'}
-        confirmLabel={pending ? `${humanize(pending)} mandate` : 'Confirm'}
+        confirmLabel={pending ? (pending === 'revoke' && open ? 'Withdraw approval' : `${humanize(pending)} mandate`) : 'Confirm'}
         onConfirm={() => act.mutateAsync(pending!)}
         effect={<p>{pending ? effects[pending] : ''}</p>}
       />

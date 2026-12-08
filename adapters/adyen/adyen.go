@@ -30,8 +30,7 @@ const (
 	testBase   = "https://checkout-test.adyen.com/" + apiVersion
 	// idempotencyKeyMaxLen: https://docs.adyen.com/development-resources/api-idempotency.
 	idempotencyKeyMaxLen = 64
-	// referenceMaxLen: 80 characters [Unverified: the v71 specification gives no limit for
-	// reference], minus the longest suffix (refManual).
+	// referenceMaxLen: 80 characters (v71 specification of /payments), minus the longest suffix (refManual).
 	referenceMaxLen = 80 - len(refManual)
 	maxBody         = 4 << 20
 
@@ -74,6 +73,7 @@ var (
 	_ sdk.Capturer         = (*Adapter)(nil)
 	_ sdk.Voider           = (*Adapter)(nil)
 	_ sdk.HealthProber     = (*Adapter)(nil)
+	_ sdk.MandateProvider  = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -86,7 +86,7 @@ func (a *Adapter) Info() sdk.AdapterInfo { return manifest.Info() }
 func (a *Adapter) Manifest() sdk.Manifest { return manifest }
 
 // Capabilities implements sdk.Provider. Everything is experimental (REQ-ADP-001).
-func (a *Adapter) Capabilities(_ context.Context, _ sdk.Connection) (sdk.Capabilities, error) {
+func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capabilities, error) {
 	return sdk.Capabilities{
 		Methods: []sdk.MethodCapability{
 			{Type: sdk.MethodCard, Flows: []string{"hosted", "sdk"},
@@ -110,13 +110,14 @@ func (a *Adapter) Capabilities(_ context.Context, _ sdk.Connection) (sdk.Capabil
 		},
 		Idempotency: sdk.IdempotencyCaps{
 			CreatePayment: sdk.IdempotencyStrong, CreateRefund: sdk.IdempotencyStrong,
-			Capture: sdk.IdempotencyStrong, Void: sdk.IdempotencyStrong,
+			Capture: sdk.IdempotencyStrong, Void: sdk.IdempotencyStrong, Mandate: sdk.IdempotencyStrong,
 			KeyHeader: "idempotency-key", KeyMaxLen: idempotencyKeyMaxLen, KeyValidity: 7 * 24 * time.Hour,
 		},
 		// No general payment lookup in the Checkout API: unknown outcomes resolve through
 		// idempotent replay (safe: strong) and webhooks.
 		Status:   sdk.StatusCaps{ByProviderReference: false, ByProviderID: false, RefundStatus: false},
 		Disputes: &sdk.DisputeCaps{Webhooks: true, API: false, Evidence: false},
+		Mandates: mandateCaps(conn),
 		Sandbox:  true,
 	}, nil
 }

@@ -1,7 +1,7 @@
 code: phonepe
 display_name: PhonePe Payment Gateway
-version: 0.2.0
-contract: "2.2"
+version: 0.3.0
+contract: "2.7"
 # REQ-ADP-001/003: no PhonePe account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a PhonePe UAT account.
 maturity: experimental
@@ -39,12 +39,18 @@ rate_limits:
   get_payment: { rps: 10, burst: 20 }
   create_refund: { rps: 5, burst: 10 }
   get_refund: { rps: 10, burst: 20 }
+  create_mandate: { rps: 5, burst: 10 }
+  get_mandate: { rps: 5, burst: 10 }
+  execute_mandate: { rps: 5, burst: 10 }
+  revoke_mandate: { rps: 5, burst: 10 }
 deadlines:
   create_payment: 10s
   get_payment: 5s
   create_refund: 10s
   get_refund: 5s
   validate_credentials: 10s
+  mandate_create: 15s
+  mandate_revoke: 15s
 pii_fields:
   upi: [phone]
   card: [phone]

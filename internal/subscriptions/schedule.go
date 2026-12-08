@@ -4,12 +4,13 @@ import (
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/internal/payments"
 )
 
 const day = 24 * time.Hour
 
 // approvalWindow is how long the customer has to approve the mandate (a bank can take days).
-const approvalWindow = 30 * day
+const approvalWindow = payments.MaxApproval
 
 // months per frequency; weekly is counted in days.
 var months = map[string]int{"monthly": 1, "quarterly": 3, "half_yearly": 6, "yearly": 12}

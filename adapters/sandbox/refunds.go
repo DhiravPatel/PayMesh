@@ -386,8 +386,8 @@ func (a *Adapter) ExecuteMandate(ctx context.Context, conn sdk.Connection, req s
 			return nil
 		}
 		sc := magic(req.Amount.Amount)
-		if sc == "00" || sc == "16" || sc == "17" {
-			sc = "13x" // executions need no customer step
+		if sc == "00" || sc == "16" {
+			sc = "13x" // executions need no customer step; "17" is declined: the customer has to authenticate
 		}
 		method := sdk.PaymentMethod{Type: sdk.MethodType(m.Data.Method)}
 		o := a.newPayment(conn, now, req.ProviderReference, req.Amount, method, sdk.CaptureAutomatic, "", time.Time{}, nil, false, "", sc)

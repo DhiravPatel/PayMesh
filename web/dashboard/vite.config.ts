@@ -22,7 +22,8 @@ export default defineConfig({
     // page (help.html, at /help).
     rollupOptions: {
       input: {
-        index: resolve(import.meta.dirname, 'index.html'),
+        // `npm run site` builds the public pages alone.
+        ...(process.env.PAYMESH_SITE ? {} : { index: resolve(import.meta.dirname, 'index.html') }),
         landing: resolve(import.meta.dirname, 'landing.html'),
         help: resolve(import.meta.dirname, 'help.html'),
       },

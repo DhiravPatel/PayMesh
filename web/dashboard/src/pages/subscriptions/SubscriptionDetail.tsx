@@ -95,12 +95,12 @@ export default function SubscriptionDetail() {
           )
         }
       />
-      {s.status === 'unpaid' && <Callout tone="warning">Every try to debit the customer failed, so billing stopped. Retry or void the unpaid charge to continue.</Callout>}
+      {s.status === 'unpaid' && <Callout tone="warning">Every try to debit the customer failed, so billing stopped. Send the customer the payment link, or retry or void the unpaid charge.</Callout>}
       {s.pause_reason === 'mandate' && <Callout tone="warning">The mandate is paused. Billing continues when it is active again.</Callout>}
       {s.cancel_at_period_end && !ended && <Callout tone="warning">This subscription ends on its next billing date.</Callout>}
       {s.checkout_url && (
         <Section title="Approval link" id="subscription-approval">
-          <p>Send this link to the customer. Billing starts after they approve.</p>
+          <p>Send this link to the customer. Billing starts after they approve. It works for 30 days.</p>
           <div className="secret-box">
             <span className="mono break">{s.checkout_url}</span>
             <CopyButton value={s.checkout_url} label="Copy link" />
@@ -157,6 +157,7 @@ export default function SubscriptionDetail() {
                   canManage &&
                   (c.status === 'unpaid' || c.status === 'retrying') && (
                     <>
+                      {c.pay_url && <CopyButton value={c.pay_url} label="Copy payment link" />}{' '}
                       {!ended && s.status !== 'paused' && c.failure_code !== 'outcome_uncertain' && (
                         <Button size="sm" onClick={() => setPendingCharge({ charge: c, action: 'retry' })}>
                           Retry

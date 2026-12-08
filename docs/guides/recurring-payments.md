@@ -8,18 +8,21 @@ A mandate stays with the provider connection it was made with and never fails ov
 
 ## What each provider can do
 
-| | Razorpay | Cashfree | Stripe |
-|---|---|---|---|
-| Methods | UPI AutoPay, card | UPI AutoPay, card | Card, SEPA direct debit |
-| Currency | INR | INR | Card: all but INR. SEPA: EUR |
-| Frequency | UPI: all. Card: `weekly`, `monthly`, `yearly`, `as_presented` | All, but the customer's bank sees "on demand" | All |
-| Customer needs | E-mail and phone | E-mail and phone | Nothing |
-| Cost of approving | INR 1, which you keep | INR 1, sent back by Cashfree | Nothing |
-| When the money moves | About a day later | The next day; the day after if you ask after 20:55 India time | Card: at once. SEPA: about 5 working days |
-| `debit_at` | No | Up to 13 days ahead | No |
-| First payment with the approval | No | No | No |
+| | Razorpay | Cashfree | PhonePe | Stripe | Adyen |
+|---|---|---|---|---|---|
+| Methods | UPI AutoPay, card | UPI AutoPay, card | UPI AutoPay | Card, SEPA direct debit | Card |
+| Currency | INR | INR | INR, up to 15000 rupees | Card: all but INR. SEPA: EUR | All but INR |
+| Frequency | UPI: all. Card: `weekly`, `monthly`, `yearly`, `as_presented` | All, but the customer's bank sees "on demand" | All, but the customer's bank sees "on demand" | All | All |
+| Customer needs | E-mail and phone | E-mail and phone | Nothing | Nothing | Nothing |
+| Cost of approving | INR 1, which you keep | INR 1, sent back by Cashfree | INR 2, sent back by PhonePe | Nothing | Nothing |
+| When the money moves | About a day later | The next day; the day after if you ask after 20:55 India time | A day later; PhonePe tries again for up to 3 more days | Card: at once. SEPA: about 5 working days | At once |
+| `debit_at` | No | Up to 13 days ahead | No | No | No |
 
-PayU, PhonePe and Adyen mandates are not supported yet. The sandbox supports everything above.
+No provider takes a first payment together with the approval. The sandbox supports UPI and cards.
+
+**PayU** is not supported. Its documentation does not say what happens to a debit that is sent twice after a
+timeout, one command has two meanings, and its pages disagree on the notice period. A customer
+could be charged twice. A PayU test account could settle these points.
 
 These adapters were written from the providers' documentation and have **not been tested with real
 accounts yet**. Run `sh scripts/test-providers.sh` with your test keys first.
@@ -31,7 +34,12 @@ accounts yet**. Run `sh scripts/test-providers.sh` with your test keys first.
   `mandate_debit_limit` (default 15000 rupees) is the highest debit without an OTP; check the current
   RBI rule for your business. **[Legal review]**
 - **Cashfree:** enable Subscriptions, and add the PayMesh webhook URL for the subscription events too.
+- **PhonePe:** ask PhonePe to enable AutoPay, and add the
+  [AutoPay events](../../adapters/phonepe/README.md#mandates) to the webhook.
 - **Stripe:** add the event `setup_intent.succeeded`. For SEPA, turn on SEPA Direct Debit in the Dashboard.
+- **Adyen:** give the API user the role **API tokenise payment details**; without it, approvals never
+  arrive in PayMesh. Your account must capture automatically. If Adyen's Auto Rescue is on, a refused debit
+  that Adyen tries again stays `processing`, and expires after 3 days if no result arrives.
 
 ## 1. Create the mandate
 
@@ -59,7 +67,13 @@ Idempotency-Key: ...
 ## 2. Let the customer approve
 
 Send the customer to the mandate's `checkout_url`. The page shows the terms and opens the provider's
-approval page. Razorpay and Stripe wait 24 hours for the approval.
+approval page. The link works until `approve_by`, 7 days by default and at most 30.
+
+Provider pages end sooner: after an hour at PhonePe, after a day at Razorpay, Stripe and Adyen. If that happens,
+or the customer declines by mistake, they open the same link and start again. Meanwhile the mandate stays
+`requires_customer_action`, and `failure_code` tells why the last try failed. You get
+`mandate.expired` if nobody approves in time. `mandate.failed` still follows when the provider refuses the
+mandate right away, or the bank rejects it after the approval.
 
 Afterwards the customer returns to `return_url` with `mandate_id` and `status`. These are only hints:
 wait for `mandate.active`, or read the mandate from your server.
@@ -86,7 +100,9 @@ the customer to pay another way.
 - **Pause** (`POST /v1/mandates/{id}/pause`) stops debits in PayMesh. The provider is not told.
 - **Resume** ends your own pause. If the customer paused the mandate in their UPI app, only they can
   resume it.
-- **Revoke** cancels the mandate at the provider for good. Razorpay confirms UPI
+- **Revoke** before the approval withdraws it: the link stops working. If the customer still approves on a
+  provider page they have open, the mandate is revoked at once.
+- **Revoke** later cancels the mandate at the provider for good. Razorpay confirms UPI
   revocations later: until then `revoke_requested_at` is set and debits are refused.
 - A customer can cancel in their bank or UPI app. PayMesh hears it by webhook, and asks once a day in
   case the webhook was lost.

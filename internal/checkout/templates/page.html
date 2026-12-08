@@ -29,7 +29,7 @@
 <div id="pm-root" data-kind="{{.Root.Kind}}" data-poll="{{.Root.Poll}}" data-poll-src="{{.Root.PollURL}}" data-client-secret="{{.Root.ClientSecret}}" data-session-id="{{.Root.SessionID}}" data-session-status="{{.Root.SessionStatus}}" data-payment-id="{{.Root.PaymentID}}" data-payment-status="{{.Root.PaymentStatus}}" data-action-ref="{{.Root.ActionRef}}" data-reload-href="{{.Root.ReloadURL}}"{{if .Root.Done}} data-done="1"{{end}}>
 <div id="pm-live" class="pm-sr" role="status" aria-live="polite" aria-atomic="true"></div>
 {{if .Alert}}<div class="pm-alert" role="alert"><span class="pm-alert-icon" aria-hidden="true">!</span><p><span class="pm-sr">Error: </span>{{.Alert}}</p></div>{{end}}
-{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
+{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "start"}}{{template "start" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
 </div>
 </main>
 </div>
@@ -191,6 +191,14 @@
 {{define "simulator"}}{{if .Simulator}}<div class="pm-sim" role="note"><p><strong>Test mode:</strong> there is no real UPI app to approve in. Open the sandbox simulator to approve or decline this payment as the customer would.</p><p><a class="pm-btn pm-btn-secondary pm-btn-block" href="{{.Simulator}}">Open the sandbox simulator</a></p></div>{{end}}{{end}}
 
 {{define "qr"}}<figure class="pm-qr"><svg class="pm-qr-svg" viewBox="0 0 {{.Size}} {{.Size}}" width="240" height="240" role="img" aria-label="{{.Label}}" focusable="false" shape-rendering="crispEdges"><rect width="{{.Size}}" height="{{.Size}}" fill="#ffffff"/><path d="{{.Path}}" fill="#000000"/></svg><figcaption class="pm-help">{{.Caption}}</figcaption></figure>{{end}}
+
+{{define "start"}}
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+{{if .Message}}<p role="status">{{.Message}}</p>{{end}}
+<p>You allow {{.MerchantOr}} to take these payments automatically.</p>
+<form method="post" action="{{.FormAction}}"><input type="hidden" name="token" value="{{.ClientSecret}}"><button class="pm-btn pm-btn-block" type="submit">Continue</button></form>
+{{if .ReturnURL}}<p class="pm-secondary"><a href="{{.ReturnURL}}">Return to {{.MerchantOr}} without approving</a></p>{{end}}
+{{end}}
 
 {{define "waiting"}}
 <h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>

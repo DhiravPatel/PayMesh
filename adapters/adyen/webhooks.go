@@ -110,7 +110,7 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 
 // ParseWebhook implements sdk.Provider. Items for another merchant account, or whose live flag
 // does not match the connection environment, are Ignored, as are unknown event codes.
-func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.VerifiedWebhook) ([]sdk.Observation, error) {
+func (a *Adapter) ParseWebhook(ctx context.Context, conn sdk.Connection, v sdk.VerifiedWebhook) ([]sdk.Observation, error) {
 	var nt notification
 	if err := json.Unmarshal(v.RawBody, &nt); err != nil {
 		return nil, sdk.ProtocolError(0, errors.New("adyen: unparseable notification"))
@@ -123,6 +123,14 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		kind, known := eventCodes[it.EventCode]
 		if !known || envMismatch || (ma != "" && it.MerchantAccountCode != ma) || it.PSPReference == "" {
 			out = append(out, sdk.Observation{Kind: sdk.ObsPayment, EventType: it.EventCode, Ignored: true})
+			continue
+		}
+		if isMandate(it.MerchantReference) {
+			o, err := a.mandateEvent(ctx, conn, kind, it)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, o)
 			continue
 		}
 		out = append(out, parseItem(conn, kind, it, observedAt(conn, it, v)))
@@ -185,6 +193,9 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 	case evAuthorisation:
 		if success {
 			return payment(authorisedState(captureFromWebhook(conn, it)), it.PSPReference, nil)
+		}
+		if rescued(it.AdditionalData) {
+			return payment(sdk.AttemptProcessing, it.PSPReference, nil)
 		}
 		return payment(sdk.AttemptFailed, it.PSPReference, refusal("", it.Reason, "Refused"))
 	case evCapture:

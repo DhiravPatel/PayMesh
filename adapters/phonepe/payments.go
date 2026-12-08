@@ -42,6 +42,8 @@ type paymentFlow struct {
 	Type              string       `json:"type"`
 	MerchantURLs      merchantURLs `json:"merchantUrls"`
 	PaymentModeConfig *modeConfig  `json:"paymentModeConfig,omitempty"`
+
+	SubscriptionDetails *subscriptionDetails `json:"subscriptionDetails,omitempty"`
 }
 
 type merchantURLs struct {
@@ -138,29 +140,10 @@ func mobileNumber(phone string) string {
 	return ""
 }
 
-const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-
-// referenceTime returns the creation time in a PayMesh reference (prefix_ULID).
-func referenceTime(ref string) (time.Time, bool) {
-	_, id, ok := strings.Cut(ref, "_")
-	if !ok || len(id) != 26 {
-		return time.Time{}, false
-	}
-	var ms int64
-	for i := 0; i < 10; i++ {
-		d := strings.IndexByte(crockford, id[i])
-		if d < 0 || (i == 0 && d > 7) {
-			return time.Time{}, false
-		}
-		ms = ms<<5 | int64(d)
-	}
-	return time.UnixMilli(ms), true
-}
-
 // expireAfter is the order's lifetime in seconds within PhonePe's bounds, or 0 (PhonePe's
 // default). It counts from the attempt's creation, not from now, so a resend sends the same bytes.
 func expireAfter(ref string, expiresAt time.Time) int64 {
-	created, ok := referenceTime(ref)
+	created, ok := sdk.ReferenceTime(ref)
 	if !ok || expiresAt.IsZero() {
 		return 0
 	}
@@ -204,8 +187,9 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		}
 		return sdk.PaymentObservation{}, err
 	}
-	if u, err := url.Parse(r.RedirectURL); err != nil || u.Scheme != "https" || u.Host == "" {
-		return sdk.PaymentObservation{}, sdk.ProtocolError(200, errors.New("phonepe create_payment: redirect url missing"))
+	action, err := pageAction("create_payment", r.RedirectURL)
+	if err != nil {
+		return sdk.PaymentObservation{}, err
 	}
 	return sdk.PaymentObservation{
 		State:             sdk.AttemptRequiresAction,
@@ -213,9 +197,15 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		ProviderStatusRaw: safeCode(r.State),
 		Source:            sdk.SourceSyncResponse,
 		ObservedAt:        conn.Now(),
-		NextAction: &sdk.NextAction{Type: sdk.NextActionRedirect,
-			Redirect: &sdk.RedirectAction{URL: r.RedirectURL, Method: "GET"}},
+		NextAction:        action,
 	}, nil
+}
+
+func pageAction(op, page string) (*sdk.NextAction, error) {
+	if u, err := url.Parse(page); err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, sdk.ProtocolError(200, fmt.Errorf("phonepe %s: redirect url missing", op))
+	}
+	return &sdk.NextAction{Type: sdk.NextActionRedirect, Redirect: &sdk.RedirectAction{URL: page, Method: "GET"}}, nil
 }
 
 // explainRejectedOrder decides what a rejected create means. PhonePe answers an invalid request

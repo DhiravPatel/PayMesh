@@ -40,7 +40,10 @@ type order struct {
 	ErrorCode         string    `json:"errorCode"`
 	DetailedErrorCode string    `json:"detailedErrorCode"`
 	PaymentDetails    []payment `json:"paymentDetails"`
-	ErrorContext      struct {
+	PaymentFlow       struct {
+		Type string `json:"type"`
+	} `json:"paymentFlow"`
+	ErrorContext struct {
 		Description string `json:"description"`
 	} `json:"errorContext"`
 }
@@ -96,6 +99,9 @@ var orderStateMap = sdk.StatusMap[sdk.AttemptState]{
 	"PENDING":   sdk.AttemptProcessing, // requires_action while no payment is under way
 	"COMPLETED": sdk.AttemptSucceeded,
 	"FAILED":    sdk.AttemptFailed,
+	// Mandate debits: PhonePe tells the customer, then debits a day later.
+	"NOTIFICATION_IN_PROGRESS": sdk.AttemptProcessing,
+	"NOTIFIED":                 sdk.AttemptProcessing,
 }
 
 var refundStateMap = sdk.StatusMap[sdk.RefundState]{
@@ -209,7 +215,7 @@ func paymentObservation(o order, src sdk.ObservationSource, now time.Time) (sdk.
 	}
 	switch st {
 	case sdk.AttemptProcessing:
-		if cur == nil {
+		if cur == nil && !isDebit(o) {
 			obs.State = sdk.AttemptRequiresAction // on the page, nothing under way
 		}
 	case sdk.AttemptSucceeded:

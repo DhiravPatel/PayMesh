@@ -64,7 +64,8 @@ type sessionState struct {
 	payment  *payments.Object
 	eligible []EligibleMethod
 	// linkClosed: the session came from a payment link that no longer takes payments
-	// (completed, deactivated or expired), so no new payment may start in it.
+	// (completed, deactivated or expired), or the subscription charge it pays is not open any more.
+	// No new payment may start in it.
 	linkClosed bool
 }
 
@@ -78,6 +79,11 @@ func (s *Service) loadState(ctx context.Context, sc db.Scope, id string) (*sessi
 		}
 		if st.cs.PaymentLinkID != "" && st.cs.Status == StatusOpen {
 			st.linkClosed, err = linkClosed(ctx, tx, st.cs, s.now())
+		}
+		if st.cs.ChargeID != "" && st.cs.Status == StatusOpen && s.Charges != nil {
+			var open bool
+			open, err = s.Charges.ChargeOpen(ctx, tx, sc, st.cs.ChargeID)
+			st.linkClosed = !open
 		}
 		return err
 	})
@@ -180,6 +186,9 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 		if cur != nil && cur.Status == string(sm.PaymentRequiresCustomerAction) {
 			return st.public(), nil
 		}
+		if cs.ChargeID != "" {
+			return nil, errChargeClosed()
+		}
 		return nil, apierr.New("checkout_session_closed", "the payment link of this checkout session no longer accepts payments")
 	}
 	if err := resolveMethod(cs, st.eligible, pm); err != nil {
@@ -214,6 +223,9 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 			return nil, err
 		}
 	case cur.Status == string(sm.PaymentCreated):
+		if err := s.claim(ctx, sc, cs); err != nil {
+			return nil, err
+		}
 		if _, err := s.engine.Confirm(ctx, sc, cur.ID, payments.ConfirmParams{Method: pm, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo}); err != nil {
 			return nil, err
 		}
@@ -256,7 +268,7 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	}
 	var cust *payments.CustomerParams
 	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
-		if t.Settings.OrderIDUniqueOn() {
+		if cs.ChargeID != "" || t.Settings.OrderIDUniqueOn() {
 			if err := releaseOrderID(ctx, tx, sc, cs.OrderID); err != nil {
 				return err
 			}
@@ -280,7 +292,7 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	}
 	obj, err := s.engine.Create(ctx, sc, payments.CreateParams{Routing: route, Amount: cs.Amount, Currency: cs.Currency, OrderID: cs.OrderID,
 		Method: pm, Customer: cust, Description: cs.Description, ReturnURL: cs.ReturnURL, Metadata: meta,
-		CheckoutSessionID: cs.ID, Channel: "web", IdempotencyKey: o.IdempotencyKey, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo})
+		CheckoutSessionID: cs.ID, OrderOnce: cs.ChargeID != "", Channel: "web", IdempotencyKey: o.IdempotencyKey, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo})
 	if err != nil {
 		return err
 	}
@@ -293,6 +305,11 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 		if cur.Status != StatusOpen {
 			return nil
 		}
+		if cur.ChargeID != "" {
+			if open, err := s.Charges.ClaimCharge(ctx, tx, sc, cur.ChargeID); err != nil || !open {
+				return err
+			}
+		}
 		linked = true
 		if cur.PaymentID == obj.ID {
 			return nil
@@ -304,14 +321,33 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 		return err
 	}
 	if !linked {
-		// The session closed in between (late success of an earlier payment): never send this one.
+		// The session closed in between (late success of an earlier payment), or the subscription
+		// charge is being debited: never send this one.
 		if _, err := s.engine.Cancel(ctx, sc, obj.ID, "abandoned"); err != nil {
 			s.log.Warn("cannot cancel unlinked checkout payment", "payment_id", obj.ID, "error", err)
+		}
+		if cs.ChargeID != "" {
+			return errChargeClosed()
 		}
 		return apierr.New("checkout_session_closed", "this checkout session is no longer open")
 	}
 	_, err = s.engine.Confirm(ctx, sc, obj.ID, payments.ConfirmParams{})
 	return err
+}
+
+// claim makes sure the subscription charge a session pays is still open before a payment that was
+// created, but never sent, is sent.
+func (s *Service) claim(ctx context.Context, sc db.Scope, cs *session) error {
+	if cs.ChargeID == "" {
+		return nil
+	}
+	return s.db.Tenant(ctx, sc, func(tx db.Tx) error {
+		open, err := s.Charges.ClaimCharge(ctx, tx, sc, cs.ChargeID)
+		if err == nil && !open {
+			err = errChargeClosed()
+		}
+		return err
+	})
 }
 
 // sessionCustomer returns the payment customer from the session (id or decrypted prefill).

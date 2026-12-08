@@ -58,13 +58,14 @@ it('retries an unpaid charge, but not one with an unknown result', async () => {
   const { calls } = mockFetch({
     ...base,
     'GET /v1/subscriptions/sub_1': { body: { ...SUB, status: 'unpaid' } },
-    'GET /v1/subscriptions/sub_1/charges': page(CHARGE, { ...CHARGE, id: 'sch_2', cycle: 2, failure_code: 'outcome_uncertain' }),
+    'GET /v1/subscriptions/sub_1/charges': page({ ...CHARGE, pay_url: 'https://pay.example/pay/abc' }, { ...CHARGE, id: 'sch_2', cycle: 2, failure_code: 'outcome_uncertain' }),
     'POST /v1/subscriptions/sub_1/charges/sch_1/retry': { body: { ...CHARGE, status: 'paid' } },
   });
   renderApp('/subscriptions/sub_1');
   expect(await screen.findByText(/billing stopped/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getAllByRole('button', { name: 'Void' })).toHaveLength(2));
+  expect(screen.getAllByRole('button', { name: /Copy payment link/ })).toHaveLength(1);
   await user.click(screen.getByRole('button', { name: 'Retry' }));
   await user.click(await screen.findByRole('button', { name: 'Debit now' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.pathname.endsWith('/charges/sch_1/retry'))).toBe(true));

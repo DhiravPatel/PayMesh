@@ -2424,8 +2424,6 @@ paths:
               frequency: monthly
               start_at: '2026-12-01T00:00:00.000Z'
               end_at: '2027-12-01T00:00:00.000Z'
-              first_payment:
-                amount: 49900
               return_url: https://merchant.example/mandate-result
       responses:
         '201':
@@ -2790,6 +2788,8 @@ paths:
       - Mandates
       x-paymesh-scopes:
       - mandates:write
+      description: |-
+        Cancels an active or paused mandate at the provider. A mandate the customer has not approved yet is withdrawn: its `checkout_url` stops working, and if they still approve on a provider page that is open, the mandate is revoked at once.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -3659,7 +3659,7 @@ paths:
       x-paymesh-scopes:
       - mandates:write
       description: |-
-        Refused while the result of the last debit is not known (`failure_code` `outcome_uncertain`): the customer could be charged twice.
+        Refused while the result of the last debit is not known (`failure_code` `outcome_uncertain`), and while the customer is paying through `pay_url`: the customer could be charged twice.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -3729,7 +3729,7 @@ paths:
       x-paymesh-scopes:
       - mandates:write
       description: |-
-        Gives up the money, or records that the customer paid another way. An `unpaid` subscription continues with its next billing date.
+        Gives up the money, or records that the customer paid another way. An `unpaid` subscription continues with its next billing date. Refused while the customer is paying through `pay_url`.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -15554,11 +15554,15 @@ components:
           description: |-
             Hosted page where the customer sees the terms and approves them. Send the customer here while the status is
             `requires_customer_action`. Not set for mandates set up with a payment: use the payment's `checkout_url`.
+        approve_by:
+          type: string
+          format: date-time
+          description: 'Until then the customer can start the approval again when a try fails or the provider''s page ends. The mandate stays `requires_customer_action` meanwhile, and `failure_code` tells why the last try failed.'
         revoke_requested_at:
           type: string
           format: date-time
           description: |-
-            When a revocation was sent that the provider has not confirmed yet. The mandate takes no more debits.
+            When a revocation was sent that the provider has not confirmed yet, or when the approval was withdrawn. The mandate takes no more debits.
             RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
         created_at:
           type: string
@@ -15624,12 +15628,17 @@ components:
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
         first_payment:
           type: object
+          description: Charge a first payment with the approval. No provider supports this yet, so it is refused.
           required:
           - amount
           properties:
             amount:
               $ref: '#/components/schemas/Amount'
           additionalProperties: false
+        approve_by:
+          type: string
+          format: date-time
+          description: 'Until when the customer can approve, at most 30 days ahead. Default: 7 days. The `checkout_url` works that long, even when the provider''s page ends sooner.'
         return_url:
           type: string
           format: uri
@@ -16018,11 +16027,16 @@ components:
         payment_id:
           type: string
           pattern: ^pay_[0-9A-Za-z]+$
-          description: 'The last debit, or the one that paid.'
+          description: 'The last debit, or the payment that paid: a debit, or the customer''s own payment through `pay_url`.'
         duplicate_payment_id:
           type: string
           pattern: ^pay_[0-9A-Za-z]+$
-          description: 'A second debit that also took money, after it was reported as failed. Refund it.'
+          description: 'A second payment that also took money, after it was reported as failed. Refund it.'
+        pay_url:
+          type: string
+          format: uri
+          description: |-
+            A page where the customer can pay this failed charge now, with any payment method. Only present while they can: not during a debit, after a payment or debit whose result is not known, or once the charge is paid or void, or the subscription has ended.
         failure_code:
           type: string
         failure_message:
@@ -17421,6 +17435,12 @@ components:
                 type: array
                 items:
                   type: string
+            max_amount:
+              type: object
+              description: The highest `max_amount` of a mandate, per currency.
+              additionalProperties:
+                type: integer
+                format: int64
             schedule_ahead:
               type: integer
               format: int64

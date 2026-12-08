@@ -165,7 +165,7 @@ reported, `rrn`/`utr` on the attempt (bank references, useful for customer suppo
 ## UPI AutoPay (mandates)
 
 The customer approves once with their UPI PIN, then you debit them without asking again. It works with
-Razorpay, Cashfree and the sandbox: see [recurring payments](recurring-payments.md).
+Razorpay, Cashfree, PhonePe and the sandbox: see [recurring payments](recurring-payments.md).
 
 ## Testing
 

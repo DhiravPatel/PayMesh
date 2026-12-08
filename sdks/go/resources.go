@@ -246,6 +246,7 @@ type MandateCreateParams struct {
 	StartAt      *time.Time           `json:"start_at,omitempty"`
 	EndAt        *time.Time           `json:"end_at,omitempty"`
 	FirstPayment *MandateFirstPayment `json:"first_payment,omitempty"`
+	ApproveBy    *time.Time           `json:"approve_by,omitempty"` // at most 30 days ahead; default 7 days
 	ReturnURL    string               `json:"return_url,omitempty"`
 	Metadata     map[string]string    `json:"metadata,omitempty"`
 }

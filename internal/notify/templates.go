@@ -265,7 +265,7 @@ type Subscription struct {
 	Currency  string
 	Frequency string
 	Timezone  string
-	URL       string     // approval page
+	URL       string     // approval page, or where a failed payment can be paid
 	Failed    bool       // a payment failed
 	RetryAt   *time.Time // when it is tried again; nil: it is not
 }
@@ -293,6 +293,12 @@ func (m *Mailer) Subscription(ctx context.Context, tx db.Tx, in Subscription) er
 			loc = time.UTC
 		}
 		next = "It will be tried again on " + in.RetryAt.In(loc).Format("2 January 2006") + ". Please make sure your account or card has enough money."
+	}
+	if in.URL != "" {
+		if in.RetryAt == nil {
+			next = "It will not be tried again automatically."
+		}
+		next += "\n\nYou can also pay now, with any payment method:\n" + in.URL
 	}
 	msg.Text = fmt.Sprintf("Hello,\n\nthe automatic payment of %s to %s for %s did not go through.\n\n%s\n", amount, tenant, plan, next)
 	return m.Enqueue(ctx, tx, msg)

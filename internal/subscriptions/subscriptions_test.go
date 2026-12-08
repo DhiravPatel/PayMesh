@@ -18,6 +18,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/checkout"
 	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
@@ -36,12 +37,14 @@ import (
 // provider is a sandbox whose mandates and debits answer what the test sets.
 type provider struct {
 	*all.Sandbox
-	mu      sync.Mutex
-	result  sdk.PaymentObservation // of new debits
-	later   sdk.PaymentObservation // of status inquiries
-	mandate sdk.MandateState
-	debits  []sdk.ExecuteMandateRequest
-	revoked int
+	mu       sync.Mutex
+	result   sdk.PaymentObservation // of new debits
+	later    sdk.PaymentObservation // of status inquiries
+	mandate  sdk.MandateState
+	debits   []sdk.ExecuteMandateRequest
+	checkout sdk.PaymentObservation // of payments the customer makes
+	paid     int                    // such payments
+	revoked  int
 }
 
 func (p *provider) Capabilities(ctx context.Context, c sdk.Connection) (sdk.Capabilities, error) {
@@ -83,6 +86,18 @@ func (p *provider) ExecuteMandate(_ context.Context, _ sdk.Connection, r sdk.Exe
 	return o, nil
 }
 
+func (p *provider) CreatePayment(context.Context, sdk.Connection, sdk.CreatePaymentRequest) (sdk.PaymentObservation, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.paid++
+	o := p.checkout
+	o.ProviderPaymentID = fmt.Sprintf("cpay_%d", p.paid)
+	if o.State == sdk.AttemptSucceeded {
+		o.AmountAuthorized, o.AmountCaptured = 49900, 49900
+	}
+	return o, nil
+}
+
 func (p *provider) GetPayment(_ context.Context, _ sdk.Connection, r sdk.PaymentRef) (sdk.PaymentObservation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -110,6 +125,7 @@ type harness struct {
 	e        *payments.Engine
 	p        *provider
 	svc      *Service
+	co       *checkout.Service
 	sc       db.Scope
 	mux      *http.ServeMux
 	customer string
@@ -144,8 +160,12 @@ func newHarness(t *testing.T) *harness {
 	h.e.Now = clock
 	h.svc = New(d, h.e, nil, log)
 	h.svc.Now = clock
+	h.co, err = checkout.New(checkout.Config{DB: d, Engine: h.e, Now: clock, Log: log})
+	h.must(err)
+	h.co.Charges, h.e.SessionHook = h.svc, h.co.Hook()
 	h.mux = http.NewServeMux()
 	h.svc.Routes(h.mux)
+	h.co.Routes(h.mux)
 	h.addConnection()
 	h.plan = h.newPlan(49900, "monthly")
 	return h
@@ -245,7 +265,8 @@ func (h *harness) run() {
 	type job struct{ kind, sub, mandate string }
 	var list []job
 	h.must(h.d.System(h.ctx, func(tx db.Tx) error {
-		rows, err := tx.Query(h.ctx, `DELETE FROM jobs WHERE kind IN ($1,$2) RETURNING kind, coalesce(payload->>'subscription_id',''), coalesce(payload->>'mandate_id','')`, JobBill, JobRevoke)
+		rows, err := tx.Query(h.ctx, `DELETE FROM jobs WHERE kind IN ($1,$2,$3) RETURNING kind, coalesce(payload->>'subscription_id',''),
+			coalesce(payload->>'mandate_id', payload->>'operation_id', '')`, JobBill, JobRevoke, payments.JobMandateSend)
 		if err != nil {
 			return err
 		}
@@ -260,10 +281,13 @@ func (h *harness) run() {
 		return rows.Err()
 	}))
 	for _, j := range list {
-		if j.kind == JobBill {
+		switch j.kind {
+		case JobBill:
 			h.must(h.svc.Bill(h.ctx, h.sc, j.sub))
-		} else {
+		case JobRevoke:
 			h.must(h.svc.revoke(h.ctx, h.sc, j.mandate))
+		default:
+			h.must(h.e.RetryMandateOp(h.ctx, h.sc, j.mandate))
 		}
 	}
 }
@@ -599,6 +623,19 @@ func TestMandateEnds(t *testing.T) {
 		t.Errorf("revoked %d", h.p.revoked)
 	}
 
+	// The provider's page ends before the customer opens the link: they start again.
+	o = h.call(201, "POST", "/v1/subscriptions", fmt.Sprintf(`{"customer_id":%q,"plan_id":%q,"method":{"type":"upi"}}`, h.customer, h.plan))
+	h.setMandate(o, sdk.MandateExpired)
+	h.wait(5 * day)
+	if got := h.status(o["id"].(string), StatusIncomplete); got["checkout_url"] == nil {
+		t.Errorf("%v", got)
+	}
+	h.must(h.e.RenewMandate(h.ctx, o["mandate_id"].(string)))
+	h.setMandate(o, sdk.MandateActive)
+	h.status(o["id"].(string), StatusActive)
+	h.call(200, "POST", "/v1/subscriptions/"+o["id"].(string)+"/cancel", "")
+	h.run()
+
 	// Never approved.
 	o = h.call(201, "POST", "/v1/subscriptions", fmt.Sprintf(`{"customer_id":%q,"plan_id":%q,"method":{"type":"upi"}}`, h.customer, h.plan))
 	h.wait(approvalWindow)
@@ -736,6 +773,9 @@ func TestCustomerMail(t *testing.T) {
 	h.run()
 	h.status(id, "past_due")
 	queued(2) // the failed payment
+	if h.charges(id)[0].PayURL == "" {
+		t.Fatal("no pay link for the e-mail")
+	}
 
 	h.system(`UPDATE subscriptions SET emailed_at=$1`, time.Unix(0, h.now.Load()))
 	h.system(`INSERT INTO subscriptions SELECT (jsonb_populate_record(s, jsonb_build_object('id', 'sub_bulk_' || i, 'status', 'cancelled'))).*

@@ -81,6 +81,12 @@ func (a *Adapter) send(ctx context.Context, conn sdk.Connection, op, method, pat
 	}
 	a.log(ctx, "phonepe response", op, b, slog.Int("http_status", resp.StatusCode))
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+		if len(b) == 0 && out == nil {
+			return nil
+		}
+		if out == nil {
+			out = &struct{}{}
+		}
 		if err := json.Unmarshal(b, out); err != nil {
 			return sdk.ProtocolError(resp.StatusCode, fmt.Errorf("phonepe %s: decode response: %w", op, err))
 		}

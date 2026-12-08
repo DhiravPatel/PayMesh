@@ -18,6 +18,7 @@ import (
 //     and counts a use of the payment link the session came from;
 //   - keeps payment_id pointing at the session's current payment (a new payment replaces a failed
 //     one; a stale update of an older failed payment never takes it back);
+//   - tells the subscription charge the session pays about its payment;
 //   - expires a session past its expiry once its in-flight payment has failed
 //     (checkout_session.expired), which the expiry job deliberately leaves to this hook.
 //
@@ -34,6 +35,11 @@ func (s *Service) onPayment(ctx context.Context, tx db.Tx, p *payments.Payment) 
 	}
 	if err != nil {
 		return err
+	}
+	if cs.ChargeID != "" && s.Charges != nil {
+		if err := s.Charges.OnChargePayment(ctx, tx, cs.ChargeID, p); err != nil {
+			return err
+		}
 	}
 	status := string(p.Status)
 	if cs.Status != StatusOpen {

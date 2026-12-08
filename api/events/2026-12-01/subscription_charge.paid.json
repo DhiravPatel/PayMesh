@@ -153,12 +153,17 @@
         "payment_id": {
           "type": "string",
           "pattern": "^pay_[0-9A-Za-z]+$",
-          "description": "The last debit, or the one that paid."
+          "description": "The last debit, or the payment that paid: a debit, or the customer's own payment through `pay_url`."
         },
         "duplicate_payment_id": {
           "type": "string",
           "pattern": "^pay_[0-9A-Za-z]+$",
-          "description": "A second debit that also took money, after it was reported as failed. Refund it."
+          "description": "A second payment that also took money, after it was reported as failed. Refund it."
+        },
+        "pay_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "A page where the customer can pay this failed charge now, with any payment method. Only present while they can: not during a debit, after a payment or debit whose result is not known, or once the charge is paid or void, or the subscription has ended."
         },
         "failure_code": {
           "type": "string"

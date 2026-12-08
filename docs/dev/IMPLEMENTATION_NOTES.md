@@ -1611,3 +1611,46 @@ Migration 0028, package `internal/subscriptions`.
 - **UPI bank cycles** (`bank_cycles`): one successful debit in each calendar cycle and none on its last day,
   from Razorpay's documentation [Unverified with a real account].
 - **No scope of its own.** A key that can debit mandates can bill subscriptions.
+
+### 10.26 Pay links of failed subscription charges
+
+Migration 0029, `internal/subscriptions/pay.go` and `internal/checkout/charge.go`.
+
+- **A normal checkout session.** `/pay/{token}` opens a session with the order ID `{charge_id}-pay`, used once
+  (`OrderOnce`), so two open tabs cannot both pay.
+- **Never a debit and a customer payment together.** The customer's payment is linked to its session under the
+  subscription's row lock before it is sent (`ClaimCharge`). A retry looks for such a payment under the same
+  lock, and waits 10 minutes if there is one.
+- **Lock order:** payment, checkout session, subscription. Billing locks mandate, then subscription, and
+  reads payments without a lock.
+- **`first_payment` is not supported by any adapter.** Razorpay and Cashfree do not document whether the
+  approval payment can be the first instalment, or whether it uses up the month's UPI debit.
+
+### 10.27 Recurring payments at PhonePe and Adyen
+
+No migration. Adapter contract 2.7 (`MandateCaps.MaxAmount`).
+
+- **PhonePe** subscriptions are `ON_DEMAND` and `VARIABLE`; the core enforces the terms. A debit is one order with
+  `autoDebit`: PhonePe notifies, debits a day later and tries again itself, so PayMesh sends nothing twice. Only
+  the order's own state counts, never a single try. `EXPIRED` is undocumented and stays unknown.
+- **Adyen** stores the card in a zero-value hosted session. The `shopperReference` is the mandate ID, so one
+  mandate has one token. The token is always read with `GET /storedPaymentMethods`, because webhooks do not
+  sign it. A missing token does not end an active mandate: the connection may have changed accounts.
+- **Adyen Auto Rescue:** a refusal with `retry.rescueScheduled` is `processing`, not failed, or a subscription
+  retry could charge twice.
+- **PayU was left out on purpose.** `si_transaction` has two documented contracts and no documented choice between
+  them, a resend with the same `txnid` is undefined, and the signed callback does not cover whether a
+  mandate exists (`payment_source`).
+
+### 10.28 Approvals that can be started again
+
+Migration 0030 (`mandates.approve_by`), `internal/payments/approval.go`.
+
+- **An ended set-up is not the end of the mandate.** Until `approve_by` it stays `requires_customer_action`
+  without a next action ("idle"). `POST /checkout/mandate/{id}/start` then starts a new set-up.
+- **Every set-up has its own provider reference.** Providers refuse a known one, and late answers or
+  webhooks about an old set-up cannot change the new one.
+- **Never two reachable set-ups.** A new one starts only when the provider said the last one ended, or its
+  answer was lost and nobody has the address of its page.
+- **At most 20 set-ups**, and one a minute while a request is unanswered: whoever has the link can start them.
+- **A withdrawn approval** (`revoke_requested_at`) that the customer still completes is revoked by the engine.
