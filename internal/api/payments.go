@@ -111,6 +111,7 @@ type createPaymentRequest struct {
 	BrowserInfo         *sdk.BrowserInfo          `json:"browser_info"`
 	Mandate             *payments.MandateParams   `json:"mandate"`
 	SetupFutureUsage    string                    `json:"setup_future_usage"`
+	OffSession          bool                      `json:"off_session"`
 	Channel             string                    `json:"channel"`
 	Metadata            map[string]string         `json:"metadata"`
 }
@@ -167,7 +168,7 @@ func (s *Server) createPayment(w http.ResponseWriter, r *http.Request) error {
 		CaptureMethod: sdk.CaptureMethod(req.CaptureMethod), Customer: req.Customer, Description: req.Description,
 		ReturnURL: req.ReturnURL, CancelURL: req.CancelURL, Confirm: req.Confirm == nil || *req.Confirm, Routing: req.Routing,
 		StatementDescriptor: req.StatementDescriptor, Billing: req.BillingAddress, Shipping: req.ShippingAddress,
-		BrowserInfo: req.BrowserInfo, Mandate: req.Mandate, SetupFutureUsage: req.SetupFutureUsage, Metadata: req.Metadata,
+		BrowserInfo: req.BrowserInfo, Mandate: req.Mandate, SetupFutureUsage: req.SetupFutureUsage, OffSession: req.OffSession, Metadata: req.Metadata,
 		IdempotencyKey: IdempotencyKey(r.Context()), Scenario: sc, ActorID: p.ActorID(), Channel: req.Channel}
 	if cp.CaptureMethod == "" {
 		cp.CaptureMethod = sdk.CaptureAutomatic

@@ -20,7 +20,9 @@ func FuzzParseWebhook(f *testing.F) {
 		fields := map[string]string{"key": testKey, "txnid": txnid, "amount": amount, "status": status,
 			"unmappedstatus": unmapped, "mihpayid": mihpayid, "additional_charges": charges, "udf1": unmapped,
 			"productinfo": "p", "firstname": "f", "email": "e@x.test"}
-		fields["hash"] = reverseHash(fields, testSalt)
+		if h := reverseHashes(fields, testSalt); len(h) > 0 {
+			fields["hash"] = h[len(h)-1]
+		}
 		vals := url.Values{}
 		for k, v := range fields {
 			vals.Set(k, v)

@@ -9,15 +9,15 @@ import (
 )
 
 // The spec says "11 × 11 = 121 pairs; 25 allowed" counting 11 states; the payment model has 9
-// statuses (81 pairs) and 25 rows including P11/P18 which reuse pairs. We test every ordered
+// statuses (81 pairs) and 25 rows including P11/P18 which reuse pairs, plus our P26. We test every ordered
 // pair of the 9 statuses with every guard combination and compare with the table.
 func TestPaymentEveryPair(t *testing.T) {
 	allowed := map[[2]PaymentStatus]bool{}
 	for _, e := range AllowedPaymentEdges() {
 		allowed[[2]PaymentStatus{e.From, e.To}] = true
 	}
-	if len(AllowedPaymentEdges()) != 25 {
-		t.Fatalf("expected 25 transition rows, got %d", len(AllowedPaymentEdges()))
+	if len(AllowedPaymentEdges()) != 26 {
+		t.Fatalf("expected 26 transition rows, got %d", len(AllowedPaymentEdges()))
 	}
 	guards := []PaymentGuard{
 		{CaptureMethod: sdk.CaptureAutomatic, VerifiedProvider: true, ExpiryConfirmed: true},
@@ -71,6 +71,12 @@ func TestPaymentGuards(t *testing.T) {
 			t.Fatal(e.Events)
 		}
 	}
+	for g, want := range map[PaymentGuard]bool{{CaptureMethod: sdk.CaptureManual, VerifiedProvider: true}: true,
+		{CaptureMethod: sdk.CaptureManual}: false, {CaptureMethod: sdk.CaptureAutomatic, VerifiedProvider: true}: false} {
+		if _, err := TransitionPayment(PaymentFailed, PaymentAuthorized, g); (err == nil) != want {
+			t.Fatalf("failed→authorized with %+v: %v", g, err)
+		}
+	}
 	if _, err := TransitionPayment(PaymentSucceeded, PaymentFailed, PaymentGuard{VerifiedProvider: true}); err == nil {
 		t.Fatal("succeeded is terminal")
 	}
@@ -107,6 +113,14 @@ func TestAttemptOutOfOrder(t *testing.T) {
 	d = ApplyAttempt(sdk.AttemptFailed, 0, AttemptObservation{State: sdk.AttemptSucceeded, Source: ""})
 	if d.Applied {
 		t.Fatal("unverified late success applied")
+	}
+	// The next card on the provider's page was authorized after a decline.
+	d = ApplyAttempt(sdk.AttemptFailed, 0, AttemptObservation{State: sdk.AttemptAuthorized, Source: sdk.SourceWebhook})
+	if !d.Applied || d.LateSuccess {
+		t.Fatalf("%+v", d)
+	}
+	if d = ApplyAttempt(sdk.AttemptCancelled, 0, AttemptObservation{State: sdk.AttemptAuthorized, Source: sdk.SourceWebhook}); d.Applied {
+		t.Fatal("a cancelled attempt was authorized")
 	}
 	// terminal → other terminal is ignored
 	d = ApplyAttempt(sdk.AttemptSucceeded, 0, AttemptObservation{State: sdk.AttemptFailed, Source: sdk.SourceWebhook})

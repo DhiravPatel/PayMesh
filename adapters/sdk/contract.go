@@ -26,10 +26,13 @@ import (
 // knowing them (see CanRequestThreeDS).
 //
 // Changelog:
+//   - 2.2: saved methods with a provider-side customer record: CreatePaymentRequest
+//     .ProviderCustomerID and .OffSession, SavedToken.ProviderCustomerID, and the optional
+//     MethodRemover interface; CreatePaymentRequest.BillingAddress and .ShippingAddress.
 //   - 2.1: CreatePaymentRequest.RequestThreeDS; PaymentCaps.ThreeDS now means "honours
 //     RequestThreeDS" (an adapter that cannot map it must not declare ThreeDS).
 //   - 2.0: initial contract of this major.
-const ContractVersion = "2.1"
+const ContractVersion = "2.2"
 
 // CanRequestThreeDS reports whether the core may set CreatePaymentRequest.RequestThreeDS on a
 // connection of this adapter: the adapter declares Payment.ThreeDS and was built against
@@ -135,6 +138,15 @@ type TransactionLister interface {
 type DisputeProvider interface {
 	GetDispute(ctx context.Context, conn Connection, ref DisputeRef) (DisputeObservation, error)
 	SubmitEvidence(ctx context.Context, conn Connection, req EvidenceRequest) (DisputeObservation, error)
+}
+
+// MethodRemover removes a saved method at the provider after the merchant detached it or the
+// customer was erased. Optional, no capability flag; an adapter that declares Payment.SaveMethod
+// should implement it whenever the provider has such a call. Contract 2.2.
+type MethodRemover interface {
+	// RemoveMethod is idempotent: a method (or customer record) the provider no longer knows is
+	// a success.
+	RemoveMethod(ctx context.Context, conn Connection, ref SavedMethodRef) error
 }
 
 // HealthProber is a cheap read-only probe for synthetic health checks. Optional; no

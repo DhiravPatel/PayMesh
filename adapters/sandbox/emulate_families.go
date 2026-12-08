@@ -133,11 +133,8 @@ var cashfreeFamily = &family{
 			"TERMINATED": "cancelled", "TERMINATION_REQUESTED": "processing"}),
 	refund: newTable(refundStates, map[string]string{"processing": "PENDING", "succeeded": "SUCCESS", "failed": "FAILED"},
 		map[string]string{"PENDING_APPROVAL": "processing", "ONHOLD": "processing", "CANCELLED": "failed", "REJECTED": "failed"}),
-	eventType: func(k emitKey, d *eventData) string {
+	eventType: func(k emitKey, _ *eventData) string {
 		if k.kind == "refund" {
-			if d.Origin == "provider_auto" {
-				return "AUTO_REFUND_STATUS_WEBHOOK"
-			}
 			return "REFUND_STATUS_WEBHOOK"
 		}
 		return "PAYMENT_" + strings.ToUpper(k.raw) + "_WEBHOOK"
@@ -439,9 +436,9 @@ var adyenFamily = &family{
 }
 
 var adyenDisputes = newTable(disputeStates, map[string]string{"needs_response": "NOTIFICATION_OF_CHARGEBACK",
-	"under_review": "INFORMATION_SUPPLIED", "won": "CHARGEBACK_REVERSED", "lost": "SECOND_CHARGEBACK"},
-	map[string]string{"CHARGEBACK": "needs_response", "PREARBITRATION_WON": "won", "PREARBITRATION_LOST": "lost",
-		"DISPUTE_DEFENSE_PERIOD_ENDED": "under_review", "REQUEST_FOR_INFORMATION": "warning_needs_response",
+	"under_review": "INFORMATION_SUPPLIED", "won": "PREARBITRATION_WON", "lost": "SECOND_CHARGEBACK"},
+	map[string]string{"CHARGEBACK": "needs_response", "CHARGEBACK_REVERSED": "under_review", "PREARBITRATION_LOST": "lost",
+		"DISPUTE_DEFENSE_PERIOD_ENDED": "lost", "REQUEST_FOR_INFORMATION": "warning_needs_response",
 		"NOTIFICATION_OF_FRAUD": "warning_closed"})
 
 // adyenDerived are the event codes of tokens Adyen never notifies.

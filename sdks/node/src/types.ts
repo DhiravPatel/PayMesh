@@ -314,6 +314,8 @@ export interface PaymentCreateParams {
   browser_info?: BrowserInfo;
   mandate?: Record<string, unknown>;
   setup_future_usage?: Loose<"on_session" | "off_session">;
+  /** Charge a saved method while the customer is not there. */
+  off_session?: boolean;
   metadata?: Metadata;
 }
 

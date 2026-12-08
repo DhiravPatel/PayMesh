@@ -14,30 +14,28 @@ import (
 const (
 	headerTimestamp = "x-webhook-timestamp"
 	headerSignature = "x-webhook-signature"
-	headerWebhookID = "x-webhook-id" // [Unverified] unsigned: recorded as ProviderEventID, never the dedupe key
-	replayWindow    = 5 * time.Minute
+	// headerEventID is sent with webhook versions from 2025-01-01. It is not signed: recorded as
+	// ProviderEventID, never the dedupe key.
+	headerEventID = "x-idempotency-key"
+
+	// replayWindow must outlast Cashfree's retries: 2, 10 and 30 minutes by default, more with a
+	// custom policy, and the docs do not say that a retry is signed again. A replay inside the
+	// window is harmless because the dedupe key is a hash of the body.
+	replayWindow = 24 * time.Hour
 )
 
-// subscribedEvents are the webhook types the adapter maps [Verified 2026-12: payment webhook
-// types on the 2023-08-01 webhooks page; REFUND_STATUS_WEBHOOK / AUTO_REFUND_STATUS_WEBHOOK on
-// the refunds webhooks page].
+// subscribedEvents are the webhook types the adapter maps [Verified 2026-12-08: the payments,
+// refunds and disputes webhook pages below https://www.cashfree.com/docs/api-reference/payments/latest].
 var subscribedEvents = []string{
 	"PAYMENT_SUCCESS_WEBHOOK", "PAYMENT_FAILED_WEBHOOK", "PAYMENT_USER_DROPPED_WEBHOOK",
-	"REFUND_STATUS_WEBHOOK", "AUTO_REFUND_STATUS_WEBHOOK",
+	"REFUND_STATUS_WEBHOOK", "DISPUTE_CREATED", "DISPUTE_UPDATED", "DISPUTE_CLOSED",
 }
 
-// VerifyWebhook checks x-webhook-signature = Base64(HMAC-SHA256(signedPayload, client secret)).
-//
-// The docs are inconsistent about signedPayload [Verified 2026-12,
-// https://www.cashfree.com/docs/payments/online/webhooks/signature-verification]: the
-// pseudocode reads `$timestamp.$payload` (a literal "." separator), while every official code
-// sample (Go `ts + rawBody`, Node `timestamp + rawBody`, PHP `$timestamp . $rawBody` where "."
-// is PHP concatenation) uses NO separator. The adapter accepts both: timestamp+body is the
-// primary form (matches the samples); timestamp+"."+body is accepted only because of the
-// inconsistency, until a real test webhook settles it. Both comparisons are constant-time.
-//
-// The timestamp must be within ±5 minutes of the connection clock (ErrReplayWindow). Its unit
-// is [Unverified]: values above 1e12 are treated as milliseconds, otherwise seconds.
+// VerifyWebhook checks x-webhook-signature = Base64(HMAC-SHA256(timestamp + raw body, client
+// secret)), without a separator, as Cashfree's own server SDKs do it [Verified 2026-12-08:
+// PGVerifyWebhookSignature in github.com/cashfree/cashfree-pg-sdk-nodejs, and the samples at
+// https://www.cashfree.com/docs/payments/online/webhooks/signature-verification]. The timestamp
+// is in milliseconds; seconds are read too. It must be inside replayWindow (ErrReplayWindow).
 func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk.WebhookInput) (sdk.VerifiedWebhook, error) {
 	if conn.Credentials == nil {
 		return sdk.VerifiedWebhook{}, sdk.ErrMissingSecret
@@ -53,13 +51,9 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 		secret.Close()
 		return sdk.VerifiedWebhook{}, sdk.ErrInvalidSignature
 	}
-	msg := make([]byte, 0, len(ts)+1+len(in.RawBody))
-	msg = append(append(msg, ts...), in.RawBody...)
-	primary := sdk.EqualBase64(sdk.HMACSHA256(secret.Bytes(), msg), sig)
-	msg = append(append(append(msg[:0], ts...), '.'), in.RawBody...)
-	dotted := sdk.EqualBase64(sdk.HMACSHA256(secret.Bytes(), msg), sig)
+	valid := sdk.EqualBase64(sdk.HMACSHA256(secret.Bytes(), append([]byte(ts), in.RawBody...)), sig)
 	secret.Close()
-	if !primary && !dotted {
+	if !valid {
 		return sdk.VerifiedWebhook{}, sdk.ErrInvalidSignature
 	}
 	at, ok := parseWebhookTimestamp(ts)
@@ -70,10 +64,10 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 		return sdk.VerifiedWebhook{}, err
 	}
 	return sdk.VerifiedWebhook{
-		// A hash of the raw body only: a redelivery with a new timestamp still dedupes, and the
-		// unsigned x-webhook-id header cannot turn a replay inside the window into a new key.
+		// A hash of the raw body only: a redelivery with a new timestamp still dedupes, and an
+		// unsigned header cannot turn a replay inside the window into a new key.
 		DedupeKey:       sdk.DedupeHash(Code, string(in.RawBody)),
-		ProviderEventID: strings.TrimSpace(in.Headers.Get(headerWebhookID)),
+		ProviderEventID: strings.TrimSpace(in.Headers.Get(headerEventID)),
 		Timestamp:       at,
 		RawBody:         in.RawBody,
 		Headers:         in.Headers,
@@ -103,6 +97,19 @@ type webhookEvent struct {
 		Payment      *payment      `json:"payment"`
 		ErrorDetails *errorDetails `json:"error_details"`
 		Refund       *refund       `json:"refund"`
+		Dispute      *struct {
+			DisputeID  flexID      `json:"dispute_id"`
+			ReasonCode flexID      `json:"reason_code"`
+			Amount     json.Number `json:"dispute_amount"`
+			Currency   string      `json:"dispute_amount_currency"` // from 2025-01-01
+			Status     string      `json:"dispute_status"`
+			RespondBy  string      `json:"respond_by"`
+		} `json:"dispute"`
+		OrderDetails struct {
+			OrderID       string `json:"order_id"`
+			OrderCurrency string `json:"order_currency"`
+			CFPaymentID   flexID `json:"cf_payment_id"`
+		} `json:"order_details"`
 	} `json:"data"`
 }
 
@@ -125,7 +132,8 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 			return nil, fmt.Errorf("cashfree webhook: %s without order/payment", ev.Type)
 		}
 		p := *ev.Data.Payment
-		obs, err := paymentObservation(p, ev.Data.ErrorDetails, sdk.SourceWebhook, at)
+		o := order{OrderAmount: ev.Data.Order.OrderAmount, OrderCurrency: ev.Data.Order.OrderCurrency}
+		obs, err := paymentObservation(o, p, ev.Data.ErrorDetails, sdk.SourceWebhook, at)
 		if err != nil {
 			return nil, err
 		}
@@ -133,12 +141,14 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 			ProviderReference: ev.Data.Order.OrderID,
 			ProviderPaymentID: string(p.CFPaymentID),
 		}
-		if amt, err := amountOf(p.PaymentAmount, p.PaymentCurrency); err == nil && p.PaymentCurrency != "" {
-			ref.Amount = sdk.Money{Amount: amt, Currency: p.PaymentCurrency}
+		if amt, err := amountOf(o.OrderAmount, o.OrderCurrency); err == nil && o.OrderCurrency != "" {
+			ref.Amount = sdk.Money{Amount: amt, Currency: o.OrderCurrency}
 		}
 		return []sdk.Observation{{Kind: sdk.ObsPayment, EventType: ev.Type, Payment: &obs, PaymentRef: ref}}, nil
 
-	case "REFUND_STATUS_WEBHOOK", "AUTO_REFUND_STATUS_WEBHOOK":
+		// AUTO_REFUND_STATUS_WEBHOOK is ignored: Cashfree sends back a late or second payment on the
+	// order, never the one that paid it, so it is no refund of the PayMesh payment.
+	case "REFUND_STATUS_WEBHOOK":
 		if ev.Data.Refund == nil || (ev.Data.Refund.RefundID == "" && ev.Data.Refund.CFRefundID == "") {
 			return nil, fmt.Errorf("cashfree webhook: %s without refund", ev.Type)
 		}
@@ -146,9 +156,6 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		obs, err := refundObservation(r, sdk.SourceWebhook, at)
 		if err != nil {
 			return nil, err
-		}
-		if ev.Type == "AUTO_REFUND_STATUS_WEBHOOK" {
-			obs.Origin = "provider_auto"
 		}
 		ref := &sdk.RefundRef{
 			ProviderReference: r.RefundID,
@@ -159,6 +166,28 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 			},
 		}
 		return []sdk.Observation{{Kind: sdk.ObsRefund, EventType: ev.Type, Refund: &obs, RefundRef: ref}}, nil
+
+	case "DISPUTE_CREATED", "DISPUTE_UPDATED", "DISPUTE_CLOSED":
+		d, od := ev.Data.Dispute, ev.Data.OrderDetails
+		if d == nil || d.DisputeID == "" || od.OrderID == "" {
+			return nil, fmt.Errorf("cashfree webhook: %s without dispute/order", ev.Type)
+		}
+		st, ok := disputeState(ev.Type, strings.ToUpper(strings.Trim(d.Status, `"`)))
+		if !ok {
+			break
+		}
+		cur := d.Currency
+		if cur == "" {
+			cur = od.OrderCurrency
+		}
+		amt, err := amountOf(d.Amount, cur)
+		if err != nil {
+			return nil, fmt.Errorf("cashfree webhook: dispute_amount: %w", err)
+		}
+		ref := sdk.PaymentRef{ProviderReference: od.OrderID, ProviderPaymentID: string(od.CFPaymentID)}
+		do := &sdk.DisputeObservation{ProviderDisputeID: string(d.DisputeID), Payment: ref, Amount: sdk.Money{Amount: amt, Currency: cur},
+			NetworkReasonCode: string(d.ReasonCode), Status: st, EvidenceDueBy: parseTime(d.RespondBy), ObservedAt: at}
+		return []sdk.Observation{{Kind: sdk.ObsDispute, EventType: ev.Type, Dispute: do, PaymentRef: &ref}}, nil
 	}
 	return []sdk.Observation{{EventType: ev.Type, Ignored: true}}, nil
 }

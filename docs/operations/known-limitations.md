@@ -7,7 +7,8 @@ updated with every release.
 ## Payment providers
 
 - **Real-provider adapters are `experimental`.** Stripe, Adyen, Razorpay, Cashfree, PayU and
-  PhonePe pass the offline conformance suite against recorded fixtures. None has passed the
+  PhonePe pass the offline conformance suite against fixtures written from the providers' documentation
+  (reviewed 2026-12-08). None has passed the
   suite against a provider test account, so every capability except the sandbox's is "declared,
   not verified" in the [capability matrix](release-evidence.md). Do not use them for live
   payments before a passing `paymesh adapter test --suite full --live-test-account` report.
@@ -27,10 +28,14 @@ updated with every release.
   system, so review third-party adapter code and restrict egress at the network.
 - **Adyen notifications must carry one item each.** A notification with more than one
   `NotificationRequestItem` is refused, because its dedupe key would not cover every item.
-- **Saving a payment method works in the sandbox only.** No real adapter declares `SaveMethod`, so
-  elsewhere a payment with `setup_future_usage` ends in `routing_no_eligible_provider`.
-- **Some payment fields do not reach providers.** `statement_descriptor` is sent to Adyen only.
-  Installments, EMI tenure and addresses are not sent to any provider.
+- **Saving a card works with Stripe and the sandbox only.** Elsewhere a payment with
+  `setup_future_usage` ends in `routing_no_eligible_provider`. See
+  [saved methods](../guides/saved-methods.md) for the reasons.
+- **A failed Adyen capture after success is not reported.** Adyen can send `CAPTURE_FAILED` after it
+  confirmed a capture. The payment stays `succeeded`, so check Adyen's settlement report.
+- **Some payment fields reach only some providers.** `statement_descriptor`: Stripe and Adyen.
+  Addresses: Stripe (shipping), Adyen and PayU (billing). EMI tenure: PayU. Installments: Adyen, in
+  Brazil. Elsewhere the provider's page or dashboard decides.
 - **Card number rules never match real payments.** PayMesh does not see card numbers, so
   `card.bin`, `card.fingerprint` and `velocity.*.card` match only in simulations.
 

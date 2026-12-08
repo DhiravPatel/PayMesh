@@ -47,8 +47,7 @@ func (s *Store) Erase(ctx context.Context, tx db.Tx, sc db.Scope, id string) (be
 		id, sc.TenantID, sc.Environment); err != nil {
 		return nil, nil, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE payment_method_tokens SET status='detached'
-		WHERE customer_id=$1 AND tenant_id=$2 AND environment=$3 AND status='active'`, id, sc.TenantID, sc.Environment); err != nil {
+	if err := s.detachAll(ctx, tx, sc, id); err != nil {
 		return nil, nil, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sticky_routes WHERE customer_id=$1 AND tenant_id=$2 AND environment=$3`,

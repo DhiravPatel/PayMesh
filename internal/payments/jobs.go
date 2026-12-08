@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/paymesh/paymesh/internal/apierr"
+	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/jobs"
 )
@@ -87,6 +88,13 @@ func (e *Engine) Register(r *jobs.Runner) {
 			return err
 		}
 		return e.RetryMandateOp(ctx, s, id)
+	}))
+	r.Handle(customers.JobMethodRemove, 60*time.Second, scoped(func(ctx context.Context, s db.Scope, j *jobs.Job) error {
+		id, err := field(j, "payment_method_id")
+		if err != nil {
+			return err
+		}
+		return e.removeMethod(ctx, s, id, j.Attempts >= j.MaxAttempts)
 	}))
 	sweep := func(fn func(ctx context.Context) error) jobs.Handler {
 		return func(ctx context.Context, _ *jobs.Job) error { return fn(ctx) }

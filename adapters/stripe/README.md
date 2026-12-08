@@ -1,47 +1,100 @@
 # Stripe adapter (`stripe`)
 
-Maturity: **experimental**. Nothing in this adapter has been exercised against a Stripe test
-account; all fixtures are synthetic, written from the public API reference. Every method
-capability is declared `Verified: experimental`, so the core excludes it from live routing unless
-the tenant opts in (REQ-ADP-003).
+Maturity: **experimental**. The adapter follows Stripe's public documentation and API
+specification, read on 2026-12-08, but nothing has run against a Stripe account yet. All fixtures
+are synthetic. The core keeps experimental methods out of live routing unless the tenant opts in
+(REQ-ADP-003).
 
-## Provider research record (spec 11.1)
+## What it can do
 
-Facts are **[Verified 2026-12]** when checked against the official page listed during this
-review (2026-12-04), otherwise **[Unverified]** and must be confirmed with a test account before
-promoting maturity.
+| Capability | Supported |
+|---|---|
+| Card, hosted page | Yes: a Checkout Session, the customer is redirected |
+| Card, in your page | Yes: an unconfirmed PaymentIntent for Stripe.js (`sdk_handoff`) |
+| Saved card | Yes: on-session and off-session |
+| Apple Pay, Google Pay | Yes, through Stripe.js |
+| iDEAL, Bancontact, SEPA Direct Debit, EPS, P24, BLIK, Alipay | Yes, through Stripe.js |
+| Manual capture, partial capture, void | Cards and wallets only. One capture per payment; the rest is released |
+| Refunds | Full, partial and several per payment |
+| 3-D Secure on request | Cards: `request_three_d_secure=any` |
+| Disputes | Read from webhooks; answer them in the Stripe Dashboard |
+| Transactions and payouts | Yes; payout items only for automatic payouts |
+| Mandates, installments | No |
+
+## What you must configure
+
+1. **Keys**: `secret_key`, `publishable_key` and `webhook_secret`. Test keys work only on test
+   connections and live keys only on live ones. A restricted key (`rk_...`) needs write access to
+   PaymentIntents, Checkout Sessions, Refunds, Customers and PaymentMethods, and read access to
+   Balance transactions and Payouts.
+2. **Webhook endpoint** with these events:
+   - `payment_intent.created`, `.requires_action`, `.processing`, `.amount_capturable_updated`,
+     `.succeeded`, `.payment_failed`, `.canceled`
+   - `checkout.session.completed`, `.expired`, `.async_payment_succeeded`, `.async_payment_failed`
+   - `refund.created`, `refund.updated`, `refund.failed`, `charge.refunded`, `charge.refund.updated`
+   - `charge.dispute.created`, `.updated`, `.closed`, `.funds_withdrawn`, `.funds_reinstated`
+3. **API version of the endpoint**: create it with `2025-03-31.basil` or newer.
+4. **Statement prefix** in the Dashboard (shortened descriptor, 2-10 characters): Stripe puts it in
+   front of the payment's statement text on card statements.
+5. **Saved cards**: your terms must tell customers that the card is stored and how it is charged.
+
+The setting `api_version` changes the `Stripe-Version` header. The default is
+`2026-07-29.dahlia`. A version before 2025-03-31 is replaced by the default: those versions create
+a refund object for every partial capture and cancelled authorization, and PayMesh would record
+refunds that never happened.
+
+## What is sent
+
+| PayMesh field | Stripe field |
+|---|---|
+| Provider reference | `metadata[paymesh_ref]`, and `client_reference_id` for Checkout |
+| `statement_descriptor` | `statement_descriptor_suffix` for cards and wallets, `statement_descriptor` for other methods (5-22 characters). Text Stripe would refuse is left out: it must be ASCII, at most 22 characters, with a letter and without `< > \ ' " *` |
+| `shipping_address` | `shipping`, for cards and wallets, only when the customer name and `line1` are known |
+| `billing_address` | Not sent: Stripe has no field for it here, and takes it from what Stripe.js or Checkout collects |
+| `card.installments` | Not sent: Stripe offers plans only to accounts in some countries, and only after it has seen the card. The customer is charged in full |
+
+If your own page passes `shipping` to Stripe.js, do not send `shipping_address` as well.
+
+## Saved cards
+
+| Step | What happens |
+|---|---|
+| Save, hosted page | `payment_intent_data[setup_future_usage]`. Checkout creates the Stripe Customer when the customer pays (`customer_creation=always`), so an abandoned page leaves nothing behind |
+| Save, in your page | A Stripe Customer is created first. It holds only the PayMesh customer id, no personal data. If that call fails, no payment was attempted |
+| Next save | The same Stripe Customer is used. If it was deleted at Stripe, a new one is made |
+| Charge, customer present | `customer` + `payment_method`, confirmed on the server; 3-D Secure redirects the customer |
+| Charge, customer absent | The same with `off_session=true`. A bank that wants authentication declines with `authentication_required` |
+| Remove | The card is detached, which cannot be undone. Erasing a customer also deletes the Stripe Customer |
+
+The saved card is read from the payment, not from webhooks, so it appears a moment after payment.
+
+## Facts and sources
+
+Read on 2026-12-08 in the page named, unless marked **[Unverified]**.
 
 | Item | Record |
 |---|---|
-| Official docs URL(s) and review date | https://docs.stripe.com/api (2026-12-04); webhooks: https://docs.stripe.com/webhooks ; idempotency: https://docs.stripe.com/api/idempotent_requests ; currencies: https://docs.stripe.com/currencies |
-| API version(s) pinned | `Stripe-Version` header from setting `api_version`, default `2024-06-20` **[Unverified that this is still accepted]**. Webhook payload shape follows the *endpoint's* API version, not this header. |
-| Authentication scheme | `Authorization: Bearer <secret key>`; `sk_test_`/`sk_live_` or restricted `rk_test_`/`rk_live_` **[Unverified this revision]**. The adapter refuses a key whose mode does not match the connection environment (ReachNo). |
-| Test environment and how to get access | Test mode keys from the Dashboard (free account) **[Unverified]**. |
-| Merchant eligibility | Depends on the Stripe account country; Indian merchant availability has changed over time **[Unverified]**. |
-| Methods and flows | card `hosted` (Checkout Session → redirect), `sdk` (unconfirmed PaymentIntent → `sdk_handoff` with `client_secret`, `publishable_key`, `payment_intent_id`), `token` (server-side confirm with a `pm_…` PaymentMethod; 3DS → `redirect` or `sdk_handoff`); wallets `apple_pay`/`google_pay` via `sdk` (card PaymentMethods in Stripe.js); international APMs `ideal`, `bancontact`, `sepa_debit`, `eps`, `p24`, `blik`, `alipay` via `sdk` **[Unverified per method/currency]**. |
-| Create-payment model | PaymentIntent (`pi_…`), amount in Stripe minor units, form-encoded POST `/v1/payment_intents`; hosted flow: POST `/v1/checkout/sessions` (`cs_…`, PaymentIntent created lazily) **[Unverified this revision]**. |
-| Merchant reference | `metadata[paymesh_ref]` = ProviderReference (also `client_reference_id` and `payment_intent_data[metadata]` for sessions). Metadata limits 50 keys / key 40 / value 500 chars **[Unverified]**; not unique-enforced by Stripe. |
-| Idempotency | `Idempotency-Key` header on every POST, derived with `IdempotencyKeyFor(OperationID, 255)`; keys ≤ 255 chars; pruned after ≥ 24 h; replay returns the saved response *including 500 errors*; parameter mismatch → `idempotency_error`; validation failures and concurrent conflicts are not saved **[Verified 2026-12]**. Declared `strong`, KeyValidity 24 h. The request body is built deterministically (sorted form keys, sorted metadata, no clock-derived fields) so a replay is byte-identical. |
-| Status inquiry | By PaymentIntent ID (`GET /v1/payment_intents/{id}?expand[]=latest_charge`) and by Checkout Session ID. By our reference only through the Search API, which is eventually consistent → `ByProviderReference: false`, lost responses resolve by idempotent replay. Refunds: by ID, or list `/v1/refunds?payment_intent=` and match `metadata[paymesh_ref]` **[Unverified consistency]**. |
-| Status vocabulary | `requires_payment_method`/`requires_confirmation`/`requires_action` → requires_action (requires_payment_method with `last_payment_error` → failed); `processing` → processing; `requires_capture` → authorized; `canceled` → cancelled; `succeeded` → succeeded **[Unverified this revision]**. Refund: `pending`/`requires_action` → processing, `succeeded`, `failed`, `canceled` → failed. Dispute: see `mapping.go`. Unknown status → `unknown`. |
-| Error codes | `decline_code` then `code` via `declineCodes` (mapping.go); unmapped → `unknown` **[Unverified catalogue]**. HTTP: 400 → bad_request (definitive), 401/403 → authentication, 402 card_error on server-side confirm → *failed observation* (nil error), 404 → not_found, 409 → in-flight key conflict (Maybe, retry same key), 400 `idempotency_error` → not definitive, 429 → rate_limited, 5xx → Maybe; `Stripe-Should-Retry` header honoured **[Unverified header semantics]**. |
-| Webhooks | `Stripe-Signature: t=…,v1=…[,v1=…][,v0=…][,secret=…,destination=…,payload=…]`; v1 = hex HMAC-SHA256(endpoint secret, `t + "." + raw body`); any v1 may match (several during secret roll, up to 7 days); ignore v0 and debug entries; tolerance 300 s in official libraries; constant-time compare **[Verified 2026-12]**. Dedupe on event `id`. Retries up to 3 days live; no ordering guarantee **[Verified 2026-12]**. Events: `payment_intent.*`, `checkout.session.*`, `refund.created/updated/failed`, `charge.refund.updated`, `charge.refunded`, `charge.dispute.*`. Events whose `livemode` mismatches the connection are ignored. |
-| Refund API | `POST /v1/refunds` with `payment_intent`, `amount`, `metadata[paymesh_ref]`, optional `reason` (duplicate/fraudulent/requested_by_customer); partial and multiple **[Unverified]**. |
-| Capture/void | `capture_method=manual`; `POST /v1/payment_intents/{id}/capture` with `amount_to_capture` (partial, single capture; remainder released); void = `POST …/cancel` **[Unverified]**. Authorization validity ~7 days for cards **[Unverified]**. |
-| 3-D Secure request (`ThreeDS`, contract 2.1) | `RequestThreeDS` → `payment_method_options[card][request_three_d_secure]=any` on every card flow (PaymentIntent and Checkout Session create). `any` requests 3DS with a preference for frictionless; `challenge` would force a prompt, which is not needed to satisfy an `authentication_required` soft decline; the issuer decides the flow either way. Without it Stripe's default (`automatic`) applies. Not sent for wallets/APMs. Source: https://docs.stripe.com/payments/3d-secure/authentication-flow **[Verified 2026-12 from docs; Unverified against a test account]**. |
-| Mandates/recurring | Not implemented (SetupIntents / off-session not declared). |
-| Settlement and transaction reports | `GET /v1/balance_transactions` (TransactionLister, `expand[]=data.source`), `GET /v1/payouts` (SettlementReporter), `GET /v1/balance_transactions?payout=` for payout items (automatic payouts only) **[Unverified]**. Amounts are in the balance currency with Stripe's sign. |
-| Rate limits | Per-account limits, lower in test mode **[Unverified]**; manifest declares 25 rps reads/creates, 10 rps modifications. |
-| Amount format and exponent handling | Integer minor units per Stripe's table: ISO exponent except **ISK and UGX** (sent as two-decimal, ×100), **MGA** (zero-decimal at Stripe, ISO 2 → must be whole ariary), **HUF/TWD** zero-decimal for payouts only **[Verified 2026-12 for ISK/UGX/HUF/TWD; MGA list membership Unverified]**; three-decimal BHD/JOD/KWD/OMR/TND must end in 0 **[Unverified]**. Unrepresentable amounts are rejected before sending (ReachNo), never rounded. |
-| Known edge cases | (1) Idempotent replay of a 500 returns the same 500, so a lost-then-500 create cannot be resolved by replay; the attempt stays unknown until a webhook arrives. (2) `charge.refunded` no longer carries refunds by default (API ≥ 2022-11-15); refund.* events are primary. (3) Checkout Session expiry is not sent (would make the body clock-dependent); Stripe's default applies and the core enforces PayMesh expiry. (4) PaymentMethods attached to a Customer need `customer` on confirm; the token flow supports only unattached `pm_` IDs. |
-| Terms restricting third-party platforms | Platforms acting for other merchants may need Stripe Connect **[Unverified]**; not used. |
+| Requests | Every request body of the tests was checked against Stripe's OpenAPI specification for `2026-07-29.dahlia`, and the create calls also for `2026-11-18.endive`. From 2026-08-26 (PaymentIntents) and 2026-09-30 (Checkout) `allowed_payment_method_types` replaces `payment_method_types`; the adapter switches by itself |
+| Idempotency | Every create, capture, void and refund has a key made from the PayMesh operation. Keys have at most 255 characters and are kept for at least 24 hours; the first answer is returned again, also a 500. https://docs.stripe.com/api/idempotent_requests |
+| Errors | 409: the same key is still running, send it again. 424 and 5xx: outcome unknown. `Stripe-Should-Retry` is followed. https://docs.stripe.com/error-low-level |
+| Declines | https://docs.stripe.com/declines/codes and https://docs.stripe.com/error-codes. Unknown codes become `unknown` |
+| Amounts | ISK and UGX are sent times 100; MGA has no decimals. https://docs.stripe.com/currencies. BHD, JOD, KWD, OMR, TND, BGN and STN are not on that page, so they are not offered |
+| Currencies per account | The list depends on the account's country **[Unverified: only an account can tell]** |
+| Authorization | Usually valid for 7 days (Visa: 5 days when the customer is absent). https://docs.stripe.com/payments/place-a-hold-on-a-payment-method |
+| Lookup | By PaymentIntent or Checkout Session id. Search is delayed and not available in India, so lost answers are resolved by sending the same request again. https://docs.stripe.com/search |
+| Refund lookup by reference | Lists the payment's refunds. That a new refund is listed at once is **[Unverified: not documented]** |
+| Already detached card | Stripe documents no error code for it, so the adapter reads the PaymentMethod to decide **[Unverified: the exact answer needs an account]** |
+| Webhook signature | HMAC-SHA256 over `t + "." + body`, any `v1` may match, 300 seconds tolerance. https://docs.stripe.com/webhooks |
+| Rate limits | 100 requests a second live, 25 in a sandbox, 25 per endpoint. https://docs.stripe.com/rate-limits |
 
-## Configuration
+## Known limits
 
-Credentials: `secret_key` (secret), `publishable_key` (public, fingerprint), `webhook_secret`
-(secret, webhook). Settings: `api_version`.
+- After a declined card, Stripe lets the customer try again on the same page. PayMesh reports the
+  decline as a failed attempt and corrects it if a later try succeeds.
+- A saved answer of 500 cannot be resolved by sending the request again. The payment stays
+  `unknown` until a webhook arrives.
+- Checkout pages live for 24 hours at Stripe, also when the PayMesh payment expires earlier.
 
 ## Tests
 
-`go test ./adapters/stripe/...` (fixtures for every mapped status, errors, idempotency, reach,
-webhooks, money, redaction, reconciliation) and `go test -fuzz FuzzParseWebhook`.
+`go test ./adapters/stripe/...` and `go test -fuzz FuzzParseWebhook`.

@@ -106,6 +106,8 @@ var clientSecretRoutes = []string{
 	"POST /v1/checkout/sessions/{id}/otp",
 }
 
+var returnLimits = []PublicLimit{{By: "ip", Limit: RateLimit{Rate: 1, Burst: 30}}, {By: "attempt_id", Limit: RateLimit{Rate: 0.2, Burst: 5}}}
+
 // publicLimits bound the hosted pages (no API authentication). A customer's real use is a few
 // page loads, one session per payment link visit, one return from the provider and status polls
 // (page.js, every few seconds); the per-object buckets stop one link or attempt from being
@@ -116,7 +118,9 @@ var publicLimits = map[string][]PublicLimit{
 	"POST /pay/{token}": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "token", Limit: RateLimit{Rate: 1, Burst: 30}}},
 	// The provider return asks the provider for the status: once a second per address (burst
 	// 30) and one every 5 s per attempt (burst 5).
-	"GET /checkout/return/{attempt_id}": {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 30}}, {By: "attempt_id", Limit: RateLimit{Rate: 0.2, Burst: 5}}},
+	"GET /checkout/return/{attempt_id}":       returnLimits,
+	"GET /checkout/return/{attempt_id}/done":  returnLimits,
+	"POST /checkout/return/{attempt_id}/done": returnLimits,
 	// The hosted form post starts a payment.
 	"POST /checkout/{cs_id}/pay": {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 20}}},
 	"GET /pay/{token}":           {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
@@ -165,6 +169,8 @@ func builtinPolicies() map[string]RoutePolicy {
 	// (a refused delivery is retried by the provider).
 	m[normalizePattern("POST /hooks/{provider_code}/{connection_id}")] = RoutePolicy{Auth: AuthNone, BodyLimit: -1, SkipPAN: true,
 		Public: []PublicLimit{{By: "connection_id", Limit: RateLimit{Rate: 100, Burst: 1000}}}}
+	// Providers that return the customer with a form post: the body is not read.
+	m[normalizePattern("POST /checkout/return/{attempt_id}/done")] = RoutePolicy{Auth: AuthNone, BodyLimit: -1, SkipPAN: true}
 	for p, lims := range publicLimits {
 		pol := m[normalizePattern(p)]
 		pol.Public = lims

@@ -1,7 +1,7 @@
 # Adapter development
 
 An adapter teaches PayMesh to talk to one payment provider. Every provider implements the same
-contract (adapter contract **2.1**, Go package `adaptersdk` in `adapters/sdk`). The core never
+contract (adapter contract **2.2**, Go package `adaptersdk` in `adapters/sdk`). The core never
 imports provider packages, and adapters never import the core.
 
 ## What an adapter does and does not do
@@ -60,7 +60,8 @@ type Provider interface {
 
 Optional interfaces, detected by type assertion and cross-checked against `Capabilities` (a
 mismatch fails registration): `Capturer`, `Voider`, `Canceller` (`CancelPending`),
-`MandateProvider`, `SettlementReporter`, `TransactionLister`, `DisputeProvider`, `HealthProber`.
+`MandateProvider`, `SettlementReporter`, `TransactionLister`, `DisputeProvider`. `HealthProber` and
+`MethodRemover` need no capability flag.
 
 `Connection` gives you the connection ID, tenant, environment, a `CredentialAccessor` (secrets are
 decrypted lazily per call), validated `Settings`, the core-provided `HTTPClient`, an injectable
@@ -146,6 +147,21 @@ Rules:
 - In live mode, capabilities below `test_account_verified` are excluded from routing unless the
   connection sets `allow_experimental: true` (REQ-ADP-003).
 
+### Saved methods: `Payment.SaveMethod` (contract 2.2)
+
+Declare `SaveMethod` only if the provider can save the card without PayMesh seeing its number and
+PayMesh can charge the token later, server to server.
+
+- **Save.** `SetupFutureUsage` is `on_session` or `off_session`. `ProviderCustomerID` is the
+  provider's customer record from an earlier save, or empty. A record you create must hold no
+  personal data: a payment that never completes leaves it behind.
+- **Return** `PaymentObservation.SavedMethodToken` once the payment is authorized or succeeded, in
+  the create response or in `GetPayment`. A webhook may leave it out; the core then inquires.
+- **Charge.** `SavedMethodToken` and `ProviderCustomerID` come back as you returned them. With
+  `OffSession` nobody can answer a challenge: report `authentication_required` as a failure.
+- **Remove.** Implement `MethodRemover`. A method the provider no longer knows is a success. With
+  `EraseCustomer`, delete the provider's customer record too; `Token` can then be empty.
+
 ### 3-D Secure: `Payment.ThreeDS` and `RequestThreeDS` (contract 2.1)
 
 `CreatePaymentRequest.RequestThreeDS` asks the provider to authenticate the cardholder with 3-D
@@ -175,7 +191,7 @@ Every adapter ships `manifest.yaml`, embedded and parsed at registration
 code: acmepay
 display_name: AcmePay
 version: 0.1.0
-contract: "2.1"
+contract: "2.2"
 maturity: experimental           # planned | experimental | sandbox_verified | test_account_verified | production
 provider_api_version: "2026-01-01"
 docs_url: https://docs.acmepay.example/
@@ -320,5 +336,7 @@ suspected, follow the [malicious adapter runbook](../operations/runbooks/malicio
 - Within a major, contract minors only add optional fields and capabilities: the core loads an
   adapter that declares an older minor of its major (for example a `2.0` adapter on a `2.1` core)
   and treats it as not knowing the newer fields; it refuses a newer minor than its own.
-- Contract changelog: **2.1** adds `CreatePaymentRequest.RequestThreeDS` and redefines
+- Contract changelog: **2.2** adds saved methods with a provider-side customer record
+  (`ProviderCustomerID`, `OffSession`, `MethodRemover`) and `BillingAddress`/`ShippingAddress`;
+  **2.1** adds `CreatePaymentRequest.RequestThreeDS` and redefines
   `Payment.ThreeDS` as "honours `RequestThreeDS`"; **2.0** is the initial contract of this major.

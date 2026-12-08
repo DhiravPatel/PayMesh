@@ -33,7 +33,7 @@ type payment struct {
 	Status           string          `json:"status"`
 	OrderID          string          `json:"order_id"`
 	Method           string          `json:"method"`
-	Captured         bool            `json:"captured"`
+	Captured         *bool           `json:"captured"`
 	AmountRefunded   int64           `json:"amount_refunded"`
 	Fee              *int64          `json:"fee"`
 	Tax              *int64          `json:"tax"`
@@ -74,6 +74,17 @@ type refund struct {
 	CreatedAt      int64           `json:"created_at"`
 }
 
+type dispute struct {
+	ID         string `json:"id"`
+	PaymentID  string `json:"payment_id"`
+	Amount     int64  `json:"amount"`
+	Currency   string `json:"currency"`
+	ReasonCode string `json:"reason_code"`
+	RespondBy  int64  `json:"respond_by"`
+	Status     string `json:"status"`
+	Phase      string `json:"phase"`
+}
+
 type collection struct {
 	Count int               `json:"count"`
 	Items []json.RawMessage `json:"items"`
@@ -82,8 +93,9 @@ type collection struct {
 // ---- status mapping tables (data, 05 §5.8) ----
 
 // paymentStatusMap is total over the documented payment statuses [Verified 2026-12:
-// created, authorized, captured, refunded, failed]. "refunded" means the payment was captured
-// and later refunded: the attempt itself succeeded; refunds are tracked separately.
+// created, authorized, captured, refunded, failed]. "refunded" normally means the payment was
+// captured and later refunded: the attempt itself succeeded; refunds are tracked separately.
+// Use payment.state, which also knows auto-refunded payments that were never captured.
 var paymentStatusMap = sdk.StatusMap[sdk.AttemptState]{
 	"created":    sdk.AttemptRequiresAction,
 	"authorized": sdk.AttemptAuthorized,
@@ -91,6 +103,29 @@ var paymentStatusMap = sdk.StatusMap[sdk.AttemptState]{
 	"refunded":   sdk.AttemptSucceeded,
 	"failed":     sdk.AttemptFailed,
 }
+
+// state is the attempt state of one payment.
+//
+// A payment Razorpay refunded on its own was never captured (`captured` is false): the merchant
+// got no money, so it is cancelled, not succeeded [Verified 2026-12-08:
+// https://razorpay.com/docs/payments/refunds/auto-refunds].
+//
+// On an automatic-capture payment `authorized` only lasts until Razorpay captures it, and the
+// merchant has nothing to do: it stays processing, so PayMesh keeps asking for the result.
+func (p payment) state() sdk.AttemptState {
+	st, ok := paymentStatusMap.Lookup(p.Status)
+	switch {
+	case !ok:
+		return sdk.AttemptUnknown
+	case p.Status == "refunded" && p.neverCaptured():
+		return sdk.AttemptCancelled
+	case st == sdk.AttemptAuthorized && notesMap(p.Notes)[noteCapture] == string(sdk.CaptureAutomatic):
+		return sdk.AttemptProcessing
+	}
+	return st
+}
+
+func (p payment) neverCaptured() bool { return p.Captured != nil && !*p.Captured }
 
 // orderStatusMap is used only when an order has no visible payments [Verified 2026-12:
 // created, attempted, paid]. "attempted" without visible payments means a payment exists
@@ -106,6 +141,28 @@ var refundStatusMap = sdk.StatusMap[sdk.RefundState]{
 	"pending":   sdk.RefundProcessing,
 	"processed": sdk.RefundSucceeded,
 	"failed":    sdk.RefundFailed,
+}
+
+// disputeState maps a dispute entity [Verified 2026-12-08: https://razorpay.com/docs/payments/disputes
+// and /docs/webhooks/disputes]. Fraud alerts and retrieval requests come before a chargeback and
+// move no money; only they end in "closed".
+func disputeState(status, phase string) (sdk.DisputeStatus, bool) {
+	switch status {
+	case "open":
+		if phase == "fraud" || phase == "retrieval" {
+			return sdk.DisputeWarningNeedsResponse, true
+		}
+		return sdk.DisputeNeedsResponse, true
+	case "under_review":
+		return sdk.DisputeUnderReview, true
+	case "won":
+		return sdk.DisputeWon, true
+	case "lost":
+		return sdk.DisputeLost, true
+	case "closed":
+		return sdk.DisputeWarningClosed, true
+	}
+	return "", false
 }
 
 // settlementStatuses documented for the settlement entity [Verified 2026-12].
@@ -260,10 +317,63 @@ var errorMap = sdk.ErrorMap{
 	"mandate_creation_failed":          sdk.FailProcessingError,
 	"mandate_creation_timeout":         sdk.FailExpired,
 	"reqauth_mandate_not_acknowledged": sdk.FailProcessingError,
+
+	// Further reasons of the S2S error index [Verified 2026-12-08:
+	// https://razorpay.com/docs/payments/payment-gateway/s2s-integration/test-s2s/error-index].
+	"acs_maximum_attempts_reached":      sdk.FailAuthenticationFailed,
+	"expired_otp":                       sdk.FailAuthenticationFailed,
+	"otp_length_invalid":                sdk.FailAuthenticationFailed,
+	"pin_required":                      sdk.FailAuthenticationFailed,
+	"avs_failure":                       sdk.FailCardDeclined,
+	"card_bin_not_found":                sdk.FailCardDeclined,
+	"card_disabled_for_online_payments": sdk.FailCardDeclined,
+	"card_lost_or_stolen":               sdk.FailCardDeclined,
+	"card_name_invalid":                 sdk.FailCardDeclined,
+	"card_not_eligible":                 sdk.FailCardDeclined,
+	"card_read_error":                   sdk.FailCardDeclined,
+	"card_restricted":                   sdk.FailCardDeclined,
+	"cross_border_error":                sdk.FailCardDeclined,
+	"declined_by_bank":                  sdk.FailCardDeclined,
+	"declined_by_customer_psp":          sdk.FailUPICustomerDeclined,
+	"fallback_declined":                 sdk.FailCardDeclined,
+	"invalid_iin":                       sdk.FailCardDeclined,
+	"invalid_transaction":               sdk.FailCardDeclined,
+	"issuer_declined":                   sdk.FailCardDeclined,
+	"issuer_special_condition":          sdk.FailCardDeclined,
+	"transaction_not_allowed":           sdk.FailCardDeclined,
+	"vpa_restricted":                    sdk.FailCardDeclined,
+	"card_cvv_invalid":                  sdk.FailIncorrectCVC,
+	"giftcard_limits_exhausted":         sdk.FailInsufficientFunds,
+	"customer_psp_timeout":              sdk.FailUPITimeoutCustomer,
+	"customer_psp_unavailable":          sdk.FailUPIBankUnavailable,
+	"customer_vpa_not_supported":        sdk.FailUPIVPAInvalid,
+	"remitter_bank_throttling":          sdk.FailUPIBankUnavailable,
+	"upi_app_not_available":             sdk.FailUPIBankUnavailable,
+	"first_time_user_freeze_period":     sdk.FailUPIDailyLimitExceeded,
+	"first_transaction_limit_exceeded":  sdk.FailUPIDailyLimitExceeded,
+	"psp_amount_cap_exceeded":           sdk.FailUPIDailyLimitExceeded,
+	"psp_frequency_limit_exceeded":      sdk.FailUPIDailyLimitExceeded,
+	"transaction_amount_limit_exceeded": sdk.FailAmountLimitExceeded,
+	"bin_disabled":                      sdk.FailProviderConfiguration,
+	"terminal_not_found":                sdk.FailProviderConfiguration,
+	"tpv_not_enabled":                   sdk.FailProviderConfiguration,
+	"amount_mismatch":                   sdk.FailProcessingError,
+	"decryption_failed":                 sdk.FailProcessingError,
+	"duplicate_transaction":             sdk.FailProcessingError,
+	"extra_field_sent":                  sdk.FailProcessingError,
+	"fees_greater_than_amount":          sdk.FailProcessingError,
+	"incorrect_request":                 sdk.FailProcessingError,
+	"invalid_data":                      sdk.FailProcessingError,
+	"invalid_txn_id":                    sdk.FailProcessingError,
+	"pending_confirmation":              sdk.FailProcessingError,
+	"request_failure":                   sdk.FailProcessingError,
+	"request_validation_failed":         sdk.FailProcessingError,
+	"service_unavailable":               sdk.FailProcessingError,
+	"terminal_error":                    sdk.FailProcessingError,
 }
 
 // documentedErrorReasons lists every error reason on the Razorpay payment error list
-// (BAD_REQUEST_ERROR and GATEWAY_ERROR sections) as reviewed on 2026-12-04. The totality test
+// (BAD_REQUEST_ERROR and GATEWAY_ERROR sections) as reviewed on 2026-12-08. The totality test
 // asserts each one is in errorMap.
 var documentedErrorReasons = []string{
 	"amount_less_than_minimum_amount", "authentication_failed", "bank_account_invalid",
@@ -361,10 +471,7 @@ func acquirerString(raw json.RawMessage, key string) string {
 
 // paymentObservation maps one Razorpay payment entity.
 func paymentObservation(p payment, src sdk.ObservationSource, now time.Time) sdk.PaymentObservation {
-	st, ok := paymentStatusMap.Lookup(p.Status)
-	if !ok {
-		st = sdk.AttemptUnknown
-	}
+	st := p.state()
 	obs := sdk.PaymentObservation{
 		State:             st,
 		ProviderPaymentID: p.ID,
@@ -378,6 +485,9 @@ func paymentObservation(p payment, src sdk.ObservationSource, now time.Time) sdk
 	switch st {
 	case sdk.AttemptAuthorized:
 		obs.AmountAuthorized = p.Amount
+		if at := unixTime(p.CreatedAt); !at.IsZero() {
+			obs.CaptureBefore = at.Add(captureWindow)
+		}
 	case sdk.AttemptSucceeded:
 		obs.AmountAuthorized = p.Amount
 		obs.AmountCaptured = p.Amount
@@ -427,12 +537,13 @@ func methodDetails(p payment) sdk.MethodDetails {
 func orderObservation(o order, payments []payment, src sdk.ObservationSource, now time.Time) sdk.PaymentObservation {
 	var captured, authorized []payment
 	var latest *payment
+	auto := notesMap(o.Notes)[noteCapture] == string(sdk.CaptureAutomatic)
 	for i := range payments {
 		p := payments[i]
-		switch paymentStatusMap[p.Status] {
-		case sdk.AttemptSucceeded:
+		switch {
+		case p.state() == sdk.AttemptSucceeded:
 			captured = append(captured, p)
-		case sdk.AttemptAuthorized:
+		case p.Status == "authorized": // wins over a later failed payment, whoever captures it
 			authorized = append(authorized, p)
 		}
 		if latest == nil || p.CreatedAt > latest.CreatedAt || (p.CreatedAt == latest.CreatedAt && p.ID > latest.ID) {
@@ -449,10 +560,17 @@ func orderObservation(o order, payments []payment, src sdk.ObservationSource, no
 	case len(authorized) > 0:
 		obs = paymentObservation(authorized[0], src, now)
 		for _, p := range authorized[1:] {
+			if auto {
+				break // Razorpay captures one payment per order and refunds the others
+			}
 			obs.DuplicateProviderPayments = append(obs.DuplicateProviderPayments, p.ID)
 		}
 	case latest != nil:
 		obs = paymentObservation(*latest, src, now)
+		if o.Status == "paid" {
+			// A paid order has a captured payment that this listing does not show yet.
+			obs = sdk.PaymentObservation{State: sdk.AttemptProcessing, ProviderStatusRaw: obs.ProviderStatusRaw, Source: src, ObservedAt: now}
+		}
 	default:
 		st, ok := orderStatusMap.Lookup(o.Status)
 		if !ok {
@@ -462,6 +580,12 @@ func orderObservation(o order, payments []payment, src sdk.ObservationSource, no
 		if st == sdk.AttemptSucceeded {
 			obs.AmountCaptured, obs.AmountAuthorized = o.AmountPaid, o.AmountPaid
 		}
+	}
+	if auto && obs.State == sdk.AttemptAuthorized { // payments whose own notes were lost
+		obs.State, obs.CaptureBefore = sdk.AttemptProcessing, time.Time{}
+	}
+	if o.Amount > 0 { // a fee the customer pays on top is not part of the PayMesh payment
+		obs.AmountCaptured = min(obs.AmountCaptured, o.Amount)
 	}
 	obs.ProviderOrderID = o.ID
 	obs.ProviderStatusRaw = "order:" + o.Status + "," + obs.ProviderStatusRaw

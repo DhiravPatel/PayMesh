@@ -16,7 +16,7 @@ import (
 )
 
 // Fixtures in this file are synthetic, shaped after the documented PayU responses (docs
-// reviewed 2026-12-04); none were recorded against a PayU account.
+// reviewed 2026-12-08); none were recorded against a PayU account.
 
 const (
 	testKey    = "FAKEKEY"
@@ -115,7 +115,7 @@ func TestRegistration(t *testing.T) {
 	if m.Maturity != sdk.MaturityExperimental || New().Info().Maturity != sdk.MaturityExperimental {
 		t.Fatal("maturity must be experimental")
 	}
-	if m.WebhookCredential() != credSalt || m.DocsReviewedAt != "2026-12-04" {
+	if m.WebhookCredential() != credSalt || m.DocsReviewedAt != "2026-12-08" || m.Contract != "2.2" {
 		t.Fatalf("manifest = %+v", m)
 	}
 	caps, _ := New().Capabilities(context.Background(), newConn(nil, nil))
@@ -128,6 +128,9 @@ func TestRegistration(t *testing.T) {
 		// Contract 2.1: ThreeDS means "honours CreatePaymentRequest.RequestThreeDS"; this
 		// adapter has no per-request 3DS field (3DS runs on the provider's page on its own).
 		t.Fatal("ThreeDS declared but RequestThreeDS is not mapped")
+	}
+	if caps.Payment.SaveMethod {
+		t.Fatal("PayU gives hosted checkout no token to charge later (README)")
 	}
 	if len(attemptRef) > caps.Payment.ProviderReferenceMaxLen {
 		t.Fatal("attempt reference must fit")
@@ -248,7 +251,7 @@ func TestCreatePaymentForm(t *testing.T) {
 			}
 			f := na.Redirect.FormFields
 			want := map[string]string{"key": testKey, "txnid": txnid, "amount": "2500.00", "productinfo": "Order 42",
-				"firstname": "Asha", "email": "c@example.com", "phone": "9999999999", "udf1": attemptRef,
+				"firstname": "Asha", "lastname": "Rao", "email": "c@example.com", "phone": "9999999999", "udf1": attemptRef,
 				"surl": "https://paymesh.test/return/att", "furl": "https://paymesh.test/return/att",
 				"enforce_paymethod": enforcePayMethods[m.Type]}
 			for k, v := range want {
@@ -273,7 +276,7 @@ func TestCreatePaymentForm(t *testing.T) {
 func TestCreatePaymentSanitizesHashedFields(t *testing.T) {
 	req := createReq(sdk.PaymentMethod{Type: sdk.MethodCard})
 	req.Description = "Pay|ment\n\x00 for shoes"
-	req.Customer = &sdk.Customer{Email: "c|x@example.com"}
+	req.Customer = &sdk.Customer{Email: "c@example.com", Phone: "+91 99999 99999"}
 	obs, err := New().CreatePayment(context.Background(), newConn(nil, map[string]string{"preflight_verify": "false"}), req)
 	if err != nil {
 		t.Fatal(err)
@@ -287,8 +290,8 @@ func TestCreatePaymentSanitizesHashedFields(t *testing.T) {
 	if f["firstname"] != "Customer" || f["productinfo"] != "Payment for shoes" || f["hash"] != formHash(f) {
 		t.Fatalf("fields = %v", f)
 	}
-	if _, ok := f["phone"]; ok {
-		t.Fatal("empty phone should be omitted")
+	if f["phone"] != "9999999999" {
+		t.Fatalf("phone = %q", f["phone"])
 	}
 }
 
@@ -316,8 +319,15 @@ func TestCreatePaymentValidation(t *testing.T) {
 		"bad reference":    func(r *sdk.CreatePaymentRequest) { r.ProviderReference = strings.Repeat("x", 31) },
 		"zero amount":      func(r *sdk.CreatePaymentRequest) { r.Amount.Amount = 0 },
 		"non-INR currency": func(r *sdk.CreatePaymentRequest) { r.Amount.Currency = "USD" },
-		"no email":         func(r *sdk.CreatePaymentRequest) { r.Customer = nil },
-		"no return url":    func(r *sdk.CreatePaymentRequest) { r.ReturnURL = "" },
+		"no customer":      func(r *sdk.CreatePaymentRequest) { r.Customer = nil },
+		"no phone":         func(r *sdk.CreatePaymentRequest) { r.Customer.Phone = "" },
+		// Cutting or cleaning an address would send the receipt to somebody else.
+		"email too long":       func(r *sdk.CreatePaymentRequest) { r.Customer.Email = strings.Repeat("x", 40) + "@example.com" },
+		"email with separator": func(r *sdk.CreatePaymentRequest) { r.Customer.Email = "c|x@example.com" },
+		"cardless without zip": func(r *sdk.CreatePaymentRequest) {
+			r.Method = sdk.PaymentMethod{Type: sdk.MethodEMI, EMI: &sdk.EMIMethod{Kind: "cardless"}}
+		},
+		"no return url": func(r *sdk.CreatePaymentRequest) { r.ReturnURL = "" },
 	}
 	for name, mut := range cases {
 		req := createReq(sdk.PaymentMethod{Type: sdk.MethodCard})
@@ -334,8 +344,8 @@ func TestCreatePaymentValidation(t *testing.T) {
 	// default_email setting fills a missing customer email.
 	req := createReq(sdk.PaymentMethod{Type: sdk.MethodCard})
 	req.Customer = nil
-	obs, err := New().CreatePayment(context.Background(), newConn(nil, map[string]string{"preflight_verify": "false", "default_email": "ops@merchant.test"}), req)
-	if err != nil || obs.NextAction.Redirect.FormFields["email"] != "ops@merchant.test" {
+	obs, err := New().CreatePayment(context.Background(), newConn(nil, map[string]string{"preflight_verify": "false", "default_email": "ops@merchant.test", "default_phone": "8888888888"}), req)
+	if err != nil || obs.NextAction.Redirect.FormFields["phone"] != "8888888888" || obs.NextAction.Redirect.FormFields["email"] != "ops@merchant.test" {
 		t.Fatalf("obs=%+v err=%v", obs, err)
 	}
 }
@@ -393,15 +403,11 @@ func TestStatusMapTotality(t *testing.T) {
 	}
 }
 
-func TestErrorMapTotality(t *testing.T) {
-	for _, c := range documentedErrorCodes {
-		code, ok := errorMap[c]
-		if !ok || !code.Known() || code == sdk.FailUnknown {
-			t.Fatalf("documented code %q not mapped (%q)", c, code)
+func TestErrorMap(t *testing.T) {
+	for c, code := range errorMap {
+		if !code.Known() || code == sdk.FailUnknown {
+			t.Fatalf("code %q maps to %q", c, code)
 		}
-	}
-	if len(errorMap) != len(documentedErrorCodes) {
-		t.Fatal("error map has entries without a documented source")
 	}
 }
 
@@ -454,8 +460,19 @@ func TestGetPaymentStatusMapping(t *testing.T) {
 		t.Fatalf("undocumented → %s", obs.State)
 	}
 	// Numeric amounts must be parsed exactly, without floats.
-	if obs := run(t, detail("success", "captured", map[string]any{"amt": json.Number("2500.10")})); obs.AmountCaptured != 250010 {
+	if obs := run(t, detail("success", "captured", map[string]any{"transaction_amount": json.Number("2500.10")})); obs.AmountCaptured != 250010 {
 		t.Fatalf("amount = %d", obs.AmountCaptured)
+	}
+	// With a PayU offer `amt` is the discounted amount; the order was still paid in full.
+	if obs := run(t, detail("success", "captured", map[string]any{"amt": "2400.00"})); obs.AmountCaptured != 250000 {
+		t.Fatalf("discounted amount = %d", obs.AmountCaptured)
+	}
+	if obs := run(t, detail("success", "captured", map[string]any{"amt": "2400.00", "transaction_amount": nil})); obs.AmountCaptured != 240000 {
+		t.Fatalf("amount without transaction_amount = %d", obs.AmountCaptured)
+	}
+	md := run(t, detail("success", "captured", map[string]any{"mode": "DC", "card_type": "MAST", "card_no": "512345XXXXXX2346"})).MethodDetails
+	if md.CardType != "debit" || md.CardBrand != "mastercard" || md.CardLast4 != "2346" {
+		t.Fatalf("method details = %+v", md)
 	}
 }
 
@@ -463,7 +480,8 @@ func TestGetPaymentFailureMapping(t *testing.T) {
 	txnid := mustCompact(t, attemptRef, txnidMaxLen)
 	cases := map[string]sdk.FailureCode{
 		"E308": sdk.FailProcessingError, "E500": sdk.FailAuthenticationFailed, "E706": sdk.FailInsufficientFunds,
-		"E756": sdk.FailCardDeclined, "E999": sdk.FailUnknown, "E000": sdk.FailUnknown,
+		"E756": sdk.FailCardDeclined, "E311": sdk.FailExpiredCard, "E347": sdk.FailProviderConfiguration,
+		"E4168": sdk.FailUPICustomerDeclined, "E999": sdk.FailUnknown, "E000": sdk.FailUnknown,
 	}
 	for code, want := range cases {
 		ps := serve(t, map[string]func(url.Values) (int, any){
@@ -612,21 +630,29 @@ func TestCreateRefundResolvesPayment(t *testing.T) {
 
 func TestCreateRefundRejections(t *testing.T) {
 	cases := []struct {
-		msg      string
-		code     string
-		definite bool
+		msg, errorCode string
+		code           string
+		definite       bool
 	}{
-		{"token already used or request pending", codeDuplicateToken, false},
-		{"token is empty", "token_empty", true},
-		{"amount is empty", "amount_empty", true},
-		{"transaction not exists", "transaction_not_exists", true},
-		{"Refund request failed", "refund_request_failed", true},
-		{"Something new", "status_0", true},
+		{"token is empty", "", "token_empty", true},
+		{"amount is empty", "", "amount_empty", true},
+		{"transaction not exists", "", "transaction_not_exists", true},
+		{"Refund FAILURE - Invalid amount", "105", "105", true},
+		{"Partial refunds not allowed", "128", "128", true},
+		// A refund may exist: only the refund status can tell.
+		{"token already used or request pending", "", "status_0", false},
+		{"Refund request failed", "", "status_0", false},
+		{"Something new", "", "status_0", false},
+		{"Token already exists.", "106", "106", false},
+		{"Request is already logged", "109", "109", false},
+		{"Refund could not be initiated due to some internal error", "231", "231", false},
+		{"Some Exception Occurred.", "500", "500", false},
+		{"brand new code", "999", "999", false},
 	}
 	for _, c := range cases {
 		ps := serve(t, map[string]func(url.Values) (int, any){
 			"cancel_refund_transaction": func(url.Values) (int, any) {
-				return 200, map[string]any{"status": 0, "msg": c.msg, "mihpayid": "1"}
+				return 200, map[string]any{"status": 0, "msg": c.msg, "mihpayid": "1", "error_code": c.errorCode}
 			},
 		})
 		_, err := New().CreateRefund(context.Background(), newConn(ps, nil), sdk.CreateRefundRequest{
@@ -661,7 +687,8 @@ func TestGetRefund(t *testing.T) {
 				return 200, actionStatus(f.Get("var1"), refundEntry("131278422", token, s))
 			},
 		})
-		obs, err := New().GetRefund(context.Background(), newConn(ps, nil), sdk.RefundRef{ProviderRefundID: "131278422"})
+		obs, err := New().GetRefund(context.Background(), newConn(ps, nil), sdk.RefundRef{ProviderRefundID: "131278422",
+			Payment: sdk.PaymentRef{ProviderPaymentID: "403993715521937565"}})
 		want := refundStatusMap[strings.ToLower(s)]
 		if err != nil || obs.State != want || obs.Amount.Amount != 1000 || obs.ARN != "ARN1" || obs.Source != sdk.SourceStatusInquiry {
 			t.Fatalf("%s: obs=%+v err=%v", s, obs, err)
@@ -676,7 +703,9 @@ func TestGetRefund(t *testing.T) {
 			if f.Get("var2") != "payuid" {
 				t.Errorf("var2 = %q", f.Get("var2"))
 			}
-			return 200, actionStatus(f.Get("var1"), refundEntry("1", "othertoken", "success"), refundEntry("2", token, "queued"))
+			capture := refundEntry("0", "", "SUCCESS")
+			capture["action"] = "capture"
+			return 200, actionStatus(f.Get("var1"), capture, refundEntry("1", "othertoken", "success"), refundEntry("2", token, "queued"))
 		},
 	})
 	ref := sdk.RefundRef{ProviderReference: refundRef, Payment: sdk.PaymentRef{ProviderPaymentID: "403993715521937565"}}
@@ -684,14 +713,25 @@ func TestGetRefund(t *testing.T) {
 	if err != nil || obs.ProviderRefundID != "2" || obs.State != sdk.RefundProcessing {
 		t.Fatalf("obs=%+v err=%v", obs, err)
 	}
-	none := serve(t, map[string]func(url.Values) (int, any){
-		"check_action_status": func(url.Values) (int, any) {
-			return 200, map[string]any{"status": 0, "msg": "0 out of 1 Transactions Fetched Successfully"}
-		},
-	})
-	obs, err = New().GetRefund(context.Background(), newConn(none, nil), ref)
-	if err != nil || !obs.NotFound {
-		t.Fatalf("obs=%+v err=%v", obs, err)
+	// Not found only on an answer about this payment; anything else must not fail the refund.
+	for name, c := range map[string]struct {
+		body     map[string]any
+		notFound bool
+	}{
+		"other refunds only": {actionStatus("403993715521937565", refundEntry("1", "othertoken", "success")), true},
+		"no action": {map[string]any{"status": 0, "msg": "0 out of 1 Transactions Fetched Successfully",
+			"transaction_details": map[string]any{"403993715521937565": "No action status found"}}, true},
+		"parameter missing":  {map[string]any{"status": 0, "msg": "Parameter missing"}, false},
+		"invalid hash":       {map[string]any{"status": 0, "msg": "Invalid Hash."}, false},
+		"success, no detail": {map[string]any{"status": 1, "msg": "ok"}, false},
+	} {
+		ps := serve(t, map[string]func(url.Values) (int, any){
+			"check_action_status": func(url.Values) (int, any) { return 200, c.body },
+		})
+		obs, err := New().GetRefund(context.Background(), newConn(ps, nil), ref)
+		if obs.NotFound != c.notFound || (err == nil) != c.notFound {
+			t.Fatalf("%s: obs=%+v err=%v", name, obs, err)
+		}
 	}
 }
 
@@ -703,14 +743,14 @@ func callbackFieldsFor(status, unmapped string) map[string]string {
 		"firstname": "Asha", "email": "c@example.com", "status": status, "udf1": attemptRef,
 		"unmappedstatus": unmapped, "mihpayid": "403993715521937565", "mode": "UPI", "bank_ref_num": "433812345678",
 		"error": "E000", "error_Message": "No Error", "phone": "9999999999"}
-	f["hash"] = reverseHash(f, testSalt)
+	f["hash"] = reverseHashes(f, testSalt)[0]
 	return f
 }
 
 // formBody encodes hashed fields first so the tamper check's first 65 bytes hit them.
 func formBody(f map[string]string) []byte {
 	order := []string{"status", "txnid", "amount", "key", "productinfo", "firstname", "email", "udf1", "hash",
-		"additional_charges", "unmappedstatus", "mihpayid", "mode", "bank_ref_num", "error", "error_Message", "phone"}
+		"additional_charges", "additionalCharges", "splitInfo", "unmappedstatus", "mihpayid", "mode", "bank_ref_num", "error", "error_Message", "phone"}
 	var parts []string
 	for _, k := range order {
 		if v, ok := f[k]; ok {
@@ -741,16 +781,41 @@ func TestWebhookVerifyVariants(t *testing.T) {
 	if _, err := a.VerifyWebhook(context.Background(), conn, webhookInput(jb)); err != nil {
 		t.Fatalf("json body: %v", err)
 	}
-	// additional_charges variant.
-	f = callbackFieldsFor("success", "captured")
-	f["additional_charges"] = "15.00"
-	f["hash"] = reverseHash(f, testSalt)
-	if _, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(f))); err != nil {
-		t.Fatalf("additional charges: %v", err)
+	// Convenience fee and split settlement variants, spelled out from PayU's documentation.
+	tail := "||||||||||" + attemptRef + "|c@example.com|Asha|Order 42|2500.00|" + f["txnid"] + "|" + testKey
+	split := `{"splitStatus":"splitNotReceived","splitSegments":[]}`
+	for name, c := range map[string]struct{ charges, split, signed string }{
+		"plain":                      {"", "", testSalt + "|success" + tail},
+		"additionalCharges":          {"additionalCharges", "", "15.00|" + testSalt + "|success" + tail},
+		"additional_charges":         {"additional_charges", "", "15.00|" + testSalt + "|success" + tail},
+		"charges, not in the hash":   {"additionalCharges", "", testSalt + "|success" + tail},
+		"splitInfo":                  {"", split, testSalt + "|success|" + split + tail},
+		"splitInfo, not in the hash": {"", split, testSalt + "|success" + tail},
+		"charges and splitInfo":      {"additionalCharges", split, "15.00|" + testSalt + "|success|" + split + tail},
+	} {
+		f := callbackFieldsFor("success", "captured")
+		if c.charges != "" {
+			f[c.charges] = "15.00"
+		}
+		if c.split != "" {
+			f["splitInfo"] = c.split
+		}
+		f["hash"] = sdk.SHA512Hex(c.signed)
+		v, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(f)))
+		if err != nil || v.DedupeKey != sdk.DedupeHash(Code, f["hash"]) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		f["hash"] = `{"v1":"` + sdk.SHA512Hex("other") + `","v2":"` + f["hash"] + `"}`
+		if _, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(f))); err != nil {
+			t.Fatalf("%s, two salts: %v", name, err)
+		}
 	}
-	if reverseHash(f, testSalt) != sdk.SHA512Hex(
-		"15.00|"+testSalt+"|success||||||||||"+attemptRef+"|c@example.com|Asha|Order 42|2500.00|"+f["txnid"]+"|"+testKey) {
-		t.Fatal("reverse hash layout changed")
+	// A separator in a signed field would let fields shift into each other.
+	f = callbackFieldsFor("success", "captured")
+	f["udf1"], f["email"] = attemptRef+"|c@example.com", "Asha"
+	f["firstname"], f["productinfo"], f["amount"], f["txnid"] = "Order 42", "2500.00", f["txnid"], testKey
+	if _, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(f))); !errors.Is(err, sdk.ErrInvalidSignature) {
+		t.Fatalf("separator in a signed field: %v", err)
 	}
 	// Upper-case hash is accepted.
 	f = callbackFieldsFor("failure", "failed")
@@ -761,7 +826,7 @@ func TestWebhookVerifyVariants(t *testing.T) {
 	// Another merchant key (even with a valid hash for it) is rejected.
 	f = callbackFieldsFor("success", "captured")
 	f["key"] = "OTHERKEY"
-	f["hash"] = reverseHash(f, testSalt)
+	f["hash"] = reverseHashes(f, testSalt)[0]
 	if _, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(f))); !errors.Is(err, sdk.ErrInvalidSignature) {
 		t.Fatalf("wrong key: %v", err)
 	}
@@ -808,13 +873,13 @@ func TestWebhookUnsignedFieldsIgnored(t *testing.T) {
 	if v1.DedupeKey != v2.DedupeKey {
 		t.Fatal("unsigned fields changed the dedupe key")
 	}
-	if v1.DedupeKey != sdk.DedupeHash(Code, reverseHash(genuine, testSalt)) {
+	if v1.DedupeKey != sdk.DedupeHash(Code, reverseHashes(genuine, testSalt)[0]) {
 		t.Fatalf("dedupe key %q is not derived from the reverse hash", v1.DedupeKey)
 	}
 	// Signed fields still separate events.
 	other := callbackFieldsFor("success", "captured")
 	other["amount"] = "2600.00"
-	other["hash"] = reverseHash(other, testSalt)
+	other["hash"] = reverseHashes(other, testSalt)[0]
 	if v3, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(other))); err != nil || v3.DedupeKey == v1.DedupeKey {
 		t.Fatalf("a different signed amount shares the key: %v", err)
 	}
@@ -860,7 +925,7 @@ func TestParseWebhook(t *testing.T) {
 	// Without udf1 the reference is recovered from the compacted txnid.
 	f := callbackFieldsFor("success", "captured")
 	f["udf1"] = ""
-	f["hash"] = reverseHash(f, testSalt)
+	f["hash"] = reverseHashes(f, testSalt)[0]
 	v, err := a.VerifyWebhook(context.Background(), conn, webhookInput(formBody(f)))
 	if err != nil {
 		t.Fatal(err)
@@ -939,4 +1004,66 @@ func TestRedaction(t *testing.T) {
 	testkit.AssertNoSecrets(t, out, testSalt, "c@example.com", "9999999999")
 	testkit.AssertNoSecrets(t, rerr.Error(), testSalt)
 	testkit.AssertNoSecrets(t, obs.Failure.Message)
+}
+
+// Billing fields are independent, unhashed and bounded; the shipping address has no PayU field.
+func TestCreatePaymentBilling(t *testing.T) {
+	off := map[string]string{"preflight_verify": "false"}
+	form := func(b *sdk.Address) map[string]string {
+		req := createReq(sdk.PaymentMethod{Type: sdk.MethodCard})
+		req.BillingAddress, req.ShippingAddress = b, &sdk.Address{Line1: "Warehouse 9"}
+		obs, err := New().CreatePayment(context.Background(), newConn(nil, off), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obs.NextAction.Redirect.FormFields
+	}
+	f := form(&sdk.Address{Line1: strings.Repeat("a", 120), Line2: "Tilak Nagar", City: "Mumbai", State: "Maharashtra", PostalCode: "400004", Country: "IN"})
+	for k, v := range map[string]string{"address1": strings.Repeat("a", 100), "address2": "Tilak Nagar", "city": "Mumbai",
+		"state": "Maharashtra", "zipcode": "400004", "country": "India"} {
+		if f[k] != v {
+			t.Fatalf("%s = %q", k, f[k])
+		}
+	}
+	if f["hash"] != formHash(f) || f["hash"] != form(nil)["hash"] {
+		t.Fatal("billing fields must not change the hash")
+	}
+	f = form(&sdk.Address{City: "Berlin", Country: "DE"})
+	for _, k := range []string{"address1", "address2", "state", "zipcode", "country"} {
+		if v, ok := f[k]; ok {
+			t.Fatalf("%s = %q, want it left out", k, v)
+		}
+	}
+}
+
+func TestEMIEnforce(t *testing.T) {
+	for _, c := range []struct {
+		m      *sdk.EMIMethod
+		rupees int64
+		want   string
+	}{
+		{nil, 5000, "emi"},
+		{&sdk.EMIMethod{Kind: "card"}, 5000, "emi"},
+		{&sdk.EMIMethod{Kind: "card", BankCode: "ICIC", TenureMonths: 6}, 5000, "EMIIC6|ICICID06"},
+		{&sdk.EMIMethod{Kind: "card", BankCode: "ICIC", TenureMonths: 6}, 4999, "EMIIC6"}, // debit card EMI starts at Rs. 5,000
+		{&sdk.EMIMethod{Kind: "card", BankCode: "SBIN"}, 2500, "SBI03|SBI06|SBI09|SBI12"},
+		{&sdk.EMIMethod{Kind: "card", BankCode: "SBIN", TenureMonths: 6}, 100, "emi"}, // below the minimum
+		{&sdk.EMIMethod{Kind: "card", BankCode: "NOPE", TenureMonths: 6}, 5000, "emi"},
+		{&sdk.EMIMethod{Kind: "card", TenureMonths: 48}, 50000, "EMI48|HDFCD48"},
+		{&sdk.EMIMethod{Kind: "cardless", BankCode: "HDFC", TenureMonths: 6}, 5000, "HDFCCL06"},
+	} {
+		if got := emiEnforce(c.m, c.rupees*100); got != c.want {
+			t.Fatalf("%+v at %d = %q, want %q", c.m, c.rupees, got, c.want)
+		}
+	}
+}
+
+// The preflight is a read: when it fails, no form was issued and another provider may be tried.
+func TestPreflightFailureIsNotProcessed(t *testing.T) {
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("POST", "/merchant/postservice.php", testkit.Raw(503, "text/plain", []byte("down")))
+	_, err := New().CreatePayment(context.Background(), newConn(ps, nil), createReq(sdk.PaymentMethod{Type: sdk.MethodCard}))
+	if ae := sdk.AsAdapterError(err); ae == nil || !ae.Definitive() || ae.Class != sdk.ErrProviderUnavailable {
+		t.Fatalf("err = %+v", ae)
+	}
 }

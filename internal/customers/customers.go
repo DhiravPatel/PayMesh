@@ -513,6 +513,20 @@ type Token struct {
 
 // SaveToken stores a provider token returned with a successful payment (encrypted).
 func (s *Store) SaveToken(ctx context.Context, tx db.Tx, sc db.Scope, customerID, connectionID string, method sdk.MethodType, t *sdk.SavedToken) (string, error) {
+	return s.saveToken(ctx, tx, sc, customerID, connectionID, method, t, "active")
+}
+
+// DiscardToken takes a token the provider returned for a customer that is erased by now: it is
+// never usable here, and the removal at the provider is queued.
+func (s *Store) DiscardToken(ctx context.Context, tx db.Tx, sc db.Scope, connectionID string, method sdk.MethodType, t *sdk.SavedToken) (string, error) {
+	id, err := s.saveToken(ctx, tx, sc, "", connectionID, method, t, "detached")
+	if err != nil {
+		return "", err
+	}
+	return id, queueRemoval(ctx, tx, sc, id, false)
+}
+
+func (s *Store) saveToken(ctx context.Context, tx db.Tx, sc db.Scope, customerID, connectionID string, method sdk.MethodType, t *sdk.SavedToken, status string) (string, error) {
 	id := ids.New(ids.PaymentMethod)
 	enc, err := s.Vault.EncryptField(ctx, tx, sc, "payment_method_tokens", id, "provider_token_enc", []byte(t.Token))
 	if err != nil {
@@ -523,8 +537,9 @@ func (s *Store) SaveToken(ctx context.Context, tx db.Tx, sc db.Scope, customerID
 	if kind == "" {
 		kind = "provider_token"
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO payment_method_tokens (id, tenant_id, environment, customer_id, connection_id, type, provider_token_enc, token_kind, portable, display)
-		VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10)`, id, sc.TenantID, sc.Environment, customerID, connectionID, string(method), enc, kind, t.Portable, disp)
+	_, err = tx.Exec(ctx, `INSERT INTO payment_method_tokens (id, tenant_id, environment, customer_id, connection_id, type, provider_token_enc, token_kind, portable, display, provider_customer_id, status)
+		VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12)`, id, sc.TenantID, sc.Environment, customerID, connectionID, string(method), enc, kind,
+		t.Portable, disp, t.ProviderCustomerID, status)
 	return id, err
 }
 
@@ -537,6 +552,8 @@ type ResolvedToken struct {
 	Portable     bool
 	Token        string
 	Display      sdk.TokenDisplay
+	// ProviderCustomerID is the provider's customer record that holds the token.
+	ProviderCustomerID string
 }
 
 // ResolveToken loads and decrypts an active token.
@@ -554,9 +571,10 @@ func (s *Store) ResolveTokenForShare(ctx context.Context, tx db.Tx, sc db.Scope,
 func (s *Store) resolveToken(ctx context.Context, tx db.Tx, sc db.Scope, id, lock string) (*ResolvedToken, error) {
 	var r ResolvedToken
 	var enc, disp []byte
-	err := tx.QueryRow(ctx, `SELECT id, coalesce(customer_id,''), connection_id, type, portable, provider_token_enc, display FROM payment_method_tokens
+	err := tx.QueryRow(ctx, `SELECT id, coalesce(customer_id,''), connection_id, type, portable, provider_token_enc, display, coalesce(provider_customer_id,'')
+		FROM payment_method_tokens
 		WHERE id=$1 AND tenant_id=$2 AND environment=$3 AND status='active'`+lock, id, sc.TenantID, sc.Environment).
-		Scan(&r.ID, &r.CustomerID, &r.ConnectionID, &r.Type, &r.Portable, &enc, &disp)
+		Scan(&r.ID, &r.CustomerID, &r.ConnectionID, &r.Type, &r.Portable, &enc, &disp, &r.ProviderCustomerID)
 	if errors.Is(db.NotFound(err), db.ErrNotFound) {
 		return nil, ErrNotFound
 	}
@@ -597,7 +615,7 @@ func (s *Store) Tokens(ctx context.Context, tx db.Tx, sc db.Scope, customerID st
 	return out, rows.Err()
 }
 
-// DetachToken detaches a saved method.
+// DetachToken detaches a saved method and queues its removal at the provider.
 func (s *Store) DetachToken(ctx context.Context, tx db.Tx, sc db.Scope, customerID, id string) error {
 	tag, err := tx.Exec(ctx, `UPDATE payment_method_tokens SET status='detached' WHERE id=$1 AND tenant_id=$2 AND environment=$3 AND customer_id=$4 AND status='active'`,
 		id, sc.TenantID, sc.Environment, customerID)
@@ -607,5 +625,5 @@ func (s *Store) DetachToken(ctx context.Context, tx db.Tx, sc db.Scope, customer
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return queueRemoval(ctx, tx, sc, id, false)
 }

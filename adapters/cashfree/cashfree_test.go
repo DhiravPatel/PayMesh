@@ -17,7 +17,7 @@ import (
 )
 
 // Fixtures in this file are synthetic, shaped after the documented Cashfree PG entities
-// (API version 2023-08-01, docs reviewed 2026-12-04); none were recorded against an account.
+// (API version 2023-08-01, docs reviewed 2026-12-08); none were recorded against an account.
 
 const (
 	testClientID     = "TEST_FAKE_APP_ID_123"
@@ -75,7 +75,7 @@ func TestRegistration(t *testing.T) {
 	if m.Maturity != sdk.MaturityExperimental || New().Info().Maturity != sdk.MaturityExperimental {
 		t.Fatal("maturity must be experimental")
 	}
-	if m.WebhookCredential() != credClientSecret || m.DocsReviewedAt != "2026-12-04" {
+	if m.WebhookCredential() != credClientSecret || m.DocsReviewedAt != "2026-12-08" || m.Contract != "2.2" {
 		t.Fatalf("manifest = %+v", m)
 	}
 	caps, _ := New().Capabilities(context.Background(), newConn(nil, nil))
@@ -93,7 +93,7 @@ func TestRegistration(t *testing.T) {
 	if len(attemptRef) > caps.Payment.ProviderReferenceMaxLen || !re.MatchString(attemptRef) || !refundIDRe.MatchString(refundRef) {
 		t.Fatal("PayMesh references must fit")
 	}
-	if !caps.Payment.CancelPending || caps.Settlement != nil || caps.Idempotency.CreatePayment != sdk.IdempotencyWeak {
+	if !caps.Payment.CancelPending || caps.Settlement != nil || caps.Payment.SaveMethod || caps.Idempotency.CreatePayment != sdk.IdempotencyStrong {
 		t.Fatalf("caps = %+v", caps)
 	}
 	if _, ok := caps.SupportsMethod(sdk.MethodUPI, "collect"); ok {
@@ -213,6 +213,8 @@ func TestCreatePaymentValidation(t *testing.T) {
 		"long reference":   func(r *sdk.CreatePaymentRequest) { r.ProviderReference = strings.Repeat("x", 46) },
 		"bad charset":      func(r *sdk.CreatePaymentRequest) { r.ProviderReference = "att 01" },
 		"zero amount":      func(r *sdk.CreatePaymentRequest) { r.Amount.Amount = 0 },
+		"below INR 1":      func(r *sdk.CreatePaymentRequest) { r.Amount.Amount = 99 },
+		"unusable phone":   func(r *sdk.CreatePaymentRequest) { r.Customer.Phone = "12345" },
 		"unknown currency": func(r *sdk.CreatePaymentRequest) { r.Amount.Currency = "XXX" },
 		"missing phone":    func(r *sdk.CreatePaymentRequest) { r.Customer = nil },
 	}
@@ -264,7 +266,13 @@ func TestCreatePaymentErrors(t *testing.T) {
 		{"duplicate", 409, `{"message":"order with same id is already present","code":"order_already_exists","type":"invalid_request_error"}`,
 			nil, sdk.ErrBadRequest, sdk.ReachMaybe, false, "order_already_exists", 0},
 		{"idempotency mismatch", 422, `{"message":"idempotency key reused","code":"request_invalid","type":"idempotency_error"}`,
-			nil, sdk.ErrBadRequest, sdk.ReachYes, true, "request_invalid", 0},
+			nil, sdk.ErrBadRequest, sdk.ReachMaybe, false, "request_invalid", 0},
+		{"already paid", 400, `{"message":"order already paid","code":"order_already_paid","type":"invalid_request_error"}`,
+			nil, sdk.ErrBadRequest, sdk.ReachMaybe, false, "order_already_paid", 0},
+		{"server error as 400", 400, `{"message":"internal","code":"request_failed","type":"api_error"}`,
+			nil, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, "request_failed", 0},
+		{"timeout as 400", 400, `{"message":"timed out","code":"api_request_timeout","type":"invalid_request_error"}`,
+			nil, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, "api_request_timeout", 0},
 		{"rate limited", 429, `{"message":"Too many requests","code":"request_failed","type":"rate_limit_error"}`,
 			http.Header{"X-Ratelimit-Retry": {"3"}}, sdk.ErrRateLimited, sdk.ReachYes, true, "request_failed", 3 * time.Second},
 		{"rate limited retry-after", 429, `{}`,
@@ -350,7 +358,7 @@ func TestStatusMapTotality(t *testing.T) {
 }
 
 func TestErrorMapTotality(t *testing.T) {
-	for _, c := range append(append([]string{}, verifiedErrorCodes...), unverifiedErrorCodes...) {
+	for _, c := range listedErrorCodes {
 		code, ok := errorMap[c]
 		if !ok || !code.Known() || code == sdk.FailUnknown {
 			t.Fatalf("code %q mapped to %q (ok=%v)", c, code, ok)
@@ -382,7 +390,7 @@ func TestGetPaymentStatusMapping(t *testing.T) {
 	for status, want := range paymentStatusMap {
 		t.Run("payment/"+status, func(t *testing.T) {
 			ps := getServer(t, orderJSON("ACTIVE"), paymentJSON("5114910000001", status, "2026-12-04T15:31:00+05:30", map[string]any{
-				"error_details": map[string]any{"error_code": "TRANSACTION_DECLINED", "error_description": "declined", "error_reason": "debit_failed", "error_source": "bank"}}))
+				"error_details": map[string]any{"error_code": "TRANSACTION_DECLINED", "error_description": "declined", "error_reason": "user_decline", "error_source": "bank"}}))
 			obs, err := New().GetPayment(context.Background(), newConn(ps, nil), ref)
 			if err != nil {
 				t.Fatal(err)
@@ -393,7 +401,9 @@ func TestGetPaymentStatusMapping(t *testing.T) {
 			switch {
 			case status == "FAILED" && obs.Failure.Code != sdk.FailUPICustomerDeclined:
 				t.Fatalf("failure = %+v", obs.Failure)
-			case (status == "USER_DROPPED" || status == "CANCELLED") && obs.Failure.Code != sdk.FailCancelled:
+			case status == "CANCELLED" && obs.Failure.Code != sdk.FailExpired:
+				t.Fatalf("failure = %+v", obs.Failure)
+			case status == "USER_DROPPED" && obs.Failure.Code != sdk.FailCancelled:
 				t.Fatalf("failure = %+v", obs.Failure)
 			case want == sdk.AttemptSucceeded && (obs.AmountCaptured != 250000 || obs.UTR != "433812345678" || obs.MethodDetails.PayerVPAMasked != "so****@okbank"):
 				t.Fatalf("succeeded obs = %+v", obs)
@@ -457,22 +467,30 @@ func TestGetPaymentPrecedence(t *testing.T) {
 
 func TestGetPaymentFailureMapping(t *testing.T) {
 	cases := []struct {
-		group, code string
-		want        sdk.FailureCode
+		group, code, reason string
+		want                sdk.FailureCode
 	}{
-		{"upi", "TRANSACTION_DECLINED", sdk.FailUPICustomerDeclined},
-		{"credit_card", "TRANSACTION_DECLINED", sdk.FailCardDeclined},
-		{"debit_card", "INSUFFICIENT_FUNDS", sdk.FailInsufficientFunds},
-		{"upi", "BANK_UNAVAILABLE", sdk.FailUPIBankUnavailable},
-		{"net_banking", "BANK_UNAVAILABLE", sdk.FailNetbankingBankUnavailable},
-		{"credit_card", "NEW_CODE_X", sdk.FailUnknown},
+		{"upi", "TRANSACTION_DECLINED", "user_decline", sdk.FailUPICustomerDeclined},
+		{"upi_credit_card", "TRANSACTION_DECLINED", "daily_amount_limit", sdk.FailUPIDailyLimitExceeded},
+		{"upi", "TRANSACTION_DECLINED", "debit_failed", sdk.FailProcessingError},
+		{"upi", "TRANSACTION_CANCELLED", "request_expired", sdk.FailUPITimeoutCustomer},
+		{"upi", "VALIDATION_FAILURE", "VPA_not_exist", sdk.FailUPIVPAInvalid},
+		{"upi", "NETWORK_ERROR", "system_error", sdk.FailUPIBankUnavailable},
+		{"credit_card", "TRANSACTION_DECLINED", "", sdk.FailCardDeclined},
+		{"credit_card", "TRANSACTION_DECLINED", "auth_failure", sdk.FailAuthenticationFailed},
+		{"credit_card", "TRANSACTION_DECLINED", "fraud_detected", sdk.FailRiskRejectedByProvider},
+		{"credit_card", "VALIDATION_FAILURE", "invalid_cvv", sdk.FailIncorrectCVC},
+		{"debit_card", "TRANSACTION_DECLINED", "insufficient_funds", sdk.FailInsufficientFunds},
+		{"net_banking", "NETWORK_ERROR", "bank_offline", sdk.FailNetbankingBankUnavailable},
+		{"net_banking", "NETWORK_ERROR", "response_awaited", sdk.FailUnknown},
+		{"credit_card", "NEW_CODE_X", "new_reason", sdk.FailUnknown},
 	}
 	for _, c := range cases {
 		ps := getServer(t, orderJSON("ACTIVE"), paymentJSON("1", "FAILED", "2026-12-04T15:30:00+05:30", map[string]any{
-			"payment_group": c.group, "error_details": map[string]any{"error_code": c.code, "error_description": "failed"}}))
+			"payment_group": c.group, "error_details": map[string]any{"error_code": c.code, "error_reason": c.reason, "error_description": "failed"}}))
 		obs, err := New().GetPayment(context.Background(), newConn(ps, nil), sdk.PaymentRef{ProviderReference: attemptRef})
 		if err != nil || obs.State != sdk.AttemptFailed || obs.Failure.Code != c.want || obs.Failure.ProviderCode != c.code {
-			t.Fatalf("%s/%s: %+v err=%v", c.group, c.code, obs.Failure, err)
+			t.Fatalf("%s/%s/%s: %+v err=%v", c.group, c.code, c.reason, obs.Failure, err)
 		}
 	}
 }
@@ -496,14 +514,18 @@ func TestGetPaymentBadAmount(t *testing.T) {
 
 func TestCancelPending(t *testing.T) {
 	cases := map[string]sdk.AttemptState{
-		"TERMINATED": sdk.AttemptCancelled, "TERMINATION_REQUESTED": sdk.AttemptProcessing, "PAID": sdk.AttemptSucceeded,
+		"TERMINATED": sdk.AttemptCancelled, "TERMINATION_REQUESTED": sdk.AttemptProcessing, "PAID": sdk.AttemptSucceeded, "ACTIVE": sdk.AttemptProcessing,
 	}
 	for status, want := range cases {
-		ps := testkit.NewProviderServer(t)
+		pay := map[string]string{"PAID": "SUCCESS", "ACTIVE": "PENDING"}[status]
+		ps := getServer(t, orderJSON(status), paymentJSON("5114910000001", pay, "2026-12-04T15:31:00+05:30", nil))
 		ps.Handle("PATCH", "/pg/orders/"+attemptRef, testkit.JSON(200, orderJSON(status)))
 		obs, err := New().CancelPending(context.Background(), newConn(ps, nil), sdk.PaymentRef{ProviderReference: attemptRef})
 		if err != nil || obs.State != want {
 			t.Fatalf("%s: obs=%+v err=%v", status, obs, err)
+		}
+		if status == "PAID" && obs.ProviderPaymentID != "5114910000001" {
+			t.Fatalf("paid order without its payment: %+v", obs)
 		}
 		var body map[string]any
 		_ = json.Unmarshal(ps.Calls()[0].Body, &body)
@@ -590,19 +612,15 @@ func TestGetRefund(t *testing.T) {
 	}
 }
 
-func sign(ts string, body []byte, secret string, dot bool) string {
-	msg := ts
-	if dot {
-		msg += "."
-	}
-	return base64.StdEncoding.EncodeToString(sdk.HMACSHA256([]byte(secret), append([]byte(msg), body...)))
+func sign(ts string, body []byte, secret string) string {
+	return base64.StdEncoding.EncodeToString(sdk.HMACSHA256([]byte(secret), append([]byte(ts), body...)))
 }
 
-func webhookInput(body []byte, dot bool) sdk.WebhookInput {
+func webhookInput(body []byte) sdk.WebhookInput {
 	ts := strconv.FormatInt(t0.Unix(), 10)
 	return sdk.WebhookInput{RawBody: body, ReceivedAt: t0, Headers: http.Header{
 		"X-Webhook-Timestamp": {ts},
-		"X-Webhook-Signature": {sign(ts, body, testClientSecret, dot)},
+		"X-Webhook-Signature": {sign(ts, body, testClientSecret)},
 		"Content-Type":        {"application/json"},
 	}}
 }
@@ -613,7 +631,7 @@ func paymentEvent(typ, status string) []byte {
 			"order":   map[string]any{"order_id": attemptRef, "order_amount": json.Number("2500.00"), "order_currency": "INR"},
 			"payment": paymentJSON("5114910000001", status, "2026-12-04T15:31:00+05:30", nil),
 			"error_details": map[string]any{"error_code": "TRANSACTION_DECLINED", "error_description": "declined",
-				"error_reason": "debit_failed", "error_source": "bank"},
+				"error_reason": "user_decline", "error_source": "bank"},
 			"customer_details": map[string]any{"customer_phone": "9999999999"},
 		},
 		"event_time": "2026-12-04T15:31:05+05:30", "type": typ})
@@ -634,10 +652,14 @@ func wrongSecretConn() sdk.Connection {
 
 func TestWebhookTamper(t *testing.T) {
 	body := paymentEvent("PAYMENT_SUCCESS_WEBHOOK", "SUCCESS")
-	// Primary form (timestamp+body, as in the official code samples).
-	testkit.CheckWebhookTamper(t, New(), newConn(nil, nil), webhookInput(body, false), wrongSecretConn())
-	// Dotted form (timestamp+"."+body, as in the pseudocode) is also accepted.
-	testkit.CheckWebhookTamper(t, New(), newConn(nil, nil), webhookInput(body, true), wrongSecretConn())
+	testkit.CheckWebhookTamper(t, New(), newConn(nil, nil), webhookInput(body), wrongSecretConn())
+	// The signature has no separator between timestamp and body.
+	in := webhookInput(body)
+	ts := in.Headers.Get("X-Webhook-Timestamp")
+	in.Headers.Set("X-Webhook-Signature", sign(ts+".", body, testClientSecret))
+	if _, err := New().VerifyWebhook(context.Background(), newConn(nil, nil), in); !errors.Is(err, sdk.ErrInvalidSignature) {
+		t.Fatalf("dotted signature: err = %v", err)
+	}
 }
 
 func TestWebhookVerifyEdgeCases(t *testing.T) {
@@ -645,61 +667,61 @@ func TestWebhookVerifyEdgeCases(t *testing.T) {
 	ctx := context.Background()
 	body := paymentEvent("PAYMENT_SUCCESS_WEBHOOK", "SUCCESS")
 
-	// Replay window: 5 minutes either way.
-	for _, skew := range []time.Duration{6 * time.Minute, -6 * time.Minute} {
+	// Replay window: 24 hours either way, so that late retries are still taken.
+	for _, skew := range []time.Duration{25 * time.Hour, -25 * time.Hour} {
 		conn := testkit.Conn(sdk.EnvTest, creds(), nil, nil, testkit.NewFakeClock(t0.Add(skew)))
-		if _, err := a.VerifyWebhook(ctx, conn, webhookInput(body, false)); !errors.Is(err, sdk.ErrReplayWindow) {
+		if _, err := a.VerifyWebhook(ctx, conn, webhookInput(body)); !errors.Is(err, sdk.ErrReplayWindow) {
 			t.Fatalf("skew %s: err = %v", skew, err)
 		}
 	}
-	conn := testkit.Conn(sdk.EnvTest, creds(), nil, nil, testkit.NewFakeClock(t0.Add(4*time.Minute)))
-	v, err := a.VerifyWebhook(ctx, conn, webhookInput(body, false))
+	conn := testkit.Conn(sdk.EnvTest, creds(), nil, nil, testkit.NewFakeClock(t0.Add(43*time.Minute)))
+	v, err := a.VerifyWebhook(ctx, conn, webhookInput(body))
 	if err != nil || !v.Timestamp.Equal(t0) || v.DedupeKey == "" {
 		t.Fatalf("v=%+v err=%v", v, err)
 	}
 	// Millisecond timestamps.
 	ms := strconv.FormatInt(t0.UnixMilli(), 10)
-	in := sdk.WebhookInput{RawBody: body, Headers: http.Header{"X-Webhook-Timestamp": {ms}, "X-Webhook-Signature": {sign(ms, body, testClientSecret, false)}}}
+	in := sdk.WebhookInput{RawBody: body, Headers: http.Header{"X-Webhook-Timestamp": {ms}, "X-Webhook-Signature": {sign(ms, body, testClientSecret)}}}
 	if v, err := a.VerifyWebhook(ctx, newConn(nil, nil), in); err != nil || !v.Timestamp.Equal(t0) {
 		t.Fatalf("ms timestamp: v=%+v err=%v", v, err)
 	}
 	// Garbled timestamp with a matching signature → invalid.
-	in = sdk.WebhookInput{RawBody: body, Headers: http.Header{"X-Webhook-Timestamp": {"abc"}, "X-Webhook-Signature": {sign("abc", body, testClientSecret, false)}}}
+	in = sdk.WebhookInput{RawBody: body, Headers: http.Header{"X-Webhook-Timestamp": {"abc"}, "X-Webhook-Signature": {sign("abc", body, testClientSecret)}}}
 	if _, err := a.VerifyWebhook(ctx, newConn(nil, nil), in); !errors.Is(err, sdk.ErrInvalidSignature) {
 		t.Fatalf("garbled ts err = %v", err)
 	}
 	// Signature over a different timestamp.
-	in = webhookInput(body, false)
+	in = webhookInput(body)
 	in.Headers.Set("X-Webhook-Timestamp", strconv.FormatInt(t0.Unix()+1, 10))
 	if _, err := a.VerifyWebhook(ctx, newConn(nil, nil), in); !errors.Is(err, sdk.ErrInvalidSignature) {
 		t.Fatalf("ts tamper err = %v", err)
 	}
 	// Missing headers / secret.
-	in = webhookInput(body, false)
+	in = webhookInput(body)
 	in.Headers.Del("X-Webhook-Signature")
 	if _, err := a.VerifyWebhook(ctx, newConn(nil, nil), in); !errors.Is(err, sdk.ErrInvalidSignature) {
 		t.Fatalf("missing sig err = %v", err)
 	}
 	noSecret := testkit.Conn(sdk.EnvTest, map[string]string{credClientID: testClientID}, nil, nil, testkit.NewFakeClock(t0))
-	if _, err := a.VerifyWebhook(ctx, noSecret, webhookInput(body, false)); !errors.Is(err, sdk.ErrMissingSecret) {
+	if _, err := a.VerifyWebhook(ctx, noSecret, webhookInput(body)); !errors.Is(err, sdk.ErrMissingSecret) {
 		t.Fatalf("missing secret err = %v", err)
 	}
-	// Dedupe: a hash of the signed body. The unsigned x-webhook-id header is recorded but never
+	// Dedupe: a hash of the signed body. The unsigned x-idempotency-key header is recorded but never
 	// changes the key (a replay inside the window with new ids is still one webhook), and the
 	// key is stable across redeliveries with new timestamps.
-	v1, _ := a.VerifyWebhook(ctx, newConn(nil, nil), webhookInput(body, false))
+	v1, _ := a.VerifyWebhook(ctx, newConn(nil, nil), webhookInput(body))
 	for _, id := range []string{"wh_1", "wh_forged_2"} {
-		in = webhookInput(body, false)
-		in.Headers.Set("X-Webhook-Id", id)
+		in = webhookInput(body)
+		in.Headers.Set("X-Idempotency-Key", id)
 		if v, err := a.VerifyWebhook(ctx, newConn(nil, nil), in); err != nil || v.DedupeKey != v1.DedupeKey || v.ProviderEventID != id {
-			t.Fatalf("x-webhook-id %s: dedupe = %q, event id %q, err %v", id, v.DedupeKey, v.ProviderEventID, err)
+			t.Fatalf("x-idempotency-key %s: dedupe = %q, event id %q, err %v", id, v.DedupeKey, v.ProviderEventID, err)
 		}
 	}
 	if v1.DedupeKey != sdk.DedupeHash(Code, string(body)) {
 		t.Fatalf("dedupe = %q", v1.DedupeKey)
 	}
 	ts2 := strconv.FormatInt(t0.Unix()+30, 10)
-	in2 := sdk.WebhookInput{RawBody: body, Headers: http.Header{"X-Webhook-Timestamp": {ts2}, "X-Webhook-Signature": {sign(ts2, body, testClientSecret, false)}}}
+	in2 := sdk.WebhookInput{RawBody: body, Headers: http.Header{"X-Webhook-Timestamp": {ts2}, "X-Webhook-Signature": {sign(ts2, body, testClientSecret)}}}
 	v2, err := a.VerifyWebhook(ctx, newConn(nil, nil), in2)
 	if err != nil || v1.DedupeKey != v2.DedupeKey {
 		t.Fatalf("redelivery dedupe differs: %v", err)
@@ -709,7 +731,7 @@ func TestWebhookVerifyEdgeCases(t *testing.T) {
 func parse(t *testing.T, body []byte) sdk.Observation {
 	t.Helper()
 	a := New()
-	v, err := a.VerifyWebhook(context.Background(), newConn(nil, nil), webhookInput(body, false))
+	v, err := a.VerifyWebhook(context.Background(), newConn(nil, nil), webhookInput(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,10 +772,7 @@ func TestParseWebhookEvents(t *testing.T) {
 			t.Fatalf("%s: %+v %+v", status, o.Refund, o.RefundRef)
 		}
 	}
-	if o := parse(t, refundEvent("AUTO_REFUND_STATUS_WEBHOOK", "SUCCESS")); o.Refund.Origin != "provider_auto" {
-		t.Fatalf("auto refund origin = %q", o.Refund.Origin)
-	}
-	for _, typ := range []string{"PAYMENT_CHARGES_WEBHOOK", "SETTLEMENT_STATUS_WEBHOOK", "DISPUTE_CREATED", ""} {
+	for _, typ := range []string{"PAYMENT_CHARGES_WEBHOOK", "SETTLEMENT_STATUS_WEBHOOK", "AUTO_REFUND_STATUS_WEBHOOK", ""} {
 		if o := parse(t, paymentEvent(typ, "SUCCESS")); !o.Ignored {
 			t.Fatalf("%q not ignored", typ)
 		}
@@ -779,14 +798,12 @@ func TestMoney(t *testing.T) {
 	for _, c := range []struct {
 		m    sdk.Money
 		want string
-	}{{sdk.Money{Amount: 1, Currency: "INR"}, `"order_amount":0.01,`}, {sdk.Money{Amount: 123456789, Currency: "INR"}, `"order_amount":1234567.89,`}} {
+	}{{sdk.Money{Amount: 100, Currency: "INR"}, `"order_amount":1.00,`}, {sdk.Money{Amount: 123456789, Currency: "INR"}, `"order_amount":1234567.89,`}} {
 		ps := testkit.NewProviderServer(t)
 		ps.Handle("POST", "/pg/orders", testkit.JSON(200, orderJSON("ACTIVE")))
 		req := createReq(sdk.PaymentMethod{Type: sdk.MethodCard})
 		req.Amount = c.m
-		if _, err := New().CreatePayment(context.Background(), newConn(ps, nil), req); err != nil {
-			t.Fatal(err)
-		}
+		_, _ = New().CreatePayment(context.Background(), newConn(ps, nil), req) // the canned answer has another amount
 		if !strings.Contains(string(ps.Calls()[0].Body), c.want) {
 			t.Fatalf("body = %s", ps.Calls()[0].Body)
 		}

@@ -39,9 +39,11 @@ var attemptEdges = map[sdk.AttemptState]map[sdk.AttemptState]string{
 		sdk.AttemptRequiresAction: "A9", sdk.AttemptExpired: "A9", sdk.AttemptCancelled: "A9",
 	},
 	sdk.AttemptAuthorized: {sdk.AttemptSucceeded: "A10", sdk.AttemptCancelled: "A10", sdk.AttemptExpired: "A10"},
-	sdk.AttemptFailed:     {sdk.AttemptSucceeded: "A11"},
-	sdk.AttemptExpired:    {sdk.AttemptSucceeded: "A11"},
-	sdk.AttemptCancelled:  {sdk.AttemptSucceeded: "A11"},
+	// failed → authorized: the customer's first card was declined on the provider's page and the
+	// next one was authorized (manual capture).
+	sdk.AttemptFailed:    {sdk.AttemptSucceeded: "A11", sdk.AttemptAuthorized: "A11"},
+	sdk.AttemptExpired:   {sdk.AttemptSucceeded: "A11"},
+	sdk.AttemptCancelled: {sdk.AttemptSucceeded: "A11"},
 }
 
 // AttemptObservation is the input to ApplyAttempt.
@@ -81,12 +83,12 @@ func ApplyAttempt(current sdk.AttemptState, lastSeq int64, obs AttemptObservatio
 		}
 		return d
 	}
-	if AttemptTerminal(current) { // A11 late success
+	if AttemptTerminal(current) { // A11 late success or authorization
 		if !obs.Source.IsVerifiedProviderSource() {
 			d.Reason = "late_success_requires_verified_source"
 			return d
 		}
-		d.LateSuccess = true
+		d.LateSuccess = obs.State == sdk.AttemptSucceeded
 	}
 	// processing → requires_action is backward in the partial order; accept it only from a
 	// fresh read (sync response or status inquiry) or a higher provider sequence, never from

@@ -11,25 +11,27 @@ type PaymentsService struct{ c *Client }
 // PaymentCreateParams is the body of POST /v1/payments (04 §4.3.1).
 type PaymentCreateParams struct {
 	Params              `json:"-"`
-	Amount              int64             `json:"amount"`
-	Currency            string            `json:"currency"`
-	OrderID             string            `json:"order_id"`
-	PaymentMethod       *PaymentMethod    `json:"payment_method,omitempty"`
-	CaptureMethod       CaptureMethod     `json:"capture_method,omitempty"`
-	Customer            *CustomerInput    `json:"customer,omitempty"`
-	Description         string            `json:"description,omitempty"`
-	ReturnURL           string            `json:"return_url,omitempty"`
-	CancelURL           string            `json:"cancel_url,omitempty"`
-	Confirm             *bool             `json:"confirm,omitempty"`
-	Routing             *RoutingOverride  `json:"routing,omitempty"`
-	ExpiresIn           int               `json:"expires_in,omitempty"`
-	StatementDescriptor string            `json:"statement_descriptor,omitempty"`
-	BillingAddress      *Address          `json:"billing_address,omitempty"`
-	ShippingAddress     *Address          `json:"shipping_address,omitempty"`
-	BrowserInfo         *BrowserInfo      `json:"browser_info,omitempty"`
-	Mandate             map[string]any    `json:"mandate,omitempty"`
-	SetupFutureUsage    string            `json:"setup_future_usage,omitempty"`
-	Metadata            map[string]string `json:"metadata,omitempty"`
+	Amount              int64            `json:"amount"`
+	Currency            string           `json:"currency"`
+	OrderID             string           `json:"order_id"`
+	PaymentMethod       *PaymentMethod   `json:"payment_method,omitempty"`
+	CaptureMethod       CaptureMethod    `json:"capture_method,omitempty"`
+	Customer            *CustomerInput   `json:"customer,omitempty"`
+	Description         string           `json:"description,omitempty"`
+	ReturnURL           string           `json:"return_url,omitempty"`
+	CancelURL           string           `json:"cancel_url,omitempty"`
+	Confirm             *bool            `json:"confirm,omitempty"`
+	Routing             *RoutingOverride `json:"routing,omitempty"`
+	ExpiresIn           int              `json:"expires_in,omitempty"`
+	StatementDescriptor string           `json:"statement_descriptor,omitempty"`
+	BillingAddress      *Address         `json:"billing_address,omitempty"`
+	ShippingAddress     *Address         `json:"shipping_address,omitempty"`
+	BrowserInfo         *BrowserInfo     `json:"browser_info,omitempty"`
+	Mandate             map[string]any   `json:"mandate,omitempty"`
+	SetupFutureUsage    string           `json:"setup_future_usage,omitempty"`
+	// OffSession charges a saved method while the customer is not there.
+	OffSession bool              `json:"off_session,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
 }
 
 // PaymentRetrieveParams are query params for GET /v1/payments/{id}.

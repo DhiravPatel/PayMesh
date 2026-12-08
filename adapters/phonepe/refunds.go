@@ -2,41 +2,21 @@ package phonepe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 )
 
-// kindParam is a PayMesh routing hint appended to the refund callback URL so ParseWebhook can
-// tell refund callbacks from payment callbacks. It is not covered by PhonePe's checksum.
-const kindParam = "paymesh_kind"
-
-type refundPayload struct {
-	MerchantID            string `json:"merchantId"`
-	MerchantUserID        string `json:"merchantUserId"`
-	OriginalTransactionID string `json:"originalTransactionId"`
-	MerchantTransactionID string `json:"merchantTransactionId"`
-	Amount                int64  `json:"amount"`
-	CallbackURL           string `json:"callbackUrl,omitempty"`
+type refundRequest struct {
+	MerchantRefundID        string `json:"merchantRefundId"`
+	OriginalMerchantOrderID string `json:"originalMerchantOrderId"`
+	Amount                  int64  `json:"amount"`
 }
 
-func refundCallbackURL(notify string) string {
-	if notify == "" {
-		return ""
-	}
-	u, err := url.Parse(notify)
-	if err != nil {
-		return notify
-	}
-	q := u.Query()
-	q.Set(kindParam, "refund")
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
-// CreateRefund calls /pg/v1/refund with merchantTransactionId = refund ProviderReference and
-// originalTransactionId = the payment's merchantTransactionId [Unverified field semantics].
+// CreateRefund refunds part or all of an order under merchantRefundId = ProviderReference.
 func (a *Adapter) CreateRefund(ctx context.Context, conn sdk.Connection, req sdk.CreateRefundRequest) (sdk.RefundObservation, error) {
 	if err := validateMoney(req.Amount); err != nil {
 		return sdk.RefundObservation{}, err
@@ -47,43 +27,63 @@ func (a *Adapter) CreateRefund(ctx context.Context, conn sdk.Connection, req sdk
 	if err := validateReference(req.Payment.ProviderReference); err != nil {
 		return sdk.RefundObservation{}, badRequest("refund needs the original payment reference")
 	}
-	c, err := loadCreds(ctx, conn)
-	if err != nil {
-		return sdk.RefundObservation{}, err
-	}
-	p := refundPayload{
-		MerchantID: c.merchantID, MerchantUserID: merchantUserID(req.Payment.ProviderReference),
-		OriginalTransactionID: req.Payment.ProviderReference, MerchantTransactionID: req.ProviderReference,
-		Amount: req.Amount.Amount, CallbackURL: refundCallbackURL(conn.NotifyURL),
-	}
-	env, err := a.call(ctx, conn, c, "create_refund", "POST", apiRefund, p)
-	if err != nil {
-		return sdk.RefundObservation{}, err
-	}
-	d, derr := decodeData(env.Data)
-	if derr != nil {
-		return sdk.RefundObservation{}, sdk.ProtocolError(200, fmt.Errorf("phonepe create_refund: decode data: %w", derr))
-	}
-	if _, ok := refundCodeMap.Lookup(env.Code); !ok {
-		if _, ok := refundStateMap.Lookup(d.State); !ok {
-			return sdk.RefundObservation{}, sdk.ProtocolError(200, fmt.Errorf("phonepe create_refund: unexpected code %q", env.Code))
+	var r refund
+	err := a.call(ctx, conn, "create_refund", "POST", pathRefund, refundRequest{MerchantRefundID: req.ProviderReference,
+		OriginalMerchantOrderID: req.Payment.ProviderReference, Amount: req.Amount.Amount}, &r)
+	if rejected(err) {
+		// As for orders, a repeated merchantRefundId may look like an invalid request. An existing
+		// refund is the answer; the rejection stands only if PhonePe refuses to show one, too.
+		ae := sdk.AsAdapterError(err)
+		cur, serr := a.refundStatus(ctx, conn, "create_refund", req.ProviderReference)
+		switch {
+		case serr == nil:
+			return refundObservation(cur, sdk.SourceSyncResponse, conn.Now()), nil
+		case !rejected(serr):
+			ae.ReachedProvider, ae.NotProcessed = sdk.ReachMaybe, false
 		}
+		return sdk.RefundObservation{}, ae
 	}
-	obs := refundObservation(env, d, sdk.SourceSyncResponse, conn.Now())
+	if err != nil {
+		return sdk.RefundObservation{}, err
+	}
+	if _, ok := refundStateMap.Lookup(r.State); !ok {
+		return sdk.RefundObservation{}, sdk.ProtocolError(200, fmt.Errorf("phonepe create_refund: unexpected state %q", safeCode(r.State)))
+	}
+	obs := refundObservation(r, sdk.SourceSyncResponse, conn.Now())
 	if obs.Amount.Amount == 0 {
 		obs.Amount = req.Amount
 	}
 	return obs, nil
 }
 
-// GetRefund queries the status API with the refund's merchantTransactionId.
+func (a *Adapter) refundStatus(ctx context.Context, conn sdk.Connection, op, ref string) (refund, error) {
+	var r refund
+	if err := a.call(ctx, conn, op, "GET", pathRefund+"/"+url.PathEscape(ref)+"/status", nil, &r); err != nil {
+		return refund{}, err
+	}
+	if r.State == "" || (r.MerchantRefundID != "" && r.MerchantRefundID != ref) {
+		return refund{}, sdk.ProtocolError(200, fmt.Errorf("phonepe %s: response is not about this refund", op))
+	}
+	return r, nil
+}
+
+// GetRefund asks for a refund by our reference. PhonePe does not document its answer for an
+// unknown refund. The core fails a refund that is not found, and the merchant would then send a
+// second one, so only an answer that plainly says so counts [Unverified wording, by analogy with
+// the documented "No entry found for given merchant order id"].
 func (a *Adapter) GetRefund(ctx context.Context, conn sdk.Connection, ref sdk.RefundRef) (sdk.RefundObservation, error) {
 	if err := validateReference(ref.ProviderReference); err != nil {
 		return sdk.RefundObservation{}, err
 	}
-	env, d, err := a.status(ctx, conn, "get_refund", ref.ProviderReference)
+	r, err := a.refundStatus(ctx, conn, "get_refund", ref.ProviderReference)
+	var ae *sdk.AdapterError
+	if errors.As(err, &ae) && rejected(err) && ae.ProviderCode != codeNoSuchOrder &&
+		strings.Contains(strings.ToLower(ae.Error()), "no entry found") {
+		return sdk.RefundObservation{State: sdk.RefundUnknown, NotFound: true, ProviderStatusRaw: ae.ProviderCode,
+			Source: sdk.SourceStatusInquiry, ObservedAt: conn.Now()}, nil
+	}
 	if err != nil {
 		return sdk.RefundObservation{}, err
 	}
-	return refundObservation(env, d, sdk.SourceStatusInquiry, conn.Now()), nil
+	return refundObservation(r, sdk.SourceStatusInquiry, conn.Now()), nil
 }

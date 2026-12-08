@@ -42,24 +42,31 @@ type paymentIntent struct {
 	} `json:"last_payment_error"`
 	LatestCharge       json.RawMessage `json:"latest_charge"` // string ID or expanded Charge
 	CancellationReason string          `json:"cancellation_reason"`
+	SetupFutureUsage   string          `json:"setup_future_usage"`
+	PaymentMethod      json.RawMessage `json:"payment_method"`
+	Customer           json.RawMessage `json:"customer"`
 }
 
 type charge struct {
 	ID                   string `json:"id"`
 	PaymentMethodDetails *struct {
-		Type string `json:"type"`
-		Card *struct {
-			Brand       string `json:"brand"`
-			Last4       string `json:"last4"`
-			Country     string `json:"country"`
-			Funding     string `json:"funding"`
-			Fingerprint string `json:"fingerprint"`
-			Network     string `json:"network"`
-			Wallet      *struct {
-				Type string `json:"type"`
-			} `json:"wallet"`
-		} `json:"card"`
+		Type string      `json:"type"`
+		Card *cardDetail `json:"card"`
 	} `json:"payment_method_details"`
+}
+
+type cardDetail struct {
+	Brand       string `json:"brand"`
+	Last4       string `json:"last4"`
+	ExpMonth    int    `json:"exp_month"`
+	ExpYear     int    `json:"exp_year"`
+	Country     string `json:"country"`
+	Funding     string `json:"funding"`
+	Fingerprint string `json:"fingerprint"`
+	Network     string `json:"network"`
+	Wallet      *struct {
+		Type string `json:"type"`
+	} `json:"wallet"`
 }
 
 type checkoutSession struct {
@@ -105,21 +112,37 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		case "hosted":
 			return a.createCheckoutSession(ctx, conn, req, amount, idem)
 		case "sdk":
-			form.Set("payment_method_types[0]", "card")
+			setMethodType(conn, form, "card", piTypesRemoved)
 			setRequestThreeDS(form, req)
+			setCardFields(form, "", req)
+			if savesMethod(req) {
+				return a.createForSDKSaving(ctx, conn, req, form, idem)
+			}
 			return a.createForSDK(ctx, conn, form, idem, "card", "")
 		case "token":
 			if !strings.HasPrefix(req.SavedMethodToken, "pm_") {
 				return sdk.PaymentObservation{}, badRequest("token flow needs a Stripe PaymentMethod ID")
 			}
-			if req.ReturnURL == "" {
+			if req.ReturnURL == "" && !req.OffSession {
 				return sdk.PaymentObservation{}, badRequest("return url required for confirmation")
 			}
-			form.Set("payment_method_types[0]", "card")
+			setMethodType(conn, form, "card", piTypesRemoved)
 			form.Set("payment_method", req.SavedMethodToken)
 			form.Set("confirm", "true")
-			form.Set("return_url", req.ReturnURL)
-			setRequestThreeDS(form, req)
+			if req.ReturnURL != "" {
+				form.Set("return_url", req.ReturnURL)
+			}
+			if req.ProviderCustomerID != "" { // a saved card can only be charged with its Customer
+				form.Set("customer", req.ProviderCustomerID)
+			}
+			if req.OffSession {
+				// The customer cannot authenticate: an issuer that asks for it declines the payment
+				// with authentication_required instead of leaving it in requires_action.
+				form.Set("off_session", "true")
+			} else {
+				setRequestThreeDS(form, req)
+			}
+			setCardFields(form, "", req)
 			return a.createConfirmed(ctx, conn, form, idem)
 		}
 		return sdk.PaymentObservation{}, unsupported("card flow %q", flow)
@@ -131,7 +154,8 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		if !walletTable[w] {
 			return sdk.PaymentObservation{}, unsupported("wallet %q", w)
 		}
-		form.Set("payment_method_types[0]", "card")
+		setMethodType(conn, form, "card", piTypesRemoved)
+		setCardFields(form, "", req)
 		return a.createForSDK(ctx, conn, form, idem, "card", w)
 	case sdk.MethodInternationalAPM:
 		spec, ok := apmTable[flow]
@@ -141,7 +165,13 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		if spec.currencies != nil && !contains(spec.currencies, req.Amount.Currency) {
 			return sdk.PaymentObservation{}, unsupported("apm %s does not support %s", flow, req.Amount.Currency)
 		}
-		form.Set("payment_method_types[0]", spec.stripeType)
+		if req.CaptureMethod == sdk.CaptureManual { // none of these methods can hold funds
+			return sdk.PaymentObservation{}, unsupported("apm %s does not support manual capture", flow)
+		}
+		setMethodType(conn, form, spec.stripeType, piTypesRemoved)
+		if s := statementText(req.StatementDescriptor, 5); s != "" {
+			form.Set("statement_descriptor", s) // non-card payments only: Stripe refuses it for cards
+		}
 		return a.createForSDK(ctx, conn, form, idem, spec.stripeType, "")
 	}
 	return sdk.PaymentObservation{}, unsupported("method %q", req.Method.Type)
@@ -159,6 +189,50 @@ func setRequestThreeDS(form url.Values, req sdk.CreatePaymentRequest) {
 	if req.RequestThreeDS && req.Method.Type == sdk.MethodCard {
 		form.Set("payment_method_options[card][request_three_d_secure]", "any")
 	}
+}
+
+// setCardFields sends the optional fields Stripe documents for card payments. A billing address
+// has no field of its own: Stripe takes it from the PaymentMethod, which Stripe.js or Checkout
+// collects.
+func setCardFields(form url.Values, prefix string, req sdk.CreatePaymentRequest) {
+	key := func(k string) string {
+		if prefix == "" {
+			return k
+		}
+		return prefix + "[" + k + "]"
+	}
+	if s := statementText(req.StatementDescriptor, 1); s != "" {
+		form.Set(key("statement_descriptor_suffix"), s)
+	}
+	setShipping(form, key("shipping"), req)
+}
+
+// createForSDKSaving is createForSDK for a card that is saved: the PaymentIntent needs a
+// Customer. A stored Customer that was deleted at Stripe is replaced, under its own idempotency
+// keys: the first request was refused, so it created nothing.
+func (a *Adapter) createForSDKSaving(ctx context.Context, conn sdk.Connection, req sdk.CreatePaymentRequest, form url.Values, idem string) (sdk.PaymentObservation, error) {
+	if _, err := publishableKey(ctx, conn); err != nil { // checked before the first call
+		return sdk.PaymentObservation{}, err
+	}
+	form.Set("setup_future_usage", req.SetupFutureUsage)
+	step := ":customer"
+	if req.ProviderCustomerID != "" {
+		form.Set("customer", req.ProviderCustomerID)
+		obs, err := a.createForSDK(ctx, conn, form, idem, "card", "")
+		if !errors.Is(err, errCustomerGone) {
+			return obs, err
+		}
+		step = ":customer2"
+		if idem, err = idempotencyKey(req.OperationID + ":payment2"); err != nil {
+			return sdk.PaymentObservation{}, err
+		}
+	}
+	customer, err := a.createCustomer(ctx, conn, req, step)
+	if err != nil {
+		return sdk.PaymentObservation{}, err
+	}
+	form.Set("customer", customer)
+	return a.createForSDK(ctx, conn, form, idem, "card", "")
 }
 
 // createForSDK creates an unconfirmed PaymentIntent and hands the client_secret to Stripe.js.
@@ -238,7 +312,7 @@ func (a *Adapter) createCheckoutSession(ctx context.Context, conn sdk.Connection
 	}
 	form := url.Values{}
 	form.Set("mode", "payment")
-	form.Set("payment_method_types[0]", "card")
+	setMethodType(conn, form, "card", checkoutTypesRemoved)
 	form.Set("line_items[0][quantity]", "1")
 	form.Set("line_items[0][price_data][currency]", strings.ToLower(req.Amount.Currency))
 	form.Set("line_items[0][price_data][unit_amount]", strconv.FormatInt(amount, 10))
@@ -250,9 +324,28 @@ func (a *Adapter) createCheckoutSession(ctx context.Context, conn sdk.Connection
 	setMetadata(form, "metadata", req.ProviderReference, nil)
 	setMetadata(form, "payment_intent_data[metadata]", req.ProviderReference, req.Metadata)
 	setRequestThreeDS(form, req)
+	setCardFields(form, "payment_intent_data", req)
+	if savesMethod(req) {
+		form.Set("payment_intent_data[setup_future_usage]", req.SetupFutureUsage)
+		if req.ProviderCustomerID != "" {
+			form.Set("customer", req.ProviderCustomerID)
+		} else {
+			form.Set("customer_creation", "always") // exclusive with customer
+		}
+	}
 	// expires_at is deliberately not sent: it would make the body depend on the clock and break
 	// idempotent replay. Stripe's default session lifetime applies; the core enforces expiry.
 	_, body, err := a.call(ctx, conn, http.MethodPost, "/v1/checkout/sessions", form, idem)
+	if errors.Is(err, errCustomerGone) && form.Get("customer") != "" {
+		// The stored Customer was deleted at Stripe. The request was refused, so it created
+		// nothing: let Checkout make a new Customer, under another key.
+		form.Del("customer")
+		form.Set("customer_creation", "always")
+		if idem, err = idempotencyKey(req.OperationID + ":payment2"); err != nil {
+			return sdk.PaymentObservation{}, err
+		}
+		_, body, err = a.call(ctx, conn, http.MethodPost, "/v1/checkout/sessions", form, idem)
+	}
 	if err != nil {
 		return sdk.PaymentObservation{}, err
 	}
@@ -403,6 +496,9 @@ func (a *Adapter) mapPaymentIntent(conn sdk.Connection, pi paymentIntent, src sd
 		}
 	}
 	obs.MethodDetails = chargeDetails(pi.LatestCharge)
+	if obs.State == sdk.AttemptAuthorized || obs.State == sdk.AttemptSucceeded {
+		obs.SavedMethodToken = savedToken(pi)
+	}
 	return obs
 }
 
@@ -483,20 +579,25 @@ func safeMessage(msg string) string { return sdk.RedactPANs(truncate(msg, 200)) 
 
 func chargeDetails(raw json.RawMessage) sdk.MethodDetails {
 	var md sdk.MethodDetails
-	if len(raw) == 0 || raw[0] != '{' {
+	c := chargeCard(raw)
+	if c == nil {
 		return md
 	}
-	var ch charge
-	if json.Unmarshal(raw, &ch) != nil || ch.PaymentMethodDetails == nil || ch.PaymentMethodDetails.Card == nil {
-		return md
-	}
-	c := ch.PaymentMethodDetails.Card
 	md.CardBrand, md.CardLast4, md.CardIssuerCountry = c.Brand, c.Last4, c.Country
 	md.CardType, md.CardFingerprint, md.CardNetwork = c.Funding, c.Fingerprint, c.Network
 	if c.Wallet != nil {
 		md.Wallet = c.Wallet.Type
 	}
 	return md
+}
+
+// chargeCard returns the card of an expanded Charge, or nil.
+func chargeCard(raw json.RawMessage) *cardDetail {
+	var ch charge
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &ch) != nil || ch.PaymentMethodDetails == nil {
+		return nil
+	}
+	return ch.PaymentMethodDetails.Card
 }
 
 // rawID returns the ID of an expandable field (string or object with "id").
@@ -524,9 +625,9 @@ func captureMethod(c sdk.CaptureMethod) string {
 	return "automatic"
 }
 
-// setMetadata writes metadata[paymesh_ref] and forwarded metadata. Stripe limits keys to 40
-// and values to 500 characters and 50 keys [Unverified]; oversize entries are skipped rather
-// than failing the payment, and paymesh_ref can never be overridden.
+// setMetadata writes metadata[paymesh_ref] and forwarded metadata. Stripe allows 50 keys of 40
+// characters without brackets, and values of 500 characters
+// (https://docs.stripe.com/metadata, 2026-12-08); other entries are skipped rather than failing the payment, and paymesh_ref can never be overridden.
 func setMetadata(form url.Values, prefix, ref string, extra map[string]string) {
 	keys := make([]string, 0, len(extra))
 	for k := range extra {
@@ -536,7 +637,7 @@ func setMetadata(form url.Values, prefix, ref string, extra map[string]string) {
 	n := 1
 	for _, k := range keys {
 		v := extra[k]
-		if k == metaRef || k == "" || len(k) > 40 || len(v) > 500 || n >= 50 || strings.ContainsAny(k, "[]") {
+		if k == metaRef || k == "" || len(k) > 40 || len(v) > metaValueMaxLen || n >= 50 || strings.ContainsAny(k, "[]") {
 			continue
 		}
 		form.Set(prefix+"["+k+"]", v)

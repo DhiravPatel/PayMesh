@@ -123,6 +123,10 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	if len(methods) != 1 {
 		t.Fatalf("setup_future_usage saved %d methods", len(methods))
 	}
+	saved := pay(201, `,"payment_method":{"type":"card","card":{"token":"`+str(methods[0].(map[string]any), "id")+`"}},"customer":{"id":"`+cus+`"},"off_session":true`)
+	if saved["status"] != "succeeded" {
+		t.Fatalf("a saved method charged without the customer: %v %v", saved["status"], saved["failure_code"])
+	}
 	a.call(200, "DELETE", "/v1/customers/"+cus+"/payment_methods/"+str(methods[0].(map[string]any), "id"), "")
 	a.call(200, "GET", "/v1/payment_methods?amount=5000&currency=INR", "")
 	a.call(200, "POST", "/v1/payments/"+str(pay(201, `,"payment_method":"upi"`), "id")+"/cancel", `{"reason":"abandoned"}`)

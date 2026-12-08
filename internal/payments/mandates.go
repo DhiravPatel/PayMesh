@@ -504,6 +504,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 	var create *sdk.CreateMandateRequest
 	var ref sdk.MandateRef
 	var kind, mandateID string
+	uncertain := false
 	deadline := e.CreateDeadline
 	err := e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 		op, err := loadOp(ctx, tx, s, opID)
@@ -571,6 +572,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 			}
 			create = req
 		}
+		uncertain = op.uncertain()
 		if err := markSent(ctx, tx, op, now); err != nil {
 			return err
 		}
@@ -628,6 +630,9 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 		res := failover.Result{State: sdk.AttemptUnknown, Reach: sdk.ReachMaybe, Err: ae}
 		if ae.Definitive() {
 			res = failover.Result{State: sdk.AttemptFailed, Reach: ae.ReachedProvider, Err: ae, Failure: definitive(ae)}
+		}
+		if uncertain {
+			res = failover.AfterUncertainSend(res)
 		}
 		caps, _ := e.Registry.Capabilities(ctx, conn)
 		fop := failover.OpMandateCreate

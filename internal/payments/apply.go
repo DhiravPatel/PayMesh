@@ -102,6 +102,9 @@ func (e *Engine) recordObservation(ctx context.Context, tx db.Tx, a *Attempt, in
 
 // mergeObservation copies provider facts onto the attempt (never erasing known values).
 func mergeObservation(a *Attempt, o sdk.PaymentObservation) {
+	// Some providers add a fee the customer pays to the amount. It is not the merchant's money,
+	// and the books never hold more than the payment's amount.
+	o.AmountAuthorized, o.AmountCaptured = min(o.AmountAuthorized, a.Amount), min(o.AmountCaptured, a.Amount)
 	if o.ProviderPaymentID != "" {
 		a.ProviderPaymentID = o.ProviderPaymentID
 	}
@@ -162,8 +165,8 @@ func wantsToken(p *Payment, a *Attempt) bool {
 }
 
 // saveMethod stores the token a provider returned for setup_future_usage as a saved method of
-// the customer (04 §4.6), once per payment, and links the payment to it. The caller saves p. A
-// customer that is erased, or being erased right now, gets none.
+// the customer (04 §4.6), once per payment, and links the payment to it. The caller saves p. For a
+// customer that is erased, or being erased right now, the method is removed at the provider again.
 func (e *Engine) saveMethod(ctx context.Context, tx db.Tx, p *Payment, a *Attempt, o sdk.PaymentObservation) (bool, error) {
 	if o.SavedMethodToken == nil || o.SavedMethodToken.Token == "" || !wantsToken(p, a) {
 		return false, nil
@@ -172,7 +175,8 @@ func (e *Engine) saveMethod(ctx context.Context, tx db.Tx, p *Payment, a *Attemp
 	err := tx.QueryRow(ctx, `SELECT anonymised_at IS NULL FROM customers WHERE id=$1 AND tenant_id=$2 AND environment=$3 FOR KEY SHARE SKIP LOCKED`,
 		p.CustomerID, p.TenantID, p.Environment).Scan(&live)
 	if errors.Is(db.NotFound(err), db.ErrNotFound) || (err == nil && !live) {
-		return false, nil
+		p.TokenID, err = e.Customers.DiscardToken(ctx, tx, p.Scope(), a.ConnectionID, p.MethodType(), o.SavedMethodToken)
+		return err == nil, err
 	}
 	if err != nil {
 		return false, err

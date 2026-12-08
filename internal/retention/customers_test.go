@@ -362,7 +362,7 @@ func TestCustomerRetentionErasesOnlyInactiveCustomers(t *testing.T) {
 	if l := h.logs.String(); strings.Count(l, "\n") != 1 || !strings.Contains(l, fmt.Sprintf("erased=%d guest_payments=1 failed=0", len(gone))) {
 		t.Errorf("log: %s", l)
 	}
-	if n := h.count(`SELECT count(*) FROM jobs`); n != 0 {
+	if n := h.count(`SELECT count(*) FROM jobs WHERE kind <> $1`, customers.JobMethodRemove); n != 0 {
 		t.Errorf("%d jobs left", n)
 	}
 	// A second pass changes nothing.

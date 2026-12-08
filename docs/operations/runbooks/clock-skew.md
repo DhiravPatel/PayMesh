@@ -1,7 +1,7 @@
 # Runbook: clock skew
 
 A PayMesh host's clock drifts. Signature schemes with timestamps (PayMesh outbound webhooks,
-Stripe/Cashfree inbound webhooks, Enterprise request signing) reject requests outside a tolerance
+Stripe inbound webhooks, Enterprise request signing) reject requests outside a tolerance
 (typically 300 s), and expiry/backoff schedules become wrong.
 
 ## Detection

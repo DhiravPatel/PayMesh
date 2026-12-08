@@ -1,15 +1,15 @@
 code: cashfree
 display_name: Cashfree Payments
-version: 0.1.1
-contract: "2.1"
+version: 0.2.0
+contract: "2.2"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a Cashfree test account.
 maturity: experimental
-# Default x-api-version. Current docs (2026-12) show 2026-01-01; response parsing in this
-# adapter targets 2023-08-01. Override per connection with setting api_version.
+# Default x-api-version. The newest is 2026-01-01; 2023-08-01 is still published and every
+# request body was checked against its OpenAPI file. Override with the setting api_version.
 provider_api_version: "2023-08-01"
 docs_url: https://www.cashfree.com/docs/api-reference/payments/latest/orders/create
-docs_reviewed_at: 2026-12-04
+docs_reviewed_at: 2026-12-08
 maintainer: core-team
 egress_hosts:
   test: [sandbox.cashfree.com]
@@ -29,7 +29,7 @@ settings_schema:
     api_version:
       type: string
       default: "2023-08-01"
-      description: Value of the x-api-version header.
+      description: Value of the x-api-version header. Keep the default unless Cashfree asks for another one.
     payment_session_mode:
       type: string
       enum: [hosted, sdk]
@@ -40,19 +40,21 @@ settings_schema:
       description: Optional URL template containing {payment_session_id}; when set, hosted mode emits a plain redirect to it.
     default_customer_phone:
       type: string
-      description: Fallback customer_phone (required by Cashfree) when the payment carries none.
+      description: Phone number sent when a payment has no valid one (Cashfree needs one). Customers who share it also share the saved cards Cashfree shows for that number, so it is better to collect the real number.
     upi_collect:
       type: string
       enum: ["true", "false"]
       default: "false"
-      description: Declare the UPI collect flow (NPCI restrictions apply).
+      description: Offer UPI collect. NPCI ended collect for most merchants; turn this on only if Cashfree confirms that you may use it.
 rate_limits:
-  # Conservative defaults until confirmed with Cashfree [Unverified].
-  create_payment: { rps: 20, burst: 40 }
-  get_payment: { rps: 20, burst: 40 }
-  create_refund: { rps: 10, burst: 20 }
-  get_refund: { rps: 20, burst: 40 }
-  cancel_pending: { rps: 10, burst: 20 }
+  # Cashfree's limits for a live account, per minute: create order 200, get payments 100, refund
+  # 100, get refund 30 [Verified 2026-12-08: https://www.cashfree.com/docs/api-reference/payments/rate-limits].
+  # The test environment allows 30 of each. Cashfree raises them on request.
+  create_payment: { rps: 3, burst: 20 }
+  get_payment: { rps: 1.5, burst: 20 }
+  create_refund: { rps: 1.5, burst: 10 }
+  get_refund: { rps: 0.5, burst: 10 }
+  cancel_pending: { rps: 1.5, burst: 10 } # not published [Unverified]
 deadlines:
   create_payment: 10s
   get_payment: 5s

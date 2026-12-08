@@ -10,20 +10,27 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 )
 
-// enforcePayMethods maps normalized method types to PayU's enforce_paymethod values
-// [Unverified].
+// enforcePayMethods maps normalized method types to PayU's enforce_paymethod categories
+// [Verified 2026-12-08, docs/payu-payment-page-customization]. EMI narrows to plans (emi.go).
 var enforcePayMethods = map[sdk.MethodType]string{
-	sdk.MethodUPI:        "upi",
+	sdk.MethodUPI:        "upi|upicc",
 	sdk.MethodCard:       "creditcard|debitcard",
 	sdk.MethodNetbanking: "netbanking",
 	sdk.MethodWallet:     "cashcard",
-	sdk.MethodEMI:        "emi",
+	sdk.MethodEMI:        emiCategory,
 }
 
-// Field length bounds applied before hashing [Unverified exact PayU limits].
+// Field length bounds [Verified 2026-12-08, reference/addl_info-payment-apis].
 const (
-	maxProductInfo = 100
-	maxFirstName   = 60
+	maxProductInfo   = 100
+	maxFirstName     = 60
+	maxFirstNameTest = 20 // the test environment takes less
+	maxLastName      = 20
+	maxEmail         = 50
+	maxPhone         = 50
+	maxAddressLine   = 100
+	maxPlace         = 50 // city, state
+	maxZip           = 20
 )
 
 // clean removes '|' (the hash separator) and control characters from a hashed field, so a
@@ -45,6 +52,62 @@ func clean(s string, limit int) string {
 	return s
 }
 
+// validEmail returns the address PayU is given, or "". An address is never shortened or cleaned:
+// that would make it somebody else's.
+func validEmail(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > maxEmail || !strings.Contains(s, "@") || clean(s, 0) != s {
+		return ""
+	}
+	return s
+}
+
+// phoneNumber returns an Indian mobile number as its 10 digits (the form of PayU's samples) and
+// any other number as given.
+func phoneNumber(s string) string {
+	s = clean(s, 0)
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
+	if len(digits) == 12 && strings.HasPrefix(digits, "91") {
+		return digits[2:]
+	}
+	if digits == "" || len(s) > maxPhone {
+		return ""
+	}
+	if len(digits) == 10 {
+		return digits
+	}
+	return s
+}
+
+// addBilling fills PayU's billing fields. Each is optional on its own and none is hashed. PayU
+// shows the country as a name ("India"), so other countries are left out.
+func addBilling(fields map[string]string, lastname string, b *sdk.Address) {
+	set := func(k, v string, limit int) {
+		if v = clean(v, limit); v != "" {
+			fields[k] = v
+		}
+	}
+	set("lastname", lastname, maxLastName)
+	if b == nil {
+		return
+	}
+	set("address1", b.Line1, maxAddressLine)
+	set("address2", b.Line2, maxAddressLine)
+	set("city", b.City, maxPlace)
+	set("state", b.State, maxPlace)
+	if len(b.PostalCode) <= maxZip {
+		set("zipcode", b.PostalCode, maxZip)
+	}
+	if strings.EqualFold(b.Country, "IN") {
+		fields["country"] = "India"
+	}
+}
+
 func validateMoney(m sdk.Money) error {
 	if err := sdk.ValidateAmount(m.Amount); err != nil {
 		return badRequest("%v", err)
@@ -56,7 +119,7 @@ func validateMoney(m sdk.Money) error {
 }
 
 // requestHash = sha512(key|txnid|amount|productinfo|firstname|email|udf1|udf2|udf3|udf4|udf5||||||SALT)
-// [Verified 2026-12].
+// [Verified 2026-12-08, docs/hashing-request-and-response].
 func requestHash(key, txnid, amount, productinfo, firstname, email string, udf [5]string, salt string) string {
 	parts := []string{key, txnid, amount, productinfo, firstname, email,
 		udf[0], udf[1], udf[2], udf[3], udf[4], "", "", "", "", "", salt}
@@ -81,27 +144,38 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 	if req.Customer != nil {
 		cust = *req.Customer
 	}
-	email := clean(cust.Email, 100)
+	email := validEmail(cust.Email)
 	if email == "" {
-		email = clean(conn.Setting("default_email", ""), 100)
+		email = validEmail(conn.Setting("default_email", ""))
 	}
 	if email == "" {
-		return sdk.PaymentObservation{}, badRequest("PayU requires a customer email (or setting default_email)")
+		return sdk.PaymentObservation{}, badRequest("PayU requires a customer email of at most %d characters (or setting default_email)", maxEmail)
 	}
-	firstname := ""
+	phone := phoneNumber(cust.Phone)
+	if phone == "" {
+		phone = phoneNumber(conn.Setting("default_phone", ""))
+	}
+	if phone == "" {
+		return sdk.PaymentObservation{}, badRequest("PayU requires a customer phone (or setting default_phone)")
+	}
+	firstLimit := maxFirstName
+	if conn.Environment != sdk.EnvLive {
+		firstLimit = maxFirstNameTest
+	}
+	firstname, lastname := "", ""
 	if f := strings.Fields(cust.Name); len(f) > 0 {
-		firstname = clean(f[0], maxFirstName)
+		firstname, lastname = clean(f[0], firstLimit), strings.Join(f[1:], " ")
 	}
 	if firstname == "" {
-		firstname = clean(conn.Setting("default_firstname", "Customer"), maxFirstName)
+		firstname, lastname = clean(conn.Setting("default_firstname", "Customer"), firstLimit), ""
 	}
 	productinfo := clean(req.Description, maxProductInfo)
 	if productinfo == "" {
 		productinfo = clean(conn.Setting("default_productinfo", "PayMesh payment"), maxProductInfo)
 	}
-	phone := clean(cust.Phone, 20)
-	if phone == "" {
-		phone = clean(conn.Setting("default_phone", ""), 20)
+	if req.Method.Type == sdk.MethodEMI && req.Method.Flow() == "cardless" &&
+		(req.BillingAddress == nil || clean(req.BillingAddress.PostalCode, 0) == "" || len(req.BillingAddress.PostalCode) > maxZip) {
+		return sdk.PaymentObservation{}, badRequest("PayU requires the billing postal code for cardless EMI")
 	}
 	amount, err := sdk.FormatDecimal(req.Amount.Amount, req.Amount.Currency)
 	if err != nil {
@@ -119,6 +193,11 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 	if conn.Setting("preflight_verify", "true") != "false" {
 		obs, found, err := a.verify(ctx, conn, "create_payment", txnid)
 		if err != nil {
+			// The preflight is a read and the payment form was not issued: nothing was charged.
+			if ae := sdk.AsAdapterError(err); ae != nil {
+				ae.NotProcessed = true
+				return sdk.PaymentObservation{}, ae
+			}
 			return sdk.PaymentObservation{}, err
 		}
 		if found {
@@ -135,6 +214,7 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		"productinfo": productinfo,
 		"firstname":   firstname,
 		"email":       email,
+		"phone":       phone,
 		"surl":        req.ReturnURL,
 		"furl":        req.ReturnURL,
 		"udf1":        udf[0],
@@ -144,10 +224,12 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		"udf5":        udf[4],
 		"hash":        requestHash(key, txnid, amount, productinfo, firstname, email, udf, salt),
 	}
-	if phone != "" {
-		fields["phone"] = phone
+	addBilling(fields, lastname, req.BillingAddress)
+	pm := enforcePayMethods[req.Method.Type]
+	if req.Method.Type == sdk.MethodEMI {
+		pm = emiEnforce(req.Method.EMI, req.Amount.Amount)
 	}
-	if pm := enforcePayMethods[req.Method.Type]; pm != "" {
+	if pm != "" {
 		fields["enforce_paymethod"] = pm
 	}
 	return sdk.PaymentObservation{

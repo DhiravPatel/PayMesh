@@ -60,6 +60,8 @@ type Details struct {
 	// ExpiresIn is the lifetime in seconds the merchant asked for (0: the method's default). It
 	// keeps confirm and review approval from stretching it.
 	ExpiresIn int `json:"expires_in,omitempty"`
+	// OffSession: a saved method is charged while the customer is not there.
+	OffSession bool `json:"off_session,omitempty"`
 }
 
 // RoutingOverride is the request's routing object.

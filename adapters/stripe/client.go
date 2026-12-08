@@ -49,7 +49,7 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, method, path st
 			Err: errors.New("stripe: cannot build request")}
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Stripe-Version", conn.Setting("api_version", defaultAPIVersion))
+	req.Header.Set("Stripe-Version", apiVersion(conn))
 	req.Header.Set("Accept", "application/json")
 	if method != http.MethodGet {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -106,20 +106,27 @@ func (a *Adapter) httpError(conn sdk.Connection, status int, h http.Header, body
 	ae := sdk.HTTPStatusError(status, code, sdk.ParseRetryAfter(h.Get("Retry-After"), conn.Now()), errors.New(summary))
 	switch {
 	case status == http.StatusConflict:
-		// A concurrent request with the same Idempotency-Key is still executing [Unverified
-		// status code; documented as "conflicts with another request"]. Outcome unknown,
-		// resend the same key later.
+		// Another request with the same Idempotency-Key is still running
+		// (https://docs.stripe.com/error-low-level, 2026-12-08). Outcome unknown, resend the same
+		// key later.
 		ae.Class, ae.ReachedProvider, ae.NotProcessed, ae.RetryableSameOp = sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, true
 	case e.Error.Type == "idempotency_error":
 		// Key reused with different parameters: the original request may have been processed,
 		// so this is not a definitive failure.
 		ae.Class, ae.ReachedProvider, ae.NotProcessed = sdk.ErrBadRequest, sdk.ReachMaybe, false
+	case status == http.StatusFailedDependency:
+		// "External Dependency Failed": a system behind Stripe failed, and nothing says that the
+		// payment did not go through before that. Outcome unknown.
+		ae.Class, ae.ReachedProvider, ae.NotProcessed, ae.RetryableSameOp = sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, idempotent
+	case customerGone(body):
+		ae.Err = fmt.Errorf("%s: %w", summary, errCustomerGone)
 	case status == http.StatusTooManyRequests:
 		ae.RetryableSameOp = true
 	case status >= 500:
 		ae.RetryableSameOp = idempotent
 	}
-	// Stripe-Should-Retry is Stripe's explicit retry hint [Unverified header semantics].
+	// Stripe-Should-Retry is Stripe's explicit retry hint: absent means undetermined
+	// (https://docs.stripe.com/error-low-level, 2026-12-08).
 	switch strings.ToLower(h.Get("Stripe-Should-Retry")) {
 	case "true":
 		ae.RetryableSameOp = true
@@ -127,6 +134,39 @@ func (a *Adapter) httpError(conn sdk.Connection, status int, h http.Header, body
 		ae.RetryableSameOp = false
 	}
 	return ae
+}
+
+// errCustomerGone marks a request refused because its Customer does not exist.
+var errCustomerGone = errors.New("customer no longer exists")
+
+// minAPIVersion is the first version in which a partial capture or a cancelled authorization no
+// longer creates a Refund object. Older versions would make PayMesh record refunds that never
+// happened (https://docs.stripe.com/changelog/basil/2025-03-31/remove-refund-from-partial-capture-and-payment-cancellation-flow).
+const minAPIVersion = "2025-03-31"
+
+// Versions from which payment_method_types is gone and allowed_payment_method_types replaces it.
+const (
+	piTypesRemoved       = "2026-08-26"
+	checkoutTypesRemoved = "2026-09-30"
+)
+
+// apiVersion returns the Stripe-Version to send. Versions start with their date, so they
+// compare as text.
+func apiVersion(conn sdk.Connection) string {
+	v := conn.Setting("api_version", defaultAPIVersion)
+	if v < minAPIVersion {
+		return defaultAPIVersion
+	}
+	return v
+}
+
+// setMethodType limits the payment to one method type.
+func setMethodType(conn sdk.Connection, form url.Values, pmType, removedIn string) {
+	if apiVersion(conn) >= removedIn {
+		form.Set("allowed_payment_method_types[0]", pmType)
+		return
+	}
+	form.Set("payment_method_types[0]", pmType)
 }
 
 // secretKey reads the API key and checks that its mode matches the connection environment, so

@@ -10,11 +10,10 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 )
 
-// subscribedEvents are the PayU webhook types the adapter can authenticate and map: payment
-// success and failure webhooks (configured in the PayU dashboard) [Unverified names]. Refund
-// webhooks are not supported: they cannot be authenticated with the documented payment reverse
-// hash, so refunds resolve by status inquiry.
-var subscribedEvents = []string{"payment_success", "payment_failure"}
+// subscribedEvents are the payment webhook events to select in the PayU dashboard
+// [Verified 2026-12-08, docs/create-a-new-webhook]. The Refund and Dispute events are JSON without
+// a hash, so they cannot be authenticated: refunds resolve by status inquiry.
+var subscribedEvents = []string{"Successful", "Failed"}
 
 // callbackFields decodes a callback/webhook body: form-encoded, or a JSON object whose values
 // are strings or numbers (numbers keep their literal text so hashes stay exact).
@@ -51,15 +50,67 @@ func callbackFields(raw []byte) (map[string]string, bool) {
 	return out, true
 }
 
-// reverseHash = sha512([additional_charges|]SALT|status||||||udf5|udf4|udf3|udf2|udf1|email|
-// firstname|productinfo|amount|txnid|key) [Verified 2026-12].
-func reverseHash(f map[string]string, salt string) string {
-	parts := []string{salt, f["status"], "", "", "", "", "", f["udf5"], f["udf4"], f["udf3"], f["udf2"], f["udf1"],
-		f["email"], f["firstname"], f["productinfo"], f["amount"], f["txnid"], f["key"]}
-	if ac := f["additional_charges"]; ac != "" {
-		parts = append([]string{ac}, parts...)
+// signedFields are the callback fields in the reverse hash.
+var signedFields = []string{"status", "udf5", "udf4", "udf3", "udf2", "udf1", "email", "firstname", "productinfo", "amount", "txnid", "key"}
+
+// reverseHashes returns the hashes PayU may have signed the callback with
+// [Verified 2026-12-08, docs/hashing-request-and-response]:
+//
+//	sha512([additionalCharges|]SALT|status[|splitInfo]||||||udf5|udf4|udf3|udf2|udf1|email|firstname|productinfo|amount|txnid|key)
+//
+// The charges (a convenience fee) are named additionalCharges in real payloads and PayU's SDKs and
+// additional_charges in the hash documentation. splitInfo also arrives on payments that are not
+// split, so its presence does not say whether it is hashed. It is nil when a signed field holds
+// the separator: the fields could then be read in more than one way.
+func reverseHashes(f map[string]string, salt string) []string {
+	for _, k := range signedFields {
+		if strings.Contains(f[k], "|") {
+			return nil
+		}
 	}
-	return sdk.SHA512Hex(strings.Join(parts, "|"))
+	tail := strings.Join([]string{"", "", "", "", "", f["udf5"], f["udf4"], f["udf3"], f["udf2"], f["udf1"],
+		f["email"], f["firstname"], f["productinfo"], f["amount"], f["txnid"], f["key"]}, "|")
+	bases := []string{salt + "|" + f["status"] + "|" + tail}
+	if si := f["splitInfo"]; si != "" {
+		bases = append(bases, salt+"|"+f["status"]+"|"+si+"|"+tail)
+	}
+	var out []string
+	for _, b := range bases {
+		out = append(out, sdk.SHA512Hex(b))
+		for _, k := range []string{"additionalCharges", "additional_charges"} {
+			if c := f[k]; c != "" && !strings.Contains(c, "|") {
+				out = append(out, sdk.SHA512Hex(c+"|"+b))
+			}
+		}
+	}
+	return out
+}
+
+// sentHashes returns the `hash` field: one hash, or {"v1": ..., "v2": ...} while the merchant
+// account has two active salts.
+func sentHashes(s string) []string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "{") {
+		var v struct{ V1, V2 string }
+		if json.Unmarshal([]byte(s), &v) != nil {
+			return nil
+		}
+		return []string{strings.ToLower(v.V1), strings.ToLower(v.V2)}
+	}
+	return []string{strings.ToLower(s)}
+}
+
+// signedHash returns the reverse hash that authenticates the callback, or "".
+func signedHash(f map[string]string, salt string) string {
+	sent := sentHashes(f["hash"])
+	for _, want := range reverseHashes(f, salt) {
+		for _, got := range sent {
+			if sdk.EqualString(want, got) {
+				return want
+			}
+		}
+	}
+	return ""
 }
 
 // VerifyWebhook authenticates a PayU callback/webhook with the reverse hash and checks that the
@@ -88,8 +139,8 @@ func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk
 	if !sdk.EqualString(f["key"], key) {
 		return sdk.VerifiedWebhook{}, sdk.ErrInvalidSignature
 	}
-	signed := reverseHash(f, salt)
-	if !sdk.EqualString(signed, strings.ToLower(strings.TrimSpace(f["hash"]))) {
+	signed := signedHash(f, salt)
+	if signed == "" {
 		return sdk.VerifiedWebhook{}, sdk.ErrInvalidSignature
 	}
 	return sdk.VerifiedWebhook{

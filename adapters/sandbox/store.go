@@ -62,6 +62,7 @@ type objData struct {
 	ThreeDS           bool            `json:"three_ds,omitempty"`
 	SaveToken         bool            `json:"save_token,omitempty"`
 	Token             string          `json:"token,omitempty"`
+	ProviderCustomer  string          `json:"provider_customer,omitempty"`
 	MandateID         string          `json:"mandate_id,omitempty"`
 	Speed             string          `json:"speed,omitempty"`
 	Reversed          bool            `json:"reversed,omitempty"`

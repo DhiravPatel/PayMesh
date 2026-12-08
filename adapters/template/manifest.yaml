@@ -5,7 +5,7 @@
 code: template
 display_name: "Template Pay"
 version: 0.1.0
-contract: "2.1"
+contract: "2.2"
 # REQ-ADP-001/003: new adapters start at experimental. Never raise this without a passing
 # `paymesh adapter test --suite full --live-test-account` report.
 maturity: experimental

@@ -335,6 +335,18 @@ type CreatePaymentRequest struct {
 	BrowserInfo       *BrowserInfo
 	MandateSetup      *MandateSetup
 	SavedMethodToken  string // provider token for this connection, if any
+	// ProviderCustomerID is the customer record at the provider on this connection: the one that
+	// holds SavedMethodToken, or, with SetupFutureUsage, the one of an earlier saved method of
+	// the same customer (empty for the first). Contract 2.2.
+	ProviderCustomerID string
+	// OffSession marks a payment with SavedMethodToken made while the customer is not there
+	// (a merchant-initiated transaction). The provider must not ask for a customer action; an
+	// issuer that insists on one is a failure with authentication_required. Contract 2.2.
+	OffSession bool
+	// BillingAddress and ShippingAddress are nil when the merchant gave none. Adapters send the
+	// parts the provider has fields for. Contract 2.2.
+	BillingAddress  *Address
+	ShippingAddress *Address
 	// SetupFutureUsage ("on_session" or "off_session") asks the provider to tokenize the method.
 	// The core routes such payments only to connections that declare Payment.SaveMethod; those
 	// return the token as PaymentObservation.SavedMethodToken once the payment is authorized or
@@ -491,12 +503,34 @@ type MethodDetails struct {
 	Wallet            string `json:"wallet,omitempty"`
 }
 
+// Address is a postal address. Any field may be empty.
+type Address struct {
+	Line1      string
+	Line2      string
+	City       string
+	State      string
+	PostalCode string
+	Country    string // ISO 3166-1 alpha-2
+}
+
+// SavedMethodRef identifies a saved method for MethodRemover.
+type SavedMethodRef struct {
+	Token              string // empty when the method was removed before and only the customer record is left
+	ProviderCustomerID string
+	// EraseCustomer also deletes the provider's customer record (ProviderCustomerID): the
+	// customer was erased in PayMesh.
+	EraseCustomer bool
+}
+
 // SavedToken is a provider/network token returned when setup_future_usage was requested.
 type SavedToken struct {
 	Token    string       `json:"-"`    // encrypted at rest by the core
 	Kind     string       `json:"kind"` // provider_token | network_token
 	Portable bool         `json:"portable"`
 	Display  TokenDisplay `json:"display"`
+	// ProviderCustomerID is the provider's customer record that holds the token, if it has such
+	// records. The core passes it back with the token. Contract 2.2.
+	ProviderCustomerID string `json:"-"`
 }
 
 // TokenDisplay is safe to show (never PAN).

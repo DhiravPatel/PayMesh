@@ -17,7 +17,7 @@ import (
 )
 
 // Fixtures in this file are synthetic, shaped after the documented Razorpay entities
-// (docs reviewed 2026-12-04); none were recorded against a Razorpay account.
+// (docs reviewed 2026-12-08); none were recorded against a Razorpay account.
 
 const (
 	testKeyID         = "rzp_test_FAKEKEY1234"
@@ -58,7 +58,7 @@ func orderJSON(id, status string) map[string]any {
 
 func paymentJSON(id, status string, extra map[string]any) map[string]any {
 	p := map[string]any{"id": id, "entity": "payment", "amount": 250000, "currency": "INR", "status": status,
-		"order_id": "order_X1", "method": "upi", "captured": status == "captured", "vpa": "someone@okbank",
+		"order_id": "order_X1", "method": "upi", "captured": status == "captured" || status == "refunded", "vpa": "someone@okbank",
 		"fee": 5900, "tax": 900, "notes": map[string]any{noteRef: attemptRef},
 		"acquirer_data": map[string]any{"rrn": "433812345678"}, "created_at": 1764842500,
 		"error_code": nil, "error_description": nil, "error_reason": nil}
@@ -84,7 +84,7 @@ func TestRegistration(t *testing.T) {
 	if m.WebhookCredential() != credWebhookSecret {
 		t.Fatalf("webhook credential = %q", m.WebhookCredential())
 	}
-	if m.DocsReviewedAt != "2026-12-04" {
+	if m.DocsReviewedAt != "2026-12-08" {
 		t.Fatalf("docs_reviewed_at = %q", m.DocsReviewedAt)
 	}
 	caps, _ := New().Capabilities(context.Background(), newConn(nil, nil))
@@ -136,11 +136,17 @@ func TestCreatePaymentCheckoutHandoff(t *testing.T) {
 				t.Fatalf("next action = %+v", na)
 			}
 			p := na.SDKHandoff.ClientPayload
-			if p["key_id"] != testKeyID || p["order_id"] != "order_X1" || p["currency"] != "INR" || p["amount"] != int64(250000) {
+			if p["key"] != testKeyID || p["order_id"] != "order_X1" || p["currency"] != "INR" || p["amount"] != int64(250000) {
 				t.Fatalf("payload = %v", p)
 			}
-			if p["method"] != checkoutMethods[m.Type] {
-				t.Fatalf("method hint = %v", p["method"])
+			// callback_url is POSTed to and skips our handler; prefill is customer data.
+			for _, k := range []string{"callback_url", "prefill", "method", "key_id"} {
+				if _, ok := p[k]; ok {
+					t.Fatalf("payload has %q", k)
+				}
+			}
+			if r, _ := p["retry"].(map[string]any); r["enabled"] != false {
+				t.Fatalf("retry = %v", p["retry"])
 			}
 			b, _ := json.Marshal(na)
 			if strings.Contains(string(b), testKeySecret) {
@@ -152,10 +158,14 @@ func TestCreatePaymentCheckoutHandoff(t *testing.T) {
 			}
 			var body map[string]any
 			_ = json.Unmarshal(calls[0].Body, &body)
-			if body["amount"] != float64(250000) || body["receipt"] != attemptRef || body["currency"] != "INR" || body["payment_capture"] != true {
+			if body["amount"] != float64(250000) || body["receipt"] != attemptRef || body["currency"] != "INR" || body["unique_receipt"] != true {
 				t.Fatalf("order body = %v", body)
 			}
-			if notes, _ := body["notes"].(map[string]any); notes[noteRef] != attemptRef {
+			if pay, _ := body["payment"].(map[string]any); pay["capture"] != "automatic" ||
+				fmt.Sprint(pay["capture_options"]) != "map[automatic_expiry_period:4320 manual_expiry_period:4320 refund_speed:normal]" {
+				t.Fatalf("capture settings = %v", body["payment"])
+			}
+			if notes, _ := body["notes"].(map[string]any); notes[noteRef] != attemptRef || notes[noteCapture] != "automatic" {
 				t.Fatalf("notes = %v", body["notes"])
 			}
 			user, pass, ok := (&http.Request{Header: calls[0].Header}).BasicAuth()
@@ -176,8 +186,11 @@ func TestCreatePaymentManualCapture(t *testing.T) {
 	}
 	var body map[string]any
 	_ = json.Unmarshal(ps.Calls()[0].Body, &body)
-	if body["payment_capture"] != false {
-		t.Fatalf("payment_capture = %v", body["payment_capture"])
+	if fmt.Sprint(body["payment"]) != "map[capture:manual capture_options:map[manual_expiry_period:4320 refund_speed:normal]]" {
+		t.Fatalf("capture settings = %v", body["payment"])
+	}
+	if notes, _ := body["notes"].(map[string]any); notes[noteCapture] != nil {
+		t.Fatalf("notes = %v", notes)
 	}
 }
 
@@ -200,7 +213,8 @@ func TestCreatePaymentS2SUPI(t *testing.T) {
 		var body map[string]any
 		_ = json.Unmarshal(ps.Calls()[1].Body, &body)
 		upi, _ := body["upi"].(map[string]any)
-		if body["order_id"] != "order_X1" || body["method"] != "upi" || upi["flow"] != "intent" {
+		if body["order_id"] != "order_X1" || body["method"] != "upi" || upi["flow"] != "intent" || body["callback_url"] != nil ||
+			body["ip"] != "203.0.113.9" || body["user_agent"] != "UA" || body["referer"] != "https://paymesh.test/" || body["description"] != "Order 42" {
 			t.Fatalf("s2s body = %v", body)
 		}
 	})
@@ -280,7 +294,17 @@ func TestCreatePaymentErrors(t *testing.T) {
 		{"bad gateway html", 502, `<html>bad gateway</html>`,
 			nil, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, "", 0},
 		{"lock conflict", 400, `{"error":{"code":"BAD_REQUEST_ERROR","description":"Request failed because another order operation is in progress"}}`,
-			nil, sdk.ErrBadRequest, sdk.ReachYes, true, codeInFlight, 0},
+			nil, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, codeInFlight, 0},
+		{"same process", 400, `{"error":{"code":"BAD_REQUEST_ERROR","description":"Another request in progress for the same process."}}`,
+			nil, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, codeInFlight, 0},
+		{"receipt not unique", 400, `{"error":{"code":"BAD_REQUEST_ERROR","description":"Order receipt should be unique.","reason":"input_validation_failed","metadata":{"order_id":"order_X0"}}}`,
+			nil, sdk.ErrBadRequest, sdk.ReachMaybe, false, codeDuplicate, 0},
+		{"server error with 400", 400, `{"error":{"code":"SERVER_ERROR","description":"We are facing some trouble"}}`,
+			nil, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, "SERVER_ERROR", 0},
+		{"gateway error with 400", 400, `{"error":{"code":"GATEWAY_ERROR","description":"Payment failed","reason":"bank_technical_error"}}`,
+			nil, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, "bank_technical_error", 0},
+		{"auth with 400", 400, `{"error":{"code":"BAD_REQUEST_ERROR","description":"Authentication failed"}}`,
+			nil, sdk.ErrAuthentication, sdk.ReachYes, true, "BAD_REQUEST_ERROR", 0},
 		{"unparseable 2xx", 200, `{"id": "order_`, nil, sdk.ErrProtocol, sdk.ReachMaybe, false, "", 0},
 	}
 	for _, c := range cases {
@@ -767,7 +791,7 @@ func TestParseWebhookEvents(t *testing.T) {
 			t.Fatalf("%s: %+v %+v", ev, o.Refund, o.RefundRef)
 		}
 	}
-	for _, ev := range []string{"payment.dispute.created", "subscription.charged", ""} {
+	for _, ev := range []string{"payment.dispute.created", "payment.dispute.new_kind", "subscription.charged", ""} {
 		o := parse(t, eventBody(ev, map[string]any{}))[0]
 		if !o.Ignored {
 			t.Fatalf("%q not ignored", ev)
@@ -790,7 +814,9 @@ func TestMoney(t *testing.T) {
 	// Razorpay amounts are integer minor units; the adapter must send them unchanged.
 	for _, m := range []sdk.Money{{Amount: 1, Currency: "INR"}, {Amount: 999999999, Currency: "INR"}} {
 		ps := testkit.NewProviderServer(t)
-		ps.Handle("POST", "/v1/orders", testkit.JSON(200, orderJSON("order_X1", "created")))
+		o := orderJSON("order_X1", "created")
+		o["amount"] = m.Amount
+		ps.Handle("POST", "/v1/orders", testkit.JSON(200, o))
 		req := createReq(sdk.PaymentMethod{Type: sdk.MethodCard})
 		req.Amount = m
 		if _, err := New().CreatePayment(context.Background(), newConn(ps, nil), req); err != nil {
@@ -903,5 +929,273 @@ func TestSettlements(t *testing.T) {
 	}
 	if r := items.Items[1]; r.Kind != sdk.TxnRefund || r.ProviderPaymentID != "pay_1" || r.Net != -1000 {
 		t.Fatalf("refund item = %+v", r)
+	}
+}
+
+// A merchant got no money from a payment Razorpay refunded before it was captured.
+func TestNeverCapturedRefundIsNotSuccess(t *testing.T) {
+	inquire := func(orderStatus string, payments ...any) sdk.PaymentObservation {
+		t.Helper()
+		ps := testkit.NewProviderServer(t)
+		ps.Handle("GET", "/v1/orders/order_X1", testkit.JSON(200, orderJSON("order_X1", orderStatus)))
+		ps.Handle("GET", "/v1/orders/order_X1/payments", testkit.JSON(200, list(payments...)))
+		obs, err := New().GetPayment(context.Background(), newConn(ps, nil), sdk.PaymentRef{ProviderOrderID: "order_X1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obs
+	}
+	auto := paymentJSON("pay_auto", "refunded", map[string]any{"captured": false, "created_at": 1764842900})
+	if obs := inquire("attempted", auto); obs.State != sdk.AttemptCancelled || obs.AmountCaptured != 0 {
+		t.Fatalf("obs = %+v", obs)
+	}
+	// The second payment of a paid order is refunded at once: no duplicate capture.
+	if obs := inquire("paid", paymentJSON("pay_1", "captured", nil), auto); obs.State != sdk.AttemptSucceeded ||
+		obs.ProviderPaymentID != "pay_1" || len(obs.DuplicateProviderPayments) != 0 {
+		t.Fatalf("obs = %+v", obs)
+	}
+	// A paid order never reads as failed or cancelled while its captured payment is not listed.
+	if obs := inquire("paid", auto); obs.State != sdk.AttemptProcessing || obs.ProviderPaymentID != "" {
+		t.Fatalf("obs = %+v", obs)
+	}
+	if rec := paymentTxn(order{}, payment{Status: "refunded", Captured: new(bool), Amount: 5}); rec.State != string(sdk.AttemptCancelled) || rec.Net != 0 {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+func TestParseWebhookAutoRefund(t *testing.T) {
+	event := func(name string, refundedAfter int64) sdk.Observation {
+		r := refundJSON("rfnd_auto", "processed")
+		r["receipt"], r["created_at"] = nil, 1764842500+refundedAfter
+		return parse(t, eventBody(name, map[string]any{"refund": map[string]any{"entity": r},
+			"payment": map[string]any{"entity": paymentJSON("pay_1", "refunded", map[string]any{"captured": false})}}))[0]
+	}
+	o := event("refund.processed", 3*86400)
+	if o.Kind != sdk.ObsPayment || o.Payment.State != sdk.AttemptCancelled || o.Payment.AmountCaptured != 0 ||
+		o.PaymentRef.ProviderReference != attemptRef || o.PaymentRef.ProviderPaymentID != "pay_1" {
+		t.Fatalf("expired authorization: %+v", o)
+	}
+	if o := event("refund.processed", 5); !o.Ignored {
+		t.Fatalf("second payment of a paid order: %+v", o)
+	}
+	if o := event("refund.failed", 3*86400); !o.Ignored {
+		t.Fatalf("failed auto-refund: %+v", o)
+	}
+}
+
+// With automatic capture "authorized" is a step Razorpay finishes by itself; with manual
+// capture it is the merchant's to capture, for three days.
+func TestAuthorizedDependsOnCaptureMethod(t *testing.T) {
+	autoNotes := map[string]any{noteRef: attemptRef, noteCapture: "automatic"}
+	o := parse(t, eventBody("payment.authorized", map[string]any{"payment": map[string]any{
+		"entity": paymentJSON("pay_1", "authorized", map[string]any{"notes": autoNotes})}}))[0]
+	if o.Payment.State != sdk.AttemptProcessing || !o.Payment.CaptureBefore.IsZero() {
+		t.Fatalf("automatic: %+v", o.Payment)
+	}
+	o = parse(t, eventBody("payment.authorized", map[string]any{"payment": map[string]any{"entity": paymentJSON("pay_1", "authorized", nil)}}))[0]
+	if o.Payment.State != sdk.AttemptAuthorized || !o.Payment.CaptureBefore.Equal(time.Unix(1764842500, 0).Add(72*time.Hour)) {
+		t.Fatalf("manual: %+v", o.Payment)
+	}
+	// The order's notes count too, and a later failed payment does not hide the authorized one.
+	ord := orderJSON("order_X1", "attempted")
+	ord["notes"] = autoNotes
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("GET", "/v1/orders/order_X1", testkit.JSON(200, ord))
+	ps.Handle("GET", "/v1/orders/order_X1/payments", testkit.JSON(200, list(
+		paymentJSON("pay_1", "authorized", nil), paymentJSON("pay_2", "failed", map[string]any{"created_at": 1764842999}))))
+	obs, err := New().GetPayment(context.Background(), newConn(ps, nil), sdk.PaymentRef{ProviderOrderID: "order_X1"})
+	if err != nil || obs.State != sdk.AttemptProcessing || obs.ProviderPaymentID != "pay_1" {
+		t.Fatalf("obs = %+v err = %v", obs, err)
+	}
+}
+
+func TestParseWebhookDisputes(t *testing.T) {
+	for _, c := range []struct {
+		status, phase string
+		want          sdk.DisputeStatus
+	}{
+		{"open", "chargeback", sdk.DisputeNeedsResponse}, {"open", "pre_arbitration", sdk.DisputeNeedsResponse},
+		{"open", "fraud", sdk.DisputeWarningNeedsResponse}, {"open", "retrieval", sdk.DisputeWarningNeedsResponse},
+		{"under_review", "chargeback", sdk.DisputeUnderReview}, {"won", "chargeback", sdk.DisputeWon},
+		{"lost", "chargeback", sdk.DisputeLost}, {"closed", "fraud", sdk.DisputeWarningClosed},
+	} {
+		o := parse(t, eventBody("payment.dispute.created", map[string]any{
+			"payment": map[string]any{"entity": paymentJSON("pay_1", "captured", nil)},
+			"dispute": map[string]any{"entity": map[string]any{"id": "disp_1", "payment_id": "pay_1", "amount": 39000, "currency": "INR",
+				"reason_code": "processed_invalid_expired_card", "respond_by": 1590431400, "status": c.status, "phase": c.phase}}}))[0]
+		if o.Kind != sdk.ObsDispute || o.Dispute.Status != c.want || o.Dispute.Amount.Amount != 39000 ||
+			o.Dispute.Payment.ProviderReference != attemptRef || !o.Dispute.EvidenceDueBy.Equal(time.Unix(1590431400, 0)) {
+			t.Fatalf("%s/%s: %+v", c.status, c.phase, o.Dispute)
+		}
+	}
+}
+
+// A refund answer that does not prove "not refunded" must not be definitive.
+func TestCreateRefundAmbiguousAnswers(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		desc   string
+	}{
+		{409, "Another request with the same idempotency key is still in progress"},
+		{409, "Different request with the same idempotency key has already been processed"},
+		{400, "Refund has already been processed"},
+		{400, "Request failed because another refund operation is in progress"},
+	} {
+		ps := testkit.NewProviderServer(t)
+		ps.Handle("POST", "/v1/payments/pay_1/refund", testkit.JSON(c.status, map[string]any{"error": map[string]any{"code": "BAD_REQUEST_ERROR", "description": c.desc}}))
+		_, err := New().CreateRefund(context.Background(), newConn(ps, nil), sdk.CreateRefundRequest{
+			ProviderReference: refundRef, Payment: sdk.PaymentRef{ProviderPaymentID: "pay_1"}, Amount: sdk.Money{Amount: 1000, Currency: "INR"}})
+		if ae := sdk.AsAdapterError(err); ae == nil || ae.Definitive() || ae.ReachedProvider != sdk.ReachMaybe {
+			t.Fatalf("%d %s: %+v", c.status, c.desc, ae)
+		}
+	}
+}
+
+// The order create is idempotent (unique_receipt): strong, and a resend sends the same bytes.
+func TestCreatePaymentIdempotent(t *testing.T) {
+	caps, _ := New().Capabilities(context.Background(), newConn(nil, nil))
+	s2s, _ := New().Capabilities(context.Background(), newConn(nil, map[string]string{"upi_s2s": "true"}))
+	if caps.Idempotency.CreatePayment != sdk.IdempotencyStrong || s2s.Idempotency.CreatePayment != sdk.IdempotencyWeak {
+		t.Fatalf("idempotency = %s, s2s %s", caps.Idempotency.CreatePayment, s2s.Idempotency.CreatePayment)
+	}
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("POST", "/v1/orders", testkit.JSON(200, orderJSON("order_X1", "created")))
+	req := createReq(sdk.PaymentMethod{Type: sdk.MethodCard})
+	req.Metadata, req.ExpiresAt = map[string]string{"b": "2", "a": "1", "c": "3"}, t0.Add(time.Hour)
+	clock := testkit.NewFakeClock(t0)
+	conn := testkit.Conn(sdk.EnvTest, creds(), nil, ps.Client(), clock)
+	for range 2 {
+		if _, err := New().CreatePayment(context.Background(), conn, req); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(time.Minute)
+	}
+	if c := ps.Calls(); string(c[0].Body) != string(c[1].Body) {
+		t.Fatalf("resend differs:\n%s\n%s", c[0].Body, c[1].Body)
+	}
+	// The same receipt with another amount is never handed to the customer.
+	req.Amount.Amount = 1
+	if _, err := New().CreatePayment(context.Background(), conn, req); err == nil || sdk.AsAdapterError(err).Definitive() {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// When the create response was lost, the status inquiry hands the still payable order over.
+func TestGetPaymentRebuildsLostHandoff(t *testing.T) {
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("GET", "/v1/orders", testkit.JSON(200, list(orderJSON("order_X1", "created"))))
+	ps.Handle("GET", "/v1/orders/order_X1", testkit.JSON(200, orderJSON("order_X1", "created")))
+	ps.Handle("GET", "/v1/orders/order_X1/payments", testkit.JSON(200, list()))
+	obs, err := New().GetPayment(context.Background(), newConn(ps, nil), sdk.PaymentRef{ProviderReference: attemptRef})
+	if err != nil || obs.State != sdk.AttemptRequiresAction || obs.NextAction == nil {
+		t.Fatalf("obs = %+v err = %v", obs, err)
+	}
+	p := obs.NextAction.SDKHandoff.ClientPayload
+	if p["key"] != testKeyID || p["order_id"] != "order_X1" || fmt.Sprint(p["notes"]) != "map["+noteRef+":"+attemptRef+"]" {
+		t.Fatalf("payload = %v", p)
+	}
+	// Once the order id is known the customer has the next action: polls leave it alone.
+	obs, err = New().GetPayment(context.Background(), newConn(ps, nil), sdk.PaymentRef{ProviderReference: attemptRef, ProviderOrderID: "order_X1"})
+	if err != nil || obs.NextAction != nil {
+		t.Fatalf("obs = %+v err = %v", obs, err)
+	}
+	// Two orders with one receipt (possible before unique_receipt): the paid one counts.
+	two := testkit.NewProviderServer(t)
+	two.Handle("GET", "/v1/orders", testkit.JSON(200, list(orderJSON("order_X1", "created"), orderJSON("order_X2", "paid"))))
+	two.Handle("GET", "/v1/orders/order_X2/payments", testkit.JSON(200, list(paymentJSON("pay_1", "captured", nil))))
+	if obs, err = New().GetPayment(context.Background(), newConn(two, nil), sdk.PaymentRef{ProviderReference: attemptRef}); err != nil || obs.State != sdk.AttemptSucceeded {
+		t.Fatalf("obs = %+v err = %v", obs, err)
+	}
+}
+
+func TestCheckoutDisplayConfig(t *testing.T) {
+	for _, c := range []struct {
+		m    sdk.PaymentMethod
+		want string
+	}{
+		{sdk.PaymentMethod{Type: sdk.MethodUPI}, `[{"method":"upi"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodCard}, `[{"method":"card"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodNetbanking, Netbanking: &sdk.NetbankingMethod{BankCode: "HDFC"}}, `[{"banks":["HDFC"],"method":"netbanking"},{"method":"netbanking"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodNetbanking, Netbanking: &sdk.NetbankingMethod{BankCode: "PUNB"}}, `[{"banks":["PUNB_R"],"method":"netbanking"},{"method":"netbanking"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodNetbanking, Netbanking: &sdk.NetbankingMethod{BankCode: "ZZZZ"}}, `[{"method":"netbanking"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodWallet, Wallet: &sdk.WalletMethod{Provider: "mobikwik"}}, `[{"method":"wallet","wallets":["mobikwik"]},{"method":"wallet"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodWallet, Wallet: &sdk.WalletMethod{Provider: "paytm"}}, `[{"method":"wallet"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodEMI, EMI: &sdk.EMIMethod{Kind: "card", BankCode: "HDFC", TenureMonths: 6}}, `[{"issuers":["HDFC"],"method":"emi"},{"method":"emi"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodEMI, EMI: &sdk.EMIMethod{Kind: "cardless", BankCode: "ICIC"}}, `[{"method":"cardless_emi","providers":["icic"]},{"method":"cardless_emi"}]`},
+		{sdk.PaymentMethod{Type: sdk.MethodPaylater}, `[{"method":"paylater"}]`},
+	} {
+		d := displayConfig(c.m)["display"].(map[string]any)
+		b, _ := json.Marshal(d["blocks"].(map[string]any)["paymesh"].(map[string]any)["instruments"])
+		if string(b) != c.want || fmt.Sprint(d["preferences"]) != "map[show_default_blocks:false]" {
+			t.Errorf("%+v: %s", c.m, b)
+		}
+	}
+	opts := checkoutOptions(newConn(nil, map[string]string{"checkout_name": "Shop"}), testKeyID, order{ID: "o"}, nil, sdk.PaymentMethod{}, "#42 - tea", t0.Add(10*time.Minute))
+	if opts["description"] != "42 - tea" || opts["timeout"] != int64(600) || opts["name"] != "Shop" || opts["config"] != nil {
+		t.Fatalf("opts = %v", opts)
+	}
+}
+
+// Razorpay rejects the order when a note holds an emoji or a script tag.
+func TestOrderNotesAreSafe(t *testing.T) {
+	n := orderNotes("ref", "", sdk.CaptureManual, map[string]string{"gift": "for you \U0001F381!", "x": "<script>1</script>", "\u2764\ufe0f": "heart",
+		"hindi": "\u0928\u092e\u0938\u094d\u0924\u0947", noteRef: "forged", "only": "\U0001F381"})
+	if len(n) != 3 || n["gift"] != "for you !" || n["hindi"] != "\u0928\u092e\u0938\u094d\u0924\u0947" || n[noteRef] != "ref" {
+		t.Fatalf("notes = %q", n)
+	}
+	if d := upiDescription("Order #42: 2 x Caf\u00e9 & more, " + strings.Repeat("y", 60)); len(d) > 49 || !strings.HasPrefix(d, "Order 42 2 x Caf more") {
+		t.Fatalf("description = %q", d)
+	}
+}
+
+func TestS2SUPIFallbackAndDecline(t *testing.T) {
+	settings := map[string]string{"upi_s2s": "true", "upi_collect": "true"}
+	intent := createReq(sdk.PaymentMethod{Type: sdk.MethodUPI, UPI: &sdk.UPIMethod{Flow: "intent"}})
+	for name, mut := range map[string]func(*sdk.CreatePaymentRequest){
+		"no customer": func(r *sdk.CreatePaymentRequest) { r.Customer = nil },
+		"no browser":  func(r *sdk.CreatePaymentRequest) { r.BrowserInfo = nil },
+	} {
+		ps := testkit.NewProviderServer(t)
+		ps.Handle("POST", "/v1/orders", testkit.JSON(200, orderJSON("order_X1", "created")))
+		req := intent
+		mut(&req)
+		obs, err := New().CreatePayment(context.Background(), newConn(ps, settings), req)
+		if err != nil || obs.NextAction == nil || obs.NextAction.Type != sdk.NextActionSDKHandoff {
+			t.Fatalf("%s: obs = %+v err = %v", name, obs, err)
+		}
+	}
+	collect := createReq(sdk.PaymentMethod{Type: sdk.MethodUPI, UPI: &sdk.UPIMethod{Flow: "collect", VPA: "payer@okbank"}})
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("POST", "/v1/orders", testkit.JSON(200, orderJSON("order_X1", "created")))
+	ps.Handle("POST", "/v1/payments/create/upi", testkit.JSON(400, map[string]any{"error": map[string]any{"code": "BAD_REQUEST_ERROR",
+		"description": "payer@okbank is not a UPI ID", "source": "customer", "reason": "invalid_vpa"}}))
+	obs, err := New().CreatePayment(context.Background(), newConn(ps, settings), collect)
+	if err != nil || obs.State != sdk.AttemptFailed || obs.Failure.Code != sdk.FailUPIVPAInvalid || obs.ProviderOrderID != "order_X1" {
+		t.Fatalf("obs = %+v err = %v", obs, err)
+	}
+	// A problem of the connection stays an error, and its text carries no UPI ID.
+	ps = testkit.NewProviderServer(t)
+	ps.Handle("POST", "/v1/orders", testkit.JSON(200, orderJSON("order_X1", "created")))
+	ps.Handle("POST", "/v1/payments/create/upi", testkit.JSON(400, map[string]any{"error": map[string]any{"code": "BAD_REQUEST_ERROR",
+		"description": "collect to payer@okbank is off", "reason": "upi_collect_not_enabled"}}))
+	if _, err = New().CreatePayment(context.Background(), newConn(ps, settings), collect); err == nil || !sdk.AsAdapterError(err).Definitive() ||
+		strings.Contains(err.Error(), "okbank") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// With a fee that the customer pays on top, the captured amount stays the order amount.
+func TestCapturedNeverAboveOrder(t *testing.T) {
+	amount, _ := json.Marshal(orderJSON("order_X1", "paid")["amount"])
+	var want int64
+	if err := json.Unmarshal(amount, &want); err != nil || want == 0 {
+		t.Fatalf("fixture amount %s: %v", amount, err)
+	}
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("GET", "/v1/orders/order_X1", testkit.JSON(200, orderJSON("order_X1", "paid")))
+	ps.Handle("GET", "/v1/orders/order_X1/payments", testkit.JSON(200, list(paymentJSON("pay_1", "captured", map[string]any{"amount": want + 5900}))))
+	obs, err := New().GetPayment(context.Background(), newConn(ps, nil), sdk.PaymentRef{ProviderOrderID: "order_X1"})
+	if err != nil || obs.State != sdk.AttemptSucceeded || obs.AmountCaptured != want {
+		t.Fatalf("obs = %+v err=%v", obs, err)
 	}
 }

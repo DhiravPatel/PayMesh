@@ -5,7 +5,8 @@
 //   - card sdk / wallets / international APMs: create an unconfirmed PaymentIntent and hand
 //     the client_secret to Stripe.js (next_action sdk_handoff);
 //   - card token: create and confirm a PaymentIntent server-side with a PaymentMethod ID;
-//   - card hosted: create a Checkout Session and redirect the customer to its URL.
+//   - card hosted: create a Checkout Session and redirect the customer to its URL;
+//   - saved cards: see saved.go.
 //
 // Every POST carries an Idempotency-Key derived from the PayMesh operation ID, so the core
 // resolves lost responses by idempotent replay (Status.ByProviderReference is false: the
@@ -28,11 +29,12 @@ const Code = "stripe"
 
 const (
 	baseURL           = "https://api.stripe.com"
-	defaultAPIVersion = "2024-06-20"
-	// idempotencyKeyMaxLen is Stripe's documented key limit [Verified 2026-12].
+	defaultAPIVersion = "2026-07-29.dahlia"
+	// idempotencyKeyMaxLen is Stripe's key limit (https://docs.stripe.com/api/idempotent_requests).
 	idempotencyKeyMaxLen = 255
-	// referenceMaxLen: metadata values are limited to 500 characters [Unverified].
-	referenceMaxLen = 500
+	// metaValueMaxLen is the longest metadata value (https://docs.stripe.com/metadata).
+	metaValueMaxLen = 500
+	referenceMaxLen = metaValueMaxLen
 	maxBody         = 4 << 20
 
 	credSecretKey      = "secret_key"
@@ -74,6 +76,7 @@ var (
 	_ sdk.TransactionLister  = (*Adapter)(nil)
 	_ sdk.SettlementReporter = (*Adapter)(nil)
 	_ sdk.HealthProber       = (*Adapter)(nil)
+	_ sdk.MethodRemover      = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -103,7 +106,7 @@ func (a *Adapter) Capabilities(_ context.Context, _ sdk.Connection) (sdk.Capabil
 		Currencies: append([]string(nil), currencies...),
 		Payment: sdk.PaymentCaps{
 			ManualCapture: true, PartialCapture: true, MultipleCapture: false, Void: true,
-			CancelPending: false, ThreeDS: true, SaveMethod: false,
+			CancelPending: false, ThreeDS: true, SaveMethod: true,
 			ProviderReferenceMaxLen: referenceMaxLen,
 		},
 		Refund: sdk.RefundCaps{Supported: true, Partial: true, Multiple: true, Instant: false,

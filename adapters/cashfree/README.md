@@ -1,49 +1,130 @@
-# Cashfree Payments PG adapter (`cashfree`)
+# Cashfree Payments adapter (`cashfree`)
 
-Maturity: **experimental**. No Cashfree test account was used to build or verify this adapter;
-all fixtures in the tests are synthetic, shaped after the documented entities. Per REQ-ADP-001/003
-nothing here may be promoted until a conformance report against a Cashfree test account exists.
+Maturity: **experimental**. The adapter was checked against Cashfree's official docs, OpenAPI files
+and server SDK on 2026-12-08. No Cashfree account was used, so all test fixtures are synthetic
+(REQ-ADP-001/003).
 
-Status markers: **[Verified 2026-12]** = checked against official Cashfree docs on 2026-12-04
-(URL given); **[Unverified]** = from the PayMesh spec or prior knowledge, must be confirmed
-against current docs and a test account.
+**[Verified]** means read in an official source on 2026-12-08. **[Unverified]** means only a real
+account can tell.
 
-## Provider research record (spec 11.1)
+## How it works
 
-| Item | Record |
+1. PayMesh creates an order (`POST /pg/orders`) with `order_id` = the attempt ID.
+2. The customer pays in Cashfree's checkout, opened by the Cashfree JS SDK with the
+   `payment_session_id`. Cashfree has no plain checkout URL; `hosted_checkout_url` lets you use your
+   own page for it.
+3. A webhook or a status inquiry (`GET` order and its payments) gives the result.
+
+API version: header `x-api-version: 2023-08-01` (setting `api_version`). The newest is 2026-01-01.
+Webhooks of versions 2023-08-01, 2025-01-01 and 2026-01-01 are understood.
+
+## Capabilities
+
+| Feature | Support |
 |---|---|
-| Official docs URL(s) and review date | Reviewed 2026-12-04: https://www.cashfree.com/docs/api-reference/payments/latest/orders/create, .../payments/get-payments-for-an-order, .../refunds/create, .../refunds/webhooks.md, https://www.cashfree.com/docs/api-reference/payments/previous/v2023-08-01/payments/webhooks.md, https://www.cashfree.com/docs/payments/online/webhooks/signature-verification, https://www.cashfree.com/docs/api-reference/payments/errors.md |
-| API version(s) pinned | `x-api-version` header, default **2023-08-01**, overridable per connection with setting `api_version`. The current docs show **2026-01-01** [Verified 2026-12]; response parsing in this adapter targets the 2023-08-01 shapes (e.g. string `cf_payment_id`, object `refund_speed`), with lenient decoding of numeric IDs. Moving the default requires re-checking every entity. |
-| Authentication scheme | Headers `x-client-id` + `x-client-secret` (+ `x-api-version`) [Verified 2026-12]. Hosts: test `sandbox.cashfree.com`, live `api.cashfree.com`, base path `/pg` [Verified 2026-12]. |
-| Test environment and how to get access | Sandbox via Cashfree merchant dashboard test keys [Unverified]. |
-| Merchant eligibility | Indian businesses [Unverified]; adapter declares INR / IN only. |
-| Methods and flows | Checkout offers cc, dc, nb, upi, paylater, cardlessemi, banktransfer via `order_meta.payment_methods` [Verified 2026-12 option names]; `app` (wallets) and `ccemi`/`dcemi` filters [Unverified]. UPI collect declared only with setting `upi_collect=true` (NPCI restrictions, spec 10.2.4). |
-| Create-payment model | `POST /pg/orders` → `payment_session_id` [Verified 2026-12]. Next action depends on setting `payment_session_mode` (default `hosted`): `sdk` → `sdk_handoff {provider: cashfree, client_payload: {payment_session_id, mode: sandbox|production}}`; `hosted` → `redirect` GET to setting `hosted_checkout_url` (a template containing `{payment_session_id}`) when configured, otherwise `sdk_handoff` with `redirect_target: "_self"`. **Concern:** Cashfree documents no plain hosted-checkout URL built from a session ID; its "redirect" checkout is opened by the JS SDK (`cashfree.checkout({paymentSessionId, redirectTarget: "_self"})`) [Verified 2026-12 via search of the checkout docs]. A server-side redirect is therefore only possible with a merchant-supplied template. Required `customer_details.customer_id` (3–50 alphanumeric; derived from Customer.ID or a hash of the reference) and `customer_phone` (Customer.Phone, else setting `default_customer_phone`, else the request is rejected before any call) [Verified 2026-12]. `return_url` ≤ 250 chars; `notify_url` must be HTTPS ≤ 250 chars [Verified 2026-12]. `order_expiry_time` ISO 8601 [Verified 2026-12]. |
-| Merchant reference field | `order_id` = ProviderReference: 3–45 chars, alphanumeric, `_` and `-` [Verified 2026-12]. Attempt IDs (30 chars) fit. `order_tags.paymesh_attempt` carries the attempt ID [tags Unverified as accepted free-form]. |
-| Idempotency mechanism | `order_id` uniqueness: duplicate → 409 `order_already_exists` [Verified 2026-12] → declared **weak**; the adapter maps 409/duplicate codes to `ReachMaybe`, not definitive, so the core resolves via status inquiry. An optional `x-idempotency-key` (UUID) header exists on create order and create refund [Verified 2026-12]; the adapter sends a deterministic UUID-shaped key (SHA-256 of operation key + reference) as defence in depth but does not claim `strong` because the replay semantics (returns original result?) and validity window are [Unverified]. 422 `idempotency_error` = key reused with a different body [Verified 2026-12]. |
-| Status inquiry | `GET /pg/orders/{order_id}` + `GET /pg/orders/{order_id}/payments` [Verified 2026-12 for payments listing]; because `order_id` is our reference, lookup by reference is native (lost create responses resolve directly). 404 → `NotFound` observation. Visibility delay unknown; declared 60 s [Unverified]. |
-| Status vocabulary | Order: `ACTIVE`→requires_action (refined by payments), `PAID`→succeeded, `EXPIRED`→expired, `TERMINATED`→cancelled, `TERMINATION_REQUESTED`→processing [statuses Verified 2026-12]. Payment: `SUCCESS`→succeeded, `NOT_ATTEMPTED`→requires_action, `PENDING`→processing, `FAILED`→failed (error map), `USER_DROPPED`→failed (`cancelled`), `CANCELLED`→failed (`cancelled`), `VOID`→cancelled [statuses Verified 2026-12; mapping is a PayMesh decision]. Precedence: any SUCCESS payment → succeeded (extra SUCCESS payments → `DuplicateProviderPayments`); otherwise a non-ACTIVE order status decides; an ACTIVE order follows its latest payment by `payment_time`. Refund: `SUCCESS`→succeeded, `PENDING`/`PENDING_APPROVAL`/`ONHOLD`→processing, `CANCELLED`/`REJECTED`→failed [Verified 2026-12]; `FAILED`→failed [Unverified, spec 07 §7.1.4]. |
-| Error codes → normalized mapping | Payment failures use `error_details.error_code` (+ `payment_group` overrides). Only `TRANSACTION_DECLINED` is confirmed in the docs [Verified 2026-12]; the full list is a downloadable spreadsheet that was not reviewed. `INSUFFICIENT_FUNDS`, `AUTHENTICATION_FAILED`, `AUTHENTICATION_ERROR`, `INVALID_VPA`, `TRANSACTION_TIMEOUT`, `BANK_UNAVAILABLE`, `RISK_REJECTED`, `PAYMENT_METHOD_UNSUPPORTED`, `CARD_EXPIRED`, `INVALID_CVV`, `LIMIT_EXCEEDED`, `USER_DROPPED`, `PAYMENT_FAILED` are mapped defensively [Unverified — may not exist]. Unmapped → `unknown`. API errors: envelope `{message, code, type}`; HTTP 400/401/404/409/422/429/500/502 with types invalid_request_error, authentication_error, idempotency_error, rate_limit_error, api_error [Verified 2026-12]; `ProviderCode` = `code`. |
-| Webhook events, signature, retry, event ID, ordering | `x-webhook-signature` = Base64(HMAC-SHA256(signedPayload, client secret)), `x-webhook-timestamp` header [Verified 2026-12]. **Separator inconsistency** [Verified 2026-12]: the pseudocode shows `$timestamp.$payload`, but all official code samples (Go `ts + rawBody`, Node `timestamp + rawBody`, PHP `$timestamp . $rawBody` where `.` is concatenation) use **no separator**. The adapter treats `timestamp + body` as the primary form and also accepts `timestamp + "." + body` only because of the inconsistency — remove the second form once a real sandbox webhook confirms the scheme (Dev Studio has a webhook verification tool). Timestamp unit (seconds vs ms) [Unverified]: values > 1e12 are read as ms. Replay window 5 min is a PayMesh choice (docs give none) [Verified 2026-12 that docs give none]. No documented event ID: dedupe key = SHA-256 of the raw body; the `x-webhook-id` header [Unverified] is unsigned and only recorded as the provider event id. Events mapped: `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_USER_DROPPED_WEBHOOK` (payload `data.order`, `data.payment`, `data.error_details`, `event_time`, `type`) [Verified 2026-12, v2023-08-01 page]; `REFUND_STATUS_WEBHOOK` and `AUTO_REFUND_STATUS_WEBHOOK` (`data.refund`) [Verified 2026-12]; `PAYMENT_CHARGES_WEBHOOK`, settlement and dispute webhooks are ignored. Retry policy and ordering [Unverified]. Webhooks must be verified over the raw body (JSON re-encoding breaks decimals like `170.00`) [Verified 2026-12]. |
-| Refund API | `POST /pg/orders/{order_id}/refunds` with `refund_amount` (decimal), `refund_id` (3–40 chars, "alphanumeric" — acceptance of `_` in `rfd_...` references is [Unverified]), `refund_note` (3–100; sandbox treats SUCCESS/FAILED/PENDING/ACTIVE as simulation triggers), `refund_speed` STANDARD/INSTANT; refunds only within six months [Verified 2026-12]. `GET /pg/orders/{order_id}/refunds/{refund_id}` [Unverified path]. Partial and multiple [Unverified]. `refund_type` PAYMENT_AUTO_REFUND / UNRECONCILED_AUTO_REFUND → `origin = provider_auto` [Verified 2026-12 values]. |
-| Capture/void semantics | Pre-auth exists (`authorize_only`, `is_captured`) [Unverified]; not implemented. Order termination: `PATCH /pg/orders/{order_id}` `{"order_status":"TERMINATED"}` used for `CancelPending` [Unverified endpoint/body]. |
-| Mandates/recurring | Subscriptions / UPI AutoPay / eNACH products exist [Unverified]; not implemented. |
-| Settlement and transaction report APIs | Settlements and recon APIs exist [Unverified]; not implemented (no `SettlementReporter`/`TransactionLister`). |
-| Rate limits | 429 `rate_limit_error`; wait from `x-ratelimit-retry` seconds [Verified 2026-12], falling back to `Retry-After`. Limits themselves [Unverified]; manifest declares conservative buckets. |
-| Amount format | Decimal major units, up to two decimals, minimum 1 [Verified 2026-12]. Sent as an exact JSON number built with `sdk.FormatDecimal`; every amount read back is decoded as `json.Number` and parsed with `sdk.ParseDecimal` (never float). |
-| Known edge cases | `cf_payment_id` changed from number to string in 2023-08-01 [Verified 2026-12] (decoded leniently); webhook `error_details` sit beside, not inside, `payment`; a failed payment does not fail an ACTIVE order (customer can retry) — the adapter reports the latest payment's state and relies on the core's late-success rule. |
-| Terms restricting third-party platforms | Not reviewed [Unverified]. |
+| Methods | UPI (intent, QR; collect with `upi_collect`), card, netbanking, wallet, EMI (card, cardless), pay later |
+| Currency, country | INR, India. Smallest payment INR 1.00 |
+| Capture | Automatic only. Pre-authorisation is not supported, see below |
+| Cancel a pending payment | Yes, by terminating the order |
+| Refunds | Partial, several, instant; within six months |
+| Disputes | Read from webhooks |
+| Saved cards, mandates | No, see below |
+| Settlement reports | No |
+| Request 3-D Secure | No: the checkout always runs it by itself |
+| Idempotency | Payment and refund: strong (`x-idempotency-key`, and `order_id`/`refund_id` are unique). Cancel: weak |
 
-## Capabilities declared
+## What is sent
 
-Methods (all `experimental`): upi (intent, qr; collect only when enabled), card (hosted, sdk),
-netbanking (redirect), wallet (redirect), emi (card, cardless), paylater. INR / IN. ThreeDS
-not declared: 3DS/AFA runs inside Cashfree checkout on its own and the order API has no
-per-payment request for it, so `RequestThreeDS` (contract 2.1) cannot be honoured.
-CancelPending (order termination). Refunds: partial, multiple, instant,
-status inquiry, 180-day window. Webhooks: `hmac-sha256-ts-body-base64`, timestamp, 5-minute
-replay window, no event ID. Idempotency: create payment weak, refund weak, void/cancel weak.
-Status by reference (native), not by provider ID. Sandbox.
+| Field | Content |
+|---|---|
+| `order_id`, `order_amount`, `order_currency` | Attempt ID, amount in rupees with two decimals |
+| `customer_details` | `customer_id` (letters and digits of the PayMesh customer ID, or a hash), phone (required), e-mail and name |
+| `order_meta` | `return_url`, `notify_url`, `payment_methods` (only the chosen method; for EMI the chosen kind) |
+| `order_expiry_time` | Expiry of the payment. If Cashfree refuses it, the order is made with 20 minutes more |
+| `order_note`, `order_tags` | Description; attempt ID |
+| Refund | `refund_id`, `refund_amount`, `refund_speed`, `refund_note` |
 
-Optional interfaces: `Canceller`, `HealthProber`. Not implemented: `Capturer`, `Voider`,
-`MandateProvider`, `SettlementReporter`, `TransactionLister`, `DisputeProvider`.
+Optional values that Cashfree would reject (a name under 3 characters, a bad e-mail address, a URL
+over 250 characters) are left out, so they cannot lose a sale.
+
+Not sent, because the order API has no field for it: addresses, statement text, EMI bank and
+tenure. The customer picks the bank and tenure in the checkout. Card payments allow the options
+`cc` and `dc`; prepaid (`ppc`) and corporate (`ccc`) cards are separate Cashfree options and are not
+requested.
+
+## What you must set up
+
+1. Copy the App ID and secret key from **Payment Gateway > Developers > API Keys**. The secret key
+   also signs the webhooks.
+2. Whitelist the domain that opens the checkout (**Developers > Whitelisting**). Cashfree blocks
+   every other domain in live mode.
+3. Add the PayMesh webhook URL under **Developers > Webhooks** for these events: Success Payment,
+   Failed Payment, User Dropped Payment, Refund, and the Dispute events.
+4. Collect the customer's phone number. Cashfree needs one for every order. With
+   `default_customer_phone` all customers without a number share it, and Cashfree ties saved cards
+   to the phone number.
+5. Do not switch on pre-authorisation for the account. If you do, a blocked card payment stays
+   `processing` until you capture or void it at Cashfree. Payment webhooks have no field for this;
+   PayMesh goes by the text `PRE_AUTH` in their message [Unverified].
+
+## Status mapping
+
+| Cashfree | PayMesh |
+|---|---|
+| Order `ACTIVE` without payments | `requires_action` |
+| Payment `SUCCESS`, or order `PAID` | `succeeded` |
+| Payment `PENDING`, `FLAGGED` (under review), order `TERMINATION_REQUESTED` | `processing` |
+| Payment `FAILED`, `USER_DROPPED`, `CANCELLED` (confirmed too late, money sent back) | `failed` |
+| Order `EXPIRED` | `expired`, but `processing` while a payment is still running (up to the account's transaction time limit, at most 24 hours) |
+| Order `TERMINATED`, payment `VOID` | `cancelled` |
+| Refund `SUCCESS` / `PENDING`, `PENDING_APPROVAL`, `ONHOLD` / `CANCELLED`, `REJECTED` | `succeeded` / `processing` / `failed` |
+
+- A customer can try again on the same order after a failure. PayMesh then records a late success.
+- The captured amount is never more than the order. A service fee that Cashfree adds for the
+  customer is not part of the payment. With a Cashfree offer the customer pays less, and that lower
+  amount is recorded.
+- Failure codes follow Cashfree's
+  [payment error list](https://gocashassets.s3.ap-south-1.amazonaws.com/repostmancollection/Error+List.xlsx).
+  Unknown ones become `unknown`.
+
+## Webhooks
+
+- Signature: `x-webhook-signature` = Base64(HMAC-SHA256(`x-webhook-timestamp` + raw body, secret
+  key)), without a separator [Verified: official Node SDK and docs samples].
+- Accepted for 24 hours: Cashfree retries after 2, 10 and 30 minutes by default, and up to 10 times
+  with your own policy. A repeated body is processed once.
+- Handled: `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_USER_DROPPED_WEBHOOK`,
+  `REFUND_STATUS_WEBHOOK`, `DISPUTE_CREATED`, `DISPUTE_UPDATED`, `DISPUTE_CLOSED`.
+- `AUTO_REFUND_STATUS_WEBHOOK` is ignored. Cashfree documents it for payments that did not pay the
+  order, such as a second payment.
+- Refund webhooks do not cover every status, so PayMesh also polls.
+
+## Why saved cards are not offered
+
+Cashfree's checkout saves cards by phone number, shows them after an OTP, and gives the merchant no
+token. To charge a saved card (`instrument_id`), PayMesh would have to call the Order Pay API with
+server-to-server cards enabled. Cashfree asks for a PCI DSS certificate for that, and the customer
+must still enter an OTP. PayMesh stays out of PCI scope, so `SaveMethod` is not declared. Sources:
+[token vault](https://www.cashfree.com/docs/payments/features/token-vault),
+[Order Pay](https://www.cashfree.com/docs/api-reference/payments/latest/payments/order-pay).
+
+## Still [Unverified]
+
+- The shortest and longest `order_expiry_time` the API takes (the dashboard says 5 minutes to 30 days).
+- How long an idempotency key is kept.
+- Whether a retried webhook gets a new timestamp, and how soon a new order is visible to an inquiry
+  (60 seconds assumed).
+- Whether `refund_id` may contain `_` in every case. The docs say "alphanumeric", but their own
+  example is `refund_00912`.
+- What Cashfree does when `payment_methods` names a method the account does not have.
+
+## Sources
+
+Below `https://www.cashfree.com/docs/`: `api-reference/payments/previous/v2023-08-01/orders/create`,
+`api-reference/payments/latest/orders/terminate-order`,
+`api-reference/payments/latest/payments/get-payments-for-an-order`,
+`api-reference/payments/latest/payments/webhooks`, `api-reference/payments/latest/refunds/create-refund`,
+`api-reference/payments/latest/refunds/webhooks`, `api-reference/payments/latest/disputes/dispute-webhooks`,
+`api-reference/payments/errors`, `api-reference/payments/rate-limits`,
+`payments/online/resources/payment-lifecycle`, `payments/online/webhooks/signature-verification`,
+`payments/online/go-live/whitelist`, `payments/features/pre-authorisation`.

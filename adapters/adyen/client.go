@@ -25,7 +25,8 @@ type apiError struct {
 // livePrefixRe guards the host name built from a merchant setting (no host injection).
 var livePrefixRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
-// baseURL returns the Checkout endpoint for the connection environment [Verified 2026-12]:
+// baseURL returns the Checkout endpoint for the connection environment
+// (https://docs.adyen.com/development-resources/live-endpoints):
 //
 //	test: https://checkout-test.adyen.com/v71
 //	live: https://{prefix}-checkout-live.adyenpayments.com/checkout/v71
@@ -101,9 +102,10 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, path string, bo
 	return resp.StatusCode, b, nil
 }
 
-// httpError classifies a non-2xx Adyen response [Verified 2026-12 for 704 and transient-error]:
-//   - 409/422 with errorCode 704: the same idempotency key is in flight or already processed —
-//     outcome unknown, resend the same key later;
+// httpError classifies a non-2xx Adyen response
+// (https://docs.adyen.com/development-resources/api-idempotency, 2026-12-08):
+//   - 409, or 422 with errorCode 704: the same idempotency key is in flight or already
+//     processed — outcome unknown, resend the same key later;
 //   - transient-error: true marks a failure that may be retried with the same key; when it is
 //     absent the request must not be retried with that key.
 func httpError(conn sdk.Connection, status int, h http.Header, body []byte) *sdk.AdapterError {
@@ -115,7 +117,7 @@ func httpError(conn sdk.Connection, status int, h http.Header, body []byte) *sdk
 	}
 	// Provider messages are not included: they can echo request values.
 	ae := sdk.HTTPStatusError(status, e.ErrorCode, sdk.ParseRetryAfter(h.Get("Retry-After"), conn.Now()), errors.New(summary))
-	if (status == http.StatusConflict || status == http.StatusUnprocessableEntity) && e.ErrorCode == "704" {
+	if status == http.StatusConflict || (status == http.StatusUnprocessableEntity && e.ErrorCode == "704") {
 		ae.Class, ae.ReachedProvider, ae.NotProcessed, ae.RetryableSameOp = sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, true
 	}
 	if status == http.StatusTooManyRequests {

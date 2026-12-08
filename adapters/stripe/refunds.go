@@ -32,7 +32,7 @@ type refund struct {
 	} `json:"destination_details"`
 }
 
-// stripeRefundReasons are the reason values Stripe accepts [Unverified]; other PayMesh reasons
+// stripeRefundReasons are the reason values Stripe accepts; other PayMesh reasons
 // are kept in metadata only.
 var stripeRefundReasons = map[string]bool{"duplicate": true, "fraudulent": true, "requested_by_customer": true}
 
@@ -71,9 +71,9 @@ func (a *Adapter) CreateRefund(ctx context.Context, conn sdk.Connection, req sdk
 }
 
 // GetRefund implements sdk.Provider: by refund ID, or — when the create response was lost —
-// by listing the PaymentIntent's refunds and matching metadata[paymesh_ref] (list endpoints
-// read the primary store; unlike Search they are not documented as eventually consistent
-// [Unverified]).
+// by listing the PaymentIntent's refunds and matching metadata[paymesh_ref] (only
+// Search is documented as delayed, https://docs.stripe.com/search; that lists are immediately
+// consistent is not documented either [Unverified]).
 func (a *Adapter) GetRefund(ctx context.Context, conn sdk.Connection, ref sdk.RefundRef) (sdk.RefundObservation, error) {
 	if ref.ProviderRefundID != "" {
 		status, body, err := a.call(ctx, conn, http.MethodGet, "/v1/refunds/"+pathID(ref.ProviderRefundID), nil, "")

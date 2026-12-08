@@ -13,6 +13,7 @@ import (
 
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/registry"
@@ -110,6 +111,13 @@ func (f *faultProvider) GetRefund(ctx context.Context, c sdk.Connection, r sdk.R
 func (h *harness) useFaultProvider() *faultProvider {
 	h.t.Helper()
 	fp := &faultProvider{Sandbox: h.sbx, plan: map[string]crashPoint{}, calls: map[string]int{}}
+	h.useProvider(fp)
+	return fp
+}
+
+// useProvider rebuilds the harness registry and engine around a wrapper of the sandbox adapter.
+func (h *harness) useProvider(fp sdk.Provider) {
+	h.t.Helper()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	var err error
 	h.reg, err = registry.New(h.d, h.v, append(all.Providers(), fp), "http://localhost:8080", true, log)
@@ -120,7 +128,6 @@ func (h *harness) useFaultProvider() *faultProvider {
 	h.e = New(h.d, h.v, h.reg, health.New(health.Config{}, nil), &risk.Engine{Facts: facts}, facts,
 		&tenant.Cache{DB: h.d, TTL: time.Second}, "http://localhost:8080", []byte("page-token-key-0123456789abcdef"), log)
 	h.e.CreateDeadline, h.e.InquiryDeadline = 5*time.Second, 3*time.Second
-	return fp
 }
 
 // crashed runs fn and reports whether it died of the simulated crash.
@@ -208,7 +215,7 @@ func (h *harness) drainJobs() int {
 	err := h.d.System(h.ctx, func(tx db.Tx) error {
 		rows, err := tx.Query(h.ctx, `DELETE FROM jobs WHERE run_at <= $1 AND failed_at IS NULL AND kind = ANY($2)
 			RETURNING id, kind, tenant_id, environment, payload`, h.e.now(),
-			[]string{JobAttemptDispatch, JobAttemptInquire, JobRefundSend, JobModificationSend})
+			[]string{JobAttemptDispatch, JobAttemptInquire, JobRefundSend, JobModificationSend, customers.JobMethodRemove})
 		if err != nil {
 			return err
 		}
@@ -240,6 +247,8 @@ func (h *harness) drainJobs() int {
 			err = h.e.sendRefund(h.ctx, j.s, j.payload["refund_id"])
 		case JobModificationSend:
 			err = h.e.RetryModification(h.ctx, j.s, j.payload["operation_id"])
+		case customers.JobMethodRemove:
+			err = h.e.removeMethod(h.ctx, j.s, j.payload["payment_method_id"], false)
 		}
 		if err != nil && !errors.Is(err, errNoInfo) && !errors.Is(err, ErrNotFound) {
 			h.t.Fatalf("job %s: %v", j.kind, err)

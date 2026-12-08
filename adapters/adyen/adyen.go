@@ -28,10 +28,11 @@ const Code = "adyen"
 const (
 	apiVersion = "v71"
 	testBase   = "https://checkout-test.adyen.com/" + apiVersion
-	// idempotencyKeyMaxLen [Verified 2026-12].
+	// idempotencyKeyMaxLen: https://docs.adyen.com/development-resources/api-idempotency.
 	idempotencyKeyMaxLen = 64
-	// referenceMaxLen: Adyen documents an 80-character reference [Unverified].
-	referenceMaxLen = 80
+	// referenceMaxLen: 80 characters [Unverified: the v71 specification gives no limit for
+	// reference], minus the longest suffix (refManual).
+	referenceMaxLen = 80 - len(refManual)
 	maxBody         = 4 << 20
 
 	credAPIKey    = "api_key"

@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"strings"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 )
 
-// refundIDRe: refund_id is 3–40 characters [Verified 2026-12]. The docs say "alphanumeric";
-// acceptance of '_' and '-' (PayMesh references are rfd_<ULID>) is [Unverified].
+// refundIDRe: refund_id is 3 to 40 characters. The docs say "alphanumeric", but their own examples
+// are refund_00912 and REF-123, so '_' and '-' are taken as allowed [Verified 2026-12-08: refunds/create].
 var refundIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{3,40}$`)
 
 type createRefundBody struct {
@@ -45,9 +46,10 @@ func (a *Adapter) CreateRefund(ctx context.Context, conn sdk.Connection, req sdk
 		RefundID:     req.ProviderReference,
 		RefundSpeed:  speed,
 	}
-	// refund_note must be 3–100 chars [Verified 2026-12]. In sandbox the literal notes SUCCESS,
-	// FAILED, PENDING, ACTIVE simulate outcomes, so free text is passed only when long enough.
-	if n := truncate(req.Reason, 100); len(n) >= 3 {
+	// refund_note is 3 to 100 characters. In the sandbox some literal notes simulate an outcome.
+	switch n := text(req.Reason, 100); strings.ToUpper(n) {
+	case "SUCCESS", "FAILED", "PENDING", "ACTIVE":
+	default:
 		body.RefundNote = n
 	}
 	key := req.IdempotencyKey

@@ -1,9 +1,12 @@
 # Saved payment methods
 
-> **Sandbox only in this release.** No real provider's adapter declares the `SaveMethod`
-> capability yet, so outside the sandbox a payment with `setup_future_usage` ends in
-> `routing_no_eligible_provider`. For recurring debits use
-> [mandates](accepting-upi.md#upi-autopay-mandates).
+Saving cards works with **Stripe** and the sandbox. On any other connection a payment with
+`setup_future_usage` ends in `routing_no_eligible_provider`:
+
+| Provider | Why not |
+|---|---|
+| Adyen | The token arrives in a separate webhook that PayMesh does not process yet |
+| Razorpay, Cashfree, PayU, PhonePe | These providers keep cards saved on their page for that page only. Charging one from a server needs a PCI DSS certified card integration, which PayMesh is not. Use [mandates](accepting-upi.md#upi-autopay-mandates) for recurring debits |
 
 PayMesh stores **references** to provider-issued tokens (`pmt_...`), never card numbers. A saved
 method belongs to a customer and, in the Community Edition, to the provider connection that
@@ -41,8 +44,11 @@ POST /v1/payments
   credential rules; recurring card debits in India use e-mandates, see
   [accepting UPI](accepting-upi.md#upi-autopay-mandates) for the mandate API). **[Legal review]**
 
-The routed connection must declare the `SaveMethod` capability; otherwise the connection is
-excluded from routing with reason `capability_missing`.
+Only card payments can be saved; with another method the request is refused (`400`). Connections
+that cannot save cards are excluded from routing with reason `capability_missing`.
+
+Stripe keeps the card under a Stripe Customer that PayMesh creates. A restricted Stripe key needs
+write access to Customers and PaymentMethods.
 
 ## 3. List and use saved methods
 
@@ -81,7 +87,17 @@ Pay with it:
   "payment_method": { "type": "card", "card": { "token": "pmt_01JD..." } } }
 ```
 
-Delete it: `DELETE /v1/customers/{id}/payment_methods/{pmt_id}`.
+While the customer is there, also send a `return_url`: the bank can ask for 3-D Secure.
+
+To charge the card without the customer, add `"off_session": true`. Nobody can answer a 3-D Secure
+request then, so a bank that insists on one fails the payment with
+[`authentication_required`](../reference/errors/authentication_required.md). Ask the customer to
+come back and pay with the saved card on your site.
+
+Delete it: `DELETE /v1/customers/{id}/payment_methods/{pmt_id}`. PayMesh also removes the card at
+the provider, in the background, and then deletes the stored token. If the provider keeps refusing
+(a revoked key, for example), the token is deleted anyway and the job `payment_method.remove` is
+listed as failed: remove the card in the provider's dashboard.
 
 ## Portability and routing
 
@@ -109,7 +125,9 @@ accounting and disputes are kept, and payments stay under the retention policy.
 
 What is removed:
 
-- the customer's name, e-mail, phone and saved-method links, and its sticky routes;
+- the customer's name, e-mail, phone and saved methods, and its sticky routes;
+- at the provider: the saved cards and the customer record that PayMesh created there. Deleting a
+  Stripe Customer also cancels subscriptions you added to it yourself;
 - the copies in its payments (customer, billing and shipping details, browser data, IP, VPA),
   checkout sessions and mandate set-ups;
 - stored idempotent responses that show the customer, so replaying the original request returns
@@ -122,6 +140,6 @@ The customer is anonymised at once; the copies are erased in the background in b
 customer has a very large history, repeat the DELETE to finish (it is safe to repeat). An
 anonymised customer cannot be used for new payments, checkout sessions or mandates (`400`).
 
-Not removed: dispute evidence, exports until they expire, data held by the provider, and payment
+Not removed: dispute evidence, exports until they expire, the provider's own payment records, and payment
 data sent inline without a customer object. Erase those through the provider and your own
 systems. See [known limitations](../operations/known-limitations.md#security-and-privacy).

@@ -251,9 +251,9 @@ var inTreeTokens = map[string]map[string]string{
 	"adyen-like:refund": {"received": "processing", "REFUND:true": "succeeded", "REFUND:false": "failed",
 		"REFUND_FAILED:true": "failed", "REFUNDED_REVERSED:true": "failed"},
 	"adyen-like:dispute": {"NOTIFICATION_OF_CHARGEBACK": "needs_response", "CHARGEBACK": "needs_response",
-		"CHARGEBACK_REVERSED": "won", "SECOND_CHARGEBACK": "lost", "PREARBITRATION_WON": "won", "PREARBITRATION_LOST": "lost",
+		"CHARGEBACK_REVERSED": "under_review", "SECOND_CHARGEBACK": "lost", "PREARBITRATION_WON": "won", "PREARBITRATION_LOST": "lost",
 		"REQUEST_FOR_INFORMATION": "warning_needs_response", "NOTIFICATION_OF_FRAUD": "warning_closed",
-		"INFORMATION_SUPPLIED": "under_review", "DISPUTE_DEFENSE_PERIOD_ENDED": "under_review"},
+		"INFORMATION_SUPPLIED": "under_review", "DISPUTE_DEFENSE_PERIOD_ENDED": "lost"},
 	"payu-like:payment": {"success/captured": "succeeded", "pending/initiated": "requires_action",
 		"pending/pending": "processing", "pending/in progress": "processing", "failure/failed": "failed",
 		"failure/userCancelled": "failed", "failure/bounced": "failed", "failure/dropped": "failed",
@@ -391,7 +391,7 @@ var familyEvents = map[string]map[string]string{
 		"payment:failed": "PAYMENT_FAILED_WEBHOOK", "payment:cancelled": "PAYMENT_VOID_WEBHOOK",
 		"payment:expired": "PAYMENT_EXPIRED_WEBHOOK", "refund:processing": "REFUND_STATUS_WEBHOOK",
 		"refund:succeeded": "REFUND_STATUS_WEBHOOK", "refund:failed": "REFUND_STATUS_WEBHOOK",
-		"refund:failed(reversed)": "REFUND_STATUS_WEBHOOK", "refund:processing(provider_auto)": "AUTO_REFUND_STATUS_WEBHOOK"},
+		"refund:failed(reversed)": "REFUND_STATUS_WEBHOOK", "refund:processing(provider_auto)": "REFUND_STATUS_WEBHOOK"},
 	FamilyStripe: {"payment:requires_action": "payment_intent.requires_action", "payment:processing": "payment_intent.processing",
 		"payment:authorized": "payment_intent.amount_capturable_updated", "payment:succeeded": "payment_intent.succeeded",
 		"payment:failed": "payment_intent.payment_failed", "payment:cancelled": "payment_intent.canceled",
@@ -405,7 +405,7 @@ var familyEvents = map[string]map[string]string{
 		"payment:cancelled": "CANCELLATION", "payment:expired": "EXPIRE", "refund:processing": "REFUND_RECEIVED",
 		"refund:succeeded": "REFUND", "refund:failed": "REFUND", "refund:failed(reversed)": "REFUNDED_REVERSED",
 		"refund:processing(provider_auto)": "REFUND_RECEIVED", "dispute:needs_response": "NOTIFICATION_OF_CHARGEBACK",
-		"dispute:under_review": "INFORMATION_SUPPLIED", "dispute:won": "CHARGEBACK_REVERSED", "dispute:lost": "SECOND_CHARGEBACK"},
+		"dispute:under_review": "INFORMATION_SUPPLIED", "dispute:won": "PREARBITRATION_WON", "dispute:lost": "SECOND_CHARGEBACK"},
 	FamilyPayU: {"payment:requires_action": "payment:pending", "payment:processing": "payment:pending",
 		"payment:authorized": "payment:authorized", "payment:succeeded": "payment:success", "payment:failed": "payment:failure",
 		"payment:cancelled": "payment:cancelled", "payment:expired": "payment:expired", "refund:processing": "refund:pending",
@@ -474,6 +474,9 @@ func TestEmulatedBodiesParseInTreeAdapters(t *testing.T) {
 				wantID := obj.ID
 				if f.name == FamilyPayU {
 					wantID = "" // mihpayid is outside PayU's reverse hash: never taken from a callback
+				}
+				if f.name == FamilyAdyen && ec.state == "expired" {
+					wantID = "" // EXPIRE names the payment only as originalReference
 				}
 				if r := o.PaymentRef; r == nil || r.ProviderPaymentID != wantID || r.ProviderReference != obj.Reference {
 					t.Errorf("%s %s: payment ref %+v", f.name, ec, o.PaymentRef)

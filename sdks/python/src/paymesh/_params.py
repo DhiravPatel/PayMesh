@@ -93,6 +93,7 @@ class PaymentCreateParams(_PaymentCreateRequired, RequestOptions, total=False):
     browser_info: Mapping[str, Any]
     mandate: Mapping[str, Any]
     setup_future_usage: str
+    off_session: bool
     metadata: Mapping[str, str]
 
 

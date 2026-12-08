@@ -14,7 +14,7 @@ import (
 )
 
 // Fixtures in this file are synthetic, written from Stripe's public API reference
-// (docs reviewed 2026-12-04); none were recorded against a Stripe account.
+// (docs reviewed 2026-12-08); none were recorded against a Stripe account.
 
 const (
 	testSecret  = "sk_test_51SECRETkeyDoNotLeak"
@@ -99,7 +99,7 @@ func TestRegistration(t *testing.T) {
 	if got := a.Manifest().WebhookCredential(); got != credWebhookSecret {
 		t.Fatalf("webhook credential = %q", got)
 	}
-	if a.Info().DocsReviewedAt.Format("2006-01-02") != "2026-12-04" {
+	if a.Info().DocsReviewedAt.Format("2006-01-02") != "2026-12-08" {
 		t.Fatal("docs_reviewed_at")
 	}
 }
@@ -168,7 +168,7 @@ func TestCreateCardSDK(t *testing.T) {
 	if f.Get("confirm") != "" {
 		t.Fatal("sdk flow must not confirm server-side")
 	}
-	if c.Header.Get("Authorization") != "Bearer "+testSecret || c.Header.Get("Stripe-Version") != "2024-06-20" {
+	if c.Header.Get("Authorization") != "Bearer "+testSecret || c.Header.Get("Stripe-Version") != "2026-07-29.dahlia" {
 		t.Fatal("auth/version headers")
 	}
 	if c.Header.Get("Idempotency-Key") != sdk.IdempotencyKeyFor(testOp, 255) {
@@ -183,12 +183,20 @@ func TestAPIVersionSetting(t *testing.T) {
 	ps := testkit.NewProviderServer(t)
 	ps.Handle("GET", "/v1/payment_intents", testkit.JSON(200, map[string]any{"data": []any{}}))
 	conn := newConn(ps)
-	conn.Settings = map[string]string{"api_version": "2025-01-27.acacia"}
-	if err := New().ValidateCredentials(context.Background(), conn); err != nil {
-		t.Fatal(err)
-	}
-	if lastCall(t, ps).Header.Get("Stripe-Version") != "2025-01-27.acacia" {
-		t.Fatal("api_version setting ignored")
+	for setting, want := range map[string]string{
+		"2025-03-31.basil":  "2025-03-31.basil",
+		"2026-11-18.endive": "2026-11-18.endive",
+		// Older versions create a Refund for every partial capture and cancelled authorization.
+		"2025-01-27.acacia": defaultAPIVersion,
+		"2024-06-20":        defaultAPIVersion,
+	} {
+		conn.Settings = map[string]string{"api_version": setting}
+		if err := New().ValidateCredentials(context.Background(), conn); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastCall(t, ps).Header.Get("Stripe-Version"); got != want {
+			t.Fatalf("api_version %s sent as %s, want %s", setting, got, want)
+		}
 	}
 }
 

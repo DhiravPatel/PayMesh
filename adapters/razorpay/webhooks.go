@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 )
@@ -14,12 +15,18 @@ const (
 	headerEventID   = "X-Razorpay-Event-Id"
 )
 
-// subscribedEvents are the webhook events the adapter maps (spec 11.4 / 07 §7.1.4) [Unverified
-// event list; signature scheme Verified 2026-12].
+// subscribedEvents are the webhook events the adapter maps (spec 11.4 / 07 §7.1.4) [Verified
+// 2026-12-08: https://razorpay.com/docs/webhooks/payments, /orders, /refunds, /disputes].
 var subscribedEvents = []string{
 	"payment.authorized", "payment.captured", "payment.failed", "order.paid",
-	"refund.created", "refund.processed", "refund.failed",
+	"refund.created", "refund.processed", "refund.failed", "refund.speed_changed",
+	"payment.dispute.created", "payment.dispute.under_review", "payment.dispute.action_required",
+	"payment.dispute.won", "payment.dispute.lost", "payment.dispute.closed",
 }
+
+// autoRefundDelay tells the two kinds of auto-refund apart. Razorpay refunds a second payment
+// on a paid order at once, and an uncaptured payment only after the capture window (3 days).
+const autoRefundDelay = 24 * time.Hour
 
 // VerifyWebhook checks X-Razorpay-Signature = hex(HMAC-SHA256(raw body, webhook secret))
 // [Verified 2026-12].
@@ -80,6 +87,9 @@ type webhookEvent struct {
 		Refund *struct {
 			Entity refund `json:"entity"`
 		} `json:"refund"`
+		Dispute *struct {
+			Entity dispute `json:"entity"`
+		} `json:"dispute"`
 	} `json:"payload"`
 }
 
@@ -132,11 +142,14 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		}
 		return []sdk.Observation{{Kind: sdk.ObsPayment, EventType: ev.Event, Payment: &obs, PaymentRef: ref}}, nil
 
-	case "refund.created", "refund.processed", "refund.failed":
+	case "refund.created", "refund.processed", "refund.failed", "refund.speed_changed":
 		if ev.Payload.Refund == nil || ev.Payload.Refund.Entity.ID == "" {
 			return nil, fmt.Errorf("razorpay webhook: %s without refund entity", ev.Event)
 		}
 		r := ev.Payload.Refund.Entity
+		if ev.Payload.Payment != nil && ev.Payload.Payment.Entity.neverCaptured() {
+			return []sdk.Observation{autoRefund(ev.Event, ev.Payload.Payment.Entity, r, at)}, nil
+		}
 		obs := refundObservation(r, sdk.SourceWebhook, at)
 		ref := &sdk.RefundRef{
 			ProviderReference: r.Receipt,
@@ -150,5 +163,32 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		}
 		return []sdk.Observation{{Kind: sdk.ObsRefund, EventType: ev.Event, Refund: &obs, RefundRef: ref}}, nil
 	}
+	if strings.HasPrefix(ev.Event, "payment.dispute.") && ev.Payload.Dispute != nil {
+		d := ev.Payload.Dispute.Entity
+		if st, ok := disputeState(d.Status, d.Phase); ok && d.ID != "" {
+			ref := sdk.PaymentRef{ProviderPaymentID: d.PaymentID}
+			if ev.Payload.Payment != nil {
+				ref.ProviderOrderID = ev.Payload.Payment.Entity.OrderID
+				ref.ProviderReference = notesMap(ev.Payload.Payment.Entity.Notes)[noteRef]
+			}
+			do := &sdk.DisputeObservation{ProviderDisputeID: d.ID, Payment: ref, Amount: sdk.Money{Amount: d.Amount, Currency: d.Currency},
+				Reason: d.ReasonCode, NetworkReasonCode: d.ReasonCode, Status: st, EvidenceDueBy: unixTime(d.RespondBy), ObservedAt: at}
+			return []sdk.Observation{{Kind: sdk.ObsDispute, EventType: ev.Event, Dispute: do, PaymentRef: &ref}}, nil
+		}
+	}
 	return []sdk.Observation{{EventType: ev.Event, Ignored: true}}, nil
+}
+
+// autoRefund handles a refund of a payment that was never captured. The merchant never had the
+// money, so it is no refund of the PayMesh payment: an authorization that ran out is cancelled,
+// and a second payment on a paid order changes nothing.
+func autoRefund(event string, p payment, r refund, at time.Time) sdk.Observation {
+	if event == "refund.failed" || r.CreatedAt-p.CreatedAt < int64(autoRefundDelay/time.Second) {
+		return sdk.Observation{EventType: event, Ignored: true}
+	}
+	p.Status = "refunded"
+	obs := paymentObservation(p, sdk.SourceWebhook, at)
+	return sdk.Observation{Kind: sdk.ObsPayment, EventType: event, Payment: &obs, PaymentRef: &sdk.PaymentRef{
+		ProviderReference: notesMap(p.Notes)[noteRef], ProviderPaymentID: p.ID, ProviderOrderID: p.OrderID,
+		Amount: sdk.Money{Amount: p.Amount, Currency: p.Currency}}}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ import (
 )
 
 // Fixtures here are synthetic, written from Adyen's public Checkout v71 reference (reviewed
-// 2026-12-04); none were recorded against an Adyen account.
+// 2026-12-08); none were recorded against an Adyen account.
 
 const (
 	testAPIKey    = "AQEyhmfxSECRETapiKEYdoNotLeak"
@@ -178,7 +179,7 @@ func TestCreateHostedManualCapture(t *testing.T) {
 	}
 	b := jsonBody(t, lastCall(t, ps))
 	md := b["metadata"].(map[string]any)
-	if b["mode"] != "hosted" || b["additionalData"].(map[string]any)["manualCapture"] != "true" ||
+	if b["mode"] != "hosted" || b["reference"] != testRef+"-manual" || b["additionalData"].(map[string]any)["manualCapture"] != "true" ||
 		md["paymesh_capture"] != "manual" || md["order"] != "42" || md["this_key_is_too_long_for_adyen"] != nil {
 		t.Fatalf("body %v", b)
 	}
@@ -350,7 +351,7 @@ func TestPaymentsResultMapping(t *testing.T) {
 	cases := []struct {
 		name    string
 		body    map[string]any
-		capture sdk.CaptureMethod
+		capture string // "account": the merchant account uses manual capture
 		state   sdk.AttemptState
 		na      string
 		fail    sdk.FailureCode
@@ -361,8 +362,8 @@ func TestPaymentsResultMapping(t *testing.T) {
 			"type": "redirect", "method": "POST", "url": "https://bank.test/acs", "data": map[string]any{"PaReq": "abc", "MD": "def"}}}, "", sdk.AttemptRequiresAction, sdk.NextActionRedirect, ""},
 		{"qr action", map[string]any{"resultCode": "Pending", "pspReference": "PSP1", "action": map[string]any{"type": "qrCode"}}, "", sdk.AttemptProcessing, "", ""},
 		{"threeDS2", map[string]any{"resultCode": "IdentifyShopper", "pspReference": "PSP1", "action": map[string]any{"type": "threeDS2", "token": "t"}}, "", sdk.AttemptRequiresAction, sdk.NextActionSDKHandoff, ""},
-		{"authorised auto", map[string]any{"resultCode": "Authorised", "pspReference": "PSP1"}, sdk.CaptureAutomatic, sdk.AttemptSucceeded, "", ""},
-		{"authorised manual", map[string]any{"resultCode": "Authorised", "pspReference": "PSP1"}, sdk.CaptureManual, sdk.AttemptAuthorized, "", ""},
+		{"authorised auto", map[string]any{"resultCode": "Authorised", "pspReference": "PSP1"}, "", sdk.AttemptSucceeded, "", ""},
+		{"authorised, manual account", map[string]any{"resultCode": "Authorised", "pspReference": "PSP1"}, "account", sdk.AttemptSucceeded, "", ""}, // iDEAL captures at once, also on a manual-capture account
 		{"refused cvc", map[string]any{"resultCode": "Refused", "pspReference": "PSP1", "refusalReason": "CVC Declined", "refusalReasonCode": "24"}, "", sdk.AttemptFailed, "", sdk.FailIncorrectCVC},
 		{"refused text only", map[string]any{"resultCode": "Refused", "refusalReason": "Not enough balance"}, "", sdk.AttemptFailed, "", sdk.FailInsufficientFunds},
 		{"error", map[string]any{"resultCode": "Error", "pspReference": "PSP1"}, "", sdk.AttemptFailed, "", sdk.FailProcessingError},
@@ -374,11 +375,11 @@ func TestPaymentsResultMapping(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ps := testkit.NewProviderServer(t)
 			ps.Handle("POST", "/v71/payments", testkit.JSON(200, tc.body))
-			r := apmReq("ideal")
-			if tc.capture != "" {
-				r.CaptureMethod = tc.capture
+			conn := newConn(ps)
+			if tc.capture == "account" {
+				conn.Settings = map[string]string{"merchant_account": testMA, "capture_mode": "manual"}
 			}
-			obs, err := New().CreatePayment(context.Background(), newConn(ps), r)
+			obs, err := New().CreatePayment(context.Background(), conn, apmReq("ideal"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -395,7 +396,7 @@ func TestPaymentsResultMapping(t *testing.T) {
 				t.Fatalf("post redirect %+v", obs.NextAction.Redirect)
 			}
 			b := jsonBody(t, lastCall(t, ps))
-			if b["paymentMethod"].(map[string]any)["type"] != "ideal" || b["countryCode"] != "NL" || b["reference"] != testRef {
+			if b["paymentMethod"].(map[string]any)["type"] != "ideal" || b["countryCode"] != "NL" || b["reference"] != testRef+"-direct" {
 				t.Fatalf("payments body %v", b)
 			}
 		})
@@ -423,6 +424,7 @@ func TestErrorMappingAndIdempotency(t *testing.T) {
 		{"403", 403, nil, `{"status":403,"errorCode":"010","errorType":"security"}`, sdk.ErrAuthentication, sdk.ReachYes, true, false},
 		{"422 validation", 422, nil, `{"status":422,"errorCode":"14_012","errorType":"validation"}`, sdk.ErrBadRequest, sdk.ReachYes, true, false},
 		{"422 704 in flight", 422, nil, `{"status":422,"errorCode":"704","errorType":"validation"}`, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, true},
+		{"409 without code", 409, nil, `{}`, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, true},
 		{"409 704 in flight", 409, nil, `{"status":409,"errorCode":"704"}`, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, true},
 		{"429", 429, http.Header{"Retry-After": {"3"}}, `{"status":429}`, sdk.ErrRateLimited, sdk.ReachYes, true, true},
 		{"500 not transient", 500, nil, `{"status":500,"errorCode":"905"}`, sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, false},
@@ -621,5 +623,108 @@ func TestValidateCredentials(t *testing.T) {
 	ps401.Handle("POST", "/v71/paymentMethods", testkit.JSON(401, map[string]any{"status": 401}))
 	if ae := adapterErr(t, New().ValidateCredentials(context.Background(), newConn(ps401))); ae.Class != sdk.ErrAuthentication {
 		t.Fatal("401")
+	}
+}
+
+func TestManualCaptureOnlyWhereSupported(t *testing.T) {
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("POST", "/v71/", sessionOK)
+	for _, apm := range []string{"ideal", "eps", "alipay", "bancontact", "blik"} {
+		r := apmReq(apm)
+		r.CaptureMethod = sdk.CaptureManual
+		if apm == "blik" {
+			r.Amount.Currency = "PLN"
+		}
+		_, err := New().CreatePayment(context.Background(), newConn(ps), r)
+		if ae := adapterErr(t, err); ae.Class != sdk.ErrUnsupported || ae.ReachedProvider != sdk.ReachNo {
+			t.Fatalf("%s: %+v", apm, ae)
+		}
+	}
+	if len(ps.Calls()) != 0 {
+		t.Fatal("refused requests reached Adyen")
+	}
+	r := apmReq("sepa_debit")
+	r.CaptureMethod = sdk.CaptureManual
+	if _, err := New().CreatePayment(context.Background(), newConn(ps), r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAddress(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in   *sdk.Address
+		want *address
+	}{
+		"none": {nil, nil},
+		"us": {&sdk.Address{Line1: "1600 Amphitheatre Pkwy", Line2: "Unit 4", City: "Mountain View", State: "ca", PostalCode: "94043-1351", Country: "us"},
+			&address{"Amphitheatre Pkwy Unit 4", "1600", "Mountain View", "94043", "CA", "US"}},
+		"number last": {&sdk.Address{Line1: "Hauptstr. 12a", City: "Berlin", State: "Berlin", PostalCode: "10115", Country: "DE"},
+			&address{"Hauptstr.", "12a", "Berlin", "10115", "", "DE"}},
+		"no house number":  {&sdk.Address{Line1: "Rose Cottage", City: "Bath", PostalCode: "BA1 1AA", Country: "GB"}, nil},
+		"no city":          {&sdk.Address{Line1: "1 Main St", PostalCode: "10115", Country: "DE"}, nil},
+		"no postal code":   {&sdk.Address{Line1: "1 Main St", City: "Berlin", Country: "DE"}, nil},
+		"invalid country":  {&sdk.Address{Line1: "1 Main St", City: "Berlin", PostalCode: "10115", Country: "XX"}, nil},
+		"us without state": {&sdk.Address{Line1: "1 Main St", City: "Reno", PostalCode: "89501", Country: "US"}, nil},
+		"us state name":    {&sdk.Address{Line1: "1 Main St", City: "Reno", State: "Nevada", PostalCode: "89501", Country: "US"}, nil},
+		"us bad zip":       {&sdk.Address{Line1: "1 Main St", City: "Reno", State: "NV", PostalCode: "895", Country: "US"}, nil},
+		"long postal code": {&sdk.Address{Line1: "1 Main St", City: "Berlin", PostalCode: "12345678901", Country: "DE"}, nil},
+	} {
+		got := toAddress(tc.in)
+		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+	}
+	full := &sdk.Address{Line1: "Hauptstr. 12", City: "Berlin", PostalCode: "10115", Country: "DE"}
+	for _, wallet := range []bool{false, true} {
+		ps := testkit.NewProviderServer(t)
+		ps.Handle("POST", "/v71/sessions", sessionOK)
+		r := cardReq("hosted")
+		if wallet {
+			r.Method = sdk.PaymentMethod{Type: sdk.MethodWallet, Wallet: &sdk.WalletMethod{Provider: "google_pay"}}
+		}
+		r.BillingAddress, r.ShippingAddress = full, full
+		if _, err := New().CreatePayment(context.Background(), newConn(ps), r); err != nil {
+			t.Fatal(err)
+		}
+		if b := jsonBody(t, lastCall(t, ps)); (b["billingAddress"] == nil) != wallet || (b["deliveryAddress"] == nil) != wallet {
+			t.Fatalf("addresses are for cards only: %v", b)
+		}
+	}
+}
+
+func TestInstallments(t *testing.T) {
+	for _, tc := range []struct {
+		cur  string
+		n    int
+		sent bool
+	}{{"BRL", 3, true}, {"BRL", 1, false}, {"BRL", 100, false}, {"MXN", 3, false}, {"EUR", 3, false}} {
+		ps := testkit.NewProviderServer(t)
+		ps.Handle("POST", "/v71/sessions", sessionOK)
+		r := cardReq("sdk")
+		r.Amount.Currency, r.Method.Card.Installments = tc.cur, &tc.n
+		if _, err := New().CreatePayment(context.Background(), newConn(ps), r); err != nil {
+			t.Fatal(err)
+		}
+		body := string(lastCall(t, ps).Body)
+		want := `"installmentOptions":{"card":{"values":[1,3],"preselectedValue":3}}`
+		if strings.Contains(body, "installmentOptions") != tc.sent || (tc.sent && !strings.Contains(body, want)) {
+			t.Fatalf("%+v: %s", tc, body)
+		}
+	}
+}
+
+// TestRefusalCatalogue: code and text of every documented refusal reason are mapped.
+func TestRefusalCatalogue(t *testing.T) {
+	for i := range 51 {
+		switch i {
+		case 0, 1, 13, 30, 43, 44, 45, 47, 48, 49: // not in the catalogue
+			continue
+		}
+		if f := refusal(strconv.Itoa(i), "", ""); f.Code == sdk.FailUnknown {
+			t.Errorf("refusal reason code %d is not mapped", i)
+		}
+	}
+	if f := refusal("0", "Token Revoked", ""); f.Code != sdk.FailCardDeclined {
+		t.Errorf("code 0 must fall back to the text: %+v", f)
 	}
 }

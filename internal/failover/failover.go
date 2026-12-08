@@ -95,6 +95,17 @@ func Classify(obs sdk.PaymentObservation, err error) Result {
 	return Result{State: sdk.AttemptUnknown, Reach: sdk.ReachMaybe, Err: ae}
 }
 
+// AfterUncertainSend corrects the result of a resend whose earlier send may have reached the
+// provider. An error proves at most that the resend was not processed; the earlier send may have
+// moved money, so the outcome stays unknown until the provider tells. Without this, a timeout
+// followed by a refused connection would fail over and charge the customer twice.
+func AfterUncertainSend(r Result) Result {
+	if r.Err == nil || r.State != sdk.AttemptFailed {
+		return r
+	}
+	return Result{State: sdk.AttemptUnknown, Reach: sdk.ReachMaybe, Err: r.Err}
+}
+
 func definitiveFailure(ae *sdk.AdapterError) *sdk.Failure {
 	var code sdk.FailureCode
 	switch ae.Class {

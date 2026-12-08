@@ -104,14 +104,14 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Currencies: []string{"INR"},
 		Countries:  []string{"IN"},
 		Payment: sdk.PaymentCaps{
-			CancelPending:            true,  // PATCH order_status=TERMINATED [Unverified]
+			CancelPending:            true,  // PATCH order_status=TERMINATED
 			ThreeDS:                  false, // 3DS/AFA runs inside Cashfree checkout on its own; no per-request field to honour RequestThreeDS (contract 2.1)
-			ProviderReferenceMaxLen:  45,    // order_id 3–45 chars [Verified 2026-12]
+			ProviderReferenceMaxLen:  45,    // order_id 3–45 chars [Verified 2026-12-08]
 			ProviderReferenceCharset: `^[A-Za-z0-9_-]{3,45}$`,
 		},
 		Refund: sdk.RefundCaps{
 			Supported: true, Partial: true, Multiple: true, Instant: true, StatusInquiry: true,
-			WindowDays: 180, // "only within six months" [Verified 2026-12]
+			WindowDays: 180, // "only within six months" [Verified 2026-12-08]
 		},
 		Webhooks: sdk.WebhookCaps{
 			Supported:       true,
@@ -122,10 +122,12 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			Events:          subscribedEvents,
 		},
 		Idempotency: sdk.IdempotencyCaps{
-			CreatePayment: sdk.IdempotencyWeak, // order_id uniqueness (409 order_already_exists)
-			CreateRefund:  sdk.IdempotencyWeak, // refund_id uniqueness
-			Void:          sdk.IdempotencyWeak, // terminating a terminated order is rejected [Unverified]
-			KeyHeader:     "x-idempotency-key", // sent as defence in depth; semantics unverified
+			// "Retry with the same key to avoid duplicate actions" [Verified 2026-12-08: errors and
+			// best-practices pages]; order_id and refund_id are unique on top of that (409).
+			CreatePayment: sdk.IdempotencyStrong,
+			CreateRefund:  sdk.IdempotencyStrong,
+			Void:          sdk.IdempotencyWeak, // no key: an old answer would hide the order's real status
+			KeyHeader:     "x-idempotency-key",
 		},
 		Status: sdk.StatusCaps{
 			ByProviderReference: true, // order_id is our reference
@@ -134,7 +136,8 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			ConsistentRead:      false,
 			RefundStatus:        true,
 		},
-		Sandbox: true,
+		Disputes: &sdk.DisputeCaps{Webhooks: true},
+		Sandbox:  true,
 	}, nil
 }
 

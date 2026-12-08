@@ -58,7 +58,7 @@ Response: `status: requires_customer_action` with either
 checkout.js handles both: it redirects, or loads the provider's official script in its own iframe
 or container. Pass `browser_info` when you can; providers use it for 3DS and risk.
 
-The customer returns to `return_url` through `GET /checkout/return/{attempt_id}`, which triggers a
+The customer returns to `return_url` through `/checkout/return/{attempt_id}/done`, which triggers a
 status inquiry and then redirects with `payment_id` and a **non-authoritative** status hint. Fulfil
 only after `payment.succeeded` or a `GET /v1/payments/{id}` from your server.
 

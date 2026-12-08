@@ -96,6 +96,27 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'
 For multi-node installs: run migrations once, then restart api replicas one at a time behind the
 load balancer, then workers.
 
+## Provider connections after migration 0022
+
+The release with migration 0022 changes the provider adapters. Check each provider you use:
+
+- **PhonePe** needs new credentials before it takes payments again: client ID, client version,
+  client secret, webhook username and webhook password. PhonePe no longer supports its old API
+  (v1). Payments made through it cannot be refunded or looked up in PayMesh: use PhonePe's
+  dashboard.
+- **Stripe** uses API version 2026-07-29.dahlia. Set your webhook endpoint to version 2025-03-31 or
+  newer. A restricted key needs write access to Customers and PaymentMethods to save cards. BHD,
+  JOD, KWD, OMR, TND, BGN and STN are no longer offered.
+- **Adyen:** subscribe to all dispute events and `OFFER_CLOSED`. Turn on "Include the
+  originalReference for CHARGEBACK_REVERSED events". References in Adyen's reports now end in
+  `-manual` or `-direct`. ANG, BGN and LBP are no longer offered.
+- **Razorpay:** subscribe to the events listed in the adapter's README (disputes are new), and set `checkout_name`.
+  Pages of your own that open Razorpay Checkout must read `client_payload.key`, not `key_id`.
+- **Cashfree:** subscribe to the dispute events. Orders need a valid phone number and at least
+  INR 1.00.
+- **PayU:** payments need an e-mail of at most 50 characters and a phone number, or the settings
+  `default_email` and `default_phone`. Cardless EMI needs the billing postal code.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

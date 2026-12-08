@@ -9,7 +9,7 @@ import (
 
 // Adyen amounts are integers in minor units using Adyen's own decimal table, which differs
 // from ISO 4217 for four currencies (https://docs.adyen.com/development-resources/currency-codes)
-// [Verified 2026-12]: CLP 2 (ISO 0), CVE 0 (ISO 2), IDR 0 (ISO 2), ISK 2 (ISO 0). Conversion
+// (read 2026-12-08): CLP 2 (ISO 0), CVE 0 (ISO 2), IDR 0 (ISO 2), ISK 2 (ISO 0). Conversion
 // is exact; amounts Adyen cannot represent (e.g. fractional IDR) are refused, never rounded.
 var adyenExponentOverride = map[string]int{"CLP": 2, "CVE": 0, "IDR": 0, "ISK": 2}
 
@@ -91,15 +91,15 @@ func fromAdyenAmount(value int64, cur string) (sdk.Money, error) {
 	}
 }
 
-// currencies is the declared list [Unverified: availability depends on the merchant account
-// and payment method]. All are in the PayMesh ISO table.
+// currencies is the declared list: currencies on Adyen's page that are also in the PayMesh ISO
+// table. Availability depends on the merchant account and the payment method.
 var currencies = []string{
-	"AED", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT", "BGN",
+	"AED", "ALL", "AMD", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT",
 	"BHD", "BMD", "BND", "BOB", "BRL", "BSD", "BWP", "BYN", "BZD", "CAD", "CHF", "CLP", "CNY",
 	"COP", "CRC", "CVE", "CZK", "DJF", "DKK", "DOP", "DZD", "EGP", "ETB", "EUR", "FJD", "FKP",
 	"GBP", "GEL", "GHS", "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF", "IDR",
 	"ILS", "INR", "IQD", "ISK", "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF", "KRW", "KWD",
-	"KYD", "KZT", "LAK", "LBP", "LKR", "LYD", "MAD", "MDL", "MKD", "MMK", "MNT", "MOP", "MRU",
+	"KYD", "KZT", "LAK", "LKR", "LYD", "MAD", "MDL", "MKD", "MMK", "MNT", "MOP", "MRU",
 	"MUR", "MVR", "MWK", "MXN", "MYR", "MZN", "NAD", "NGN", "NIO", "NOK", "NPR", "NZD", "OMR",
 	"PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON", "RSD", "RWF", "SAR", "SBD",
 	"SCR", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "STN", "SZL", "THB", "TND", "TOP", "TRY",

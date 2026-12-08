@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -41,7 +42,7 @@ func (f *flex) UnmarshalJSON(b []byte) error {
 func (f flex) String() string { return strings.TrimSpace(string(f)) }
 
 // postservice calls a PayU postservice command: form POST {key, command, var1.., hash} with
-// hash = sha512(key|command|var1|salt) [Verified 2026-12]. Credentials are fetched per call
+// hash = sha512(key|command|var1|salt) [Verified 2026-12-08, docs/hashing-request-and-response]. Credentials are fetched per call
 // and never stored. out receives the decoded JSON body.
 func (a *Adapter) postservice(ctx context.Context, conn sdk.Connection, op, command string, vars []string, out any) error {
 	key, err := sdk.GetString(ctx, conn.Credentials, credKey)
@@ -105,12 +106,15 @@ func (a *Adapter) postservice(ctx context.Context, conn sdk.Connection, op, comm
 	return nil
 }
 
-// statusZeroError maps a postservice `status: 0` (web-service call failed) response. Messages
-// about the hash or key indicate rejected credentials [Unverified exact wording].
+// credentialMessageRe matches status-0 messages about rejected credentials: "Invalid Hash." is
+// documented [Verified 2026-12-08, reference/recurring_payment_api]; the wording for a wrong key
+// is not [Unverified].
+var credentialMessageRe = regexp.MustCompile(`(?i)\b(hash|key)\b`)
+
+// statusZeroError maps a postservice `status: 0` (web-service call failed) response.
 func statusZeroError(op, msg string) *sdk.AdapterError {
 	m := safeMessage(msg)
-	lower := strings.ToLower(m)
-	if strings.Contains(lower, "hash") || strings.Contains(lower, "key") {
+	if credentialMessageRe.MatchString(m) {
 		return &sdk.AdapterError{Class: sdk.ErrAuthentication, ReachedProvider: sdk.ReachYes, NotProcessed: true,
 			ProviderCode: "invalid_credentials", Err: fmt.Errorf("payu %s: %s", op, m)}
 	}

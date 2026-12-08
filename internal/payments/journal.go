@@ -57,6 +57,10 @@ func (o *Operation) Scope() db.Scope {
 	return db.Scope{TenantID: o.TenantID, Environment: o.Environment}
 }
 
+// uncertain reports whether an earlier send of the operation may have reached the provider.
+// Read it before markSent.
+func (o *Operation) uncertain() bool { return o.Attempts > 0 && o.Reached == sdk.ReachMaybe }
+
 // insertOp writes a pending operation. The provider idempotency key is derived from the
 // operation id when the provider supports keys for this operation.
 func insertOp(ctx context.Context, tx db.Tx, s db.Scope, kind, target, paymentID, connID string, idem sdk.IdempotencyStrength,

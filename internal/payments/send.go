@@ -98,9 +98,13 @@ func (e *Engine) prepare(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Pay
 	req := &sdk.CreatePaymentRequest{OperationID: op.ID, AttemptID: a.ID, ProviderReference: a.ProviderReference,
 		IdempotencyKey: op.IdempotencyKey, Amount: sdk.Money{Amount: p.Amount, Currency: p.Currency}, Method: method,
 		CaptureMethod: p.CaptureMethod, Customer: d.Customer, Description: p.Description,
-		ReturnURL: e.BaseURL + "/checkout/return/" + a.ID, NotifyURL: e.Registry.NotifyURL(conn), ExpiresAt: p.ExpiresAt,
+		ReturnURL: e.BaseURL + "/checkout/return/" + a.ID + "/done", NotifyURL: e.Registry.NotifyURL(conn), ExpiresAt: p.ExpiresAt,
 		BrowserInfo: d.BrowserInfo, Deadline: now.Add(pr.deadline), Scenario: p.Metadata["paymesh_sandbox_scenario"],
-		RequestThreeDS: a.ThreeDSRequested, SetupFutureUsage: p.SetupFutureUsage, StatementDescriptor: p.StatementDescriptor}
+		RequestThreeDS: a.ThreeDSRequested, SetupFutureUsage: p.SetupFutureUsage, StatementDescriptor: p.StatementDescriptor,
+		BillingAddress: (*sdk.Address)(d.Billing), ShippingAddress: (*sdk.Address)(d.Shipping)}
+	if req.Customer == nil && p.SetupFutureUsage != "" {
+		req.Customer = &sdk.Customer{} // gets its id below: providers file saved methods under it
+	}
 	if req.Customer != nil && p.CustomerID != "" {
 		cu := *req.Customer
 		cu.ID = p.CustomerID
@@ -112,7 +116,14 @@ func (e *Engine) prepare(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Pay
 			return nil, fmt.Errorf("saved method: %w", err)
 		}
 		if tok.Portable || tok.ConnectionID == conn.ID {
-			req.SavedMethodToken = tok.Token
+			req.SavedMethodToken, req.OffSession = tok.Token, d.OffSession
+		}
+		if tok.ConnectionID == conn.ID {
+			req.ProviderCustomerID = tok.ProviderCustomerID
+		}
+	} else if p.SetupFutureUsage != "" && p.CustomerID != "" {
+		if req.ProviderCustomerID, err = e.Customers.ProviderCustomer(ctx, tx, p.Scope(), p.CustomerID, conn.ID); err != nil {
+			return nil, err
 		}
 	}
 	if d.Mandate != nil && p.MandateRole == "setup" {
@@ -247,6 +258,9 @@ func (e *Engine) sendOnce(ctx context.Context, s db.Scope, attemptID string) (st
 	for {
 		obs, latency, callErr := e.call(ctx, pr)
 		res := failover.Classify(obs, callErr)
+		if retries > 0 { // the loop only resends after an uncertain send
+			res = failover.AfterUncertainSend(res)
+		}
 		var out applyOutcome
 		err = e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 			a, err := loadAttempt(ctx, tx, s, attemptID)

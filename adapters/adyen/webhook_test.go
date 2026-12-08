@@ -150,6 +150,13 @@ func TestParseWebhookPayments(t *testing.T) {
 	captureFailed.code = "CAPTURE_FAILED"
 	cancel := capture
 	cancel.code = "CANCELLATION"
+	technical := capture
+	technical.code = "TECHNICAL_CANCEL"
+	// The signed reference says how the payment is captured; it works without metadata.
+	manualRef, directRef := defaultItem("AUTHORISATION", "true"), defaultItem("AUTHORISATION", "true")
+	manualRef.ref, directRef.ref = testRef+"-manual", testRef+"-direct"
+	captureManualRef := capture
+	captureManualRef.ref = testRef + "-manual"
 	cor := capture
 	cor.code, cor.extra = "CANCEL_OR_REFUND", map[string]string{"modification.action": "cancel"}
 
@@ -164,6 +171,11 @@ func TestParseWebhookPayments(t *testing.T) {
 		{"auth auto capture", newConn(nil), defaultItem("AUTHORISATION", "true"), sdk.AttemptSucceeded, "7914073381342284", ""},
 		{"auth manual account", manualConn, defaultItem("AUTHORISATION", "true"), sdk.AttemptAuthorized, "7914073381342284", ""},
 		{"auth manual metadata", newConn(nil), withMeta, sdk.AttemptAuthorized, "7914073381342284", ""},
+		{"auth manual reference", newConn(nil), manualRef, sdk.AttemptAuthorized, "7914073381342284", ""},
+		{"auth direct capture, manual account", manualConn, directRef, sdk.AttemptSucceeded, "7914073381342284", ""},
+		{"capture of manual reference", newConn(nil), captureManualRef, sdk.AttemptSucceeded, "7914073381342284", ""},
+		{"technical cancel", newConn(nil), technical, sdk.AttemptCancelled, "7914073381342284", sdk.FailCancelled},
+		{"expire keeps the payment id", newConn(nil), defaultItem("EXPIRE", "true"), sdk.AttemptExpired, "", sdk.FailExpired},
 		{"auth refused", newConn(nil), refused, sdk.AttemptFailed, "7914073381342284", sdk.FailInsufficientFunds},
 		{"capture", newConn(nil), capture, sdk.AttemptSucceeded, "7914073381342284", ""},
 		{"capture failed", newConn(nil), captureFailed, sdk.AttemptAuthorized, "7914073381342284", sdk.FailProcessingError},
@@ -211,6 +223,12 @@ func TestParseWebhookRefundsDisputesIgnored(t *testing.T) {
 			t.Fatalf("%s/%s: %+v", c.code, c.success, o.Refund)
 		}
 	}
+	coded := rf
+	coded.code, coded.reason = "REFUND_FAILED", "Error when attempting transfer : NO_RESPONSE_WITHIN_TIMEOUT"
+	coded.extra = map[string]string{"refusalReasonCode": "4", "refusalReason": "Acquirer Error"}
+	if o := parseOne(t, newConn(nil), coded); o.Refund.Failure.Code != sdk.FailProcessingError {
+		t.Fatalf("refund failure code: %+v", o.Refund.Failure)
+	}
 	cor := rf
 	cor.code, cor.extra = "CANCEL_OR_REFUND", map[string]string{"modification.action": "refund"}
 	if o := parseOne(t, newConn(nil), cor); o.Refund == nil || o.Refund.State != sdk.RefundSucceeded {
@@ -218,7 +236,10 @@ func TestParseWebhookRefundsDisputesIgnored(t *testing.T) {
 	}
 
 	for code, want := range map[string]sdk.DisputeStatus{"NOTIFICATION_OF_CHARGEBACK": sdk.DisputeNeedsResponse,
-		"CHARGEBACK": sdk.DisputeNeedsResponse, "CHARGEBACK_REVERSED": sdk.DisputeWon, "SECOND_CHARGEBACK": sdk.DisputeLost,
+		"CHARGEBACK": sdk.DisputeNeedsResponse, "CHARGEBACK_REVERSED": sdk.DisputeUnderReview, "SECOND_CHARGEBACK": sdk.DisputeLost,
+		"DISPUTE_DEFENSE_PERIOD_ENDED": sdk.DisputeLost, "ISSUER_RESPONSE_TIMEFRAME_EXPIRED": sdk.DisputeWon,
+		"DISPUTE_OPENED_WITH_CHARGEBACK": sdk.DisputeNeedsResponse, "SCHEME_ARBITRATION": sdk.DisputeUnderReview,
+		"SCHEME_ARBITRATION_WON": sdk.DisputeWon, "SCHEME_ARBITRATION_LOST": sdk.DisputeLost,
 		"REQUEST_FOR_INFORMATION": sdk.DisputeWarningNeedsResponse} {
 		it := defaultItem(code, "true")
 		it.psp, it.orig = "CB1", "7914073381342284"

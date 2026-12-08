@@ -1,48 +1,30 @@
 package phonepe
 
 import (
-	"context"
-	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"testing"
 
-	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/adapters/sdk/testkit"
 )
 
-// FuzzParseWebhook wraps fuzzed JSON in a validly signed PG v1 callback envelope so the parser
-// is reached, and also feeds the raw bytes as an unsigned body. Nothing may panic (CNF-WHK-10).
+// FuzzParseWebhook feeds arbitrary bodies to the webhook parser and to the parser of the order and
+// refund status they lead to. Nothing may panic (CNF-WHK-10).
 func FuzzParseWebhook(f *testing.F) {
-	f.Add([]byte(`{"success":true,"code":"PAYMENT_SUCCESS","data":{"merchantTransactionId":"att_1","transactionId":"T1","amount":100,"state":"COMPLETED","paymentInstrument":{"type":"UPI","utr":"1"}}}`), "")
-	f.Add([]byte(`{"success":false,"code":"PAYMENT_ERROR","data":{"merchantTransactionId":"att_1","responseCode":"ZA"}}`), "paymesh_kind=refund")
-	f.Add([]byte(`{"code":"TIMED_OUT","data":null}`), "")
-	f.Add([]byte(`{"code":7,"data":"x"}`), "%zz")
-	f.Add([]byte(`null`), "")
-	f.Add([]byte{}, "")
-	a := New()
-	conn := newConn(nil, nil)
-	ctx := context.Background()
-	f.Fuzz(func(t *testing.T, payload []byte, query string) {
-		b64 := base64.StdEncoding.EncodeToString(payload)
-		body, _ := json.Marshal(map[string]string{"response": b64})
-		in := callback(nil, testSaltKey)
-		in.RawBody = body
-		in.Query = query
-		in.Headers = http.Header{"X-Verify": {sdk.SHA256Hex(b64+testSaltKey) + "###" + testSaltIndex}}
-		v, err := a.VerifyWebhook(ctx, conn, in)
+	f.Add([]byte(`{"event":"checkout.order.completed","payload":{"merchantOrderId":"att_1"}}`), []byte(`{"state":"COMPLETED","amount":100,"paymentDetails":[`+upiDone+`]}`))
+	f.Add([]byte(`{"event":"pg.refund.failed","payload":{"merchantRefundId":"rfd_1"}}`), []byte(`{"state":"FAILED","amount":"7","errorCode":"X"}`))
+	f.Add([]byte(`{"event":7,"payload":"x"}`), []byte(`null`))
+	f.Add([]byte(`null`), []byte{})
+	ps := testkit.NewProviderServer(f)
+	var answer []byte
+	ps.Handle("POST", pathToken, tokenRoute(nil))
+	ps.Handle("GET", prefix, func(testkit.Call) (int, http.Header, []byte) { return 200, nil, answer })
+	a, conn := New(), newConn(ps, nil)
+	f.Fuzz(func(t *testing.T, body, status []byte) {
+		answer = status
+		v, err := a.VerifyWebhook(ctx, conn, webhook(string(body)))
 		if err != nil {
-			if len(payload) == 0 {
-				return // empty response string is rejected as malformed
-			}
-			t.Fatalf("valid signature rejected: %v", err)
+			t.Fatalf("valid credentials rejected: %v", err)
 		}
 		_, _ = a.ParseWebhook(ctx, conn, v)
-
-		// Raw garbage as the whole body, with an arbitrary header.
-		in.RawBody = payload
-		in.Headers.Set("X-Verify", string(payload))
-		if v, err := a.VerifyWebhook(ctx, conn, in); err == nil {
-			_, _ = a.ParseWebhook(ctx, conn, v)
-		}
 	})
 }

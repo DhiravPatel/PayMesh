@@ -1,13 +1,13 @@
 code: payu
 display_name: PayU India
-version: 0.1.1
-contract: "2.1"
+version: 0.2.0
+contract: "2.2"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a PayU test account.
 maturity: experimental
 provider_api_version: "postservice form=2 / _payment v1"
 docs_url: https://docs.payu.in/
-docs_reviewed_at: 2026-12-04
+docs_reviewed_at: 2026-12-08
 maintainer: core-team
 egress_hosts:
   # Only server-to-server calls (postservice). The hosted payment page
@@ -39,14 +39,15 @@ settings_schema:
       default: Customer
     default_email:
       type: string
-      description: Used when the tenant does not share the customer email (PayU requires one).
+      description: Sent when the customer has no email of at most 50 characters (PayU requires one).
     default_phone:
       type: string
+      description: Sent when the customer has no phone number (PayU requires one).
     upi_collect:
       type: string
       enum: ["true", "false"]
       default: "false"
-      description: Declare the UPI collect flow on the hosted page (NPCI restrictions apply).
+      description: Declare the UPI collect flow on the hosted page. NPCI ended UPI collect on 28 February 2026 except for a few merchant categories.
 rate_limits:
   # PayU does not publish limits for these commands [Unverified]; conservative defaults.
   create_payment: { rps: 10, burst: 20 }
@@ -60,6 +61,8 @@ deadlines:
   get_refund: 5s
   validate_credentials: 10s
 pii_fields:
-  upi: [email, phone, firstname]
-  card: [email, phone, firstname]
-  netbanking: [email, phone, firstname]
+  upi: [firstname, lastname, email, phone, billing_address]
+  card: [firstname, lastname, email, phone, billing_address]
+  netbanking: [firstname, lastname, email, phone, billing_address]
+  wallet: [firstname, lastname, email, phone, billing_address]
+  emi: [firstname, lastname, email, phone, billing_address]

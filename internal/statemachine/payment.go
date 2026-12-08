@@ -93,6 +93,9 @@ var paymentEdges = []PaymentEdge{
 	{"P23", PaymentFailed, PaymentSucceeded, []string{EvPaymentSucceeded}},
 	{"P24", PaymentExpired, PaymentSucceeded, []string{EvPaymentSucceeded}},
 	{"P25", PaymentCancelled, PaymentSucceeded, []string{EvPaymentSucceeded}},
+	// Not in the spec's table: a manual-capture payment whose first card was declined on the
+	// provider's page and whose next card was authorized.
+	{"P26", PaymentFailed, PaymentAuthorized, []string{EvPaymentAuthorized}},
 }
 
 var p11 = PaymentEdge{"P11", PaymentRequiresCustomerAction, PaymentProcessing, []string{EvPaymentAttemptFailed, EvPaymentProcessing}}
@@ -150,6 +153,10 @@ func TransitionPayment(from, to PaymentStatus, g PaymentGuard) (PaymentEdge, err
 	case "P9", "P15":
 		if g.CaptureMethod != sdk.CaptureManual {
 			return PaymentEdge{}, fmt.Errorf("%w: %s→authorized requires manual capture", ErrInvalidTransition, from)
+		}
+	case "P26":
+		if g.CaptureMethod != sdk.CaptureManual || !g.VerifiedProvider {
+			return PaymentEdge{}, fmt.Errorf("%w: late authorization requires manual capture and a verified provider observation", ErrInvalidTransition)
 		}
 	case "P17", "P19":
 		if g.AnyAttemptUnknown {

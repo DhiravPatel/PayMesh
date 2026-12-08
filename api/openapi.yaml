@@ -8825,6 +8825,33 @@ paths:
             cookie.
   /checkout/return/{attempt_id}:
     get:
+      operationId: checkoutReturnOld
+      summary: Return landing of payments made before /done existed
+      tags:
+      - Pages
+      security: []
+      description: 'Never authoritative (REQ-WHI-003): triggers a status inquiry, then redirects to the merchant `return_url`
+        with `payment_id` and a non-authoritative status hint, or to the PayMesh result page when the account no longer
+        allows its domain. Merchants MUST confirm via API or webhook.'
+      parameters:
+      - name: attempt_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^att_
+      responses:
+        '303':
+          description: Redirect to the merchant return_url.
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '404':
+          description: Unknown attempt.
+  /checkout/return/{attempt_id}/done:
+    get:
       operationId: checkoutReturn
       summary: Return landing
       tags:
@@ -8841,7 +8868,31 @@ paths:
           type: string
           pattern: ^att_
       responses:
-        '302':
+        '303':
+          description: Redirect to the merchant return_url.
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '404':
+          description: Unknown attempt.
+    post:
+      operationId: checkoutReturnPost
+      summary: Return landing for providers that post
+      tags:
+      - Pages
+      security: []
+      description: The same as the GET. The posted body is not read.
+      parameters:
+      - name: attempt_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^att_
+      responses:
+        '303':
           description: Redirect to the merchant return_url.
           headers:
             Location:
@@ -11574,8 +11625,8 @@ components:
                 - 'null'
                 minimum: 1
                 maximum: 60
-                description: Kept on the payment. No adapter of this release sends it to the provider; the customer picks
-                  a plan on the provider's page.
+                description: Kept on the payment. Adyen offers it for payments in BRL; with other
+                  providers the customer picks a plan on the provider's page.
               provider_hosted:
                 type: boolean
                 description: Use the provider-hosted card page (no card data reaches PayMesh).
@@ -11621,8 +11672,8 @@ components:
               tenure_months:
                 type: integer
                 minimum: 1
-                description: Kept on the payment. No adapter of this release sends it to the provider; the customer picks
-                  a plan on the provider's page.
+                description: Kept on the payment. PayU limits its page to plans of this length; with other
+                  providers the customer picks a plan on the provider's page.
               bank_code:
                 type: string
                 pattern: ^[A-Z0-9_]{2,20}$
@@ -12301,26 +12352,30 @@ components:
           maximum: 86400
         statement_descriptor:
           type: string
-          description: 'Text for the customer''s statement. Only Adyen connections send it on (`shopperStatement`, unsupported characters removed); other providers use the text configured in their dashboard.'
+          description: 'Text for the customer''s statement. Stripe and Adyen connections send it on; Stripe adds it after your account''s prefix and drops text it would refuse. Other providers use the text configured in their dashboard.'
           maxLength: 22
         billing_address:
           allOf:
           - $ref: '#/components/schemas/Address'
-          description: Stored encrypted and erased with the customer. Its country feeds the `billing_country` risk conditions. Not sent to providers.
+          description: Stored encrypted and erased with the customer. Its country feeds the `billing_country` risk conditions. Sent to Adyen (card payments, when complete) and PayU.
         shipping_address:
           allOf:
           - $ref: '#/components/schemas/Address'
-          description: Stored encrypted and erased with the customer. Not sent to providers.
+          description: Stored encrypted and erased with the customer. Sent to Stripe (with a customer name and `line1`) and Adyen (when complete) for card payments.
         browser_info:
           $ref: '#/components/schemas/BrowserInfo'
         mandate:
           $ref: '#/components/schemas/MandateSetupInput'
         setup_future_usage:
           type: string
-          description: 'Save the method for later payments of this customer; needs `customer`. Routing only considers connections whose adapter can save methods. In this release that is the sandbox alone: every other connection is excluded with `capability_missing`.'
+          description: 'Save the card for later payments of this customer; needs `customer` and a card payment. Use `off_session` when you will also charge it without the customer. Routing only considers connections whose adapter can save methods; every other connection is excluded with `capability_missing`.'
           enum:
           - on_session
           - off_session
+        off_session:
+          type: boolean
+          description: 'Charge a saved method (`payment_method.card.token`) while the customer is not there. The issuer cannot ask for authentication then: a bank that insists fails the payment with `authentication_required`.'
+          default: false
         metadata:
           $ref: '#/components/schemas/Metadata'
         channel:

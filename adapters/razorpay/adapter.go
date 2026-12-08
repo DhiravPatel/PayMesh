@@ -83,6 +83,12 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 	if conn.Setting("upi_s2s", "false") == "true" && conn.Setting("upi_collect", "false") == "true" {
 		upiFlows = append(upiFlows, "collect")
 	}
+	// unique_receipt makes the order create idempotent. With S2S UPI a second call creates the
+	// payment, and that one has no idempotency key.
+	create := sdk.IdempotencyStrong
+	if conn.Setting("upi_s2s", "false") == "true" {
+		create = sdk.IdempotencyWeak
+	}
 	exp := sdk.MaturityExperimental
 	return sdk.Capabilities{
 		Methods: []sdk.MethodCapability{
@@ -117,7 +123,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			Events:          subscribedEvents,
 		},
 		Idempotency: sdk.IdempotencyCaps{
-			CreatePayment: sdk.IdempotencyWeak, // receipt uniqueness ("Duplicate request")
+			CreatePayment: create,
 			CreateRefund:  sdk.IdempotencyWeak, // receipt + X-Refund-Idempotency (see README)
 			Capture:       sdk.IdempotencyWeak, // a second capture is rejected ("already captured")
 		},
@@ -129,6 +135,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			RefundStatus:        true,
 		},
 		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
+		Disputes:   &sdk.DisputeCaps{Webhooks: true},
 		Sandbox:    true,
 	}, nil
 }

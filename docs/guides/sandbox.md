@@ -202,7 +202,7 @@ name (marked *sandbox* below).
 | refund reversed | `failed` | `FAILED` | `failed` | `REFUNDED_REVERSED:true` | `failed` |
 | dispute `needs_response` | | | `needs_response` | `NOTIFICATION_OF_CHARGEBACK` | |
 | dispute `under_review` | | | `under_review` | `INFORMATION_SUPPLIED` | |
-| dispute `won` | | | `won` | `CHARGEBACK_REVERSED` | |
+| dispute `won` | | | `won` | `PREARBITRATION_WON` | |
 | dispute `lost` | | | `lost` | `SECOND_CHARGEBACK` | |
 
 `payu-like` statuses are `status/unmappedstatus`; `adyen-like` ones are `eventCode:success`.
@@ -210,7 +210,7 @@ name (marked *sandbox* below).
 | Family | Webhook body | Event names |
 |---|---|---|
 | `razorpay-like` | `{"entity":"event","event":...,"payload":{"payment":{"entity":{...}}}}`; refunds under `payload.refund.entity` | `payment.<status>`; `refund.created`, `refund.processed`, `refund.failed` |
-| `cashfree-like` | `{"type":...,"event_time":...,"data":{"order":{...},"payment":{...}}}`; refunds under `data.refund` | `PAYMENT_<STATUS>_WEBHOOK`; `REFUND_STATUS_WEBHOOK` (`AUTO_REFUND_STATUS_WEBHOOK` for refunds the provider made) |
+| `cashfree-like` | `{"type":...,"event_time":...,"data":{"order":{...},"payment":{...}}}`; refunds under `data.refund` | `PAYMENT_<STATUS>_WEBHOOK`; `REFUND_STATUS_WEBHOOK` |
 | `stripe-like` | `{"object":"event","type":...,"data":{"object":{...}}}` with a payment intent, refund, dispute or (expiry) checkout session | `payment_intent.*`, `checkout.session.expired`, `refund.created`/`updated`/`failed`, `charge.dispute.created`/`updated`/`closed` |
 | `adyen-like` | `{"live":"false","notificationItems":[{"NotificationRequestItem":{...}}]}` | the `eventCode` (`AUTHORISATION`, `CAPTURE`, `REFUND`, ...; `REDIRECT_SHOPPER` and `REFUND_RECEIVED` for states Adyen does not notify) |
 | `payu-like` | a flat object of string fields (`mihpayid`, `txnid`, `status`, `unmappedstatus`, `amount`; refunds `request_id`, `amt`) | `payment:<status>`, `refund:<status>` |

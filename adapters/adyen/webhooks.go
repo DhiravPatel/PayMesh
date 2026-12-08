@@ -45,7 +45,7 @@ func (it notificationItem) data(key string) string {
 }
 
 // signedPayload is the colon-joined field list Adyen signs for Standard webhooks
-// [Verified 2026-12, https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures]:
+// (https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures):
 // pspReference:originalReference:merchantAccountCode:merchantReference:value:currency:eventCode:success
 // Empty fields stay as empty strings between the colons.
 func (it notificationItem) signedPayload() string {
@@ -67,8 +67,8 @@ func (it notificationItem) dedupeKey() string {
 // fields upgrade a state (see captureFromWebhook).
 //
 // "JSON and HTTP POST webhooks contain only one NotificationRequestItem object in the
-// notificationItems array" [Verified 2026-12,
-// https://docs.adyen.com/development-resources/webhooks/webhook-types] (only SOAP batches up to
+// notificationItems array"
+// (https://docs.adyen.com/development-resources/webhooks/webhook-types; only SOAP batches up to
 // six). A body with several items is therefore rejected: each item is signed on its own, so
 // items captured from separate notifications could otherwise be recombined into a new body
 // with a new dedupe key and processed again. The dedupe key is built from signed fields only.
@@ -142,6 +142,7 @@ func observedAt(conn sdk.Connection, it notificationItem, v sdk.VerifiedWebhook)
 
 func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time.Time) sdk.Observation {
 	success := it.Success == "true"
+	reference, _ := splitReference(it.MerchantReference)
 	money, moneyErr := itemMoney(it)
 	paymentID := it.OriginalReference // modifications reference the payment here
 	if paymentID == "" {
@@ -166,7 +167,7 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 			obs.MethodDetails.CardLast4 = last4(it.data("cardSummary"))
 		}
 		return sdk.Observation{Kind: sdk.ObsPayment, EventType: it.EventCode, Payment: obs,
-			PaymentRef: &sdk.PaymentRef{ProviderReference: it.MerchantReference, ProviderPaymentID: id}}
+			PaymentRef: &sdk.PaymentRef{ProviderReference: reference, ProviderPaymentID: id}}
 	}
 	refundObs := func(state sdk.RefundState, f *sdk.Failure) sdk.Observation {
 		obs := &sdk.RefundObservation{State: state, ProviderRefundID: it.PSPReference, ObservedAt: at,
@@ -175,7 +176,7 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 			obs.Amount = money
 		}
 		return sdk.Observation{Kind: sdk.ObsRefund, EventType: it.EventCode, Refund: obs,
-			RefundRef: &sdk.RefundRef{ProviderReference: it.MerchantReference, ProviderRefundID: it.PSPReference,
+			RefundRef: &sdk.RefundRef{ProviderReference: reference, ProviderRefundID: it.PSPReference,
 				Payment: sdk.PaymentRef{ProviderPaymentID: it.OriginalReference}}}
 	}
 	ignored := sdk.Observation{Kind: sdk.ObsPayment, EventType: it.EventCode, Ignored: true}
@@ -222,7 +223,9 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 		if !success {
 			return ignored
 		}
-		return payment(sdk.AttemptExpired, paymentID, sdk.NewFailure(sdk.FailExpired, it.EventCode, "authorisation expired"))
+		// Adyen's example has no originalReference: the merchant reference finds the payment, and
+		// the event's own reference must not replace the payment's.
+		return payment(sdk.AttemptExpired, it.OriginalReference, sdk.NewFailure(sdk.FailExpired, it.EventCode, "authorisation expired"))
 	case evPending:
 		return payment(sdk.AttemptProcessing, it.PSPReference, nil)
 	case evRefund:
@@ -239,7 +242,7 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 		}
 		d := &sdk.DisputeObservation{ProviderDisputeID: it.PSPReference, Status: status, ObservedAt: at,
 			Reason: it.Reason, NetworkReasonCode: it.data("chargebackReasonCode"),
-			Payment: sdk.PaymentRef{ProviderReference: it.MerchantReference, ProviderPaymentID: paymentID}}
+			Payment: sdk.PaymentRef{ProviderReference: reference, ProviderPaymentID: paymentID}}
 		if moneyErr == nil {
 			d.Amount = money
 		}
@@ -252,18 +255,21 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 	return ignored
 }
 
-// captureFromWebhook decides whether a successful AUTHORISATION means authorized or
-// succeeded. The account setting is authoritative; the unsigned metadata echo may only
-// downgrade to manual (never promote a payment to succeeded) [Unverified: Adyen echoes
-// metadata as additionalData.metadata.<key>].
+// captureFromWebhook decides whether a successful AUTHORISATION means authorized or succeeded:
+// the signed merchant reference and the account setting decide. The unsigned metadata echo is
+// for payments created before references had a suffix; it may only downgrade to manual, never
+// promote a payment to succeeded.
 func captureFromWebhook(conn sdk.Connection, it notificationItem) sdk.CaptureMethod {
-	if conn.Setting("capture_mode", "automatic") == "manual" || it.data("metadata."+metaCapture) == "manual" {
+	if it.data("metadata."+metaCapture) == "manual" {
 		return sdk.CaptureManual
 	}
-	return sdk.CaptureAutomatic
+	return captureFor(conn, it.MerchantReference)
 }
 
 func refundFailure(it notificationItem) *sdk.Failure {
+	if code := it.data("refusalReasonCode"); code != "" { // reason is the bank's raw text then
+		return refusal(code, it.data("refusalReason"), "")
+	}
 	if it.Reason == "" {
 		return sdk.NewFailure(sdk.FailUnknown, "", "refund failed") // no reason given: not an unmapped code
 	}

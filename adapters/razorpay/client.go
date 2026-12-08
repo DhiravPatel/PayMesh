@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
@@ -110,12 +111,18 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, op, method, pat
 }
 
 // mapHTTPError converts a non-2xx response into an AdapterError using the SDK defaults, with
-// Razorpay-specific overrides:
-//   - "Duplicate request ..." on create: the original request may have been processed, so it is
-//     NOT definitive (weak idempotency → the core resolves through status inquiry).
-//   - "... does not exist" / "not a valid id": Razorpay reports unknown IDs as 400
-//     BAD_REQUEST_ERROR, which is reclassified as ErrNotFound.
-//   - "another ... operation is in progress": a lock conflict; retryable, not processed.
+// Razorpay-specific overrides. A 4xx normally proves that nothing happened and lets the core use
+// another provider, so every documented 4xx that does NOT prove it is listed here:
+//   - "Duplicate request", "Duplicate receipt", "Order receipt should be unique", "Refund has
+//     already been processed": the first request may have done the work.
+//   - "another ... operation is in progress", "Another request in progress", and any 409 (a
+//     refund with the same X-Refund-Idempotency key is running or was made): same.
+//   - SERVER_ERROR and GATEWAY_ERROR, which Razorpay also sends with HTTP 400.
+//
+// "... does not exist" and "not a valid id" are ErrNotFound (Razorpay uses 400 for them).
+//
+// Sources [Verified 2026-12-08]: https://razorpay.com/docs/api/refunds/create-normal and
+// https://razorpay.com/docs/payments/payment-gateway/s2s-integration/test-s2s/error-index
 func mapHTTPError(op string, resp *http.Response, b []byte, conn sdk.Connection) *sdk.AdapterError {
 	var e apiError
 	_ = json.Unmarshal(b, &e)
@@ -125,26 +132,40 @@ func mapHTTPError(op string, resp *http.Response, b []byte, conn sdk.Connection)
 	}
 	desc := safeMessage(e.Error.Description)
 	lower := strings.ToLower(desc)
+	has := func(subs ...string) bool {
+		for _, s := range subs {
+			if strings.Contains(lower, s) {
+				return true
+			}
+		}
+		return false
+	}
 	switch {
-	case strings.Contains(lower, "duplicate request") || strings.Contains(lower, "duplicate receipt"):
+	case has("duplicate request", "duplicate receipt", "receipt should be unique", "refund has already been processed"):
 		code = codeDuplicate
-	case strings.Contains(lower, "does not exist") || strings.Contains(lower, "is not a valid id"):
-		code = codeNotFound
-	case strings.Contains(lower, "operation is in progress"):
+	case has("operation is in progress", "request in progress", "still in progress"):
 		code = codeInFlight
+	case resp.StatusCode == http.StatusConflict:
+		code = codeDuplicate
+	case has("does not exist", "is not a valid id"):
+		code = codeNotFound
 	}
 	ae := sdk.HTTPStatusError(resp.StatusCode, code,
 		sdk.ParseRetryAfter(resp.Header.Get("Retry-After"), conn.Now()),
 		fmt.Errorf("razorpay %s: http %d: %s", op, resp.StatusCode, desc))
-	switch code {
-	case codeDuplicate:
+	switch {
+	case code == codeDuplicate:
 		ae.Class, ae.ReachedProvider, ae.NotProcessed = sdk.ErrBadRequest, sdk.ReachMaybe, false
-	case codeNotFound:
+	case code == codeInFlight:
+		ae.Class, ae.ReachedProvider, ae.NotProcessed, ae.RetryableSameOp = sdk.ErrProviderUnavailable, sdk.ReachMaybe, false, true
+	case code == codeNotFound:
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound {
 			ae.Class = sdk.ErrNotFound
 		}
-	case codeInFlight:
-		ae.RetryableSameOp = true
+	case ae.Class == sdk.ErrBadRequest && (e.Error.Code == "SERVER_ERROR" || e.Error.Code == "GATEWAY_ERROR" || e.Error.Reason == "server_error"):
+		ae.Class, ae.ReachedProvider, ae.NotProcessed = sdk.ErrProviderUnavailable, sdk.ReachMaybe, false
+	case ae.Class == sdk.ErrBadRequest && strings.TrimSuffix(lower, ".") == "authentication failed":
+		ae.Class = sdk.ErrAuthentication // wrong keys; sent with 400 as well as 401
 	}
 	if ae.Class == sdk.ErrRateLimited || ae.Class == sdk.ErrProviderUnavailable {
 		ae.RetryableSameOp = true
@@ -162,14 +183,13 @@ func badRequest(format string, args ...any) *sdk.AdapterError {
 		Err: fmt.Errorf("razorpay: "+format, args...)}
 }
 
-// safeMessage strips PAN-like digit runs and bounds the length of provider text before it is
-// used in errors or failures.
+// addressRe matches UPI IDs and e-mail addresses, which Razorpay may echo in error texts.
+var addressRe = regexp.MustCompile(`[^\s"'<>()]+@[^\s"'<>()]+`)
+
+// safeMessage strips PAN-like digit runs, UPI IDs and e-mail addresses and bounds the length of
+// provider text before it is used in errors or failures.
 func safeMessage(s string) string {
-	s = sdk.RedactPANs(strings.TrimSpace(s))
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
+	return truncate(addressRe.ReplaceAllString(sdk.RedactPANs(strings.TrimSpace(s)), "[redacted]"), 200)
 }
 
 func (a *Adapter) log(ctx context.Context, msg, op string, body []byte, attrs ...any) {

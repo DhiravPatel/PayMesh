@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -24,11 +25,19 @@ type apiError struct {
 	Type    string `json:"type"`
 }
 
-// duplicateCodes are API error codes meaning "this merchant reference already exists"
-// [Verified 2026-12: listed on the errors page]. A 409 is treated the same way.
-var duplicateCodes = map[string]bool{
+// existsCodes are API error codes that say the order is already there: an earlier request was
+// processed [Verified 2026-12-08: https://www.cashfree.com/docs/api-reference/payments/errors].
+var existsCodes = map[string]bool{
 	"order_already_exists": true, "orderpay_already_exists": true, "order_id_already_exists": true,
+	"order_already_paid": true, "refund_already_exists": true,
 }
+
+// serverTypes and serverCodes mean Cashfree or a bank failed while working on the request,
+// whatever the HTTP status says [Verified 2026-12-08: same page].
+var (
+	serverTypes = map[string]bool{"api_error": true, "api_connection_error": true, "bad_gateway_error": true}
+	serverCodes = map[string]bool{"api_request_timeout": true, "bank_processing_failure": true}
+)
 
 // call performs one authenticated Cashfree PG request. Credentials are fetched per call and
 // never stored. out may be nil.
@@ -93,9 +102,11 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, op, method, pat
 }
 
 // mapHTTPError converts a non-2xx response using the SDK defaults, with overrides:
-//   - 409 / duplicate codes: the original request may have been processed (lost response),
-//     so the error is NOT definitive (weak idempotency → core resolves by status inquiry).
-//   - 429: wait time from x-ratelimit-retry (seconds) [Verified 2026-12], else Retry-After.
+//   - 409, "already exists" codes and idempotency_error (the key was used before): an earlier
+//     request may have been processed, so the error is NOT definitive and the core asks for the
+//     status.
+//   - a server-side failure sent with a 4xx status is not definitive either.
+//   - 429: wait time from x-ratelimit-retry (seconds) [Verified 2026-12-08], else Retry-After.
 func mapHTTPError(op string, resp *http.Response, b []byte, now time.Time) *sdk.AdapterError {
 	var e apiError
 	_ = json.Unmarshal(b, &e)
@@ -110,8 +121,11 @@ func mapHTTPError(op string, resp *http.Response, b []byte, now time.Time) *sdk.
 	}
 	ae := sdk.HTTPStatusError(resp.StatusCode, e.Code, retry,
 		fmt.Errorf("cashfree %s: http %d: %s", op, resp.StatusCode, safeMessage(e.Message)))
-	if resp.StatusCode == http.StatusConflict || duplicateCodes[e.Code] {
+	switch {
+	case resp.StatusCode == http.StatusConflict || existsCodes[e.Code] || e.Type == "idempotency_error":
 		ae.Class, ae.ReachedProvider, ae.NotProcessed = sdk.ErrBadRequest, sdk.ReachMaybe, false
+	case resp.StatusCode != http.StatusTooManyRequests && (serverTypes[e.Type] || serverCodes[e.Code]):
+		ae.Class, ae.ReachedProvider, ae.NotProcessed = sdk.ErrProviderUnavailable, sdk.ReachMaybe, false
 	}
 	if ae.Class == sdk.ErrRateLimited || ae.Class == sdk.ErrProviderUnavailable {
 		ae.RetryableSameOp = true
@@ -129,13 +143,18 @@ func badRequest(format string, args ...any) *sdk.AdapterError {
 		Err: fmt.Errorf("cashfree: "+format, args...)}
 }
 
-// safeMessage strips PAN-like digit runs and bounds provider text used in errors/failures.
+// addressRe matches e-mail addresses and UPI IDs.
+var addressRe = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+`)
+
+// phoneRe matches phone numbers (and any other run of 10 or more digits).
+var phoneRe = regexp.MustCompile(`\+?[0-9]{10,}`)
+
+// safeMessage strips card numbers, addresses and phone numbers from provider text used in errors
+// and failures, and bounds it.
 func safeMessage(s string) string {
 	s = sdk.RedactPANs(strings.TrimSpace(s))
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
+	s = phoneRe.ReplaceAllString(addressRe.ReplaceAllString(s, "[redacted]"), "[redacted]")
+	return truncate(s, 200)
 }
 
 func (a *Adapter) log(ctx context.Context, msg, op string, body []byte, attrs ...any) {
@@ -153,7 +172,7 @@ func isNotFound(err error) bool {
 }
 
 // idempotencyKey formats a deterministic UUID-shaped key (Cashfree documents a UUID for
-// x-idempotency-key [Verified 2026-12]) from the operation's stable key.
+// x-idempotency-key [Verified 2026-12-08]) from the operation's stable key.
 func idempotencyKey(parts ...string) string {
 	h := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))
 	b := h[:16]

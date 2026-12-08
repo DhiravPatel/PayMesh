@@ -33,12 +33,13 @@ const (
 	credSalt = "merchant_salt"
 )
 
-// Endpoints per environment.
+// Endpoints per environment [Verified 2026-12-08: docs/prebuilt-checkout-page-integration,
+// reference/verify_payment_api, and PayU's own web-sdk-go].
 const (
-	paymentURLTest     = "https://test.payu.in/_payment"                        // [Verified 2026-12]
-	paymentURLLive     = "https://secure.payu.in/_payment"                      // [Unverified]
-	postserviceURLTest = "https://test.payu.in/merchant/postservice.php?form=2" // [Verified 2026-12]
-	postserviceURLLive = "https://info.payu.in/merchant/postservice.php?form=2" // [Verified 2026-12]
+	paymentURLTest     = "https://test.payu.in/_payment"
+	paymentURLLive     = "https://secure.payu.in/_payment"
+	postserviceURLTest = "https://test.payu.in/merchant/postservice.php?form=2"
+	postserviceURLLive = "https://info.payu.in/merchant/postservice.php?form=2"
 )
 
 // maxBody bounds provider responses read into memory.
@@ -113,14 +114,15 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Countries:  []string{"IN"},
 		Payment: sdk.PaymentCaps{
 			ThreeDS: false, // 3DS/AFA runs on the PayU hosted page on its own; no per-request field to honour RequestThreeDS (contract 2.1)
-			// txnid ≤ 25 [Verified 2026-12]; longer PayMesh references (att_/rfd_ + ULID) are
+			// SaveMethod stays off: see "Saved cards" in README.md.
+			// txnid ≤ 25 [Verified 2026-12-08]; longer PayMesh references (att_/rfd_ + ULID) are
 			// compacted reversibly to 23 characters (refs.go).
 			ProviderReferenceMaxLen:  30,
 			ProviderReferenceCharset: `^([A-Za-z0-9_-]{1,25}|(att|rfd)_[0-9A-HJKMNP-TV-Z]{26})$`,
 		},
 		Refund: sdk.RefundCaps{
 			Supported: true, Partial: true, Multiple: true, Instant: false, StatusInquiry: true,
-			WindowDays: 0, // unknown
+			WindowDays: 0, // depends on the bank (refund error codes 130, 241)
 		},
 		Webhooks: sdk.WebhookCaps{
 			Supported:       true,
@@ -130,13 +132,13 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			Events:          subscribedEvents,
 		},
 		Idempotency: sdk.IdempotencyCaps{
-			CreatePayment: sdk.IdempotencyWeak, // txnid cannot be reused after success
+			CreatePayment: sdk.IdempotencyWeak, // txnid must be unique per transaction
 			CreateRefund:  sdk.IdempotencyWeak, // token uniqueness ("token already used")
 		},
 		Status: sdk.StatusCaps{
-			ByProviderReference: true, // verify_payment by txnid [Verified 2026-12]
+			ByProviderReference: true, // verify_payment by txnid
 			ByProviderID:        false,
-			VisibilityDelay:     60 * time.Second, // [Unverified] conservative
+			VisibilityDelay:     60 * time.Second, // not documented; conservative
 			ConsistentRead:      false,
 			RefundStatus:        true,
 		},

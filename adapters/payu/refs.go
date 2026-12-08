@@ -6,9 +6,10 @@ import (
 	"strings"
 )
 
-// PayU field limits [Verified 2026-12].
+// PayU field limits [Verified 2026-12-08: reference/addl_info-payment-apis,
+// reference/refund_transaction_api].
 const (
-	txnidMaxLen       = 25 // txnid, cb-integration-non-seamless parameter table
+	txnidMaxLen       = 25 // txnid
 	refundTokenMaxLen = 23 // cancel_refund_transaction var2
 )
 

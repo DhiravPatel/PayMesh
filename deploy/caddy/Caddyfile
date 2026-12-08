@@ -11,7 +11,7 @@
 
 {$PAYMESH_DOMAIN:localhost} {
 	# Spec 09 REQ-SEC-002: TLS 1.2+ (Caddy default) and HSTS on dashboard and hosted checkout.
-	# "?" sets a header only when PayMesh did not: its own values win (for example Referrer-Policy: no-referrer on
+	# "?" sets a header only when PayMesh did not: its own values win (for example Referrer-Policy: strict-origin on
 	# hosted checkout pages, whose URLs carry a client secret).
 	header {
 		?Strict-Transport-Security "max-age=63072000; includeSubDomains"

@@ -1,14 +1,14 @@
 # Stripe adapter manifest (05 §5.5). Facts marked [Unverified] in README.md must be checked
-# against official docs and a Stripe test account before promoting maturity.
+# with a Stripe test account before promoting maturity.
 code: stripe
 display_name: Stripe
-version: 0.2.0
-contract: "2.1"
+version: 0.3.0
+contract: "2.2"
 # No Stripe test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
-provider_api_version: "2024-06-20"
+provider_api_version: "2026-07-29.dahlia"
 docs_url: https://docs.stripe.com/api
-docs_reviewed_at: 2026-12-04
+docs_reviewed_at: 2026-12-08
 maintainer: core-team
 security_contact: security@paymesh.dev
 egress_hosts:
@@ -31,11 +31,11 @@ settings_schema:
   properties:
     api_version:
       type: string
-      default: "2024-06-20"
-      description: Value of the Stripe-Version header. Webhook payloads use the endpoint's API version, not this one.
+      default: "2026-07-29.dahlia"
+      description: Value of the Stripe-Version header. Versions before 2025-03-31 are replaced by the default, because they report a partial capture as a refund. Webhook payloads use the endpoint's API version, not this one.
 rate_limits:
-  # Stripe documents per-account limits (lower in test mode) [Unverified exact values];
-  # conservative defaults until confirmed with a test account.
+  # Stripe allows 100 requests/s live and 25/s in a sandbox per account, and 25/s per endpoint
+  # (https://docs.stripe.com/rate-limits, 2026-12-08).
   create_payment: { rps: 25, burst: 50 }
   get_payment: { rps: 25, burst: 50 }
   create_refund: { rps: 10, burst: 20 }
@@ -51,4 +51,4 @@ deadlines:
   void: 10s
   validate_credentials: 10s
 pii_fields:
-  card: [billing_details.email, billing_details.phone, billing_details.name, receipt_email]
+  card: [shipping.name, shipping.address, billing_details.email, billing_details.phone, billing_details.name, receipt_email]

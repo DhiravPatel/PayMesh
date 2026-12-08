@@ -3,6 +3,7 @@ package payu
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -19,21 +20,27 @@ type refundResponse struct {
 }
 
 // refundAcceptedErrorCode: "The error_code value 102 should be treated as success"
-// [Verified 2026-12].
+// [Verified 2026-12-08, reference/refund_transaction_api].
 const refundAcceptedErrorCode = "102"
 
-// refundMessageCodes maps documented cancel_refund_transaction status-0 messages to provider
-// codes [Verified 2026-12 messages]. All are definitive rejections except duplicate_token.
-var refundMessageCodes = []struct{ substr, code string }{
-	{"token already used", codeDuplicateToken},
-	{"token is empty", "token_empty"},
-	{"amount is empty", "amount_empty"},
-	{"transaction not exists", "transaction_not_exists"},
-	{"refund request failed", "refund_request_failed"},
-	{"cancel request failed", "cancel_request_failed"},
+// refundRejectionCodes are the error_code values that say PayU refused the request
+// [Verified 2026-12-08, reference/error-codes-for-refund-initiation]. Every other code (queued,
+// pending, token exists, already logged, lock, internal error) leaves open whether a refund
+// exists, so the refund status decides.
+var refundRejectionCodes = map[string]bool{
+	"103": true, "105": true, "110": true, "111": true, "113": true, "116": true, "117": true, "121": true, "124": true,
+	"128": true, "129": true, "130": true, "214": true, "232": true, "233": true, "234": true, "235": true, "236": true,
+	"237": true, "238": true, "239": true, "241": true, "242": true, "246": true, "247": true, "251": true, "252": true,
+	"253": true, "254": true, "255": true, "256": true, "263": true, "266": true, "270": true, "299": true, "304": true, "305": true,
 }
 
-const codeDuplicateToken = "duplicate_token"
+// refundRejectionMessages are the documented status-0 messages of requests PayU did not take
+// [Verified 2026-12-08, reference/refund_transaction_api].
+var refundRejectionMessages = map[string]string{
+	"token is empty":         "token_empty",
+	"amount is empty":        "amount_empty",
+	"transaction not exists": "transaction_not_exists",
+}
 
 // CreateRefund calls cancel_refund_transaction with var1 = mihpayid, var2 = compacted refund
 // reference (token, ≤ 23 chars, unique per refund), var3 = decimal amount.
@@ -58,7 +65,7 @@ func (a *Adapter) CreateRefund(ctx context.Context, conn sdk.Connection, req sdk
 		return sdk.RefundObservation{}, err
 	}
 	if r.Status.String() != "1" && r.ErrorCode.String() != refundAcceptedErrorCode {
-		return sdk.RefundObservation{}, refundRejection(r.Msg)
+		return sdk.RefundObservation{}, refundRejection(r)
 	}
 	reqID := r.RequestID.String()
 	if reqID == "" {
@@ -74,24 +81,24 @@ func (a *Adapter) CreateRefund(ctx context.Context, conn sdk.Connection, req sdk
 	}, nil
 }
 
-func refundRejection(msg string) *sdk.AdapterError {
-	lower := strings.ToLower(msg)
-	code := "status_0"
-	for _, m := range refundMessageCodes {
-		if strings.Contains(lower, m.substr) {
-			code = m.code
-			break
+func refundRejection(r refundResponse) *sdk.AdapterError {
+	code := r.ErrorCode.String()
+	definitive := refundRejectionCodes[code]
+	if code == "" {
+		code = "status_0"
+		for m, c := range refundRejectionMessages {
+			if strings.Contains(strings.ToLower(r.Msg), m) {
+				code, definitive = c, true
+			}
+		}
+		if code == "status_0" && credentialMessageRe.MatchString(r.Msg) {
+			return statusZeroError("create_refund", r.Msg)
 		}
 	}
-	if code == "status_0" && (strings.Contains(lower, "hash") || strings.Contains(lower, "key")) {
-		return statusZeroError("create_refund", msg)
-	}
-	ae := &sdk.AdapterError{Class: sdk.ErrBadRequest, ReachedProvider: sdk.ReachYes, NotProcessed: true,
-		ProviderCode: code, Err: fmt.Errorf("payu create_refund: %s", safeMessage(msg))}
-	if code == codeDuplicateToken {
-		// The token was used by an earlier request or a request is pending: the original may
-		// have been processed. Not definitive → the core resolves by refund status inquiry.
-		ae.ReachedProvider, ae.NotProcessed = sdk.ReachMaybe, false
+	ae := &sdk.AdapterError{Class: sdk.ErrBadRequest, ReachedProvider: sdk.ReachMaybe,
+		ProviderCode: code, Err: fmt.Errorf("payu create_refund: %s", safeMessage(r.Msg))}
+	if definitive {
+		ae.ReachedProvider, ae.NotProcessed = sdk.ReachYes, true
 	}
 	return ae
 }
@@ -118,47 +125,52 @@ type actionStatusResponse struct {
 	TransactionDetails json.RawMessage `json:"transaction_details"`
 }
 
-// GetRefund uses check_action_status: by request ID when known, otherwise by mihpayid
-// (var2 = "payuid") filtered by our token. The docs disagree between check_action_status and
-// check_action_status_txnid for the request-ID variant; the adapter uses check_action_status
-// [Unverified].
+// noActionFound is PayU's answer for an id without actions
+// [Verified 2026-12-08, reference/check_action_status_api_with_payu_id].
+const noActionFound = "No action status found"
+
+// GetRefund lists the actions of the payment with check_action_status (var1 = mihpayid,
+// var2 = "payuid") and finds the refund by its request id or our token. PayU's lookup by request
+// id is not used: its documentation names two different commands for it.
+//
+// A refund is "not found" only when PayU answered with the payment's actions, or said there are
+// none. Any other answer is an error: the core fails a refund that is not found, and the
+// merchant would then send a second one.
 func (a *Adapter) GetRefund(ctx context.Context, conn sdk.Connection, ref sdk.RefundRef) (sdk.RefundObservation, error) {
-	now := conn.Now()
-	notFound := sdk.RefundObservation{State: sdk.RefundUnknown, NotFound: true, Source: sdk.SourceStatusInquiry, ObservedAt: now}
-	var vars []string
-	var match func(refundDetail) bool
-	if id := ref.ProviderRefundID; id != "" {
-		vars = []string{id}
-		match = func(d refundDetail) bool { return d.RequestID.String() == id }
-	} else {
-		if ref.ProviderReference == "" {
-			return sdk.RefundObservation{}, badRequest("refund ref has no reference or provider id")
-		}
-		token, err := compactRef(ref.ProviderReference, refundTokenMaxLen)
-		if err != nil {
-			return sdk.RefundObservation{}, err
-		}
-		mihpayid, err := a.payuPaymentID(ctx, conn, ref.Payment, false)
-		if err != nil {
-			return sdk.RefundObservation{}, err
-		}
-		vars = []string{mihpayid, "payuid"}
-		match = func(d refundDetail) bool { return d.Token.String() == token }
+	if ref.ProviderReference == "" && ref.ProviderRefundID == "" {
+		return sdk.RefundObservation{}, badRequest("refund ref has no reference or provider id")
 	}
-	var r actionStatusResponse
-	if err := a.postservice(ctx, conn, "get_refund", "check_action_status", vars, &r); err != nil {
+	token := ""
+	if ref.ProviderReference != "" {
+		t, err := compactRef(ref.ProviderReference, refundTokenMaxLen)
+		if err != nil && ref.ProviderRefundID == "" {
+			return sdk.RefundObservation{}, err
+		}
+		token = t
+	}
+	mihpayid, err := a.payuPaymentID(ctx, conn, ref.Payment, false)
+	if err != nil {
 		return sdk.RefundObservation{}, err
 	}
-	for _, d := range refundDetails(r.TransactionDetails) {
-		if match(d) {
+	var r actionStatusResponse
+	if err := a.postservice(ctx, conn, "get_refund", "check_action_status", []string{mihpayid, "payuid"}, &r); err != nil {
+		return sdk.RefundObservation{}, err
+	}
+	now := conn.Now()
+	details := refundDetails(r.TransactionDetails)
+	for _, d := range details {
+		if strings.EqualFold(d.Action.String(), "capture") {
+			continue
+		}
+		if (token != "" && d.Token.String() == token) || (ref.ProviderRefundID != "" && d.RequestID.String() == ref.ProviderRefundID) {
 			return refundObservation(d, sdk.SourceStatusInquiry, now), nil
 		}
 	}
-	if r.Status.String() == "0" {
-		lower := strings.ToLower(r.Msg)
-		if strings.Contains(lower, "hash") || strings.Contains(lower, "key") {
-			return sdk.RefundObservation{}, statusZeroError("get_refund", r.Msg)
-		}
+	if (r.Status.String() == "1" && len(details) > 0) || strings.Contains(string(r.TransactionDetails), noActionFound) {
+		return sdk.RefundObservation{State: sdk.RefundUnknown, NotFound: true, Source: sdk.SourceStatusInquiry, ObservedAt: now}, nil
 	}
-	return notFound, nil
+	if r.Status.String() == "0" {
+		return sdk.RefundObservation{}, statusZeroError("get_refund", r.Msg)
+	}
+	return sdk.RefundObservation{}, sdk.ProtocolError(200, errors.New("payu get_refund: transaction_details missing"))
 }

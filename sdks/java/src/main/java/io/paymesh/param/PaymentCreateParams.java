@@ -42,6 +42,8 @@ public final class PaymentCreateParams extends ApiParams {
     public Builder mandate(Map<String, Object> v) { return set("mandate", v); }
     /** {@code on_session} or {@code off_session}. */
     public Builder setupFutureUsage(String v) { return set("setup_future_usage", v); }
+    /** Charges a saved method while the customer is not there. */
+    public Builder offSession(boolean v) { return set("off_session", v); }
 
     public PaymentCreateParams build() {
       require("amount", "currency", "order_id");

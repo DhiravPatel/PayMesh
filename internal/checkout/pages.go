@@ -297,7 +297,9 @@ func (s *Service) setPageHeaders(h http.Header, nonce, formOrigin string) {
 	// ignores no-store must not serve it to a browser with another cookie.
 	h.Set("Cache-Control", "no-store")
 	h.Add("Vary", "Cookie")
-	h.Set("Referrer-Policy", "no-referrer")
+	// Only the origin, never the path: PhonePe refuses live payments from pages that hide where
+	// the customer comes from.
+	h.Set("Referrer-Policy", "strict-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
@@ -1027,7 +1029,8 @@ func (s *Service) handlePaymentStatus(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// handleReturn is GET /checkout/return/{attempt_id}: the provider redirect back. The engine
+// handleReturn is GET and POST /checkout/return/{attempt_id}/done: the provider redirect back. What the
+// browser brings (PayU posts its result) is not read: it proves nothing. The engine
 // queries the provider and returns where to send the customer.
 func (s *Service) handleReturn(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("attempt_id")

@@ -11,13 +11,14 @@ import (
 // follows ISO 4217 except for documented special cases (https://docs.stripe.com/currencies):
 //
 //   - ISK and UGX: ISO exponent 0, but Stripe requires a two-decimal representation whose
-//     decimals are always 00 (5 ISK → 500) [Verified 2026-12].
-//   - MGA: ISO exponent 2, but Stripe lists it as zero-decimal [Unverified list membership],
-//     so PayMesh minor units must be whole ariary (divisible by 100).
+//     decimals are always 00 (5 ISK → 500).
+//   - MGA: ISO exponent 2, but Stripe lists it as zero-decimal, so PayMesh minor units must be
+//     whole ariary (divisible by 100).
 //   - HUF and TWD: charged with two decimals (ISO); the zero-decimal rule applies to payouts
-//     only, which this adapter does not create [Verified 2026-12].
-//   - Three-decimal currencies (BHD, JOD, KWD, OMR, TND): ISO exponent 3, but the last digit
-//     must be 0 [Unverified].
+//     only, which this adapter does not create.
+//   - BHD, JOD, KWD, OMR, TND: the page does not list them and documents no three-decimal
+//     format (read 2026-12-08), so new payments are not offered. The conversion (ISO exponent 3,
+//     last digit 0) stays for refunds of older payments.
 //
 // PayMesh amounts are always ISO minor units (REQ-MNY-001); these functions convert exactly,
 // with integer arithmetic only, and refuse amounts Stripe cannot represent.
@@ -108,19 +109,19 @@ func minorOrZero(amount int64, cur string) int64 {
 	return m.Amount
 }
 
-// currencies is the declared presentment list: currencies Stripe documents as presentment
-// currencies that are also in the PayMesh ISO table [Unverified: availability depends on the
-// Stripe account country].
+// currencies is the declared presentment list: currencies https://docs.stripe.com/currencies
+// lists (read 2026-12-08) that are also in the PayMesh ISO table. Availability depends on the
+// Stripe account's country.
 var currencies = []string{
 	"USD", "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD",
-	"BDT", "BGN", "BHD", "BIF", "BMD", "BND", "BOB", "BRL", "BSD", "BWP", "BYN", "BZD", "CAD",
+	"BDT", "BIF", "BMD", "BND", "BOB", "BRL", "BSD", "BWP", "BYN", "BZD", "CAD",
 	"CDF", "CHF", "CLP", "CNY", "COP", "CRC", "CVE", "CZK", "DJF", "DKK", "DOP", "DZD", "EGP",
 	"ETB", "EUR", "FJD", "FKP", "GBP", "GEL", "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL",
-	"HTG", "HUF", "IDR", "ILS", "INR", "ISK", "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF",
-	"KRW", "KWD", "KYD", "KZT", "LAK", "LBP", "LKR", "LRD", "LSL", "MAD", "MDL", "MGA", "MKD",
+	"HTG", "HUF", "IDR", "ILS", "INR", "ISK", "JMD", "JPY", "KES", "KGS", "KHR", "KMF",
+	"KRW", "KYD", "KZT", "LAK", "LBP", "LKR", "LRD", "LSL", "MAD", "MDL", "MGA", "MKD",
 	"MMK", "MNT", "MOP", "MUR", "MVR", "MWK", "MXN", "MYR", "MZN", "NAD", "NGN", "NIO", "NOK",
-	"NPR", "NZD", "OMR", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON", "RSD",
-	"RWF", "SAR", "SBD", "SCR", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "STN", "SZL", "THB",
-	"TJS", "TND", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH", "UGX", "UYU", "UZS", "VND", "VUV",
+	"NPR", "NZD", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON", "RSD",
+	"RWF", "SAR", "SBD", "SCR", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "SZL", "THB",
+	"TJS", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH", "UGX", "UYU", "UZS", "VND", "VUV",
 	"WST", "XAF", "XCD", "XOF", "XPF", "YER", "ZAR", "ZMW",
 }

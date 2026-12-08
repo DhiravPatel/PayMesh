@@ -53,6 +53,7 @@ type CreateParams struct {
 	BrowserInfo         *sdk.BrowserInfo
 	Mandate             *MandateParams
 	SetupFutureUsage    string
+	OffSession          bool // the customer is not there; only with a saved method
 	Metadata            map[string]string
 	Channel             string
 
@@ -245,6 +246,14 @@ func (e *Engine) validate(p *CreateParams, s db.Scope, t *tenant.Tenant) error {
 	default:
 		return apierr.Invalid("setup_future_usage", "setup_future_usage must be on_session or off_session")
 	}
+	if p.SetupFutureUsage != "" && p.Method != nil {
+		if err := checkSavable(p.Method); err != nil {
+			return err
+		}
+	}
+	if p.OffSession && (p.Method == nil || p.Method.Card == nil || p.Method.Card.Token == "") {
+		return apierr.Invalid("off_session", "off_session needs a saved payment method (payment_method.card.token)")
+	}
 	if (p.SetupFutureUsage != "" || p.Mandate != nil) && (p.Customer == nil || (p.Customer.ID == "" && p.Customer.Reference == "")) {
 		return apierr.Invalid("customer", "a customer id or reference is required to save a method or set up a mandate")
 	}
@@ -368,7 +377,7 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 	if !p.ExpiresAt.IsZero() {
 		pay.ExpiresAt = p.ExpiresAt
 	}
-	d := &Details{Billing: p.Billing, Shipping: p.Shipping, BrowserInfo: p.BrowserInfo, IP: p.ClientIP, IPCountry: p.IPCountry, Mandate: p.Mandate,
+	d := &Details{OffSession: p.OffSession, Billing: p.Billing, Shipping: p.Shipping, BrowserInfo: p.BrowserInfo, IP: p.ClientIP, IPCountry: p.IPCountry, Mandate: p.Mandate,
 		DebitAt: p.DebitAt, ExpiresIn: p.ExpiresIn}
 	if p.Method != nil && p.Method.UPI != nil && p.Method.UPI.VPA != "" {
 		d.VPA = strings.ToLower(p.Method.UPI.VPA)
@@ -621,10 +630,19 @@ func (e *Engine) confirmPayment(ctx context.Context, s db.Scope, id string, cp C
 			return err
 		}
 		if cp.Method != nil {
+			if p.SetupFutureUsage != "" {
+				if err := checkSavable(cp.Method); err != nil {
+					return err
+				}
+			}
+			p.TokenID = ""
 			if cp.Method.Card != nil && cp.Method.Card.Token != "" {
 				tok, err := e.Customers.ResolveTokenForShare(ctx, tx, s, cp.Method.Card.Token)
 				if err != nil {
 					return apierr.Param("resource_missing", "payment_method.card.token", "no such payment method: '%s'", cp.Method.Card.Token)
+				}
+				if tok.CustomerID != "" && p.CustomerID != "" && tok.CustomerID != p.CustomerID {
+					return apierr.Invalid("payment_method.card.token", "the token belongs to another customer")
 				}
 				p.TokenID = tok.ID
 			}

@@ -62,7 +62,7 @@ func TestReturnLandingRunsInquiryWithoutWebhook(t *testing.T) {
 	}
 	land := func(query string) (*url.URL, string) {
 		t.Helper()
-		w := h.do(http.MethodGet, "/checkout/return/"+att+query, nil, nil)
+		w := h.do(http.MethodGet, "/checkout/return/"+att+"/done"+query, nil, nil)
 		if w.Code != http.StatusSeeOther {
 			t.Fatalf("return landing: %d %s", w.Code, w.Body.String())
 		}

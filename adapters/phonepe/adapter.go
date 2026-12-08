@@ -1,19 +1,20 @@
-// Package phonepe implements the PayMesh adapter for the PhonePe Payment Gateway using the
-// legacy "PG v1" checksum scheme (spec 11.9):
+// Package phonepe implements the PayMesh adapter for PhonePe Payment Gateway Standard Checkout
+// (API v2, OAuth client credentials).
 //
-//	X-VERIFY = hex(SHA-256(base64(payload) + apiPath + saltKey)) + "###" + saltIndex
-//
-// CreatePayment calls /pg/v1/pay with merchantTransactionId = ProviderReference and returns a
-// hosted-page redirect (PAY_PAGE) or a UPI intent/QR/collect next action. Status inquiry and
-// refund status use /pg/v1/status/{merchantId}/{merchantTransactionId}. Callbacks are verified
-// with X-VERIFY over the base64 response. PhonePe's newer API generations use OAuth client
-// credentials instead; see README.md. Maturity: experimental.
+// CreatePayment creates an order with merchantOrderId = ProviderReference and returns a redirect
+// to PhonePe's page. Status and refund calls are keyed by our own references. A webhook carries
+// only a fixed credential hash, not a signature of its body, so the adapter takes nothing but the
+// reference from it and reports what the status API says. PG v1 (salt key, X-VERIFY) is
+// discontinued by PhonePe and no longer supported. See README.md. Maturity: experimental.
 package phonepe
 
 import (
 	"context"
 	_ "embed"
 	"log/slog"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
@@ -29,16 +30,19 @@ const Code = "phonepe"
 
 // Credential names (see manifest.yaml).
 const (
-	credMerchantID = "merchant_id"
-	credSaltKey    = "salt_key"
-	credSaltIndex  = "salt_index"
+	credClientID        = "client_id"
+	credClientVersion   = "client_version"
+	credClientSecret    = "client_secret"
+	credWebhookUsername = "webhook_username"
+	credWebhookPassword = "webhook_password"
 )
 
-// Base URLs [Verified 2026-12 via search result snippets of developer.phonepe.com]. The
-// X-VERIFY path is the API path without these prefixes (e.g. "/pg/v1/pay").
+// Base URLs [Verified 2026-12-08, api-reference/authorization and api-reference/create-payment].
 const (
-	baseURLTest = "https://api-preprod.phonepe.com/apis/pg-sandbox"
-	baseURLLive = "https://api.phonepe.com/apis/hermes"
+	apiBaseTest  = "https://api-preprod.phonepe.com/apis/pg-sandbox"
+	apiBaseLive  = "https://api.phonepe.com/apis/pg"
+	authBaseTest = apiBaseTest
+	authBaseLive = "https://api.phonepe.com/apis/identity-manager"
 )
 
 // maxBody bounds provider responses read into memory.
@@ -50,14 +54,18 @@ type Option func(*Adapter)
 // WithLogger sets a debug logger. Bodies are always logged through sdk.LogRedacted.
 func WithLogger(l *slog.Logger) Option { return func(a *Adapter) { a.logger = l } }
 
-// Adapter is the PhonePe provider adapter. It holds no credentials.
+// Adapter is the PhonePe provider adapter. It holds no credentials, only the short-lived access
+// tokens PhonePe issued for them (token.go).
 type Adapter struct {
 	logger *slog.Logger
+
+	mu     sync.Mutex
+	tokens map[string]*tokenEntry
 }
 
 // New returns a PhonePe adapter.
 func New(opts ...Option) *Adapter {
-	a := &Adapter{}
+	a := &Adapter{tokens: map[string]*tokenEntry{}}
 	for _, o := range opts {
 		o(a)
 	}
@@ -79,74 +87,99 @@ func (a *Adapter) Info() sdk.AdapterInfo { return manifest.Info() }
 // Manifest implements sdk.ManifestProvider.
 func (a *Adapter) Manifest() sdk.Manifest { return manifest }
 
-func baseURL(env sdk.Environment) string {
+func apiBase(env sdk.Environment) string {
 	if env == sdk.EnvLive {
-		return baseURLLive
+		return apiBaseLive
 	}
-	return baseURLTest
+	return apiBaseTest
 }
 
-// Capabilities implements sdk.Provider. Everything is experimental: nothing has been verified
-// against a PhonePe UAT account (REQ-ADP-001).
-func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capabilities, error) {
-	upiFlows := []string{"intent", "qr"}
-	if conn.Setting("upi_collect", "false") == "true" {
-		upiFlows = append(upiFlows, "collect")
+func authBase(env sdk.Environment) string {
+	if env == sdk.EnvLive {
+		return authBaseLive
 	}
+	return authBaseTest
+}
+
+// limits: orders start at Rs. 1 [Verified 2026-12-08, api-reference/create-payment/initiate-payment].
+var limits = func() (out []sdk.Limit) {
+	for m := range modeTypes {
+		out = append(out, sdk.Limit{Method: m, Currency: "INR", Min: minAmount})
+	}
+	slices.SortFunc(out, func(a, b sdk.Limit) int { return strings.Compare(string(a.Method), string(b.Method)) })
+	return out
+}()
+
+// Capabilities implements sdk.Provider. Everything is experimental: nothing has been verified
+// against a PhonePe account (REQ-ADP-001).
+func (a *Adapter) Capabilities(_ context.Context, _ sdk.Connection) (sdk.Capabilities, error) {
 	exp := sdk.MaturityExperimental
 	return sdk.Capabilities{
+		// Every method runs on PhonePe's page. UPI collect is not offered: the page asks for the
+		// UPI ID itself and takes none from us.
 		Methods: []sdk.MethodCapability{
-			{Type: sdk.MethodUPI, Flows: upiFlows, Verified: exp},
-			// Cards, net banking and wallets only through the PhonePe-hosted page (PAY_PAGE).
+			{Type: sdk.MethodUPI, Flows: []string{"intent", "qr"}, Verified: exp},
 			{Type: sdk.MethodCard, Flows: []string{"hosted"}, Verified: exp},
 			{Type: sdk.MethodNetbanking, Flows: []string{"redirect"}, Verified: exp},
-			{Type: sdk.MethodWallet, Flows: []string{"redirect"}, Verified: exp},
+			{Type: sdk.MethodWallet, Flows: []string{"redirect"}, Wallets: []string{"phonepe"}, Verified: exp},
+			{Type: sdk.MethodEMI, Flows: []string{"card"}, Verified: exp},
 		},
 		Currencies: []string{"INR"},
 		Countries:  []string{"IN"},
 		Payment: sdk.PaymentCaps{
-			ThreeDS:                  false, // 3DS/AFA runs on the hosted page on its own; no per-request field to honour RequestThreeDS (contract 2.1)
+			// ThreeDS stays off: 3DS/AFA runs on PhonePe's page on its own, no request field.
+			// SaveMethod stays off: see "Saved cards" in README.md.
 			ProviderReferenceMaxLen:  maxReference,
 			ProviderReferenceCharset: referenceCharset,
 		},
 		Refund: sdk.RefundCaps{
-			Supported: true, Partial: true, Multiple: true, Instant: false, StatusInquiry: true,
-			WindowDays: 0, // unknown
+			Supported: true, Partial: true, Multiple: true, StatusInquiry: true,
+			WindowDays: 90, // REFUND_FOR_TXN_OLDER_THAN_LIMIT, error-codes/common-errors
 		},
 		Webhooks: sdk.WebhookCaps{
 			Supported:       true,
-			SignatureScheme: "sha256-salted-base64-response",
-			HasEventID:      false,
-			HasTimestamp:    false,
-			Events:          []string{"payment_callback", "refund_callback"},
+			SignatureScheme: "sha256-username-password",
+			Events:          subscribedEvents,
 		},
 		Idempotency: sdk.IdempotencyCaps{
-			CreatePayment: sdk.IdempotencyWeak, // merchantTransactionId uniqueness [Unverified]
-			CreateRefund:  sdk.IdempotencyWeak, // refund merchantTransactionId uniqueness [Unverified]
+			CreatePayment: sdk.IdempotencyWeak, // merchantOrderId is unique; a repeat is rejected
+			CreateRefund:  sdk.IdempotencyWeak, // merchantRefundId is unique
 		},
 		Status: sdk.StatusCaps{
-			ByProviderReference: true, // status is keyed by merchantTransactionId = our reference
-			ByProviderID:        false,
-			VisibilityDelay:     60 * time.Second, // [Unverified] conservative
-			ConsistentRead:      false,
+			ByProviderReference: true,
+			VisibilityDelay:     60 * time.Second, // not documented; conservative
 			RefundStatus:        true,
 		},
+		Limits:  limits,
 		Sandbox: true,
 	}, nil
 }
 
-// credCheckReference is a reference that never belongs to a real transaction: a status call
-// for it exercises authentication without side effects.
+// credCheckReference is an order that never exists: asking for it has no side effect.
 const credCheckReference = "pm-credcheck" //nolint:gosec // G101: a fixed lookup reference, not a credential
 
-// ValidateCredentials performs a status call for a non-existent reference. TRANSACTION_NOT_FOUND
-// (or any state) means the checksum and merchant ID were accepted.
+// ValidateCredentials asks for a new access token and checks that the order API accepts it. Other
+// answers of the order API do not matter: the test environment replays canned responses.
 func (a *Adapter) ValidateCredentials(ctx context.Context, conn sdk.Connection) error {
-	_, _, err := a.status(ctx, conn, "validate_credentials", credCheckReference)
-	return err
+	c, err := loadCreds(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if _, _, err := a.token(ctx, conn, c, true); err != nil {
+		return err
+	}
+	_, _, err = a.orderStatus(ctx, conn, "validate_credentials", credCheckReference)
+	if ae := sdk.AsAdapterError(err); ae != nil && ae.Class == sdk.ErrAuthentication {
+		return err
+	}
+	return nil
 }
 
-// Probe implements sdk.HealthProber with the same cheap read.
+// Probe implements sdk.HealthProber: any answer about the order means PhonePe is up.
 func (a *Adapter) Probe(ctx context.Context, conn sdk.Connection) error {
-	return a.ValidateCredentials(ctx, conn)
+	_, _, err := a.orderStatus(ctx, conn, "probe", credCheckReference)
+	if rejected(err) {
+		return nil
+	}
+	return err
 }

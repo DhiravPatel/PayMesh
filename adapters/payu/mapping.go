@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 
 // ---- provider entities ----
 
-// txnDetail is one verify_payment transaction_details entry [Verified 2026-12 field list]. The
+// txnDetail is one verify_payment transaction_details entry [Verified 2026-12-08, reference/verify_payment_api]. The
 // same shape is built from callback fields for webhooks.
 type txnDetail struct {
 	MihPayID          flex `json:"mihpayid"`
@@ -28,6 +29,9 @@ type txnDetail struct {
 	BankRefNum        flex `json:"bank_ref_num"`
 	Mode              flex `json:"mode"`
 	BankCode          flex `json:"bankcode"`
+	CardType          flex `json:"card_type"`
+	CardNo            flex `json:"card_no"` // masked
+	AppName           flex `json:"App_Name"`
 	Udf1              flex `json:"udf1"`
 }
 
@@ -79,7 +83,7 @@ type outcome struct {
 }
 
 // unmappedStatusMap is total over the unmappedstatus values on
-// https://docs.payu.in/reference/payment-state-explanations [Verified 2026-12].
+// https://docs.payu.in/reference/payment-state-explanations [Verified 2026-12-08].
 //
 //   - auth: authorized but not yet captured on PayU's side. The adapter does not implement
 //     PayU capture, so this is a transient pre-capture state → processing.
@@ -105,7 +109,7 @@ var documentedUnmappedStatuses = []string{
 }
 
 // mappedStatusMap is the fallback on the mapped `status` (lower-cased) when unmappedstatus is
-// absent or undocumented [Verified 2026-12: Success, Failure, Pending].
+// absent or undocumented [Verified 2026-12-08: Success, Failure, Pending].
 var mappedStatusMap = sdk.StatusMap[outcome]{
 	"success": {State: sdk.AttemptSucceeded},
 	"failure": {State: sdk.AttemptFailed},
@@ -116,7 +120,7 @@ var documentedMappedStatuses = []string{"success", "failure", "pending"}
 
 // refundStatusMap covers the union of refund status spellings in the PayU docs (lower-cased):
 // QUEUED, SUCCESS, FAILURE, IN PROGRESS, REQUESTED, od_hit on the main page and pending,
-// success, failed, processing in the OpenAPI schema [Verified 2026-12; docs inconsistent].
+// success, failed, processing in the OpenAPI schema [Verified 2026-12-08; docs inconsistent].
 var refundStatusMap = sdk.StatusMap[sdk.RefundState]{
 	"success":     sdk.RefundSucceeded,
 	"failure":     sdk.RefundFailed,
@@ -139,20 +143,47 @@ var documentedRefundStatuses = []string{
 // noErrorCode is PayU's "no error" error_code.
 const noErrorCode = "E000"
 
-// errorMap maps PayU error_code values to normalized failure codes. Only codes whose meaning
-// was confirmed in PayU's error-code documentation are listed [Verified 2026-12]; everything
-// else maps to unknown (REQ-ERR-002). PayU documents that failure reasons depend on the bank.
+// errorMap maps PayU error_code values to normalized failure codes [Verified 2026-12-08: the
+// tables of reference/payu-errors-v2 and reference/issuer-decline-error-codes]. Everything else
+// maps to unknown (REQ-ERR-002).
 var errorMap = sdk.ErrorMap{
-	"E308": sdk.FailProcessingError,      // Transaction Failed at bank end
-	"E500": sdk.FailAuthenticationFailed, // Bank failed to authenticate the customer
-	"E706": sdk.FailInsufficientFunds,    // INSUFFICIENT_FUNDS (issuer response 51)
-	"E756": sdk.FailCardDeclined,         // tokenization failed / card BIN not supported
+	"E706": sdk.FailInsufficientFunds, "E329": sdk.FailInsufficientFunds,
+	"E307": sdk.FailDoNotHonor,
+	"E311": sdk.FailExpiredCard, "E323": sdk.FailExpiredCard,
+	"E313": sdk.FailIncorrectCVC, "E1670": sdk.FailIncorrectCVC,
+
+	// 3-D Secure, OTP or password not passed
+	"E300": sdk.FailAuthenticationFailed, "E303": sdk.FailAuthenticationFailed, "E316": sdk.FailAuthenticationFailed,
+	"E317": sdk.FailAuthenticationFailed, "E326": sdk.FailAuthenticationFailed, "E340": sdk.FailAuthenticationFailed,
+	"E500": sdk.FailAuthenticationFailed, "E501": sdk.FailAuthenticationFailed, "E917": sdk.FailAuthenticationFailed,
+	"E1000": sdk.FailAuthenticationFailed, "E1601": sdk.FailAuthenticationFailed,
+
+	// cancel, back or refresh pressed by the customer
+	"E502": sdk.FailCancelled, "E905": sdk.FailCancelled, "E1206": sdk.FailCancelled,
+	"E1605": sdk.FailCancelled, "E1606": sdk.FailCancelled, "E1607": sdk.FailCancelled,
+	// the page timed out
+	"E408": sdk.FailExpired, "E507": sdk.FailExpired, "E1602": sdk.FailExpired, "E1610": sdk.FailExpired,
+
+	"E324": sdk.FailRiskRejectedByProvider, "E338": sdk.FailRiskRejectedByProvider, "E4004": sdk.FailRiskRejectedByProvider,
+	"E909": sdk.FailAmountLimitExceeded, "E1203": sdk.FailAmountLimitExceeded, "E1628": sdk.FailAmountLimitExceeded,
+
+	// card invalid, lost, blocked, restricted or refused by the issuer
+	"E207": sdk.FailCardDeclined, "E305": sdk.FailCardDeclined, "E310": sdk.FailCardDeclined, "E312": sdk.FailCardDeclined,
+	"E325": sdk.FailCardDeclined, "E348": sdk.FailCardDeclined, "E756": sdk.FailCardDeclined, "E1625": sdk.FailCardDeclined,
+	"E1626": sdk.FailCardDeclined, "E1642": sdk.FailCardDeclined, "E1652": sdk.FailCardDeclined,
+
+	// failure at the bank or gateway
+	"E208": sdk.FailProcessingError, "E209": sdk.FailProcessingError, "E211": sdk.FailProcessingError,
+	"E308": sdk.FailProcessingError, "E345": sdk.FailProcessingError, "E1629": sdk.FailProcessingError,
+	"E801": sdk.FailNetbankingBankUnavailable, "E803": sdk.FailProviderUnavailable,
+	"E347": sdk.FailProviderConfiguration, // the site is not whitelisted at PayU
+
+	"E4168": sdk.FailUPICustomerDeclined, "E4218": sdk.FailUPITimeoutCustomer, "E4295": sdk.FailUPIVPAInvalid,
+	"E4152": sdk.FailUPIDailyLimitExceeded, "E4389": sdk.FailUPIDailyLimitExceeded, "E4021": sdk.FailUPIDailyLimitExceeded,
+	"E4292": sdk.FailUPIBankUnavailable, "E4294": sdk.FailUPIBankUnavailable, "E4357": sdk.FailUPIBankUnavailable,
 }
 
-// documentedErrorCodes lists the error codes whose meaning was confirmed (totality test).
-var documentedErrorCodes = []string{"E308", "E500", "E706", "E756"}
-
-// unmappedToMapped is the documented mapped status of each unmappedstatus [Verified 2026-12].
+// unmappedToMapped is the documented mapped status of each unmappedstatus [Verified 2026-12-08].
 // PayU's reverse hash covers `status` but not `unmappedstatus`, so the finer-grained
 // unmappedstatus is used only when it agrees with the (authenticated) mapped status.
 var unmappedToMapped = map[string]string{
@@ -213,7 +244,11 @@ func mapFailure(d txnDetail, o outcome) *sdk.Failure {
 	return f
 }
 
-// modeDetails maps PayU `mode` values [Unverified: UPI, CC, DC, NB, CASH, EMI].
+var cardNetworks = map[string]string{"VISA": "visa", "MAST": "mastercard", "AMEX": "amex", "RUPAY": "rupay"}
+
+var last4Re = regexp.MustCompile(`[Xx*]([0-9]{4})$`)
+
+// modeDetails maps PayU `mode` values [Verified 2026-12-08, reference/verify_payment_api].
 func modeDetails(d txnDetail) sdk.MethodDetails {
 	var md sdk.MethodDetails
 	switch strings.ToUpper(d.Mode.String()) {
@@ -221,18 +256,37 @@ func modeDetails(d txnDetail) sdk.MethodDetails {
 		md.CardType = "credit"
 	case "DC":
 		md.CardType = "debit"
+	case "EMI":
 	case "NB":
 		md.PayerBank = d.BankCode.String()
+		return md
 	case "CASH":
 		md.Wallet = d.BankCode.String()
+		return md
+	case "UPI":
+		md.UPIApp = d.AppName.String()
+		return md
+	default:
+		return md
+	}
+	n := cardNetworks[strings.ToUpper(d.CardType.String())]
+	if n == "" {
+		n = cardNetworks[strings.ToUpper(d.BankCode.String())]
+	}
+	md.CardBrand, md.CardNetwork = n, n
+	if m := last4Re.FindStringSubmatch(d.CardNo.String()); m != nil {
+		md.CardLast4 = m[1]
 	}
 	return md
 }
 
+// amountOf is the order amount. `amt` is what the customer paid after a PayU offer (instant
+// discount); transaction_amount is the amount PayMesh asked for, which refunds are bounded by
+// [Verified 2026-12-08, reference/verify_payment_api].
 func amountOf(d txnDetail) (int64, error) {
-	s := d.Amt.String()
+	s := d.TransactionAmount.String()
 	if s == "" {
-		s = d.TransactionAmount.String()
+		s = d.Amt.String()
 	}
 	if s == "" {
 		return 0, fmt.Errorf("amount missing")
@@ -268,7 +322,8 @@ func detailObservation(d txnDetail, src sdk.ObservationSource, now time.Time) (s
 	return obs, nil
 }
 
-// refundDetail is one check_action_status entry [Verified 2026-12 sample].
+// refundDetail is one check_action_status entry [Verified 2026-12-08,
+// reference/check_action_status_api_with_payu_id].
 type refundDetail struct {
 	MihPayID   flex `json:"mihpayid"`
 	RequestID  flex `json:"request_id"`

@@ -175,9 +175,10 @@ reconciliation) for an attempt of that payment:
 | P23 | `failed` | `succeeded` |
 | P24 | `expired` | `succeeded` |
 | P25 | `cancelled` | `succeeded` (cancel raced with payment; also raises an alert) |
+| P26 | `failed` | `authorized` (manual capture: the first card was declined on the provider's page, the next one was accepted) |
 
 These are the only exits from a terminal state. PayMesh emits `payment.succeeded` with
-`late_success: true`.
+`late_success: true`, or `payment.authorized` for P26.
 
 **Your integration must handle `late_success: true`.** When you receive it:
 

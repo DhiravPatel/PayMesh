@@ -11,7 +11,7 @@ names, routes and headers not defined in the specification.
 |---|---|
 | `go.mod` | Module `github.com/paymesh/paymesh`, Go ≥ 1.25 |
 | `cmd/paymesh/` | Single binary: `serve api|worker|all`, `migrate`, CLI commands (13 §13.5) |
-| `adapters/sdk/` | Adapter contract 2.1 (package `adaptersdk`; 2.1 adds `CreatePaymentRequest.RequestThreeDS`; the core loads same-major adapters whose minor is ≤ its own), money table, HTTP transport with reach tracking, manifest, redaction |
+| `adapters/sdk/` | Adapter contract 2.2 (package `adaptersdk`; 2.1 adds `CreatePaymentRequest.RequestThreeDS`, 2.2 saved methods with a provider-side customer record and addresses; the core loads same-major adapters whose minor is ≤ its own), money table, HTTP transport with reach tracking, manifest, redaction |
 | `adapters/sdk/testkit/` | Fake provider server, fault transports, offline conformance checks |
 | `adapters/<provider>/` | One package per provider. Only stdlib + `adapters/sdk` (+ `gopkg.in/yaml.v3` via the SDK) |
 | `adapters/all/` | Registration of built-in adapters (`all.Register` from `init`) |
@@ -131,7 +131,7 @@ Other:
 ```
 POST   /hooks/{provider_code}/{connection_id}     inbound provider webhooks
 GET    /checkout/{cs_id}?client_secret=...        hosted checkout page (entry link; continues without the secret, §10.16)
-GET    /checkout/return/{attempt_id}              return landing (never authoritative, REQ-WHI-003)
+GET,POST /checkout/return/{attempt_id}/done       return landing (never authoritative, REQ-WHI-003)
 GET    /checkout/v1/checkout.js                   checkout.js bundle
 GET    /pay/{payment_link_id}                     payment link landing
 GET    /sandbox/...                               sandbox simulator pages (test environment only)
@@ -581,7 +581,8 @@ self-contradictory. Each names the module that owns it.
 - **Hosted pages:**
   - They are server-rendered and work without JavaScript.
   - They use a strict nonce CSP (`default-src 'none'`, `frame-ancestors 'none'`), `no-store`
-    and `no-referrer`, and load no third-party assets.
+    and `Referrer-Policy: strict-origin`, and load no third-party assets. PhonePe refuses live
+    payments from pages that send no referrer.
   - The UPI QR code is rendered on the server as SVG. App deep links are allow-listed by scheme.
   - Unknown sessions and bad secrets or tokens all show the same 404 page.
   - The text is English only.
@@ -1452,3 +1453,36 @@ Migrations 0019 to 0021. Measured results: [performance](../operations/performan
   `listen` stops on a 4xx answer other than 408 and 429.
 - `invite_emailed` is true only when the mailer really sends.
 - `tools/docscheck/samples_test.go` keeps the documented samples runnable more than once.
+
+### 10.18 Provider audit and saved cards
+
+Migration 0022. The six adapters were checked against the providers' documentation on 2026-12-08;
+each README lists the sources and what only an account can confirm. Stripe, Adyen and Cashfree
+requests were also validated against the official OpenAPI files. No provider account was used.
+
+**Core**
+
+- **A refused resend keeps the outcome unknown** (`failover.AfterUncertainSend`). Before, a timeout
+  followed by a refused connection counted as "not processed", and failover could charge the
+  customer at a second provider. Captures, voids and mandates follow the same rule.
+- **P26, `failed` → `authorized`**, is not in the spec's table. It covers manual capture when the
+  first card is declined on the provider's page and the next one is accepted.
+- **Amounts above the payment's amount are capped** in `mergeObservation`: some providers add the
+  fee the customer pays, which broke the `amount_captured <= amount` check.
+- **Providers return customers to `/checkout/return/{attempt_id}/done`** (GET and POST: PayU posts
+  a form, which is not read). The old path still answers GET for payments already under way.
+- **Hosted pages send `Referrer-Policy: strict-origin`.**
+
+**Saved methods (contract 2.2)**
+
+- `payment_method_tokens.provider_customer_id` holds the provider's customer record. Only active
+  methods are looked up for the next save, so detaching the last one starts a new record.
+- `payment_method.remove` (`internal/payments/saved.go`) removes a detached method at the provider
+  and then deletes the stored token. Its last attempt deletes the token even when the provider
+  refuses, and `provider_removed_at` stays empty.
+- Erasing a customer also deletes the provider's customer record, including the record of methods
+  detached earlier. A method the provider saves for a customer erased meanwhile is removed again.
+- `setup_future_usage` with another method than a card is refused; it used to save nothing.
+
+**PhonePe** was rewritten for Standard Checkout v2. Its webhook authentication does not cover the
+body, so `ParseWebhook` takes only the event and the reference from it and asks the status API.

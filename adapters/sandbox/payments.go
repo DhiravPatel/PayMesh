@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -143,7 +144,8 @@ func (o *object) paymentObs(src sdk.ObservationSource, fam *family) sdk.PaymentO
 	}
 	if o.Data.SaveToken && obs.State == sdk.AttemptSucceeded {
 		obs.SavedMethodToken = &sdk.SavedToken{Token: "sbx_tok_" + o.ID, Kind: "provider_token",
-			Display: sdk.TokenDisplay{Brand: o.Data.CardBrand, Last4: o.Data.CardLast4, IssuerCountry: "IN", Type: "credit"}}
+			ProviderCustomerID: cmp.Or(o.Data.ProviderCustomer, "sbx_cus_"+strings.TrimPrefix(o.ID, "sbx_pay_")),
+			Display:            sdk.TokenDisplay{Brand: o.Data.CardBrand, Last4: o.Data.CardLast4, IssuerCountry: "IN", Type: "credit"}}
 	}
 	return obs
 }
@@ -191,9 +193,6 @@ func (a *Adapter) newPayment(conn sdk.Connection, now time.Time, ref string, amo
 		}
 	case sdk.MethodCard:
 		o.Data.CardBrand, o.Data.CardLast4 = "visa", "4242"
-		if token != "" {
-			o.Data.CardLast4 = "1111"
-		}
 	case sdk.MethodNetbanking:
 		if m.Netbanking != nil {
 			o.Data.Bank = m.Netbanking.BankCode
@@ -292,6 +291,12 @@ func (a *Adapter) newPayment(conn sdk.Connection, now time.Time, ref string, amo
 	return o
 }
 
+// RemoveMethod implements sdk.MethodRemover. The simulated provider keeps no list of tokens, so
+// every removal succeeds.
+func (a *Adapter) RemoveMethod(_ context.Context, conn sdk.Connection, _ sdk.SavedMethodRef) error {
+	return checkEnv(conn)
+}
+
 // CreatePayment implements sdk.Provider.
 func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sdk.CreatePaymentRequest) (sdk.PaymentObservation, error) {
 	if err := checkEnv(conn); err != nil {
@@ -383,6 +388,12 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		if prof.visibilityLag && o.VisibleAt.Before(now.Add(prof.VisibilityDelay)) {
 			o.VisibleAt = now.Add(prof.VisibilityDelay) // the profile's eventual consistency
 		}
+		if req.OffSession && o.State == string(sdk.AttemptRequiresAction) {
+			// Nobody is there to authenticate: the issuer's challenge becomes a decline.
+			o.Data.ThreeDS, o.ResolveAt, o.ResolveTo = false, nil, ""
+			o.fail(sdk.FailAuthenticationRequired)
+		}
+		o.Data.ProviderCustomer = req.ProviderCustomerID
 		o.Data.SaveToken = (req.MandateSetup != nil || req.SetupFutureUsage != "") && req.Method.Type == sdk.MethodCard
 		if req.MandateSetup != nil {
 			o.Data.MandateID = req.MandateSetup.MandateID

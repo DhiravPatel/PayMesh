@@ -130,6 +130,7 @@ func TestPublicPageLimits(t *testing.T) {
 		c.Modules = []Module{moduleFunc(func(m httpx.Mux) {
 			httpx.Route(m, "POST /pay/{token}", ok)
 			httpx.Route(m, "GET /checkout/return/{attempt_id}", ok)
+			httpx.Route(m, "POST /checkout/return/{attempt_id}/done", ok)
 			httpx.Route(m, "POST /hooks/{provider_code}/{connection_id}", ok)
 		})}
 	})
@@ -179,6 +180,15 @@ func TestPublicPageLimits(t *testing.T) {
 	}
 	if n != 5 {
 		t.Fatalf("return bucket let %d of 10 through, want 5", n)
+	}
+	// PayU returns the customer with a cross-site form post that names the masked card.
+	r := httptest.NewRequest("POST", "/checkout/return/att_2/done", strings.NewReader("status=success&cardnum=4111111111111111"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", "https://secure.payu.in")
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	if h.ServeHTTP(w, r); w.Code != 200 {
+		t.Fatalf("posted provider return: %d %s", w.Code, w.Body)
 	}
 	// Webhooks are bounded per connection, far above provider delivery rates.
 	n = 0

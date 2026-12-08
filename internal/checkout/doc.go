@@ -45,7 +45,9 @@
 //	POST /checkout/{cs_id}/pay                   method form (client_secret in the form body)
 //	GET  /checkout/pay/{payment_id}[?token=]     payment page (engine page token)
 //	GET  /checkout/pay/{payment_id}/status       status JSON polled by the payment page (token in PayMesh-Client-Secret)
-//	GET  /checkout/return/{attempt_id}           provider return → 303 (engine.Return)
+//	GET  /checkout/return/{attempt_id}/done      provider return → 303 (engine.Return)
+//	POST /checkout/return/{attempt_id}/done      the same; the posted body is not read
+//	GET  /checkout/return/{attempt_id}           the same, for payments of older versions
 //	GET  /checkout/assets/{file}                 embedded CSS/JS
 //	GET  /pay/{token}                            payment link landing (410 when closed)
 //	POST /pay/{token}                            opens a session for the link → 303

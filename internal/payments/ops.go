@@ -31,6 +31,8 @@ type modification struct {
 	// mode is modeExpiry when the expiry job asked the provider to close a pending order:
 	// a refused or uncertain cancel then waits for the grace period instead of cancelling.
 	mode string
+	// uncertain: an earlier send of the operation may have reached the provider.
+	uncertain bool
 }
 
 // payload of capture operations (encrypted at rest with the other operation payloads).
@@ -282,6 +284,9 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 		if ae.Definitive() {
 			res = failover.Result{State: sdk.AttemptFailed, Reach: ae.ReachedProvider, Err: ae, Failure: definitive(ae)}
 		}
+		if m.uncertain {
+			res = failover.AfterUncertainSend(res)
+		}
 		caps, _ := e.Registry.Capabilities(ctx, m.conn)
 		d := failover.Decide(failover.Input{Operation: failover.Operation(m.op.Kind), Result: res,
 			Idempotency: caps.Idempotency.For(m.op.Kind), SameOpRetries: retries, PreSendRetries: op.Attempts - 1})
@@ -474,6 +479,7 @@ func (e *Engine) RetryModification(ctx context.Context, s db.Scope, opID string)
 			}
 		}
 		paymentID = p.ID
+		m.uncertain = op.uncertain()
 		return markSent(ctx, tx, op, e.now())
 	})
 	if err != nil || m == nil {

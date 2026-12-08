@@ -1,19 +1,19 @@
 # Adyen adapter manifest (05 §5.5). Facts marked [Unverified] in README.md must be checked
-# against official docs and an Adyen test account before promoting maturity.
+# with an Adyen test account before promoting maturity.
 code: adyen
 display_name: Adyen
-version: 0.2.0
-contract: "2.1"
+version: 0.3.0
+contract: "2.2"
 # No Adyen test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
 provider_api_version: "Checkout v71"
 docs_url: https://docs.adyen.com/api-explorer/Checkout/71/overview
-docs_reviewed_at: 2026-12-04
+docs_reviewed_at: 2026-12-08
 maintainer: core-team
 security_contact: security@paymesh.dev
 egress_hosts:
-  # Test: fixed host. Live: https://{live_url_prefix}-checkout-live.adyenpayments.com/checkout/v71
-  # [Verified 2026-12]; the prefix is merchant-specific, hence the wildcard.
+  # Test: fixed host. Live: https://{live_url_prefix}-checkout-live.adyenpayments.com/checkout/v71;
+  # the prefix is merchant-specific, hence the wildcard.
   test: [checkout-test.adyen.com]
   live: ["*.adyenpayments.com"]
 credentials:
@@ -47,7 +47,7 @@ settings_schema:
       type: string
       description: Adyen Web environment passed to the client (test, live, live-us, live-au, live-apse, live-in). Defaults to test/live.
 rate_limits:
-  # Adyen does not publish fixed per-merchant limits [Unverified]; conservative defaults.
+  # Adyen does not publish fixed per-merchant limits [Unverified: no page found]; conservative defaults.
   create_payment: { rps: 20, burst: 40 }
   create_refund: { rps: 10, burst: 20 }
   capture: { rps: 10, burst: 20 }
@@ -59,4 +59,4 @@ deadlines:
   void: 10s
   validate_credentials: 10s
 pii_fields:
-  card: [shopperEmail, telephoneNumber, shopperName, billingAddress, shopperIP]
+  card: [shopperEmail, telephoneNumber, shopperName, billingAddress, deliveryAddress, shopperIP]

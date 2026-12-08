@@ -26,6 +26,11 @@ type sessionRequest struct {
 	Metadata              map[string]string `json:"metadata,omitempty"`
 	AuthenticationData    *authData         `json:"authenticationData,omitempty"`
 	ShopperStatement      string            `json:"shopperStatement,omitempty"`
+
+	// Cards only.
+	BillingAddress     *address                     `json:"billingAddress,omitempty"`
+	DeliveryAddress    *address                     `json:"deliveryAddress,omitempty"`
+	InstallmentOptions map[string]installmentOption `json:"installmentOptions,omitempty"`
 }
 
 // authData is the Checkout API authenticationData object (only the field we set).
@@ -121,11 +126,16 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 	}
 	var additional map[string]string
 	if req.CaptureMethod == sdk.CaptureManual {
-		// Per-payment manual capture [Unverified: additionalData.manualCapture].
+		// Overrides the account's capture setting for this payment
+		// (https://docs.adyen.com/online-payments/capture, 2026-12-08).
 		additional = map[string]string{"manualCapture": "true"}
 	}
 	meta := metadata(req.ProviderReference, req.CaptureMethod, req.Metadata)
-	session := sessionRequest{MerchantAccount: ma, Amount: amt, Reference: req.ProviderReference,
+	reference := req.ProviderReference
+	if req.CaptureMethod == sdk.CaptureManual {
+		reference += refManual
+	}
+	session := sessionRequest{MerchantAccount: ma, Amount: amt, Reference: reference,
 		ReturnURL: req.ReturnURL, Channel: "Web", AdditionalData: additional, Metadata: meta,
 		ShopperStatement: shopperStatement(req.StatementDescriptor)}
 
@@ -133,6 +143,8 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 	switch req.Method.Type {
 	case sdk.MethodCard:
 		session.AllowedPaymentMethods = []string{"scheme"}
+		session.BillingAddress, session.DeliveryAddress = toAddress(req.BillingAddress), toAddress(req.ShippingAddress)
+		session.InstallmentOptions = installments(req)
 		if req.RequestThreeDS {
 			// 3DS re-attempt after an authentication_required soft decline (06 §6.9.5).
 			session.AuthenticationData = &authData{AttemptAuthentication: "always"}
@@ -164,16 +176,22 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		if spec.currencies != nil && !slices.Contains(spec.currencies, req.Amount.Currency) {
 			return sdk.PaymentObservation{}, unsupported("apm %s does not support %s", flow, req.Amount.Currency)
 		}
+		if spec.direct {
+			if req.CaptureMethod == sdk.CaptureManual {
+				return sdk.PaymentObservation{}, unsupported("apm %s does not support manual capture", flow)
+			}
+			session.Reference += refDirect
+		}
 		if !spec.redirect {
 			session.AllowedPaymentMethods = []string{spec.adyenType}
 			session.CountryCode = spec.country
 			return a.createSession(ctx, conn, session, idem)
 		}
-		pr := paymentRequest{MerchantAccount: ma, Amount: amt, Reference: req.ProviderReference,
+		pr := paymentRequest{MerchantAccount: ma, Amount: amt, Reference: session.Reference,
 			ReturnURL: req.ReturnURL, CountryCode: spec.country, Channel: "Web",
 			PaymentMethod: map[string]string{"type": spec.adyenType}, AdditionalData: additional, Metadata: meta,
 			ShopperStatement: shopperStatement(req.StatementDescriptor)}
-		return a.createPayment(ctx, conn, pr, idem, req.CaptureMethod, req.Amount)
+		return a.createPayment(ctx, conn, pr, idem, req.Amount)
 	}
 	return sdk.PaymentObservation{}, unsupported("method %q", req.Method.Type)
 }
@@ -221,7 +239,7 @@ func (a *Adapter) createSession(ctx context.Context, conn sdk.Connection, s sess
 }
 
 // createPayment calls /payments for redirect APMs. A refusal is an observation, not an error.
-func (a *Adapter) createPayment(ctx context.Context, conn sdk.Connection, pr paymentRequest, idem string, cm sdk.CaptureMethod, m sdk.Money) (sdk.PaymentObservation, error) {
+func (a *Adapter) createPayment(ctx context.Context, conn sdk.Connection, pr paymentRequest, idem string, m sdk.Money) (sdk.PaymentObservation, error) {
 	_, body, err := a.call(ctx, conn, "/payments", pr, idem)
 	if err != nil {
 		return sdk.PaymentObservation{}, err
@@ -230,7 +248,7 @@ func (a *Adapter) createPayment(ctx context.Context, conn sdk.Connection, pr pay
 	if err := json.Unmarshal(body, &r); err != nil || r.ResultCode == "" {
 		return sdk.PaymentObservation{}, sdk.ProtocolError(http.StatusOK, errors.New("adyen: unparseable payment response"))
 	}
-	obs := mapPaymentResult(conn, r, captureFor(conn, cm), m)
+	obs := mapPaymentResult(conn, r, captureFor(conn, pr.Reference), m)
 	if obs.State == sdk.AttemptRequiresAction && len(r.Action) > 0 && string(r.Action) != "null" {
 		var act action
 		if json.Unmarshal(r.Action, &act) == nil && act.Type == "redirect" && act.URL != "" {
@@ -278,7 +296,7 @@ func mapPaymentResult(conn sdk.Connection, r paymentResponse, cm sdk.CaptureMeth
 
 func refusal(code, reason, fallback string) *sdk.Failure {
 	msg := sdk.RedactPANs(truncate(reason, 200))
-	if code != "" {
+	if code != "" && code != "0" { // 0: Adyen has no code, only the text
 		f, _ := refusalReasonCodes.Map(code, msg)
 		return f
 	}
@@ -302,10 +320,33 @@ func authorisedState(cm sdk.CaptureMethod) sdk.AttemptState {
 	return sdk.AttemptSucceeded
 }
 
-// captureFor returns the effective capture mode: manual if requested per payment, else the
+// Reference suffixes. The merchant reference is the only field of ours that a webhook returns
+// under its signature, so it carries what decides whether an AUTHORISATION means authorized or
+// succeeded. Metadata cannot: for 3D Secure payments Adyen includes it only when a webhook
+// setting is on (https://docs.adyen.com/development-resources/webhooks/webhook-types/additional-settings,
+// 2026-12-08), and without it an uncaptured payment would be reported as paid.
+const (
+	refManual = "-manual" // manual capture was requested for this payment
+	refDirect = "-direct" // the method captures at once, whatever the account setting
+)
+
+// splitReference returns the PayMesh reference and the suffix of a merchantReference.
+func splitReference(s string) (ref, suffix string) {
+	for _, x := range []string{refManual, refDirect} {
+		if r, ok := strings.CutSuffix(s, x); ok {
+			return r, x
+		}
+	}
+	return s, ""
+}
+
+// captureFor returns the effective capture mode of a payment: from its reference, else the
 // merchant account's configured mode (setting capture_mode).
-func captureFor(conn sdk.Connection, cm sdk.CaptureMethod) sdk.CaptureMethod {
-	if cm == sdk.CaptureManual || conn.Setting("capture_mode", "automatic") == "manual" {
+func captureFor(conn sdk.Connection, merchantReference string) sdk.CaptureMethod {
+	switch _, suffix := splitReference(merchantReference); {
+	case suffix == refDirect:
+		return sdk.CaptureAutomatic
+	case suffix == refManual || conn.Setting("capture_mode", "automatic") == "manual":
 		return sdk.CaptureManual
 	}
 	return sdk.CaptureAutomatic
@@ -371,7 +412,7 @@ func (a *Adapter) modify(ctx context.Context, conn sdk.Connection, op string, re
 		ObservedAt:        conn.Now(), Source: sdk.SourceSyncResponse}, nil
 }
 
-// merchantRefundReasons maps PayMesh refund reasons to Adyen merchantRefundReason [Unverified].
+// merchantRefundReasons maps PayMesh refund reasons to Adyen merchantRefundReason.
 var merchantRefundReasons = map[string]string{
 	"duplicate": "DUPLICATE", "fraudulent": "FRAUD", "requested_by_customer": "CUSTOMER REQUEST",
 }
@@ -434,7 +475,7 @@ func clientEnvironment(conn sdk.Connection) string {
 }
 
 // metadata builds Adyen metadata: paymesh_ref, the requested capture mode, and forwarded keys.
-// Adyen limits metadata to 20 keys, keys to 20 and values to 80 characters [Unverified];
+// Adyen limits metadata to 20 keys, keys to 20 and values to 80 characters;
 // oversize entries are skipped (JSON map encoding sorts keys, so the body is deterministic).
 func metadata(ref string, cm sdk.CaptureMethod, extra map[string]string) map[string]string {
 	out := map[string]string{metaRef: ref}

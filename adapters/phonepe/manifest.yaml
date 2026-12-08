@@ -1,48 +1,40 @@
 code: phonepe
-display_name: PhonePe Payment Gateway (PG v1)
-version: 0.1.1
-contract: "2.1"
-# REQ-ADP-001/003: no PhonePe test account has been used to verify this adapter, and the PG v1
-# reference pages were no longer reachable during the 2026-12-04 review. Never raise this
+display_name: PhonePe Payment Gateway
+version: 0.2.0
+contract: "2.2"
+# REQ-ADP-001/003: no PhonePe account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a PhonePe UAT account.
 maturity: experimental
-provider_api_version: "pg-v1"
-docs_url: https://developer.phonepe.com/
-docs_reviewed_at: 2026-12-04
+provider_api_version: "standard-checkout-v2"
+docs_url: https://developer.phonepe.com/payment-gateway/website-integration/standard-checkout/api-integration/api-integration-website
+docs_reviewed_at: 2026-12-08
 maintainer: core-team
 egress_hosts:
   test: [api-preprod.phonepe.com]
   live: [api.phonepe.com]
 credentials:
-  - name: merchant_id
-    label: Merchant ID
+  - name: client_id
+    label: Client ID
     secret: false
     fingerprint: true
-  - name: salt_key
-    label: Salt key
+  - name: client_version
+    label: Client version
+    secret: false
+  - name: client_secret
+    label: Client secret
+    secret: true
+  - name: webhook_username
+    label: Webhook username (authentication type SHA)
+    secret: false
+  - name: webhook_password
+    label: Webhook password
     secret: true
     webhook: true
-  - name: salt_index
-    label: Salt index
-    secret: false
 settings_schema:
   type: object
-  properties:
-    redirect_mode:
-      type: string
-      enum: [REDIRECT, POST]
-      default: REDIRECT
-      description: How PhonePe returns the customer to the PayMesh return URL after PAY_PAGE.
-    upi_target_app:
-      type: string
-      description: Optional UPI_INTENT targetApp (e.g. an Android package name) [Unverified].
-    upi_collect:
-      type: string
-      enum: ["true", "false"]
-      default: "false"
-      description: Declare the UPI collect flow (NPCI restrictions apply; off by default).
+  properties: {}
 rate_limits:
-  # PhonePe does not publish per-endpoint limits in material reviewed [Unverified].
+  # PhonePe publishes no limits; conservative defaults.
   create_payment: { rps: 10, burst: 20 }
   get_payment: { rps: 10, burst: 20 }
   create_refund: { rps: 5, burst: 10 }
@@ -54,5 +46,8 @@ deadlines:
   get_refund: 5s
   validate_credentials: 10s
 pii_fields:
-  upi: [vpa, mobileNumber]
-  card: [mobileNumber]
+  upi: [phone]
+  card: [phone]
+  netbanking: [phone]
+  wallet: [phone]
+  emi: [phone]

@@ -13,8 +13,8 @@ import (
 )
 
 // Reconciliation via balance transactions (TransactionLister) and payouts (SettlementReporter)
-// [Unverified: field semantics per API version; payout↔balance-transaction linkage exists only
-// for automatic payouts].
+// (https://docs.stripe.com/api/balance_transactions/list; the payout filter works only for
+// automatic payouts).
 
 const pageSize = "100"
 
@@ -164,7 +164,7 @@ func mapBalanceTxn(t balanceTxn) (sdk.TxnRecord, error) {
 		switch src.Object {
 		case "charge":
 			rec.ProviderPaymentID = rawID(src.PaymentIntent)
-			rec.ProviderReference = src.Metadata[metaRef] // PI metadata is copied to its charges [Unverified]
+			rec.ProviderReference = src.Metadata[metaRef] // PI metadata is copied to its charges (https://docs.stripe.com/metadata)
 			if src.Status == "succeeded" {
 				rec.State = string(sdk.AttemptSucceeded)
 			}

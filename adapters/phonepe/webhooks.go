@@ -2,127 +2,112 @@ package phonepe
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/url"
 	"strings"
+	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 )
 
-const headerVerify = "X-Verify"
-
-// Event types assigned by VerifyWebhook from the PayMesh routing hint in the callback URL.
+// Webhook events [Verified 2026-12-08, api-reference/webhook].
 const (
-	eventPayment = "payment"
-	eventRefund  = "refund"
+	eventOrderCompleted  = "checkout.order.completed"
+	eventOrderFailed     = "checkout.order.failed"
+	eventRefundCompleted = "pg.refund.completed"
+	eventRefundFailed    = "pg.refund.failed"
 )
 
-type callbackEnvelope struct {
-	Response string `json:"response"`
-}
+var subscribedEvents = []string{eventOrderCompleted, eventOrderFailed, eventRefundCompleted, eventRefundFailed}
 
-// VerifyWebhook checks a PG v1 callback: body {"response": "<base64>"} with
-// X-VERIFY = hex(SHA-256(base64response + saltKey)) + "###" + saltIndex [Unverified]. Only the
-// envelope's `response` string is read (the scheme signs it); no business field is decoded.
-//
-// EventType is "refund" when the callback URL carries paymesh_kind=refund (set by CreateRefund),
-// else "payment". That hint is NOT signed: a mislabelled genuine callback can only produce an
-// observation whose reference the core cannot match to an object of that kind.
+// VerifyWebhook checks Authorization = hex(SHA-256(username:password)) [Verified 2026-12-08,
+// api-reference/webhook and PhonePe's Java SDK]. The value is the same on every delivery and does
+// not cover the body, so ParseWebhook believes nothing in the body. PhonePe's other scheme (HMAC)
+// covers it, but neither the documentation nor an SDK states the algorithm.
 func (a *Adapter) VerifyWebhook(ctx context.Context, conn sdk.Connection, in sdk.WebhookInput) (sdk.VerifiedWebhook, error) {
 	if conn.Credentials == nil {
 		return sdk.VerifiedWebhook{}, sdk.ErrMissingSecret
 	}
-	salt, err := conn.Credentials.Get(ctx, credSaltKey)
-	if err != nil || salt.Empty() {
-		salt.Close() // nil-safe
+	user, err := sdk.GetString(ctx, conn.Credentials, credWebhookUsername)
+	if err != nil || user == "" {
 		return sdk.VerifiedWebhook{}, sdk.ErrMissingSecret
 	}
-	idx, err := sdk.GetString(ctx, conn.Credentials, credSaltIndex)
-	if err != nil || idx == "" {
-		salt.Close()
+	pass, err := sdk.GetString(ctx, conn.Credentials, credWebhookPassword)
+	if err != nil || pass == "" {
 		return sdk.VerifiedWebhook{}, sdk.ErrMissingSecret
 	}
-	var env callbackEnvelope
-	if json.Unmarshal(in.RawBody, &env) != nil || env.Response == "" {
-		salt.Close()
-		return sdk.VerifiedWebhook{}, fmt.Errorf("%w: malformed callback envelope", sdk.ErrInvalidSignature)
-	}
-	msg := make([]byte, 0, len(env.Response)+len(salt.Bytes()))
-	msg = append(append(msg, env.Response...), salt.Bytes()...)
-	expected := sha256Sum(msg)
-	for i := range msg {
-		msg[i] = 0
-	}
-	salt.Close()
-
-	hdr := strings.TrimSpace(in.Headers.Get(headerVerify))
-	sum, gotIdx, ok := strings.Cut(hdr, "###")
-	if !ok || !sdk.EqualString(gotIdx, idx) || !sdk.EqualHex(expected, sum) {
+	got := strings.ToLower(strings.TrimSpace(in.Headers.Get("Authorization")))
+	if !sdk.EqualString(sdk.SHA256Hex(user+":"+pass), got) {
 		return sdk.VerifiedWebhook{}, sdk.ErrInvalidSignature
 	}
-	kind := eventPayment
-	if q, err := url.ParseQuery(in.Query); err == nil && q.Get(kindParam) == "refund" {
-		kind = eventRefund
-	}
+	// The header is a reusable secret: it is not passed on to be stored with the delivery.
+	headers := in.Headers.Clone()
+	headers.Del("Authorization")
 	return sdk.VerifiedWebhook{
-		// No event ID: identical retries share the signed response; a state change differs.
-		DedupeKey: sdk.DedupeHash(Code, env.Response),
-		EventType: kind,
+		DedupeKey: sdk.DedupeHash(Code, string(in.RawBody)), // no event id; a retry repeats the body
 		Timestamp: in.ReceivedAt,
 		RawBody:   in.RawBody,
-		Headers:   in.Headers,
+		Headers:   headers,
 	}, nil
 }
 
-// ParseWebhook decodes the verified base64 response (same shape as the status response).
-func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.VerifiedWebhook) ([]sdk.Observation, error) {
-	var envlp callbackEnvelope
-	if err := json.Unmarshal(v.RawBody, &envlp); err != nil {
-		return nil, fmt.Errorf("phonepe webhook: decode envelope: %w", err)
-	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(envlp.Response))
-	if err != nil {
-		return nil, fmt.Errorf("phonepe webhook: decode base64: %w", err)
-	}
-	var env apiResponse
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, fmt.Errorf("phonepe webhook: decode response: %w", err)
-	}
-	d, err := decodeData(env.Data)
-	if err != nil {
-		return nil, fmt.Errorf("phonepe webhook: decode data: %w", err)
-	}
-	at := v.Timestamp
-	if at.IsZero() {
-		at = conn.Now()
-	}
-	evType := v.EventType + ":" + env.Code
-	if v.EventType == eventRefund {
-		_, known := refundCodeMap.Lookup(env.Code)
-		if !known || d.MerchantTransactionID == "" {
-			return []sdk.Observation{{EventType: evType, Ignored: true}}, nil
-		}
-		obs := refundObservation(env, d, sdk.SourceWebhook, at)
-		ref := &sdk.RefundRef{ProviderReference: d.MerchantTransactionID, ProviderRefundID: d.TransactionID}
-		return []sdk.Observation{{Kind: sdk.ObsRefund, EventType: evType, Refund: &obs, RefundRef: ref}}, nil
-	}
-	_, known := paymentCodeMap.Lookup(env.Code)
-	if !known || d.MerchantTransactionID == "" {
-		return []sdk.Observation{{EventType: evType, Ignored: true}}, nil
-	}
-	obs := paymentObservation(env, d, sdk.SourceWebhook, at)
-	ref := &sdk.PaymentRef{
-		ProviderReference: d.MerchantTransactionID,
-		ProviderPaymentID: d.TransactionID,
-		Amount:            sdk.Money{Amount: d.Amount, Currency: "INR"},
-	}
-	return []sdk.Observation{{Kind: sdk.ObsPayment, EventType: evType, Payment: &obs, PaymentRef: ref}}, nil
-}
+// webhookDeadline bounds the status call a webhook triggers.
+const webhookDeadline = 10 * time.Second
 
-func sha256Sum(b []byte) []byte {
-	h := sha256.Sum256(b)
-	return h[:]
+// ParseWebhook takes only the event and our reference from the body and reports what the status
+// API says about that order or refund, so a forged or altered body cannot change a payment. An
+// error makes the core try again; the regular status checks run in any case.
+func (a *Adapter) ParseWebhook(ctx context.Context, conn sdk.Connection, v sdk.VerifiedWebhook) ([]sdk.Observation, error) {
+	var ev struct {
+		Event   string `json:"event"`
+		Payload struct {
+			MerchantOrderID  string `json:"merchantOrderId"`
+			MerchantRefundID string `json:"merchantRefundId"`
+		} `json:"payload"`
+	}
+	ignored := []sdk.Observation{{EventType: "unparseable", Ignored: true}}
+	if json.Unmarshal(v.RawBody, &ev) != nil {
+		return ignored, nil
+	}
+	ignored[0].EventType = safeCode(ev.Event)
+	ctx, cancel := context.WithTimeout(ctx, webhookDeadline)
+	defer cancel()
+	switch ev.Event {
+	case eventOrderCompleted, eventOrderFailed:
+		ref := ev.Payload.MerchantOrderID
+		if !referenceRe.MatchString(ref) {
+			return ignored, nil
+		}
+		o, found, err := a.orderStatus(ctx, conn, "webhook", ref)
+		if err == nil && !found {
+			err = errors.New("phonepe has no such order")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("phonepe webhook: confirm order: %w", err)
+		}
+		obs, err := paymentObservation(o, sdk.SourceWebhook, conn.Now())
+		if err != nil {
+			return nil, fmt.Errorf("phonepe webhook: %w", err)
+		}
+		return []sdk.Observation{{Kind: sdk.ObsPayment, EventType: ev.Event, Payment: &obs, PaymentRef: &sdk.PaymentRef{
+			ProviderReference: ref, ProviderPaymentID: obs.ProviderPaymentID, ProviderOrderID: obs.ProviderOrderID,
+			Amount: sdk.Money{Amount: int64(o.Amount), Currency: "INR"}}}}, nil
+	case eventRefundCompleted, eventRefundFailed:
+		// Some refund events lack our reference; the status checks settle those refunds.
+		ref := ev.Payload.MerchantRefundID
+		if !referenceRe.MatchString(ref) {
+			return ignored, nil
+		}
+		r, err := a.refundStatus(ctx, conn, "webhook", ref)
+		if err != nil {
+			return nil, fmt.Errorf("phonepe webhook: confirm refund: %w", err)
+		}
+		obs := refundObservation(r, sdk.SourceWebhook, conn.Now())
+		// The order reference lets the core record a refund made in PhonePe's dashboard.
+		return []sdk.Observation{{Kind: sdk.ObsRefund, EventType: ev.Event, Refund: &obs, RefundRef: &sdk.RefundRef{
+			ProviderReference: ref, ProviderRefundID: r.RefundID,
+			Payment: sdk.PaymentRef{ProviderReference: r.OriginalMerchantOrderID}}}}, nil
+	}
+	return ignored, nil
 }

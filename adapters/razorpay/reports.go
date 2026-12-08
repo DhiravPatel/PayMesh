@@ -92,10 +92,7 @@ func parseCursor(c string) (string, int, error) {
 }
 
 func paymentTxn(o order, p payment) sdk.TxnRecord {
-	st, ok := paymentStatusMap.Lookup(p.Status)
-	if !ok {
-		st = sdk.AttemptUnknown
-	}
+	st := p.state()
 	rec := sdk.TxnRecord{
 		SourceKey: p.ID, Kind: sdk.TxnPayment, ProviderReference: o.Receipt, ProviderPaymentID: p.ID,
 		BankReference: acquirerString(p.AcquirerData, "rrn"),
@@ -142,9 +139,9 @@ type settlement struct {
 
 // ListSettlements pages GET /v1/settlements. Cursor is the numeric skip.
 //
-// Razorpay documents `amount` as the amount settled and `fees`/`tax` separately; the adapter
-// treats `amount` as net and `fees` as fee including tax (consistent with the payment entity),
-// so gross = amount + fees [Unverified].
+// `amount` is the amount settled, after fees; `fees` and `tax` are 0 for a normal settlement and
+// hold only what an on-demand settlement cost [Verified 2026-12-08:
+// https://razorpay.com/docs/api/settlements/entity]. The fees of the payments are in the recon.
 func (a *Adapter) ListSettlements(ctx context.Context, conn sdk.Connection, q sdk.SettlementQuery) (sdk.SettlementPage, error) {
 	skip := 0
 	if q.Cursor != "" {
@@ -171,6 +168,9 @@ func (a *Adapter) ListSettlements(ctx context.Context, conn sdk.Connection, q sd
 	}
 	var page sdk.SettlementPage
 	for _, s := range items {
+		if s.Currency == "" {
+			s.Currency = "INR" // not part of the documented entity
+		}
 		page.Items = append(page.Items, sdk.Settlement{
 			ProviderSettlementID: s.ID,
 			Amount:               sdk.Money{Amount: s.Amount + s.Fees, Currency: s.Currency},
@@ -217,8 +217,8 @@ const reconPageSize = 1000 // documented maximum count for the recon API [Verifi
 
 // ListSettlementItems returns the transactions of one settlement. Razorpay's recon API is
 // keyed by date, not settlement ID, so the adapter fetches the settlement, queries the recon
-// for its creation day (IST) and filters by settlement_id [Unverified that items are reported
-// on the settlement's creation day]. Cursor is the numeric skip into that day's recon.
+// for its creation day and filters by settlement_id. The documented samples have the recon's
+// settled_at equal to the settlement's created_at; that `day` is in IST is [Unverified]. Cursor is the numeric skip into that day's recon.
 func (a *Adapter) ListSettlementItems(ctx context.Context, conn sdk.Connection, settlementID string, cursor string) (sdk.SettlementItemPage, error) {
 	if settlementID == "" {
 		return sdk.SettlementItemPage{}, badRequest("settlement id required")

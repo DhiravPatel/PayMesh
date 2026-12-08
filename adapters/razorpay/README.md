@@ -1,48 +1,128 @@
 # Razorpay adapter (`razorpay`)
 
-Maturity: **experimental**. No Razorpay test account was used to build or verify this adapter;
-all fixtures in the tests are synthetic, shaped after the documented entities. Per REQ-ADP-001/003
-nothing here may be promoted until a conformance report against a Razorpay test account exists.
+Maturity: **experimental**. The adapter was checked against Razorpay's official docs on 2026-12-08.
+No Razorpay account was used, so all test fixtures are synthetic (REQ-ADP-001/003).
 
-Status markers: **[Verified 2026-12]** = checked against the official Razorpay docs on
-2026-12-04 (URL given); **[Unverified]** = from the PayMesh spec or prior knowledge, must be
-confirmed against current docs and a test account.
+**[Verified]** means read in an official source on 2026-12-08. **[Unverified]** means only a real
+account can tell.
 
-## Provider research record (spec 11.1)
+## How it works
 
-| Item | Record |
+1. PayMesh creates an order (`POST /v1/orders`) with `receipt` = the attempt ID and
+   `unique_receipt: true`.
+2. The customer pays in Razorpay Standard Checkout, opened with the options in
+   `next_action.sdk_handoff.client_payload`. PayMesh's hosted checkout does this for you.
+3. A webhook or a status inquiry gives the result.
+
+With `upi_s2s=true`, UPI intent and collect payments are created server-to-server
+(`POST /v1/payments/create/upi`). Razorpay needs the customer's e-mail, phone, IP address and browser
+for that. An intent payment without them uses Checkout instead; a collect payment is refused.
+
+## Capabilities
+
+| Feature | Support |
 |---|---|
-| Official docs URL(s) and review date | https://razorpay.com/docs/api/ (reviewed 2026-12-04): orders/create, orders/fetch-all, payments, payments/capture, payments/fetch-with-id, refunds/create-normal, settlements, settlements/fetch-all, settlements/fetch-recon, webhooks/validate-test, webhooks/payments, errors/payments/list |
-| API version(s) pinned | `v1` REST paths (Razorpay does not version by header) |
-| Authentication scheme | HTTP Basic `key_id:key_secret` [Verified 2026-12, orders/create]. Test keys `rzp_test_`, live `rzp_live_` [Unverified]. Same host `api.razorpay.com` for test and live [Verified 2026-12]. |
-| Test environment and how to get access | Test mode via test keys from the Razorpay Dashboard [Unverified]. |
-| Merchant eligibility | Indian businesses; international acceptance needs activation [Unverified]. Adapter declares INR / IN only. |
-| Methods and flows | Checkout handles card, UPI (intent/QR), netbanking, wallet, EMI, paylater [Unverified per account]. S2S UPI (`POST /v1/payments/create/upi`, `upi.flow` intent/collect, response `razorpay_payment_id` + `link`) [Unverified] — enabled only with connection setting `upi_s2s=true`. UPI collect declared only with `upi_s2s=true` and `upi_collect=true` (NPCI restrictions, spec 10.2.4). |
-| Create-payment model | Order (`POST /v1/orders`, amount in minor units, `receipt`, `notes`) → payment via Checkout or S2S [Verified 2026-12 for orders]. Checkout handoff payload: `key_id` (public), `order_id`, `amount`, `currency`, `notes.paymesh_ref`, optional `method`, `callback_url`, `name`, `description`. Manual capture requested with `payment_capture: false` on the order [Unverified: the current orders/create page no longer documents `payment_capture`; confirm or switch to account-level capture settings]. |
-| Merchant reference field | `receipt` = ProviderReference; max 40 chars, must be unique, ASCII only ("receipt: the length must be no more than 40", "BAD_REQUEST_ENCODING_VALIDATION_FAILED") [Verified 2026-12]. Attempt IDs (30 chars) fit. Also written into order/payment `notes.paymesh_ref` (≤ 15 notes, ≤ 256 chars each [Verified 2026-12]). |
-| Idempotency mechanism | Orders: none documented; duplicate receipt → 400 "Duplicate request. This request has already been processed." [Verified 2026-12] → declared **weak**. The adapter maps that error to `ReachMaybe`, not definitive, so the core resolves it by status inquiry. Refunds: optional `X-Refund-Idempotency` header (≥ 10 chars, `[A-Za-z0-9_-]`) plus unique `receipt` [Verified 2026-12]; the adapter sends both (key = refund ProviderReference) but still declares **weak** until a test account confirms the replay semantics. Capture: second capture → "already captured" → weak. |
-| Status inquiry | By order ID (`GET /v1/orders/{id}` + `/payments`), by payment ID (`GET /v1/payments/{id}`), and by our reference via `GET /v1/orders?receipt=` [Verified 2026-12, orders/fetch-all]. Visibility delay unknown; declared 60 s [Unverified]. Unknown IDs are reported as 400 "The id provided does not exist" [Verified 2026-12, capture errors] → mapped to not-found. |
-| Status vocabulary | Payment: `created`→requires_action, `authorized`→authorized, `captured`→succeeded, `refunded`→succeeded (refunds tracked separately), `failed`→failed [statuses Verified 2026-12]. Order (used only when no payment is visible): `created`→requires_action, `attempted`→processing, `paid`→succeeded [Verified 2026-12]. Refund: `pending`→processing, `processed`→succeeded, `failed`→failed [Verified 2026-12]. Precedence across an order's payments: any captured → succeeded (extra captured payments reported as `DuplicateProviderPayments`); else any authorized → authorized; else the latest payment's status. |
-| Error codes → normalized mapping | `errorMap` in `mapping.go` is total over every `error_reason` on https://razorpay.com/docs/errors/payments/list [Verified 2026-12 list]; mapping choices are PayMesh decisions, with per-method overrides (`upi:payment_cancelled` → `upi_customer_declined`, `netbanking:bank_not_available` → `netbanking_bank_unavailable`, ...). Unmapped → `unknown`. API error envelope `{"error":{code,description,source,step,reason,field}}` [Verified 2026-12]. |
-| Webhook events, signature, retry, event ID, ordering | `X-Razorpay-Signature` = hex HMAC-SHA256(raw body, webhook secret) [Verified 2026-12]; `x-razorpay-event-id` is unique per event [Verified 2026-12] but outside the signature, so it is only recorded (provider event id); the dedupe key is a hash of the signed raw body (a replay with a changed header is a duplicate). No timestamp header → no replay window; the signed `created_at` is the webhook timestamp, and the core drops webhooks older than its 400-day dedupe horizon. Events mapped: `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid`, `refund.created`, `refund.processed`, `refund.failed` [event names Unverified except payment.captured payload shape, Verified 2026-12]; others (disputes, subscriptions, ...) are ignored. Retry policy / ordering: duplicates and out-of-order delivery possible [Unverified]. Payment webhooks carry no receipt; the adapter reads `notes.paymesh_ref` (set via Checkout/S2S notes) and always fills `ProviderOrderID`/`ProviderPaymentID`. |
-| Refund API | `POST /v1/payments/{id}/refund` with `amount`, `speed` (`normal`/`optimum`), `receipt`, `notes`; partial and multiple; "blocked due to ongoing dispute"; normal refunds fail for payments older than 6 months [Verified 2026-12]. `GET /v1/refunds/{id}` and `GET /v1/payments/{id}/refunds` [Unverified paths]. |
-| Capture/void | `POST /v1/payments/{id}/capture` with `amount` + `currency`; amount must equal the authorized amount (no partial capture) [Verified 2026-12; note the capture page's endpoint line omits `/capture` while the payments index lists `/v1/payments/:id/capture` — the adapter uses the latter]. No void API; uncaptured payments are auto-refunded after a period [Unverified]. |
-| Mandates/recurring | Subscriptions / recurring tokens exist [Unverified]; not implemented. |
-| Settlement and transaction report APIs | `GET /v1/settlements` (from, to, count ≤ 100, skip; statuses created/processed/failed) and `GET /v1/settlements/recon/combined?year&month&day&count≤1000&skip` [Verified 2026-12]. The recon API is date-keyed, so `ListSettlementItems` queries the settlement's creation day (IST) and filters by `settlement_id` [Unverified that items always appear on that day]. Settlement `amount` treated as net and `fees` as fee incl. tax [Unverified]. `ListTransactions` pages `GET /v1/orders?expand[]=payments` then `GET /v1/refunds` [orders params Verified 2026-12; refunds listing Unverified]. |
-| Rate limits | Not published per endpoint [Unverified]; manifest declares conservative token buckets. |
-| Amount format | Integer minor units (paise) [Verified 2026-12]; three-decimal currencies need a trailing 0 [Verified 2026-12] — irrelevant while only INR is declared. Minimum INR 1.00 [Verified 2026-12]. |
-| Known edge cases | `notes` is `[]` when empty (lenient decoding); order stays `paid` after refunds [Verified 2026-12]; a failed payment does not fail the order (customer can retry in Checkout) — the adapter reports the latest payment's state and relies on the core's late-success rule; "another operation is in progress" lock errors are retryable. |
-| Terms restricting third-party platforms | Not reviewed [Unverified]. |
+| Methods | UPI (intent, QR; collect with `upi_s2s` and `upi_collect`), card, netbanking, wallet, EMI (card, cardless), pay later |
+| Currency, country | INR, India. Smallest payment INR 1.00 |
+| Capture | Automatic or manual (full amount, within 3 days) |
+| Cancel a pending payment | No: Razorpay orders cannot be cancelled |
+| Void | No: Razorpay sends uncaptured money back after 3 days |
+| Refunds | Partial, several, instant (`optimum`); within six months |
+| Disputes | Read from webhooks |
+| Reports | Settlements and transactions |
+| Saved cards, mandates | No, see below |
+| Request 3-D Secure | No: Checkout always runs it by itself |
+| Idempotency | Payment: strong (`unique_receipt`), weak with `upi_s2s`. Refund and capture: weak |
 
-## Capabilities declared
+## What is sent
 
-Methods (all `experimental`): upi (intent, qr; collect only when enabled), card (hosted, sdk),
-netbanking, wallet, emi (card, cardless), paylater. INR / IN. Manual capture (full amount only),
-refunds (partial, multiple, instant via `optimum`, status inquiry, 180-day window), webhooks
-(hmac-sha256-raw-body-hex, body-hash dedupe), idempotency weak/weak/weak, status by reference and by ID,
-settlements + transactions. ThreeDS not declared: 3DS/AFA runs inside Checkout on its own and there
-is no per-payment request for it, so `RequestThreeDS` (contract 2.1) cannot be honoured.
+| Field | Content |
+|---|---|
+| Order | `amount` in paise, `currency`, `receipt`, `notes` (PayMesh reference, allowed metadata), `payment.capture` with a 3-day window |
+| Checkout options | `key` (public key ID), `order_id`, `amount`, `currency`, `name` (setting `checkout_name`), `description`, `timeout`, `notes`, `retry` off, `config.display` |
+| `config.display` | Only the chosen method. A chosen bank, wallet or EMI bank comes first, the rest of the method after it |
+| S2S UPI only | E-mail, phone, IP address, browser, referer, UPI ID (collect), expiry |
+| Refund | `amount`, `speed`, `receipt`, `notes`, header `X-Refund-Idempotency` |
 
-Optional interfaces: `Capturer`, `SettlementReporter`, `TransactionLister`, `HealthProber`.
-Not implemented: `Voider`, `Canceller` (Razorpay orders cannot be cancelled), `MandateProvider`,
-`DisputeProvider`.
+Not sent: customer data to Checkout (it asks for the phone number itself, and `next_action` must
+hold no personal data), addresses (Razorpay documents them only for import orders), statement text
+(no field), EMI tenure (no Checkout option; the customer picks it).
+
+## What you must set up
+
+1. Create API keys and a webhook secret in the Razorpay Dashboard.
+2. Set `checkout_name` to your business name.
+3. Add the PayMesh webhook URL with these events:
+   - `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid`
+   - `refund.created`, `refund.processed`, `refund.failed`, `refund.speed_changed`
+   - `payment.dispute.created`, `payment.dispute.under_review`, `payment.dispute.action_required`,
+     `payment.dispute.won`, `payment.dispute.lost`, `payment.dispute.closed`
+4. For `upi_s2s`, ask Razorpay support to enable S2S UPI. UPI collect ended on 28 February 2026 for
+   most merchants.
+
+Good to know:
+
+- Razorpay retries a webhook for 24 hours and then switches it off. Check the dashboard after a long
+  outage.
+- Accounts on Direct Settlement, and bank transfers, are always captured automatically.
+- In-app browsers (WebViews) need Razorpay's `callback_url`, which PayMesh does not offer yet.
+- If you use your own page: pass `client_payload` to `new Razorpay(...)` unchanged. The key ID is in
+  `key`; before version 0.2.0 it was in `key_id`.
+
+## Status mapping
+
+| Razorpay | PayMesh |
+|---|---|
+| Payment `created`, order `created` | `requires_action` |
+| Order `attempted` without a visible payment | `processing` |
+| Payment `authorized` | `authorized` with manual capture, `processing` with automatic capture |
+| Payment `captured`, or `refunded` after a capture | `succeeded` |
+| Payment `refunded` but never captured | `cancelled` (the authorization ran out) |
+| Payment `failed` | `failed` |
+| Refund `pending` / `processed` / `failed` | `processing` / `succeeded` / `failed` |
+
+- A captured payment wins over the others of the same order; further captured ones are reported as
+  duplicates. An authorized payment wins over a later failed one.
+- Failure codes follow Razorpay's [error list](https://razorpay.com/docs/errors/payments/list).
+  Unknown ones become `unknown`.
+- "Duplicate request", "already processed", "in progress", HTTP 409 and server errors sent with
+  HTTP 400 do not count as a refusal: PayMesh asks for the status before it does anything else.
+
+## Webhooks
+
+`X-Razorpay-Signature` = hex HMAC-SHA256(raw body, webhook secret). There is no timestamp header, so
+there is no replay window; a repeated body is processed once. `x-razorpay-event-id` is not signed and
+only recorded. A refund of a payment that was never captured is not recorded as a refund.
+
+## Why saved cards are not offered
+
+- Cards saved in Standard Checkout belong to the customer's Razorpay login and open with an OTP.
+- Charging a saved token from the server needs `POST /v1/payments/create/json`. Razorpay enables
+  server-to-server cards only for PCI DSS certified merchants, and the customer must still pass an
+  OTP or 3-D Secure page.
+- Charges without the customer need an RBI mandate, which is another product.
+
+PayMesh stays out of PCI scope, so `SaveMethod` is not declared. Sources:
+[S2S integration](https://razorpay.com/docs/payments/payment-gateway/s2s-integration),
+[saved cards](https://razorpay.com/docs/payments/payment-methods/cards/features/saved-cards),
+[TokenHQ](https://razorpay.com/docs/payments/payment-methods/cards/token-hq/razorpay-requestor/apis).
+
+## Still [Unverified]
+
+- The time zone of `day` in the settlement recon API (India time assumed).
+- Rate limits per endpoint (not published), and how soon a new order is visible to an inquiry (60
+  seconds assumed).
+- What a repeated `X-Refund-Idempotency` key returns, so refunds stay "weak".
+- The payment amount when the customer pays the Razorpay fee. A status inquiry limits the captured
+  amount to the order amount; a payment webhook does not carry the order amount.
+- Automatic refunds of second payments also appear in `GET /v1/refunds` and can show up as unmatched
+  in reconciliation.
+
+## Sources
+
+Below `https://razorpay.com/docs/`: `payments/payment-gateway/web-integration/standard/integration-steps`
+and `.../configure-payment-methods`, `payments/payments/capture-settings/api`,
+`payments/payment-gateway/s2s-integration`, `api/orders`, `api/refunds/create-normal`,
+`payments/refunds/auto-refunds`, `webhooks/payments`, `webhooks/orders`, `webhooks/refunds`,
+`webhooks/disputes`, `webhooks/validate-test`, `webhooks/best-practices`, `api/settlements`,
+`errors/payments/list`, `announcements/upi-collect-migration/s2s-integration`.
