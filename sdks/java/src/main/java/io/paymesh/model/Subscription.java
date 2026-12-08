@@ -27,6 +27,7 @@ public class Subscription extends ApiResource {
   private String pauseReason;
   private boolean notifyCustomer;
   private String checkoutUrl;
+  private String manageUrl;
   private Map<String, String> metadata;
   private boolean livemode;
   private String createdAt;
@@ -122,6 +123,11 @@ public class Subscription extends ApiResource {
 
   public String getCheckoutUrl() {
     return checkoutUrl;
+  }
+
+  /** The customer's page: payments, pay a failed one, cancel. */
+  public String getManageUrl() {
+    return manageUrl;
   }
 
   public Map<String, String> getMetadata() {

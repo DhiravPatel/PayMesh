@@ -9,7 +9,7 @@ Requirements: Docker with Compose v2, `openssl`, `curl`, and `uuidgen` (or any U
 ## 1. Start PayMesh
 
 ```bash
-git clone https://github.com/paymesh/paymesh.git && cd paymesh/deploy/compose
+git clone https://github.com/DhiravPatel/PayMesh.git paymesh && cd paymesh/deploy/compose
 cp .env.example .env
 mkdir -p secrets && openssl rand -out secrets/master.key 32 && chmod 0400 secrets/master.key
 sudo chown 65532:65532 secrets/master.key   # Linux hosts only (container runs as UID 65532)

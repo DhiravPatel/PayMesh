@@ -75,6 +75,13 @@ type Settings struct {
 	// CustomerRetentionDays erases customers with no activity for this many days (ASVS V8.3.8;
 	// owner only, audited). 0 keeps them until the merchant erases them.
 	CustomerRetentionDays int `json:"customer_retention_days,omitempty"`
+	// SubscriptionSelfCancel lets customers cancel on their subscription page (default on).
+	SubscriptionSelfCancel *bool `json:"subscription_self_cancel,omitempty"`
+}
+
+// SelfCancelOn reports whether customers can cancel their own subscriptions.
+func (s Settings) SelfCancelOn() bool {
+	return s.SubscriptionSelfCancel == nil || *s.SubscriptionSelfCancel
 }
 
 // Bounds of CustomerRetentionDays and ReturnURLDomains.

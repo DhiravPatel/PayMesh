@@ -102,3 +102,9 @@ a { color: var(--pm-primary); text-underline-offset: 0.15em; }
   .pm-btn { border: 2px solid ButtonText; }
   .pm-result-icon, .pm-alert-icon { border: 1px solid CanvasText; }
 }
+.pm-subheading { font-size: 1rem; margin: 1.5rem 0 0.25rem; }
+.pm-charges { list-style: none; margin: 0 0 1rem; padding: 0; }
+.pm-charges li { border-top: 1px solid #d1d5db; padding: 0.75rem 0; }
+.pm-charges li > p { margin: 0 0 0.25rem; }
+.pm-charges li > p:first-child { display: flex; justify-content: space-between; gap: 1rem; }
+.pm-cancel summary { cursor: pointer; min-height: 2.75rem; padding: 0.75rem 0; text-decoration: underline; }

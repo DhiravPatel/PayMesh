@@ -577,6 +577,8 @@ export interface Subscription {
   cancellation_reason?: string;
   /** `mandate`: the customer or their bank paused the mandate. */
   pause_reason?: Open<'merchant' | 'mandate'>;
+  /** The customer's own page: payments, pay a failed one, cancel. */
+  manage_url?: string;
   /** Page where the customer approves, while the subscription is incomplete. */
   checkout_url?: string;
   livemode: boolean;

@@ -1,4 +1,4 @@
-import { apiPost, as, expect, openDashboard, test, uid } from './support/fixtures';
+import { apiPost, as, expect, expectAccessible, openDashboard, test, uid } from './support/fixtures';
 
 test.use({ storageState: as('owner') });
 
@@ -42,5 +42,18 @@ test('a customer approves on the second try and pays a failed subscription charg
   await expect(shopper.getByText('This payment is already paid')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+
+  // The customer's own page: they cancel, and take it back.
+  const { manage_url } = (await (await api.get(`/v1/subscriptions/${sub.id}`)).json()) as { manage_url: string };
+  await shopper.goto(manage_url);
+  await expect(shopper.getByText('Your subscription is active.')).toBeVisible();
+  await expectAccessible(shopper, 'subscription page');
+  await shopper.getByText('Cancel subscription').click();
+  await shopper.getByRole('button', { name: 'Yes, cancel my subscription' }).click();
+  await expect(shopper.getByText(/It ends on/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Undo cancellation' })).toBeVisible();
+  await shopper.getByRole('button', { name: 'Keep my subscription' }).click();
+  await expect(shopper.getByText('Next payment')).toBeVisible();
   await shopper.context().close();
 });

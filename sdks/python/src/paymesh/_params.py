@@ -293,6 +293,7 @@ class SubscriptionCreateParams(_SubscriptionCreateRequired, RequestOptions, tota
 
 
 class SubscriptionUpdateParams(RequestOptions, total=False):
+    cancel_at_period_end: bool
     plan_id: str
     total_cycles: int
     metadata: Mapping[str, str]

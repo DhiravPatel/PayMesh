@@ -675,6 +675,8 @@ export interface Subscription {
   cancellation_reason?: string;
   pause_reason?: string;
   notify_customer: boolean;
+  /** The customer's page: payments, pay a failed one, cancel. */
+  manage_url?: string;
   checkout_url?: string;
   metadata: Metadata;
   livemode: boolean;
@@ -748,6 +750,8 @@ export interface SubscriptionCreateParams {
 
 /** A new plan applies from the next billing date. */
 export interface SubscriptionUpdateParams {
+  /** Takes back a planned cancellation. */
+  cancel_at_period_end?: false;
   plan_id?: string;
   total_cycles?: number;
   metadata?: Metadata;

@@ -601,7 +601,10 @@ func (s *Service) onMandate(ctx context.Context, tx db.Tx, m *payments.Mandate) 
 // activate starts the billing schedule. The first debit follows within seconds when it is due.
 func (s *Service) activate(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate) error {
 	x.start(s.now(), m.StartAt)
-	return s.setStatus(ctx, tx, x, StatusActive)
+	if err := s.setStatus(ctx, tx, x, StatusActive); err != nil {
+		return err
+	}
+	return s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, StartsAt: x.NextBillingAt, ManageURL: s.manageURL(x.ID)})
 }
 
 // maxEmailsPerHour bounds the customer e-mails of one tenant.
@@ -615,7 +618,7 @@ func (s *Service) mailApproval(ctx context.Context, tx db.Tx, x *sub, url string
 }
 
 func (s *Service) mailFailed(ctx context.Context, tx db.Tx, x *sub, c *Charge) error {
-	return s.mail(ctx, tx, x, notify.Subscription{Amount: c.Amount, Failed: true, RetryAt: c.NextAttemptAt.Std(), URL: s.show(x, c).PayURL})
+	return s.mail(ctx, tx, x, notify.Subscription{Amount: c.Amount, Failed: true, RetryAt: c.NextAttemptAt.Std(), URL: s.show(x, c).PayURL, ManageURL: s.manageURL(x.ID)})
 }
 
 // mail tells the customer about the subscription (notify_customer, live mode only).

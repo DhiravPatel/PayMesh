@@ -496,6 +496,7 @@ func (s *Service) Get(ctx context.Context, sc db.Scope, id string) (*Object, err
 		url = m.CheckoutURL
 	}
 	o := x.object(url)
+	o.ManageURL = s.manageURL(x.ID)
 	return &o, nil
 }
 
@@ -588,10 +589,20 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 		PlanID      *string           `json:"plan_id"`
 		TotalCycles *int              `json:"total_cycles"`
 		Metadata    map[string]string `json:"metadata"`
+		// Only false: POST .../cancel plans a cancellation.
+		CancelAtPeriodEnd *bool `json:"cancel_at_period_end"`
 	}
 	return s.change(w, r, &req, "updated", func(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate) error {
 		if x.ended() {
 			return apierr.Transition("subscription %s is %s", x.ID, x.Status)
+		}
+		if c := req.CancelAtPeriodEnd; c != nil {
+			if *c {
+				return apierr.Invalid("cancel_at_period_end", "use POST /v1/subscriptions/{id}/cancel with at_period_end to plan a cancellation")
+			}
+			if x.CancelAtPeriodEnd {
+				x.CancelAtPeriodEnd, x.CancelReason = false, ""
+			}
 		}
 		if req.PlanID != nil && *req.PlanID != x.PlanID {
 			p, err := readPlan(ctx, tx, x.scope(), *req.PlanID)

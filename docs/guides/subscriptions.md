@@ -44,7 +44,7 @@ mistake, or comes back after the provider's page has ended, can start again.
   dearer plan later.
 - `start_at` is the first billing date. Without it, billing starts on approval, after the trial days.
 - `total_cycles` ends the subscription after that many periods.
-- `notify_customer` e-mails the customer the approval link and failed payments. Live mode only, with
+- `notify_customer` e-mails the customer the approval link, the start, failed payments and their cancellation. Live mode only, with
   [e-mail configured](../reference/configuration.md), and at most 500 an hour for each account.
 
 ## 3. Give access
@@ -107,6 +107,20 @@ When the subscription is `unpaid`, choose one:
   Only Stripe and Cashfree allow this. At the others the customer could still pay on that page, which
   is also reported as a duplicate.
 
+## The customer's page
+
+Every subscription has a `manage_url`. The customer sees their plan, the next payment and past payments
+there. They can approve, pay a failed payment, cancel, and take their own cancellation back. Link to it from your
+website, or copy it in the dashboard. With `notify_customer` it is in the e-mails for the start, a failed payment and
+a cancellation.
+
+- Cancelling keeps the period they paid for. During a trial, or when a payment has failed, the
+  subscription ends at once and the payment is not tried again. `cancellation_reason` is
+  `requested_by_customer`.
+- Anyone with the link can cancel, so send it only to the customer. It shows no name, e-mail or card data.
+- To handle cancellations yourself, switch them off in **Settings**, or with `subscription_self_cancel`. Many
+  countries require an easy way to cancel. **[Legal review]**
+
 ## Change, pause, cancel
 
 - **Change** (`PATCH /v1/subscriptions/{id}`): a new plan applies from the next billing date. It needs the
@@ -115,7 +129,7 @@ When the subscription is `unpaid`, choose one:
   billed later. If the customer paused in their UPI app, only they can resume; the running period is
   then billed.
 - **Cancel** (`POST .../cancel`): now, or with `{"at_period_end": true}` on the next billing date. Nothing
-  is refunded. A mandate made for the subscription is revoked; one you gave as `mandate_id` is not.
+  is refunded. `PATCH` with `{"cancel_at_period_end": false}` takes a planned cancellation back. A mandate made for the subscription is revoked; one you gave as `mandate_id` is not.
 - The subscription also ends when its mandate is revoked or expires, and when the customer is deleted.
 
 ## Not possible yet

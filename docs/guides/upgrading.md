@@ -220,6 +220,12 @@ uses the first connection that can do it, which may now be one of them.
 - **`POST /v1/mandates/{id}/revoke` withdraws a mandate that is not approved yet.** Before, it answered 409.
 - Mandates created before the upgrade behave as before.
 
+## Customers manage their subscriptions
+
+No migration. Subscriptions have a [page for the customer](subscriptions.md#the-customers-page), where they **can
+cancel unless you switch that off** (`subscription_self_cancel`). `notify_customer` sends two more e-mails: when the
+subscription starts, and when the customer cancels it.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

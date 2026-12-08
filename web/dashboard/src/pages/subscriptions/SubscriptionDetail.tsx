@@ -56,6 +56,7 @@ export default function SubscriptionDetail() {
     successMessage: (_, a) => DONE[a],
   });
   const bill = useApiMutation({ fn: (_: 'bill', key) => subscriptions.action(id, 'bill_now', {}, key), invalidate, successMessage: 'Debit sent.' });
+  const keep = useApiMutation({ fn: (_: 'keep', key) => subscriptions.keep(id, key), invalidate, successMessage: 'The subscription continues.' });
   const actCharge = useApiMutation({
     fn: (a: ChargeAction, key) => subscriptions.chargeAction(id, a.charge.id, a.action, key),
     invalidate,
@@ -88,6 +89,11 @@ export default function SubscriptionDetail() {
               {billing && <Button onClick={() => setPending('pause')}>Pause</Button>}
               {s.status === 'paused' && s.pause_reason !== 'mandate' && <Button onClick={() => setPending('resume')}>Resume</Button>}
               {billing && s.next_billing_at && <Button onClick={() => setPending('cancel_later')}>Cancel at period end</Button>}
+              {s.cancel_at_period_end && (
+                <Button loading={keep.isPending} onClick={() => keep.mutate('keep')}>
+                  Undo cancellation
+                </Button>
+              )}
               <Button variant="danger" onClick={() => setPending('cancel')}>
                 Cancel now
               </Button>
@@ -122,6 +128,11 @@ export default function SubscriptionDetail() {
             ['Created', formatDateTime(s.created_at)],
           ]}
         />
+        {s.manage_url && (
+          <p>
+            <CopyButton value={s.manage_url} label="Copy customer page link" /> The customer sees their payments there, and can pay or cancel.
+          </p>
+        )}
       </Section>
       <Section title="Charges" id="subscription-charges">
         <QueryState query={charges} isEmpty={charges.items.length === 0} empty={<EmptyState title="Nothing billed yet" />}>

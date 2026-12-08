@@ -472,9 +472,11 @@ type SubscriptionCreateParams struct {
 // SubscriptionUpdateParams is the body of PATCH /v1/subscriptions/{id}. A new plan applies from
 // the next billing date.
 type SubscriptionUpdateParams struct {
-	PlanID      string            `json:"plan_id,omitempty"`
-	TotalCycles int               `json:"total_cycles,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	// CancelAtPeriodEnd takes back a planned cancellation when it points to false.
+	CancelAtPeriodEnd *bool             `json:"cancel_at_period_end,omitempty"`
+	PlanID            string            `json:"plan_id,omitempty"`
+	TotalCycles       int               `json:"total_cycles,omitempty"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
 }
 
 // SubscriptionListParams filters GET /v1/subscriptions.

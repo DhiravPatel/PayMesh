@@ -518,6 +518,7 @@ class Subscription(PayMeshObject):
     cancellation_reason: Optional[str]
     pause_reason: Optional[str]
     notify_customer: bool
+    manage_url: Optional[str]
     checkout_url: Optional[str]
     metadata: PayMeshObject
     livemode: bool

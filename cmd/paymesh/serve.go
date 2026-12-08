@@ -263,7 +263,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	}
 	s.eng.SessionHook = s.checkout.Hook()
 	s.subs = subscriptions.New(d, s.eng, s.mail, log)
-	s.checkout.Charges = s.subs
+	s.checkout.Charges, s.checkout.Subscriptions = s.subs, s.subs
 	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Log: log})
 	s.eng.Credentials = s.conns.CredentialsSeen
 	s.eng.Proved = s.conns.Proved

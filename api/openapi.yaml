@@ -15877,7 +15877,7 @@ components:
           format: date-time
         cancellation_reason:
           type: string
-          description: 'Your reason, or `requested_by_merchant`, `mandate_revoked`, `mandate_expired`, `mandate_failed`, `not_approved`, `customer_deleted`.'
+          description: 'Your reason, or `requested_by_merchant`, `requested_by_customer` (on the `manage_url` page), `mandate_revoked`, `mandate_expired`, `mandate_failed`, `not_approved`, `customer_deleted`.'
         pause_reason:
           type: string
           enum:
@@ -15890,6 +15890,10 @@ components:
           type: string
           format: uri
           description: Page where the customer approves the mandate. Returned for one subscription, while it is `incomplete`.
+        manage_url:
+          type: string
+          format: uri
+          description: The customer's page for this subscription. They see their payments, pay a failed one and cancel. Anyone with the link can do this. Returned for one subscription, not in lists or events.
         metadata:
           $ref: '#/components/schemas/Metadata'
         livemode:
@@ -15955,6 +15959,10 @@ components:
           type: integer
           minimum: 1
           maximum: 1200
+        cancel_at_period_end:
+          type: boolean
+          const: false
+          description: Takes back a planned cancellation. To plan one, use `POST /v1/subscriptions/{id}/cancel`.
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
@@ -19498,6 +19506,10 @@ components:
           type: boolean
           description: Offer the UPI collect flow on hosted checkout.
           default: false
+        subscription_self_cancel:
+          type: boolean
+          description: Let customers cancel on the `manage_url` page of their subscription.
+          default: true
         refund_approval_threshold:
           type: integer
           description: A live refund made in the dashboard above this amount (minor units) needs a fresh re-authentication. It does not ask a second person. 0 switches it off.

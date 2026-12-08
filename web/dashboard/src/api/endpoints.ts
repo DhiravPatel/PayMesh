@@ -161,6 +161,7 @@ export const subscriptions = {
   create: (body: SubscriptionInput, key?: string) => api.post<T.Subscription>('/v1/subscriptions', body, k(key)),
   action: (id: string, action: 'pause' | 'resume' | 'cancel' | 'bill_now', body: { at_period_end?: boolean } = {}, key?: string) =>
     api.post<T.Subscription>(`/v1/subscriptions/${enc(id)}/${action}`, body, k(key)),
+  keep: (id: string, key?: string) => api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, { cancel_at_period_end: false }, k(key)),
   charges: (id: string, q: ListQuery) => list<T.SubscriptionCharge>(`/v1/subscriptions/${enc(id)}/charges`, q),
   chargeAction: (id: string, chargeId: string, action: 'retry' | 'void', key?: string) =>
     api.post<T.SubscriptionCharge>(`/v1/subscriptions/${enc(id)}/charges/${enc(chargeId)}/${action}`, {}, k(key)),

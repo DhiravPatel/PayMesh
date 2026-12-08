@@ -755,6 +755,7 @@ type Subscription struct {
 	PauseReason        string            `json:"pause_reason,omitempty"`
 	NotifyCustomer     bool              `json:"notify_customer"`
 	CheckoutURL        string            `json:"checkout_url,omitempty"`
+	ManageURL          string            `json:"manage_url,omitempty"` // the customer's page: payments, pay, cancel
 	Metadata           map[string]string `json:"metadata"`
 	Livemode           bool              `json:"livemode"`
 	CreatedAt          time.Time         `json:"created_at"`

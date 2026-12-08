@@ -60,6 +60,8 @@ type Service struct {
 
 	// Charges lets customers pay failed subscription charges (set after New; may be nil).
 	Charges Charges
+	// Subscriptions serves the customer's subscription page (set after New; may be nil).
+	Subscriptions Subscriptions
 
 	eligTTL time.Duration
 	eligMu  sync.Mutex
@@ -143,6 +145,8 @@ func (s *Service) Routes(m httpx.Mux) {
 	m.Handle("GET /checkout/pay/{payment_id}/status", httpx.Handler(s.handlePaymentStatus))
 	m.Handle("GET /checkout/{cs_id}/provider/open", s.pageHandler(s.handleSessionProvider))
 	m.Handle("GET /checkout/pay/{payment_id}/provider/open", s.pageHandler(s.handlePaymentProvider))
+	m.Handle("GET /checkout/subscription/{sub_id}", s.pageHandler(s.handleSubscriptionPage))
+	m.Handle("POST /checkout/subscription/{sub_id}/{action}", s.pageHandler(s.handleSubscriptionChange))
 	m.Handle("GET /checkout/mandate/{mandate_id}", s.pageHandler(s.handleMandatePage))
 	m.Handle("POST /checkout/mandate/{mandate_id}/start", s.pageHandler(s.handleMandateStart))
 	m.Handle("GET /checkout/mandate/{mandate_id}/status", httpx.Handler(s.handleMandateStatus))

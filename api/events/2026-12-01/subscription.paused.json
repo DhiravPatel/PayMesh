@@ -208,7 +208,7 @@
         },
         "cancellation_reason": {
           "type": "string",
-          "description": "Your reason, or `requested_by_merchant`, `mandate_revoked`, `mandate_expired`, `mandate_failed`, `not_approved`, `customer_deleted`."
+          "description": "Your reason, or `requested_by_merchant`, `requested_by_customer` (on the `manage_url` page), `mandate_revoked`, `mandate_expired`, `mandate_failed`, `not_approved`, `customer_deleted`."
         },
         "pause_reason": {
           "type": "string",
@@ -225,6 +225,11 @@
           "type": "string",
           "format": "uri",
           "description": "Page where the customer approves the mandate. Returned for one subscription, while it is `incomplete`."
+        },
+        "manage_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "The customer's page for this subscription. They see their payments, pay a failed one and cancel. Anyone with the link can do this. Returned for one subscription, not in lists or events."
         },
         "metadata": {
           "$ref": "#/$defs/Metadata"

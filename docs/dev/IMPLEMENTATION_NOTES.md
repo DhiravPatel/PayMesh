@@ -1654,3 +1654,14 @@ Migration 0030 (`mandates.approve_by`), `internal/payments/approval.go`.
   answer was lost and nobody has the address of its page.
 - **At most 20 set-ups**, and one a minute while a request is unanswered: whoever has the link can start them.
 - **A withdrawn approval** (`revoke_requested_at`) that the customer still completes is revoked by the engine.
+
+### 10.29 The customer's subscription page
+
+No migration. `internal/checkout/subscription.go` and `internal/subscriptions/manage.go`.
+
+- **The link is the permission**: a keyed hash of the subscription ID, as on the other hosted pages. It does not
+  expire, so the page shows no personal data. It is not in events or lists.
+- **The form says what the page offered** (`how`: now or later). If the subscription changed meanwhile,
+  nothing happens and the page shows the new state.
+- **Only their own cancellation can be taken back** by customers (`requested_by_customer`).
+- Audit entries have the actor `system` and the detail `by: customer`.

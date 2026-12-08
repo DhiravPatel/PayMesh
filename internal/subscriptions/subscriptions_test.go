@@ -162,7 +162,7 @@ func newHarness(t *testing.T) *harness {
 	h.svc.Now = clock
 	h.co, err = checkout.New(checkout.Config{DB: d, Engine: h.e, Now: clock, Log: log})
 	h.must(err)
-	h.co.Charges, h.e.SessionHook = h.svc, h.co.Hook()
+	h.co.Charges, h.co.Subscriptions, h.e.SessionHook = h.svc, h.svc, h.co.Hook()
 	h.mux = http.NewServeMux()
 	h.svc.Routes(h.mux)
 	h.co.Routes(h.mux)
@@ -769,10 +769,10 @@ func TestCustomerMail(t *testing.T) {
 	queued(0)                   // not asked for
 
 	id := h.subscribe(`,"notify_customer":true`)
-	queued(1) // the approval link
+	queued(2) // the approval link, and the start
 	h.run()
 	h.status(id, "past_due")
-	queued(2) // the failed payment
+	queued(3) // the failed payment
 	if h.charges(id)[0].PayURL == "" {
 		t.Fatal("no pay link for the e-mail")
 	}
@@ -781,5 +781,5 @@ func TestCustomerMail(t *testing.T) {
 	h.system(`INSERT INTO subscriptions SELECT (jsonb_populate_record(s, jsonb_build_object('id', 'sub_bulk_' || i, 'status', 'cancelled'))).*
 		FROM subscriptions s, generate_series(1, $2::int) i WHERE s.id=$1`, id, maxEmailsPerHour)
 	h.subscribe(`,"notify_customer":true`)
-	queued(2) // over the hourly limit the subscription is still made
+	queued(3) // over the hourly limit the subscription is still made
 }

@@ -111,9 +111,10 @@ type pageView struct {
 	AmountLabel                       string // "Amount" when empty
 	Mandate                           bool   // approving recurring payments (mandate.go)
 	Terms                             []termView
+	Subscription                      *subscriptionView // subscription.go
 	Root                              rootData
 	Alert                             string
-	State                             string // methods | action | start | waiting | link | error | success | failure | closed
+	State                             string // methods | action | start | subscription | waiting | link | error | success | failure | closed
 	Heading, Message                  string
 	Methods                           []methodView
 	FormAction, ClientSecret          string

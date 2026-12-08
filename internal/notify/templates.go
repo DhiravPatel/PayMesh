@@ -256,7 +256,8 @@ func (m *Mailer) PaymentLink(ctx context.Context, tx db.Tx, in PaymentLink) erro
 	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "payment_link", Subject: tenant + " sent you a payment request", Text: b.String()})
 }
 
-// Subscription asks a customer to approve a subscription, or tells them that a payment failed.
+// Subscription asks a customer to approve a subscription, or tells them that it started (StartsAt),
+// that a payment failed (Failed) or that it ends (EndsAt).
 type Subscription struct {
 	To        string
 	Tenant    string
@@ -268,6 +269,9 @@ type Subscription struct {
 	URL       string     // approval page, or where a failed payment can be paid
 	Failed    bool       // a payment failed
 	RetryAt   *time.Time // when it is tried again; nil: it is not
+	StartsAt  *time.Time // approved: the date of the first payment
+	EndsAt    *time.Time // cancelled by the customer: the last day
+	ManageURL string     // the customer's subscription page
 }
 
 // Subscription queues the message.
@@ -279,6 +283,27 @@ func (m *Mailer) Subscription(ctx context.Context, tx db.Tx, in Subscription) er
 	}
 	amount = in.Currency + " " + amount
 	msg := Message{To: in.To, Kind: "subscription", Subject: tenant + " asks you to approve your subscription"}
+	loc, err := time.LoadLocation(in.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	date := func(t *time.Time) string { return t.In(loc).Format("2 January 2006") }
+	manage := ""
+	if in.ManageURL != "" {
+		manage = "\nSee your payments or change your subscription:\n" + in.ManageURL + "\n"
+	}
+	switch {
+	case in.StartsAt != nil:
+		msg.Subject = "Your subscription to " + tenant + " is active"
+		msg.Text = fmt.Sprintf("Hello,\n\nyour subscription is active: %s from %s, for %s.\n\nThe first payment is due on %s. Your bank may take a day or more to send it.\n%s",
+			plan, tenant, amount, date(in.StartsAt), manage)
+		return m.Enqueue(ctx, tx, msg)
+	case in.EndsAt != nil:
+		msg.Subject = "Your subscription to " + tenant + " was cancelled"
+		msg.Text = fmt.Sprintf("Hello,\n\nyour subscription was cancelled: %s from %s. It ends on %s, and no new payment is taken after that.\n%s",
+			plan, tenant, date(in.EndsAt), manage)
+		return m.Enqueue(ctx, tx, msg)
+	}
 	if !in.Failed {
 		every := map[string]string{"weekly": "week", "monthly": "month", "quarterly": "3 months", "half_yearly": "6 months", "yearly": "year"}[in.Frequency]
 		msg.Text = fmt.Sprintf("Hello,\n\n%s asks you to approve automatic payments of %s every %s for: %s.\n\nApprove securely:\n%s\n\n"+
@@ -288,11 +313,7 @@ func (m *Mailer) Subscription(ctx context.Context, tx db.Tx, in Subscription) er
 	msg.Subject = "Your payment to " + tenant + " did not go through"
 	next := "It will not be tried again automatically. Please contact " + tenant + " to pay."
 	if in.RetryAt != nil {
-		loc, err := time.LoadLocation(in.Timezone)
-		if err != nil {
-			loc = time.UTC
-		}
-		next = "It will be tried again on " + in.RetryAt.In(loc).Format("2 January 2006") + ". Please make sure your account or card has enough money."
+		next = "It will be tried again on " + date(in.RetryAt) + ". Please make sure your account or card has enough money."
 	}
 	if in.URL != "" {
 		if in.RetryAt == nil {
@@ -300,6 +321,6 @@ func (m *Mailer) Subscription(ctx context.Context, tx db.Tx, in Subscription) er
 		}
 		next += "\n\nYou can also pay now, with any payment method:\n" + in.URL
 	}
-	msg.Text = fmt.Sprintf("Hello,\n\nthe automatic payment of %s to %s for %s did not go through.\n\n%s\n", amount, tenant, plan, next)
+	msg.Text = fmt.Sprintf("Hello,\n\nthe automatic payment of %s to %s for %s did not go through.\n\n%s\n%s", amount, tenant, plan, next, manage)
 	return m.Enqueue(ctx, tx, msg)
 }

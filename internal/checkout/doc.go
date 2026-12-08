@@ -49,6 +49,7 @@
 //	POST /checkout/return/{attempt_id}/done      the same; the posted body is not read
 //	GET  /checkout/return/{attempt_id}           the same, for payments of older versions
 //	GET  /checkout/{cs_id}/provider/open         the provider's browser SDK (also under pay/ and mandate/, provider.go)
+//	GET  /checkout/subscription/{sub_id}[?token=] the customer's subscription, with /cancel and /keep (subscription.go)
 //	GET  /checkout/mandate/{mandate_id}[?token=] approval of recurring payments, with /start, /status and /done (mandate.go)
 //	GET  /checkout/assets/{file}                 embedded CSS/JS
 //	GET  /pay/{token}                            payment link landing (410 when closed)
