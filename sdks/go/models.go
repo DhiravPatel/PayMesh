@@ -535,6 +535,10 @@ type Mandate struct {
 	EndAt             *time.Time     `json:"end_at,omitempty"`
 	ProviderMandateID string         `json:"provider_mandate_id,omitempty"`
 	NextAction        *NextAction    `json:"next_action,omitempty"`
+	CheckoutURL       string         `json:"checkout_url,omitempty"`        // page where the customer approves the mandate
+	RevokeRequestedAt *time.Time     `json:"revoke_requested_at,omitempty"` // the provider has not confirmed the revocation yet
+	FailureCode       string         `json:"failure_code,omitempty"`
+	FailureMessage    string         `json:"failure_message,omitempty"`
 	CreatedAt         time.Time      `json:"created_at"`
 	Livemode          bool           `json:"livemode"`
 }

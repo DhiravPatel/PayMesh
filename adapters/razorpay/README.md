@@ -30,7 +30,8 @@ for that. An intent payment without them uses Checkout instead; a collect paymen
 | Refunds | Partial, several, instant (`optimum`); within six months |
 | Disputes | Yes: webhooks, list, contest (at least one file, text up to 1000 characters), accept |
 | Reports | Settlements and transactions |
-| Saved cards, mandates | No, see below |
+| [Mandates](../../docs/guides/recurring-payments.md) | UPI AutoPay and card, see below |
+| Saved cards | No, see below |
 | Request 3-D Secure | No: Checkout always runs it by itself |
 | Idempotency | Payment: strong (`unique_receipt`), weak with `upi_s2s`. Refund and capture: weak |
 
@@ -57,8 +58,10 @@ hold no personal data), addresses (Razorpay documents them only for import order
    - `refund.created`, `refund.processed`, `refund.failed`, `refund.speed_changed`
    - `payment.dispute.created`, `payment.dispute.under_review`, `payment.dispute.action_required`,
      `payment.dispute.won`, `payment.dispute.lost`, `payment.dispute.closed`
+   - mandates: `token.confirmed`, `token.rejected`, `token.paused`, `token.cancelled`
 4. For `upi_s2s`, ask Razorpay support to enable S2S UPI. UPI collect ended on 28 February 2026 for
    most merchants.
+5. For mandates, ask Razorpay support to enable recurring payments and `save_vpa`.
 
 Good to know:
 
@@ -100,12 +103,24 @@ only recorded. A refund of a payment that was never captured is not recorded as 
 - Charging a saved token from the server needs `POST /v1/payments/create/json`. Razorpay enables
   server-to-server cards only for PCI DSS certified merchants, and the customer must still pass an
   OTP or 3-D Secure page.
-- Charges without the customer need an RBI mandate, which is another product.
+- Charges without the customer need an RBI mandate, see below.
 
 PayMesh stays out of PCI scope, so `SaveMethod` is not declared. Sources:
 [S2S integration](https://razorpay.com/docs/payments/payment-gateway/s2s-integration),
 [saved cards](https://razorpay.com/docs/payments/payment-methods/cards/features/saved-cards),
 [TokenHQ](https://razorpay.com/docs/payments/payment-methods/cards/token-hq/razorpay-requestor/apis).
+
+## Mandates
+
+| Step | What happens |
+|---|---|
+| Create | A Razorpay customer (name, e-mail, phone) and an order of INR 1 with the terms |
+| Approve | Razorpay Checkout with `recurring`. You keep the INR 1. The order expires after 24 hours |
+| Debit | An order and `POST /v1/payments/create/recurring`. Razorpay tells the customer and debits about a day later. Never resent, because it has no idempotency key |
+| Revoke | UPI: cancelled, confirmed later by webhook. Card: the token is deleted |
+
+Debits above `mandate_debit_limit` (rupees) are refused, because they need an OTP. Without `save_vpa`
+Razorpay hides UPI tokens: a paid approval then counts as active after 30 minutes.
 
 ## Still [Unverified]
 

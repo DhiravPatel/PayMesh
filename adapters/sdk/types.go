@@ -379,6 +379,7 @@ type PaymentRef struct {
 	ProviderPaymentID string // may be empty if the response was lost
 	ProviderOrderID   string
 	Amount            Money
+	Mandate           *MandateRef // set for a mandate debit (contract 2.6)
 }
 
 // NextAction is what the client must do (03 §3.8). It MUST never contain secrets (REQ-NA-001).
@@ -769,15 +770,18 @@ type CreateMandateRequest struct {
 
 // MandateRef identifies a mandate at the provider.
 type MandateRef struct {
-	MandateID         string
-	ProviderReference string
-	ProviderMandateID string
+	MandateID          string
+	ProviderReference  string
+	ProviderMandateID  string
+	ProviderCustomerID string
+	Method             MethodType
 }
 
 // MandateObservation is a normalized provider observation of a mandate.
 type MandateObservation struct {
 	State              MandateState
 	ProviderMandateID  string
+	ProviderCustomerID string
 	ProviderStatusRaw  string
 	NextAction         *NextAction
 	Failure            *Failure
@@ -794,6 +798,8 @@ type ExecuteMandateRequest struct {
 	ProviderReference string
 	IdempotencyKey    string
 	Mandate           MandateRef
+	Customer          *Customer
+	Description       string
 	Amount            Money
 	DebitAt           time.Time
 	Deadline          time.Time

@@ -32,7 +32,8 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 ## Common causes
 
-- The mandate is past its `end_at`.
+- The debit is before the mandate's `start_at` or after its `end_at`.
+- A revocation is waiting for the provider (`revoke_requested_at`).
 - Mandate is `created`, `requires_customer_action`, `pending_confirmation` (eNACH confirmation can take days), `paused`, `revoked`, `expired` or `failed`.
 
 ## How to fix

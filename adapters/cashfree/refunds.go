@@ -56,7 +56,11 @@ func (a *Adapter) CreateRefund(ctx context.Context, conn sdk.Connection, req sdk
 	if key == "" {
 		key = req.OperationID
 	}
-	headers := map[string]string{"x-idempotency-key": idempotencyKey("create_refund", key, req.ProviderReference)}
+	key = idempotencyKey("create_refund", key, req.ProviderReference)
+	if req.Payment.Mandate != nil {
+		return a.refundCharge(ctx, conn, req, body, key)
+	}
+	headers := map[string]string{"x-idempotency-key": key}
 	var r refund
 	if err := a.call(ctx, conn, "create_refund", "POST", refundPath(req.Payment.ProviderReference), body, headers, &r); err != nil {
 		return sdk.RefundObservation{}, err
@@ -69,6 +73,9 @@ func (a *Adapter) GetRefund(ctx context.Context, conn sdk.Connection, ref sdk.Re
 	now := conn.Now()
 	if ref.ProviderReference == "" || ref.Payment.ProviderReference == "" {
 		return sdk.RefundObservation{}, badRequest("refund ref needs refund and payment references")
+	}
+	if ref.Payment.Mandate != nil {
+		return a.getChargeRefund(ctx, conn, ref)
 	}
 	var r refund
 	err := a.call(ctx, conn, "get_refund", "GET",

@@ -18,7 +18,7 @@ var dist embed.FS
 // Dashboard returns the dashboard build (index.html, assets/...).
 func Dashboard() fs.FS { return sub("dashboard/dist") }
 
-// Checkout returns the checkout.js build (checkout.js, checkout.js.sri).
+// Checkout returns the checkout.js build (checkout.js, checkout.js.sri, provider.js).
 func Checkout() fs.FS { return sub("checkout/dist") }
 
 func sub(dir string) fs.FS {

@@ -28,7 +28,8 @@ Webhooks of versions 2023-08-01, 2025-01-01 and 2026-01-01 are understood.
 | Cancel a pending payment | Yes, by terminating the order |
 | Refunds | Partial, several, instant; within six months |
 | Disputes | Yes: webhooks, evidence (at least one file, each with a type), accept. No list |
-| Saved cards, mandates | No, see below |
+| [Mandates](../../docs/guides/recurring-payments.md) | UPI AutoPay and card, see below |
+| Saved cards | No, see below |
 | Payouts | Yes, with their payments, refunds and fees, see below |
 | Request 3-D Secure | No: the checkout always runs it by itself |
 | Idempotency | Payment and refund: strong (`x-idempotency-key`, and `order_id`/`refund_id` are unique). Cancel: weak |
@@ -59,7 +60,8 @@ requested.
 2. Whitelist the domain that opens the checkout (**Developers > Whitelisting**). Cashfree blocks
    every other domain in live mode.
 3. Add the PayMesh webhook URL under **Developers > Webhooks** for these events: Success Payment,
-   Failed Payment, User Dropped Payment, Refund, and the Dispute events.
+   Failed Payment, User Dropped Payment, Refund, and the Dispute events. For mandates, also the
+   Subscription events.
 4. Collect the customer's phone number. Cashfree needs one for every order. With
    `default_customer_phone` all customers without a number share it, and Cashfree ties saved cards
    to the phone number.
@@ -115,8 +117,21 @@ must still enter an OTP. PayMesh stays out of PCI scope, so `SaveMethod` is not 
 [token vault](https://www.cashfree.com/docs/payments/features/token-vault),
 [Order Pay](https://www.cashfree.com/docs/api-reference/payments/latest/payments/order-pay).
 
+## Mandates
+
+Cashfree Subscriptions, always with `x-api-version: 2026-01-01`.
+
+| Step | What happens |
+|---|---|
+| Create | A subscription with an `ON_DEMAND` plan, whatever the `frequency`. Without `end_at` it lasts 10 years |
+| Approve | Cashfree's subscription checkout, with INR 1 that Cashfree sends back |
+| Debit | A `CHARGE` for the next day (the day after from 20:55 India time), or for `debit_at` up to 13 days ahead. Cashfree tells the customer the day before. A charge that has not started can be cancelled |
+| Refund | UPI debits: normal speed only |
+| Revoke | `CANCEL` |
+
 ## Still [Unverified]
 
+- Mandates: that `cf_txn_id` is the payment ID in payout reports.
 - Payouts: what the dates of a request compare with, the unit of amounts (rupees assumed), and how the
   last page is marked.
 - The shortest and longest `order_expiry_time` the API takes (the dashboard says 5 minutes to 30 days).

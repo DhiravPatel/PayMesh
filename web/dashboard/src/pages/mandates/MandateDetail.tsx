@@ -5,13 +5,15 @@ import { mandates, payments } from '../../api/endpoints';
 import { StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialog';
-import { DescriptionList, Money, Mono, PageHeader, Section } from '../../components/Misc';
+import { Callout, CopyButton, DescriptionList, Money, Mono, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, ErrorState, Loading, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime, humanize } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
+import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { useConnections } from '../../lib/queries';
+import { DebitMandate } from './DebitMandate';
 
 type Action = 'pause' | 'resume' | 'revoke';
 
@@ -19,7 +21,14 @@ export default function MandateDetail() {
   const { id = '' } = useParams();
   const conns = useConnections();
   const [pending, setPending] = useState<Action | null>(null);
-  const q = useQuery({ queryKey: ['mandates', 'detail', id], queryFn: () => mandates.get(id) });
+  const [debiting, setDebiting] = useState(false);
+  const canManage = useCan('mandates:manage');
+  const q = useQuery({
+    queryKey: ['mandates', 'detail', id],
+    queryFn: () => mandates.get(id),
+    // Shows the customer's approval without a reload.
+    refetchInterval: (s) => (['requires_customer_action', 'pending_confirmation'].includes(s.state.data?.status ?? '') ? 5000 : false),
+  });
   const execs = useQuery({
     queryKey: ['payments', 'by-mandate', id],
     queryFn: () => payments.list({ limit: 20, mandate_id: id }),
@@ -29,15 +38,17 @@ export default function MandateDetail() {
     fn: (a: Action, key) => mandates.action(id, a, key),
     invalidate: [['mandates']],
     silentError: true,
-    successMessage: (_r, a) => `Mandate ${a === 'pause' ? 'paused' : a === 'resume' ? 'resumed' : 'revoked'}.`,
+    successMessage: (r, a) =>
+      a === 'revoke' && r.status !== 'revoked' ? 'Revocation sent. The provider confirms it soon.' : `Mandate ${a === 'pause' ? 'paused' : a === 'resume' ? 'resumed' : 'revoked'}.`,
   });
 
   if (q.isPending) return <Loading label="Loading mandate…" />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const m = q.data;
   const limit = formatMoney(m.max_amount, m.currency);
+  const usable = ['active', 'paused'].includes(m.status) && !m.revoke_requested_at;
   const effects: Record<Action, string> = {
-    pause: `No new debits (up to ${limit} ${m.frequency}) will be executed until you resume. The customer's mandate stays registered with the provider where pausing is supported.`,
+    pause: `No new debits (up to ${limit} ${m.frequency}) can be made until you resume. The customer's approval stays in place at the provider.`,
     resume: `Debits of up to ${limit} (${m.frequency}) may be executed again on this mandate.`,
     revoke: `The mandate is cancelled at the provider. No further debits are possible; the customer must set up a new mandate to pay recurringly again. This cannot be undone.`,
   };
@@ -49,17 +60,35 @@ export default function MandateDetail() {
         title={<>Mandate <StatusBadge status={m.status} /></>}
         subtitle={<Mono>{m.id}</Mono>}
         actions={
-          <>
-            {m.status === 'active' && <Button onClick={() => setPending('pause')}>Pause</Button>}
-            {m.status === 'paused' && <Button onClick={() => setPending('resume')}>Resume</Button>}
-            {['active', 'paused', 'pending_confirmation', 'requires_customer_action', 'created'].includes(m.status) && (
+          canManage &&
+          usable && (
+            <>
+              {m.status === 'active' && (
+                <Button variant="primary" onClick={() => setDebiting(true)}>
+                  Debit customer
+                </Button>
+              )}
+              {m.status === 'active' && <Button onClick={() => setPending('pause')}>Pause</Button>}
+              {m.status === 'paused' && <Button onClick={() => setPending('resume')}>Resume</Button>}
               <Button variant="danger" onClick={() => setPending('revoke')}>
                 Revoke
               </Button>
-            )}
-          </>
+            </>
+          )
         }
       />
+      {m.revoke_requested_at && m.status !== 'revoked' && (
+        <Callout tone="warning">The provider is cancelling this mandate. It takes no more debits.</Callout>
+      )}
+      {m.checkout_url && (
+        <Section title="Approval link" id="mandate-approval">
+          <p>Send this link to the customer. They can be debited after they approve.</p>
+          <div className="secret-box">
+            <span className="mono break">{m.checkout_url}</span>
+            <CopyButton value={m.checkout_url} label="Copy link" />
+          </div>
+        </Section>
+      )}
       <Section title="Mandate" id="mandate-summary">
         <DescriptionList
           items={[
@@ -73,14 +102,15 @@ export default function MandateDetail() {
             ['Start', formatDateTime(m.start_at)],
             ['End', formatDateTime(m.end_at)],
             ['Provider mandate ID', m.provider_mandate_id ?? '—'],
+            m.failure_message || m.failure_code ? ['Failure', m.failure_message || humanize(m.failure_code)] : null,
             ['Created', formatDateTime(m.created_at)],
           ]}
         />
       </Section>
-      <Section title="Executions" id="mandate-executions">
-        <QueryState query={execs} isEmpty={(execs.data?.data.length ?? 0) === 0} empty={<EmptyState title="No executions yet" />}>
+      <Section title="Debits" id="mandate-executions">
+        <QueryState query={execs} isEmpty={(execs.data?.data.length ?? 0) === 0} empty={<EmptyState title="No debits yet" />}>
           <Table
-            caption="Mandate executions"
+            caption="Debits of this mandate"
             captionHidden
             rows={execs.data?.data ?? []}
             rowKey={(p) => p.id}
@@ -93,6 +123,7 @@ export default function MandateDetail() {
           />
         </QueryState>
       </Section>
+      <DebitMandate mandate={m} open={debiting} onClose={() => setDebiting(false)} />
       <ConfirmDialog
         open={pending !== null}
         onClose={() => setPending(null)}

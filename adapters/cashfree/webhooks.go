@@ -29,6 +29,8 @@ const (
 var subscribedEvents = []string{
 	"PAYMENT_SUCCESS_WEBHOOK", "PAYMENT_FAILED_WEBHOOK", "PAYMENT_USER_DROPPED_WEBHOOK",
 	"REFUND_STATUS_WEBHOOK", "DISPUTE_CREATED", "DISPUTE_UPDATED", "DISPUTE_CLOSED",
+	"SUBSCRIPTION_STATUS_CHANGED", "SUBSCRIPTION_AUTH_STATUS", "SUBSCRIPTION_PAYMENT_SUCCESS", "SUBSCRIPTION_PAYMENT_FAILED",
+	"SUBSCRIPTION_PAYMENT_CANCELLED", "SUBSCRIPTION_REFUND_STATUS",
 }
 
 // VerifyWebhook checks x-webhook-signature = Base64(HMAC-SHA256(timestamp + raw body, client
@@ -125,6 +127,9 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 	}
 	if at.IsZero() {
 		at = conn.Now()
+	}
+	if strings.HasPrefix(ev.Type, "SUBSCRIPTION_") {
+		return parseSubscription(conn, ev.Type, v.RawBody, at)
 	}
 	switch ev.Type {
 	case "PAYMENT_SUCCESS_WEBHOOK", "PAYMENT_FAILED_WEBHOOK", "PAYMENT_USER_DROPPED_WEBHOOK":

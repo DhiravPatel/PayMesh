@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,7 +51,11 @@ type Mandate struct {
 	Metadata          map[string]string
 	Version           int
 	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// ProviderCustomerID is the provider's customer record the mandate belongs to.
+	ProviderCustomerID string
+	PausedByMerchant   bool
+	RevokeRequestedAt  *time.Time
+	UpdatedAt          time.Time
 
 	Provider string // adapter code (join)
 }
@@ -60,7 +66,8 @@ func (m *Mandate) Scope() db.Scope { return db.Scope{TenantID: m.TenantID, Envir
 const mandateCols = `m.id, m.tenant_id, m.environment, m.customer_id, m.connection_id, m.method_type, m.method, m.status, m.amount_rule,
 	m.max_amount, m.currency, m.frequency, m.start_at, m.end_at, m.provider_reference, coalesce(m.provider_mandate_id,''),
 	coalesce(m.setup_payment_id,''), m.next_action, coalesce(m.return_url,''), coalesce(m.failure_code,''), coalesce(m.failure_message,''),
-	m.status_check_count, m.next_status_check_at, m.metadata, m.version, m.created_at, m.updated_at, coalesce(c.adapter_code,'')`
+	m.status_check_count, m.next_status_check_at, m.metadata, m.version, m.created_at, m.updated_at, coalesce(c.adapter_code,''),
+	coalesce(m.provider_customer_id,''), m.paused_by_merchant, m.revoke_requested_at`
 
 const mandateFrom = ` FROM mandates m LEFT JOIN provider_connections c ON c.id = m.connection_id `
 
@@ -71,7 +78,7 @@ func scanMandate(row interface{ Scan(...any) error }) (*Mandate, error) {
 	err := row.Scan(&m.ID, &m.TenantID, &m.Environment, &m.CustomerID, &m.ConnectionID, &mt, &method, &st, &m.AmountRule,
 		&m.MaxAmount, &m.Currency, &m.Frequency, &m.StartAt, &m.EndAt, &m.ProviderReference, &m.ProviderMandateID,
 		&m.SetupPaymentID, &na, &m.ReturnURL, &m.FailureCode, &m.FailureMessage, &m.StatusCheckCount, &m.NextStatusCheckAt,
-		&meta, &m.Version, &m.CreatedAt, &m.UpdatedAt, &m.Provider)
+		&meta, &m.Version, &m.CreatedAt, &m.UpdatedAt, &m.Provider, &m.ProviderCustomerID, &m.PausedByMerchant, &m.RevokeRequestedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -118,10 +125,11 @@ func saveMandate(ctx context.Context, tx db.Tx, m *Mandate) error {
 		na = jsonb(m.NextAction)
 	}
 	tag, err := tx.Exec(ctx, `UPDATE mandates SET connection_id=$3, status=$4, provider_mandate_id=NULLIF($5,''), next_action=$6,
-		failure_code=NULLIF($7,''), failure_message=NULLIF($8,''), status_check_count=$9, next_status_check_at=$10, version=version+1
+		failure_code=NULLIF($7,''), failure_message=NULLIF($8,''), status_check_count=$9, next_status_check_at=$10, provider_customer_id=NULLIF($12,''), paused_by_merchant=$13,
+		revoke_requested_at=$14, version=version+1
 		WHERE id=$1 AND version=$2 AND tenant_id=$11`,
 		m.ID, m.Version, m.ConnectionID, string(m.Status), m.ProviderMandateID, na, m.FailureCode, m.FailureMessage,
-		m.StatusCheckCount, m.NextStatusCheckAt, m.TenantID)
+		m.StatusCheckCount, m.NextStatusCheckAt, m.TenantID, m.ProviderCustomerID, m.PausedByMerchant, m.RevokeRequestedAt)
 	if err != nil {
 		return err
 	}
@@ -150,12 +158,27 @@ type MandateObject struct {
 	ProviderMandateID string             `json:"provider_mandate_id,omitempty"`
 	SetupPaymentID    string             `json:"setup_payment_id,omitempty"`
 	NextAction        *sdk.NextAction    `json:"next_action,omitempty"`
+	CheckoutURL       string             `json:"checkout_url,omitempty"` // hosted page where the customer approves
+	RevokeRequestedAt *stamp.Time        `json:"revoke_requested_at,omitempty"`
 	FailureCode       string             `json:"failure_code,omitempty"`
 	FailureMessage    string             `json:"failure_message,omitempty"`
 	Metadata          map[string]string  `json:"metadata"`
 	CreatedAt         stamp.Time         `json:"created_at"`
 	UpdatedAt         stamp.Time         `json:"updated_at"`
 	Livemode          bool               `json:"livemode"`
+}
+
+// mandateObject renders a mandate with the link to its approval page.
+func (e *Engine) mandateObject(m *Mandate) MandateObject {
+	o := m.Object()
+	if m.Status == sdk.MandateRequiresCustomerAction && m.NextAction != nil && m.SetupPaymentID == "" && e.BaseURL != "" {
+		o.CheckoutURL = e.mandatePage(m.ID)
+	}
+	return o
+}
+
+func (e *Engine) mandatePage(id string) string {
+	return e.BaseURL + "/checkout/mandate/" + id + "?token=" + url.QueryEscape(e.PageToken(id))
 }
 
 // Object renders the mandate.
@@ -171,7 +194,7 @@ func (m *Mandate) Object() MandateObject {
 	return MandateObject{ID: m.ID, Object: "mandate", CustomerID: m.CustomerID, ConnectionID: m.ConnectionID, Provider: m.Provider,
 		Method: method, Status: m.Status, AmountRule: m.AmountRule, MaxAmount: m.MaxAmount, Currency: m.Currency,
 		Frequency: m.Frequency, StartAt: stamp.Ptr(m.StartAt), EndAt: stamp.Ptr(m.EndAt), ProviderMandateID: m.ProviderMandateID,
-		SetupPaymentID: m.SetupPaymentID, NextAction: m.NextAction, FailureCode: m.FailureCode, FailureMessage: m.FailureMessage,
+		SetupPaymentID: m.SetupPaymentID, NextAction: m.NextAction, RevokeRequestedAt: stamp.Ptr(m.RevokeRequestedAt), FailureCode: m.FailureCode, FailureMessage: m.FailureMessage,
 		Metadata: meta, CreatedAt: stamp.At(m.CreatedAt), UpdatedAt: stamp.At(m.UpdatedAt), Livemode: m.Environment == "live"}
 }
 
@@ -183,7 +206,7 @@ func (e *Engine) emitMandate(ctx context.Context, tx db.Tx, m *Mandate, types ..
 	evs := make([]outbox.Event, 0, len(types))
 	for _, t := range types {
 		if t != "" {
-			evs = append(evs, outbox.Event{Type: t, ObjectType: "mandate", ObjectID: m.ID, Sequence: int64(fresh.Version), Object: fresh.Object()})
+			evs = append(evs, outbox.Event{Type: t, ObjectType: "mandate", ObjectID: m.ID, Sequence: int64(fresh.Version), Object: e.mandateObject(fresh)})
 		}
 	}
 	if len(evs) == 0 {
@@ -218,15 +241,50 @@ func scheduleMandateCheck(m *Mandate, now time.Time, reset bool) {
 			t := now.Add(d)
 			m.NextStatusCheckAt = &t
 		}
+	case sdk.MandateActive, sdk.MandatePaused:
+		// Once a day, in case the webhook of a customer's cancellation was lost; sooner while the
+		// provider confirms a revocation.
+		d := 24 * time.Hour
+		if m.RevokeRequestedAt != nil {
+			if p, ok := mandatePoll(m.StatusCheckCount); ok {
+				d = p
+			}
+		}
+		t := now.Add(d)
+		m.NextStatusCheckAt = &t
 	}
+}
+
+// mandateEnded translates the end of a mandate that never became active: it failed.
+func mandateEnded(from sdk.MandateState, obs sdk.MandateObservation) sdk.MandateObservation {
+	switch {
+	case obs.State == sdk.MandateRevoked && (from == sdk.MandateCreated || from == sdk.MandateRequiresCustomerAction || from == sdk.MandatePendingConfirmation),
+		obs.State == sdk.MandateExpired && (from == sdk.MandateCreated || from == sdk.MandatePendingConfirmation):
+		if obs.Failure == nil {
+			code := sdk.FailCancelled
+			if obs.State == sdk.MandateExpired {
+				code = sdk.FailExpired
+			}
+			obs.Failure = sdk.NewFailure(code, "", "the mandate was not set up")
+		}
+		obs.State = sdk.MandateFailed
+	}
+	return obs
 }
 
 // applyMandate applies a provider observation of a mandate (out-of-table moves are logged
 // and ignored, facts are merged).
 func (e *Engine) applyMandate(ctx context.Context, tx db.Tx, m *Mandate, obs sdk.MandateObservation) error {
 	now := e.now()
+	obs = mandateEnded(m.Status, obs)
 	if obs.ProviderMandateID != "" {
 		m.ProviderMandateID = obs.ProviderMandateID
+	}
+	if obs.ProviderCustomerID != "" {
+		m.ProviderCustomerID = obs.ProviderCustomerID
+	}
+	if m.Status == sdk.MandatePaused && m.PausedByMerchant && obs.State == sdk.MandateActive && obs.Source != sdk.SourceManual {
+		obs.State = m.Status // the provider does not know about the merchant's pause
 	}
 	if obs.NextAction != nil {
 		m.NextAction = obs.NextAction
@@ -242,6 +300,7 @@ func (e *Engine) applyMandate(ctx context.Context, tx db.Tx, m *Mandate, obs sdk
 		return saveMandate(ctx, tx, m)
 	}
 	m.Status = obs.State
+	m.PausedByMerchant = m.Status == sdk.MandatePaused && obs.Source == sdk.SourceManual
 	if m.Status != sdk.MandateRequiresCustomerAction {
 		m.NextAction = nil
 	}
@@ -365,12 +424,16 @@ func (e *Engine) mandateConnection(ctx context.Context, tx db.Tx, s db.Scope, p 
 		if err != nil || caps.Mandates == nil {
 			return sdk.Capabilities{}, false
 		}
-		for _, mt := range caps.Mandates.Methods {
-			if mt == p.Method.Type {
-				return caps, true
+		// Live mode needs allow_experimental for adapters not proven on a test account, as routing does.
+		if s.Environment == "live" && !c.AllowExperimental {
+			if mc, _ := caps.SupportsMethod(p.Method.Type, ""); !mc.Verified.AtLeast(sdk.MaturityTestAccountVerified) {
+				return sdk.Capabilities{}, false
 			}
 		}
-		return sdk.Capabilities{}, false
+		mc, t := caps.Mandates, p.Method.Type
+		allows := func(list []string, v string) bool { return len(list) == 0 || slices.Contains(list, v) }
+		return caps, slices.Contains(mc.Methods, t) && allows(mc.Flows[t], p.Method.Flow()) && allows(mc.Currencies[t], p.Currency) &&
+			allows(mc.Frequencies[t], p.Frequency) && (p.FirstPayment == nil || mc.FirstPayment)
 	}
 	if p.ConnectionID != "" {
 		c, err := e.Registry.Get(ctx, s, p.ConnectionID)
@@ -380,7 +443,7 @@ func (e *Engine) mandateConnection(ctx context.Context, tx db.Tx, s db.Scope, p 
 		caps, good := ok(c)
 		if !good {
 			return nil, sdk.Capabilities{}, apierr.New("capability_not_supported",
-				"connection %s cannot set up %s mandates in %s", c.ID, p.Method.Type, p.Currency)
+				"connection %s cannot set up this mandate: check its status and methods, the currency, the frequency (%s) and first_payment", c.ID, p.Frequency)
 		}
 		return c, caps, nil
 	}
@@ -404,7 +467,7 @@ func (e *Engine) mandateConnection(ctx context.Context, tx db.Tx, s db.Scope, p 
 	}
 	if best == nil {
 		return nil, sdk.Capabilities{}, apierr.New("routing_no_eligible_provider",
-			"no active connection supports %s mandates in %s", p.Method.Type, p.Currency)
+			"no active connection can set up a %s %s mandate in %s with these options", p.Frequency, p.Method.Type, p.Currency)
 	}
 	return best, bestCaps, nil
 }
@@ -419,7 +482,6 @@ func (e *Engine) CreateMandate(ctx context.Context, s db.Scope, p CreateMandateP
 		if err != nil {
 			return nil, err
 		}
-		// The provider gets this URL and sends the customer there itself, so there is no later check.
 		if err := CheckReturnDomain(t, p.ReturnURL, s.Environment); err != nil {
 			return nil, err
 		}
@@ -441,6 +503,9 @@ func (e *Engine) CreateMandate(ctx context.Context, s db.Scope, p CreateMandateP
 		conn, caps, err := e.mandateConnection(ctx, tx, s, &p)
 		if err != nil {
 			return err
+		}
+		if caps.Mandates.NeedsContact && (cu.Email == "" || cu.Phone == "") {
+			return apierr.Invalid("customer_id", "%s mandates need a customer with an e-mail address and a phone number", conn.AdapterCode)
 		}
 		mandateID = ids.New(ids.Mandate)
 		method := p.Method
@@ -529,7 +594,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 			deadline = mf.Deadline(op.Kind, deadline)
 		}
 		now := e.now()
-		ref = sdk.MandateRef{MandateID: m.ID, ProviderReference: m.ProviderReference, ProviderMandateID: m.ProviderMandateID}
+		ref = m.ref()
 		if op.Kind == opMandateCreate {
 			if m.Status != sdk.MandateCreated {
 				return finishOp(ctx, tx, op, opFailed, sdk.ReachNo, "mandate no longer awaiting setup", nil, now)
@@ -560,7 +625,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 			req := &sdk.CreateMandateRequest{OperationID: op.ID, MandateID: m.ID, ProviderReference: m.ProviderReference,
 				IdempotencyKey: op.IdempotencyKey, Customer: &sdk.Customer{ID: cu.ID, Name: cu.Name, Email: cu.Email, Phone: cu.Phone},
 				Method: method, AmountRule: m.AmountRule, MaxAmount: sdk.Money{Amount: m.MaxAmount, Currency: m.Currency},
-				Frequency: m.Frequency, ReturnURL: m.ReturnURL, NotifyURL: e.Registry.NotifyURL(c), Deadline: now.Add(deadline)}
+				Frequency: m.Frequency, ReturnURL: e.BaseURL + "/checkout/mandate/" + m.ID + "/done", NotifyURL: e.Registry.NotifyURL(c), Deadline: now.Add(deadline)}
 			if m.StartAt != nil {
 				req.StartAt = *m.StartAt
 			}
@@ -623,6 +688,11 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 			}
 			if obs.State == "" && kind == opMandateCreate {
 				obs.State = sdk.MandateRequiresCustomerAction
+			}
+			if kind == opMandateRevoke && obs.State != sdk.MandateRevoked {
+				// Accepted; the provider confirms it later. No debits meanwhile.
+				m.RevokeRequestedAt = &now
+				scheduleMandateCheck(m, now, true)
 			}
 			return e.applyMandate(ctx, tx, m, obs)
 		}
@@ -700,7 +770,7 @@ func (e *Engine) GetMandate(ctx context.Context, s db.Scope, id string) (*Mandat
 		if err != nil {
 			return err
 		}
-		out = m.Object()
+		out = e.mandateObject(m)
 		return nil
 	})
 	if errors.Is(err, ErrMandateNotFound) {
@@ -767,7 +837,7 @@ func (e *Engine) ListMandates(ctx context.Context, s db.Scope, f MandateFilter) 
 			if err != nil {
 				return err
 			}
-			out = append(out, m.Object())
+			out = append(out, e.mandateObject(m))
 		}
 		if err := rows.Err(); err != nil {
 			return err
@@ -806,10 +876,19 @@ func (e *Engine) localMandateMove(ctx context.Context, s db.Scope, id string, to
 		if to == sdk.MandateActive && m.Status != sdk.MandatePaused {
 			return apierr.Transition("mandate %s is %s; only paused mandates can be resumed", id, m.Status)
 		}
+		if to == sdk.MandateActive && !m.PausedByMerchant {
+			return apierr.Transition("mandate %s was paused by the customer or their bank; only they can resume it", id)
+		}
 		if err := sm.MandateTransition(m.Status, to); err != nil {
 			return apierr.Transition("mandate %s cannot move from %s to %s", id, m.Status, to)
 		}
-		return e.applyMandate(ctx, tx, m, sdk.MandateObservation{State: to, Source: sdk.SourceManual})
+		if err := e.applyMandate(ctx, tx, m, sdk.MandateObservation{State: to, Source: sdk.SourceManual}); err != nil || to != sdk.MandateActive {
+			return err
+		}
+		// The customer may have paused or cancelled it in the meantime: ask now, not tomorrow.
+		soon := e.now().Add(5 * time.Second)
+		m.NextStatusCheckAt = &soon
+		return saveMandate(ctx, tx, m)
 	})
 	if errors.Is(err, ErrMandateNotFound) {
 		return nil, apierr.Missing("mandate", id)
@@ -904,7 +983,17 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 		return nil, apierr.New("mandate_not_active", "mandate %s is %s; only active mandates can be debited", id, m.Status)
 	}
 	now := e.now()
-	if m.EndAt != nil && now.After(*m.EndAt) {
+	if m.RevokeRequestedAt != nil {
+		return nil, apierr.New("mandate_not_active", "a revocation of mandate %s is waiting for the provider", id)
+	}
+	debit := now
+	if xp.DebitAt != nil && xp.DebitAt.After(now) {
+		debit = *xp.DebitAt
+	}
+	if m.StartAt != nil && debit.Before(*m.StartAt) {
+		return nil, apierr.New("mandate_not_active", "mandate %s starts at %s", id, m.StartAt.Format(time.RFC3339))
+	}
+	if m.EndAt != nil && debit.After(*m.EndAt) {
 		return nil, apierr.New("mandate_not_active", "mandate %s ended at %s", id, m.EndAt.Format(time.RFC3339))
 	}
 	switch {
@@ -915,7 +1004,17 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 	case m.AmountRule == "fixed" && xp.Amount != m.MaxAmount:
 		return nil, apierr.Param("mandate_amount_exceeds_limit", "amount", "amount must be the mandate's fixed amount of %d", m.MaxAmount)
 	}
+	window := 24 * time.Hour
 	if caps.Mandates != nil {
+		if caps.Mandates.DebitWindow > 0 {
+			window = caps.Mandates.DebitWindow
+		}
+		if ahead := caps.Mandates.ScheduleAhead; xp.DebitAt != nil && xp.DebitAt.After(now.Add(ahead)) {
+			if ahead == 0 {
+				return nil, apierr.Invalid("debit_at", "%s takes no debit date: leave debit_at out and create the debit when it is due", m.Provider)
+			}
+			return nil, apierr.Invalid("debit_at", "%s takes debits at most %d days ahead", m.Provider, int(ahead.Hours()/24))
+		}
 		if lim := caps.Mandates.MaxAmountNoAuth[m.Currency]; lim > 0 && xp.Amount > lim {
 			return nil, apierr.Param("mandate_amount_exceeds_limit", "amount",
 				"amount exceeds the connection's limit of %d for debits without customer authentication", lim)
@@ -929,12 +1028,12 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 		CaptureMethod: sdk.CaptureAutomatic, Customer: &CustomerParams{ID: m.CustomerID}, Description: xp.Description,
 		Confirm: true, Metadata: xp.Metadata, IdempotencyKey: xp.IdempotencyKey, MandateID: m.ID,
 		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: ChannelRecurring}
+	// Pre-debit notifications are the provider's: the payment stays open until its result is due.
+	cp.ExpiresAt = now.Add(window)
 	if xp.DebitAt != nil {
 		cp.DebitAt = *xp.DebitAt
-		// Pre-debit notification lead times are enforced by the provider; the payment must not
-		// expire before the scheduled debit.
-		if at := xp.DebitAt.Add(24 * time.Hour); xp.DebitAt.After(now) {
-			cp.ExpiresAt = at
+		if xp.DebitAt.After(now) {
+			cp.ExpiresAt = xp.DebitAt.Add(window)
 		}
 	}
 	return e.Create(ctx, s, cp)
@@ -988,7 +1087,7 @@ func (e *Engine) InquireMandate(ctx context.Context, s db.Scope, id string) erro
 		if err != nil {
 			return err
 		}
-		ref, connID = sdk.MandateRef{MandateID: m.ID, ProviderReference: m.ProviderReference, ProviderMandateID: m.ProviderMandateID}, m.ConnectionID
+		ref, connID = m.ref(), m.ConnectionID
 		return nil
 	})
 	if err != nil {
@@ -1022,6 +1121,11 @@ func (e *Engine) InquireMandate(ctx context.Context, s db.Scope, id string) erro
 				// The customer never approved within the polling window.
 				return e.applyMandate(ctx, tx, m, sdk.MandateObservation{State: sdk.MandateExpired, Source: sdk.SourceStatusInquiry})
 			}
+			if m.NextStatusCheckAt == nil && m.Status == sdk.MandateCreated && obs.NotFound {
+				// The set-up request got lost: the provider has never heard of the mandate.
+				return e.applyMandate(ctx, tx, m, sdk.MandateObservation{State: sdk.MandateFailed, Source: sdk.SourceStatusInquiry,
+					Failure: sdk.NewFailure(sdk.FailProviderUnavailable, "", "the provider did not receive the mandate")})
+			}
 			return saveMandate(ctx, tx, m)
 		}
 		if obs.Source == "" {
@@ -1029,6 +1133,93 @@ func (e *Engine) InquireMandate(ctx context.Context, s db.Scope, id string) erro
 		}
 		return e.applyMandate(ctx, tx, m, obs)
 	})
+}
+
+// ref identifies the mandate at its provider.
+func (m *Mandate) ref() sdk.MandateRef {
+	return sdk.MandateRef{MandateID: m.ID, ProviderReference: m.ProviderReference, ProviderMandateID: m.ProviderMandateID,
+		ProviderCustomerID: m.ProviderCustomerID, Method: m.MethodType}
+}
+
+// MandateScope finds the tenant scope of a mandate id (hosted pages).
+func (e *Engine) MandateScope(ctx context.Context, id string) (db.Scope, error) {
+	var s db.Scope
+	err := e.DB.System(ctx, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT tenant_id, environment FROM mandates WHERE id=$1`, id).Scan(&s.TenantID, &s.Environment)
+	})
+	if errors.Is(db.NotFound(err), db.ErrNotFound) {
+		return s, ErrNotFound
+	}
+	return s, err
+}
+
+// MandateReturn handles the customer coming back from the provider's approval page: it asks the
+// provider and returns where the browser goes next. What the browser brings is not read.
+func (e *Engine) MandateReturn(ctx context.Context, id string) (string, error) {
+	s, err := e.MandateScope(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if limiter.allow("return|"+s.TenantID+"|"+id, e.now()) {
+		if err := e.InquireMandate(ctx, s, id); err != nil {
+			e.Log.Warn("mandate return inquiry failed", "mandate_id", id, "error", err)
+		}
+	}
+	var m *Mandate
+	if err := e.DB.TenantRead(ctx, s, func(tx db.Tx) (err error) {
+		m, err = loadMandate(ctx, tx, s, id, false)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	if u := e.MandateReturnURL(ctx, m); u != "" && m.Status != sdk.MandateRequiresCustomerAction {
+		return u, nil
+	}
+	return e.mandatePage(id), nil
+}
+
+// MandateReturnURL is the merchant's return_url with the mandate's id and status (hints only), or
+// "" when there is none or the account no longer allows its domain.
+func (e *Engine) MandateReturnURL(ctx context.Context, m *Mandate) string {
+	if m.ReturnURL == "" {
+		return ""
+	}
+	t, err := e.Tenants.Get(ctx, m.TenantID)
+	if err != nil || CheckReturnDomain(t, m.ReturnURL, m.Environment) != nil {
+		return ""
+	}
+	u, err := url.Parse(m.ReturnURL)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	q.Set("mandate_id", m.ID)
+	q.Set("status", string(m.Status))
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// LoadMandate reads a mandate for the hosted pages.
+func (e *Engine) LoadMandate(ctx context.Context, s db.Scope, id string) (*Mandate, error) {
+	var m *Mandate
+	err := e.DB.TenantRead(ctx, s, func(tx db.Tx) (err error) {
+		m, err = loadMandate(ctx, tx, s, id, false)
+		return err
+	})
+	return m, err
+}
+
+// mandateOf names the mandate of a debit in its provider reference: some providers keep debits
+// apart from other payments.
+func mandateOf(ctx context.Context, tx db.Tx, a *Attempt, ref *sdk.PaymentRef) error {
+	var id, role string
+	if err := tx.QueryRow(ctx, `SELECT coalesce(mandate_id,''), coalesce(mandate_role,'') FROM payments WHERE id=$1 AND tenant_id=$2`,
+		a.PaymentID, a.TenantID).Scan(&id, &role); err != nil || role != "execution" {
+		return err
+	}
+	mr, err := mandateRef(ctx, tx, db.Scope{TenantID: a.TenantID, Environment: a.Environment}, id)
+	ref.Mandate = &mr
+	return err
 }
 
 func adapterMandates(c *registry.Conn) (sdk.MandateProvider, bool) {
@@ -1044,7 +1235,7 @@ func adapterMandates(c *registry.Conn) (sdk.MandateProvider, bool) {
 func (e *Engine) PollMandates(ctx context.Context) error {
 	due, err := e.claimDue(ctx, `UPDATE mandates SET next_status_check_at=$2 WHERE id IN (
 		SELECT id FROM mandates WHERE next_status_check_at <= $1
-		AND status IN ('created','requires_customer_action','pending_confirmation')
+		AND status IN ('created','requires_customer_action','pending_confirmation','active','paused')
 		ORDER BY next_status_check_at LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING id, tenant_id, environment`)
 	if err != nil {
 		return err

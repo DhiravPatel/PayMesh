@@ -1,4 +1,4 @@
-// Bundles src/index.ts into a single minified IIFE (dist/checkout.js), writes the
+// Bundles src/hosted.ts into dist/provider.js and src/index.ts into a single minified IIFE (dist/checkout.js), writes the
 // Subresource Integrity hash (dist/checkout.js.sri, sha384) and enforces the size budget.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
@@ -12,8 +12,7 @@ const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
 const outfile = resolve(root, "dist/checkout.js");
 mkdirSync(dirname(outfile), { recursive: true });
 
-await build({
-  entryPoints: [resolve(root, "src/index.ts")],
+const options = {
   bundle: true,
   format: "iife",
   platform: "browser",
@@ -22,8 +21,10 @@ await build({
   legalComments: "none",
   charset: "utf8",
   define: { __PAYMESH_CHECKOUT_VERSION__: JSON.stringify(pkg.version) },
-  outfile,
-});
+};
+await build({ ...options, entryPoints: [resolve(root, "src/index.ts")], outfile });
+// The script of the hosted page that runs a provider's browser SDK (internal/checkout/provider.go).
+await build({ ...options, entryPoints: [resolve(root, "src/hosted.ts")], outfile: resolve(root, "dist/provider.js") });
 
 const bytes = readFileSync(outfile);
 const sri = "sha384-" + createHash("sha384").update(bytes).digest("base64");

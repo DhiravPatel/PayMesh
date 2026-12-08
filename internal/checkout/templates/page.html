@@ -20,8 +20,9 @@
 <div class="pm-card">
 <header class="pm-header">
 {{if .Merchant}}<p class="pm-merchant">{{.Merchant}}</p>{{end}}
-{{if .Amount}}<p class="pm-amount"><span class="pm-label">Amount</span> <strong>{{.Amount}}</strong></p>{{end}}
-{{if .OrderID}}<p class="pm-meta">Order reference: {{.OrderID}}</p>{{end}}
+{{if .Amount}}<p class="pm-amount"><span class="pm-label">{{or .AmountLabel "Amount"}}</span> <strong>{{.Amount}}</strong></p>{{end}}
+{{range .Terms}}<p class="pm-meta">{{.Label}}: {{.Value}}</p>
+{{end}}{{if .OrderID}}<p class="pm-meta">Order reference: {{.OrderID}}</p>{{end}}
 {{if .Description}}<p class="pm-meta">{{.Description}}</p>{{end}}
 </header>
 <main id="pm-main" class="pm-main" tabindex="-1">
@@ -33,6 +34,39 @@
 </main>
 </div>
 <footer class="pm-footer"><p>Payments processed securely by PayMesh</p></footer>
+<script nonce="{{.Nonce}}" src="{{.JSURL}}" defer></script>
+</body>
+</html>
+{{end}}
+
+{{/* The page that runs a provider's browser SDK (provider.go). It holds no secret. */}}
+{{define "provider"}}<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="strict-origin">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="{{.CSSURL}}">
+</head>
+<body>
+{{if .TestMode}}<div class="pm-test" role="note"><span aria-hidden="true">&#9888;</span> Test mode: no real money will be moved.</div>{{end}}
+<div class="pm-card">
+<header class="pm-header">
+{{if .Merchant}}<p class="pm-merchant">{{.Merchant}}</p>{{end}}
+{{if .Amount}}<p class="pm-amount"><span class="pm-label">{{or .AmountLabel "Amount"}}</span> <strong>{{.Amount}}</strong></p>{{end}}
+</header>
+<main class="pm-main">
+<div id="pm-provider" data-handoff="{{.Handoff}}" data-back="{{.BackURL}}" data-done="{{.DoneURL}}">
+<p id="pm-provider-status" class="pm-waiting" role="status"><span class="pm-spinner" aria-hidden="true"></span> Opening {{.Provider}}. Please keep this page open.</p>
+<div id="pm-provider-error" class="pm-alert" role="alert" hidden><span class="pm-alert-icon" aria-hidden="true">!</span><p>{{.Provider}}'s checkout could not be opened. Check your connection or ad blocker, then go back and try again.</p></div>
+<noscript><p>{{.Provider}} needs JavaScript. Please turn it on in your browser, then reload this page.</p></noscript>
+<div id="pm-provider-mount"></div>
+</div>
+<p class="pm-secondary"><a id="pm-provider-back" href="{{.BackURL}}">Go back</a></p>
+</main>
+</div>
 <script nonce="{{.Nonce}}" src="{{.JSURL}}" defer></script>
 </body>
 </html>
@@ -106,9 +140,10 @@
 {{end}}
 
 {{define "action"}}{{with .Action}}
-<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+<h1 class="pm-heading" tabindex="-1">{{if $.Mandate}}Approve recurring payments{{else}}{{.Heading}}{{end}}</h1>
+{{if $.Mandate}}<p>You allow {{$.MerchantOr}} to take these payments automatically.</p>{{end}}
 {{if eq .Type "upi_intent"}}
-<p>Approve the payment of {{$.Amount}} in your UPI app with your UPI PIN.</p>
+<p>{{if $.Mandate}}Approve them{{else}}Approve the payment of {{$.Amount}}{{end}} in your UPI app with your UPI PIN.</p>
 {{if .IntentURL}}<p><a class="pm-btn pm-btn-block" href="{{.IntentURL}}">Open UPI app</a></p>{{end}}
 {{if .AppLinks}}<ul class="pm-apps" aria-label="Open a specific UPI app">{{range .AppLinks}}<li><a class="pm-btn pm-btn-secondary" href="{{.URL}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
 {{template "simulator" .}}
@@ -117,15 +152,15 @@
 <ol class="pm-steps">
 <li>Open any UPI app on your phone.</li>
 <li>Scan the QR code below.</li>
-<li>Check the amount ({{$.Amount}}) and approve with your UPI PIN.</li>
+<li>Check the {{if $.Mandate}}terms{{else}}amount ({{$.Amount}}){{end}} and approve with your UPI PIN.</li>
 </ol>
 {{template "simulator" .}}
 {{if .QR}}{{template "qr" .QR}}{{else if .Payload}}<p>The QR code could not be displayed. Pay with this UPI link instead:</p><p class="pm-code">{{.Payload}}</p>{{end}}
 {{if .IntentURL}}<p><a class="pm-btn pm-btn-secondary" href="{{.IntentURL}}">Pay with a UPI app on this device</a></p>{{end}}
 {{else if eq .Type "upi_collect_pending"}}
-<p>We sent a payment request{{if .VPAMasked}} to <strong>{{.VPAMasked}}</strong>{{end}}. Open your UPI app, check the amount ({{$.Amount}}) and approve the request with your UPI PIN.</p>
+<p>We sent a request{{if .VPAMasked}} to <strong>{{.VPAMasked}}</strong>{{end}}. Open your UPI app, check the {{if $.Mandate}}terms{{else}}amount ({{$.Amount}}){{end}} and approve the request with your UPI PIN.</p>
 {{else if eq .Type "redirect"}}
-<p>To complete the payment you will continue to <strong>{{.Host}}</strong>.</p>
+<p>To {{if $.Mandate}}approve them{{else}}complete the payment{{end}} you will continue to <strong>{{.Host}}</strong>.</p>
 {{if .FormPost}}<form method="post" action="{{.URL}}" data-auto-continue>{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<button class="pm-btn pm-btn-block" type="submit">Continue to {{.Host}}</button></form>
 {{else}}<p><a class="pm-btn pm-btn-block" href="{{.URL}}" data-auto-continue>Continue to {{.Host}}</a></p>{{end}}
 {{else if eq .Type "display_bank_transfer"}}
@@ -137,6 +172,10 @@
 <dt>Reference</dt><dd class="pm-code">{{.Bank.Reference}}</dd>
 </dl>
 <p>Include the reference so your payment can be matched.</p>
+{{else if and (eq .Type "sdk_handoff") .URL}}
+<p>You will {{if $.Mandate}}approve them{{else}}pay{{end}} in <strong>{{.Host}}</strong>'s secure checkout.</p>
+<p><a class="pm-btn pm-btn-block" href="{{.URL}}" data-auto-continue>Continue to {{.Host}}</a></p>
+<noscript><p>{{.Host}} needs JavaScript. Please turn it on in your browser, then continue.</p></noscript>
 {{else if eq .Type "sdk_handoff"}}
 <p>This payment method has to be completed in the merchant's own checkout and cannot continue on this page. Please return to {{$.MerchantOr}} and try again, or choose another method if offered.</p>
 {{else if eq .Type "await_otp"}}
@@ -157,11 +196,12 @@
 <h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{template "statuscheck" .}}
+{{if .ReturnURL}}<p class="pm-secondary"><a href="{{.ReturnURL}}">Return to {{.MerchantOr}}</a></p>{{end}}
 {{end}}
 
 {{define "statuscheck"}}
 <p class="pm-waiting"><span class="pm-spinner" aria-hidden="true"></span> Waiting for confirmation. This page updates automatically.</p>
-<p class="pm-secondary"><a href="{{.ReloadURL}}">Check payment status now</a></p>
+<p class="pm-secondary"><a href="{{.ReloadURL}}">Check {{if .Mandate}}the{{else}}payment{{end}} status now</a></p>
 {{end}}
 
 {{define "result"}}

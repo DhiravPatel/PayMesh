@@ -138,6 +138,13 @@ func (s *Service) Routes(m httpx.Mux) {
 	m.Handle("POST /checkout/{cs_id}/pay", s.pageHandler(s.handleCheckoutForm))
 	m.Handle("GET /checkout/pay/{payment_id}", s.pageHandler(s.handlePaymentPage))
 	m.Handle("GET /checkout/pay/{payment_id}/status", httpx.Handler(s.handlePaymentStatus))
+	m.Handle("GET /checkout/{cs_id}/provider/open", s.pageHandler(s.handleSessionProvider))
+	m.Handle("GET /checkout/pay/{payment_id}/provider/open", s.pageHandler(s.handlePaymentProvider))
+	m.Handle("GET /checkout/mandate/{mandate_id}", s.pageHandler(s.handleMandatePage))
+	m.Handle("GET /checkout/mandate/{mandate_id}/status", httpx.Handler(s.handleMandateStatus))
+	m.Handle("GET /checkout/mandate/{mandate_id}/provider/open", s.pageHandler(s.handleMandateProvider))
+	m.Handle("GET /checkout/mandate/{mandate_id}/done", s.pageHandler(s.handleMandateReturn))
+	m.Handle("POST /checkout/mandate/{mandate_id}/done", s.pageHandler(s.handleMandateReturn))
 	m.Handle("GET /checkout/return/{attempt_id}", s.pageHandler(s.handleReturn))
 	// What providers are given. PayU posts the customer back, and a POST on the shorter path would
 	// clash with the hosted form's route. That path stays for payments made before this one.

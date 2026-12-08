@@ -10,8 +10,10 @@ import { DescriptionList, JsonViewer, Money, Mono, PageHeader, Section } from '.
 import { EmptyState, ErrorState, Loading, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime, humanize } from '../../lib/format';
+import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { useConnections } from '../../lib/queries';
+import { CreateMandate } from '../mandates/CreateMandate';
 
 export function maskedMethod(m: PaymentMethodToken): string {
   if (m.card) {
@@ -26,6 +28,8 @@ export default function CustomerDetail() {
   const { id = '' } = useParams();
   const conns = useConnections();
   const [removing, setRemoving] = useState<PaymentMethodToken | null>(null);
+  const [creating, setCreating] = useState(false);
+  const canMandate = useCan('mandates:manage');
   const q = useQuery({ queryKey: ['customers', 'detail', id], queryFn: () => customers.get(id) });
   const methods = useQuery({ queryKey: ['customers', 'methods', id], queryFn: () => customers.paymentMethods(id), enabled: q.isSuccess });
   const mds = useQuery({ queryKey: ['mandates', 'by-customer', id], queryFn: () => mandates.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
@@ -88,7 +92,18 @@ export default function CustomerDetail() {
         </QueryState>
       </Section>
 
-      <Section title="Mandates" id="customer-mandates">
+      <Section
+        title="Mandates"
+        id="customer-mandates"
+        actions={
+          canMandate &&
+          !c.anonymised && (
+            <Button size="sm" onClick={() => setCreating(true)}>
+              Set up recurring payments
+            </Button>
+          )
+        }
+      >
         <QueryState query={mds} isEmpty={(mds.data?.data.length ?? 0) === 0} empty={<EmptyState title="No mandates" />}>
           <Table
             caption="Mandates"
@@ -122,6 +137,7 @@ export default function CustomerDetail() {
         </QueryState>
       </Section>
 
+      <CreateMandate open={creating} onClose={() => setCreating(false)} customerId={id} />
       <ConfirmDialog
         open={removing !== null}
         onClose={() => setRemoving(null)}

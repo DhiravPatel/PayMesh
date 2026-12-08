@@ -65,6 +65,7 @@ func (s *Server) createMandate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	s.audit(r, "mandate.created", "mandate", o.ID, map[string]any{"customer_id": o.CustomerID, "max_amount": o.MaxAmount, "currency": o.Currency})
 	httpx.Created(w, o)
 	return nil
 }
@@ -141,6 +142,7 @@ func (s *Server) executeMandate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	s.audit(r, "mandate.debit_requested", "mandate", id, map[string]any{"payment_id": o.ID, "amount": o.Amount, "currency": o.Currency})
 	httpx.Created(w, o)
 	return nil
 }

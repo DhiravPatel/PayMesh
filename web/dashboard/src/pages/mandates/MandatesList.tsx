@@ -4,23 +4,38 @@ import { mandates } from '../../api/endpoints';
 import { useCursorList } from '../../api/pagination';
 import type { Mandate } from '../../api/types';
 import { StatusBadge } from '../../components/Badge';
+import { Button } from '../../components/Button';
 import { SelectField } from '../../components/Field';
 import { Money, PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime, humanize } from '../../lib/format';
+import { useCan } from '../../lib/permissions';
 import { useConnections } from '../../lib/queries';
+import { CreateMandate } from './CreateMandate';
 
 const STATUSES = ['created', 'requires_customer_action', 'pending_confirmation', 'active', 'paused', 'revoked', 'expired', 'failed'];
 
 export default function MandatesList() {
   const [status, setStatus] = useState('');
+  const [creating, setCreating] = useState(false);
+  const canManage = useCan('mandates:manage');
   const conns = useConnections();
   const filters = { status: status || undefined };
   const list = useCursorList<Mandate>(['mandates', 'list', filters], (c) => mandates.list({ ...filters, ...c }));
   return (
     <>
-      <PageHeader title="Mandates" subtitle="Recurring mandates are bound to one provider connection and never fail over." />
+      <PageHeader
+        title="Mandates"
+        subtitle="Recurring payments your customers approved. Each stays with one provider."
+        actions={
+          canManage && (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              Create mandate
+            </Button>
+          )
+        }
+      />
       <div className="filters__form filters__form--inline" role="search" aria-label="Mandate filters">
         <SelectField
           label="Status"
@@ -30,7 +45,7 @@ export default function MandatesList() {
           options={STATUSES.map((s) => ({ value: s, label: humanize(s) }))}
         />
       </div>
-      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No mandates">Your server creates mandates with POST /v1/mandates; the customer then approves them.</EmptyState>}>
+      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No mandates">Create one here or with POST /v1/mandates. The customer approves it once, then you can debit them.</EmptyState>}>
         <Table
           caption="Mandates"
           captionHidden
@@ -49,6 +64,7 @@ export default function MandatesList() {
         />
         <Pagination page={list.page} hasPrev={list.hasPrev} hasNext={list.hasNext} onPrev={list.prev} onNext={list.next} isFetching={list.isFetching} />
       </QueryState>
+      <CreateMandate open={creating} onClose={() => setCreating(false)} />
     </>
   );
 }

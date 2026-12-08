@@ -162,6 +162,19 @@ PayMesh can charge the token later, server to server.
 - **Remove.** Implement `MethodRemover`. A method the provider no longer knows is a success. With
   `EraseCustomer`, delete the provider's customer record too; `Token` can then be empty.
 
+### Mandates: `Capabilities.Mandates` (contract 2.6)
+
+Declare what the provider can do (methods, flows, currencies, frequencies); the core picks the
+connection by it.
+
+- **Create** returns `requires_customer_action` with a next action. PayMesh shows it on its own page.
+  `ReturnURL` leads back to that page. Use the `mdt_` reference to recognise your own objects.
+- **GetMandate** is also called once a day for active mandates. Return no `State` when you cannot tell,
+  and never `revoked` only because the provider does not know the mandate.
+- **Execute**: nobody is there, so report a request for authentication as a failure. `GetPayment`,
+  `CancelPending` and refunds of a debit get `PaymentRef.Mandate`.
+- **Revoke** may return no `State`: the provider accepted it and confirms it later.
+
 ### 3-D Secure: `Payment.ThreeDS` and `RequestThreeDS` (contract 2.1)
 
 `CreatePaymentRequest.RequestThreeDS` asks the provider to authenticate the cardholder with 3-D

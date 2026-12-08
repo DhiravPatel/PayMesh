@@ -77,6 +77,8 @@ type checkoutSession struct {
 	URL           string            `json:"url"`
 	Metadata      map[string]string `json:"metadata"`
 	ClientRefID   string            `json:"client_reference_id"`
+	Mode          string            `json:"mode"`
+	SetupIntent   json.RawMessage   `json:"setup_intent"` // setup mode: ID or expanded object
 	Created       int64             `json:"created"`
 	Livemode      bool              `json:"livemode"`
 	PaymentIntent json.RawMessage   `json:"payment_intent"` // null, ID or expanded object

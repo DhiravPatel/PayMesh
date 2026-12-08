@@ -20,18 +20,20 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 | 3-D Secure on request | Cards: `request_three_d_secure=any` |
 | Disputes | Yes: webhooks, list, evidence with files, accept. Appeals only in the Stripe Dashboard |
 | Transactions and payouts | Yes; payout items only for automatic payouts |
-| Mandates, installments | No |
+| [Mandates](../../docs/guides/recurring-payments.md) | Card (not in INR) and SEPA Direct Debit, see below |
+| Installments | No |
 
 ## What you must configure
 
 1. **Keys**: `secret_key`, `publishable_key` and `webhook_secret`. Test keys work only on test
    connections and live keys only on live ones. A restricted key (`rk_...`) needs write access to
    PaymentIntents, Checkout Sessions, Refunds, Customers, PaymentMethods, Disputes and Files, and read access to
-   Balance transactions and Payouts.
+   SetupIntents, Balance transactions and Payouts.
 2. **Webhook endpoint** with these events:
    - `payment_intent.created`, `.requires_action`, `.processing`, `.amount_capturable_updated`,
      `.succeeded`, `.payment_failed`, `.canceled`
    - `checkout.session.completed`, `.expired`, `.async_payment_succeeded`, `.async_payment_failed`
+   - `setup_intent.succeeded` (mandates)
    - `refund.created`, `refund.updated`, `refund.failed`, `charge.refunded`, `charge.refund.updated`
    - `charge.dispute.created`, `.updated`, `.closed`, `.funds_withdrawn`, `.funds_reinstated`
 3. **API version of the endpoint**: create it with `2025-03-31.basil` or newer.
@@ -68,6 +70,18 @@ If your own page passes `shipping` to Stripe.js, do not send `shipping_address` 
 | Remove | The card is detached, which cannot be undone. Erasing a customer also deletes the Stripe Customer |
 
 The saved card is read from the payment, not from webhooks, so it appears a moment after payment.
+
+## Mandates
+
+| Step | What happens |
+|---|---|
+| Create | A Stripe Customer without personal data, then a Checkout Session with `mode=setup` |
+| Approve | The customer saves the card or bank account; the mandate is then the PaymentMethod |
+| Debit | A PaymentIntent with `off_session=true`. SEPA debits stay `processing` for about 5 working days |
+| Revoke | The PaymentMethod is detached, which cannot be undone |
+
+Stripe keeps no terms for these, so PayMesh enforces the amount and the dates. Indian cards need an
+e-mandate that PaymentIntents do not offer.
 
 ## Facts and sources
 

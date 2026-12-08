@@ -123,7 +123,7 @@ func (e *Engine) Render(p *Payment, vpaMasked string, attempts []*Attempt, refun
 		CustomerID: p.CustomerID, MandateID: p.MandateID, CheckoutSessionID: p.CheckoutSessionID, Description: p.Description,
 		ReturnURL: p.ReturnURL, DuplicateDetected: p.DuplicateDetected, CaptureFailed: p.CaptureFailedAt != nil, ExpiredUnconfirmed: p.ExpiredWithoutConfirmation,
 		Risk: riskSummary(p.Risk), ExpiresAt: stamp.At(p.ExpiresAt), CreatedAt: stamp.At(p.CreatedAt), UpdatedAt: stamp.At(p.UpdatedAt),
-		Livemode: p.Environment == "live", Metadata: p.Metadata}
+		Livemode: p.Environment == "live", Metadata: p.Metadata, CurrentAttemptID: p.CurrentAttemptID}
 	if o.Metadata == nil {
 		o.Metadata = map[string]string{}
 	}

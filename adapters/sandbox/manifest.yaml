@@ -1,7 +1,7 @@
 code: sandbox
 display_name: PayMesh Sandbox
 version: 1.2.0
-contract: "2.5"
+contract: "2.6"
 # The sandbox simulates a provider in-process (spec 12.2). It is verified by its own test
 # suite; it can never be used on a live connection (REQ-SBX-002, live_allowed: false).
 maturity: sandbox_verified

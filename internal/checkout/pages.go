@@ -108,6 +108,9 @@ type pageView struct {
 	TestMode                          bool
 	Merchant, MerchantOr              string
 	Amount, OrderID, Description      string
+	AmountLabel                       string // "Amount" when empty
+	Mandate                           bool   // approving recurring payments (mandate.go)
+	Terms                             []termView
 	Root                              rootData
 	Alert                             string
 	State                             string // methods | action | waiting | link | error | success | failure | closed
@@ -123,7 +126,7 @@ type pageView struct {
 	status     int
 	tenant     *tenant.Tenant
 	cookieAge  time.Duration // how long the page cookie is needed
-	formOrigin string        // extra CSP form-action origin (provider POST redirect)
+	formOrigin string        // extra CSP form-action source (provider POST redirect)
 }
 
 // rootData drives page.js (data-* attributes on #pm-root).
@@ -410,7 +413,7 @@ func (s *Service) sessionView(r *http.Request, sc db.Scope, id string, acc pageA
 		switch sm.PaymentStatus(p.Status) {
 		case sm.PaymentRequiresCustomerAction:
 			if p.NextAction != nil {
-				s.actionView(v, t, p, cs.Environment)
+				s.actionView(v, t, p, cs.Environment, s.sessionPage(id).providerPath(acc))
 				return v, nil
 			}
 			s.waitingView(v, p)
@@ -486,8 +489,9 @@ func envOf(v *pageView) string {
 	return "live"
 }
 
-// actionView renders the customer step of a payment awaiting action.
-func (s *Service) actionView(v *pageView, t *tenant.Tenant, p *payments.Object, env string) {
+// actionView renders the customer step of a payment awaiting action. providerURL is the page that
+// runs the provider's browser SDK (provider.go).
+func (s *Service) actionView(v *pageView, t *tenant.Tenant, p *payments.Object, env, providerURL string) {
 	na := p.NextAction
 	v.State, v.Root.Poll, v.Root.ActionRef = "action", "fast", na.Type
 	a := &actionView{Type: na.Type, Heading: "Complete your payment"}
@@ -544,7 +548,9 @@ func (s *Service) actionView(v *pageView, t *tenant.Tenant, p *payments.Object, 
 		a.URL, a.Host = u.String(), u.Host
 		if strings.EqualFold(na.Redirect.Method, http.MethodPost) {
 			a.FormPost = true
-			v.formOrigin = u.Scheme + "://" + u.Host
+			// The scheme, not the host: browsers apply form-action to every redirect that answers
+			// the form too, and providers move on to another host (PayU) or the bank's.
+			v.formOrigin = u.Scheme + ":"
 			keys := make([]string, 0, len(na.Redirect.FormFields))
 			for k := range na.Redirect.FormFields {
 				keys = append(keys, k)
@@ -563,8 +569,14 @@ func (s *Service) actionView(v *pageView, t *tenant.Tenant, p *payments.Object, 
 		a.Bank = na.DisplayBankTransfer
 		exp = na.DisplayBankTransfer.ExpiresAt
 	case sdk.NextActionSDKHandoff:
-		a.Heading = "Continue in the merchant's checkout"
-		v.Root.Poll = "slow"
+		hp, ok := handoffOf(na)
+		if !ok {
+			a.Heading = "Continue in the merchant's checkout"
+			v.Root.Poll = "slow"
+			break
+		}
+		a.Heading = "Continue to " + hp.name
+		a.URL, a.Host = providerURL, hp.name
 	case sdk.NextActionAwaitOTP:
 		a.Heading = "Enter your one-time password"
 	}
@@ -983,7 +995,7 @@ func (s *Service) handlePaymentPage(w http.ResponseWriter, r *http.Request) erro
 		v.ReturnURL = returnWith(v.allowedReturn(returnURL), sc.Environment, sessionID, p, status)
 	case sm.PaymentRequiresCustomerAction:
 		if p.NextAction != nil {
-			s.actionView(v, t, p, sc.Environment)
+			s.actionView(v, t, p, sc.Environment, page.providerPath(acc))
 		} else {
 			s.waitingView(v, p)
 		}
@@ -1178,6 +1190,14 @@ var locCache sync.Map // timezone name → *time.Location
 
 // formatTime renders a time in the tenant's timezone, e.g. "3:04 PM IST".
 func formatTime(t time.Time, ten *tenant.Tenant) string {
+	return t.In(location(ten)).Format("3:04 PM MST")
+}
+
+func formatDate(t time.Time, ten *tenant.Tenant) string {
+	return t.In(location(ten)).Format("2 January 2006")
+}
+
+func location(ten *tenant.Tenant) *time.Location {
 	loc := time.UTC
 	if ten != nil && ten.Timezone != "" {
 		if l, ok := locCache.Load(ten.Timezone); ok {
@@ -1189,5 +1209,5 @@ func formatTime(t time.Time, ten *tenant.Tenant) string {
 			loc = l
 		}
 	}
-	return t.In(loc).Format("3:04 PM MST")
+	return loc
 }

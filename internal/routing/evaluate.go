@@ -340,7 +340,7 @@ func Eligible(c ConnectionInfo, ctx Context, strat *Strategy, counters map[strin
 	if ctx.CaptureManual && !c.Caps.Payment.ManualCapture {
 		return ReasonCapabilityMissing
 	}
-	if ctx.NeedsMandate && (c.Caps.Mandates == nil || !slices.Contains(c.Caps.Mandates.Methods, ctx.MethodType)) {
+	if ctx.NeedsMandate && (c.Caps.Mandates == nil || !c.Caps.Mandates.SetupWithPayment || !slices.Contains(c.Caps.Mandates.Methods, ctx.MethodType)) {
 		return ReasonCapabilityMissing
 	}
 	if ctx.NeedsSaveMethod && !c.Caps.Payment.SaveMethod {

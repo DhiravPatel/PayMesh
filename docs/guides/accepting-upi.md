@@ -12,7 +12,7 @@ bank). Regulatory rules for UPI change often; every limit is configuration, not 
 | Intent | `{"type":"upi","upi":{"flow":"intent"}}` | `upi_intent` | Mobile web and apps (recommended default) |
 | QR | `{"type":"upi","upi":{"flow":"qr"}}` | `upi_qr` | Desktop and POS |
 | Collect | `{"type":"upi","upi":{"flow":"collect","vpa":"name@bank"}}` | `upi_collect_pending` | Only where the routed connection supports and enables `upi.collect` |
-| AutoPay | `POST /v1/mandates` with `method.type = upi` | mandate `next_action` | Recurring debits |
+| AutoPay | `POST /v1/mandates` with `method.type = upi` | mandate `checkout_url` | [Recurring payments](recurring-payments.md) |
 
 The shorthand `"payment_method": "upi"` is also accepted.
 
@@ -164,31 +164,8 @@ reported, `rrn`/`utr` on the attempt (bank references, useful for customer suppo
 
 ## UPI AutoPay (mandates)
 
-```http
-POST /v1/mandates
-{
-  "customer_id": "cus_01JD...",
-  "method": { "type": "upi", "upi": { "flow": "intent" } },
-  "amount_rule": "max",
-  "max_amount": 500000,
-  "currency": "INR",
-  "frequency": "monthly",
-  "start_at": "2026-12-01T00:00:00Z",
-  "end_at": "2027-12-01T00:00:00Z",
-  "first_payment": { "amount": 49900 },
-  "return_url": "https://merchant.example/mandate-result"
-}
-```
-
-- The customer approves once with their UPI PIN (`mandate.requires_action`, then `mandate.active`).
-- Debits: `POST /v1/mandates/{id}/executions` with `{amount, debit_at, order_id}` creates a
-  payment with `mandate_id` set. Pause, resume and revoke via `POST /v1/mandates/{id}/pause|resume|revoke`.
-- A mandate is bound to one provider connection and never fails over. Moving recurring customers
-  to another provider requires a new mandate approved by the customer.
-- Authentication-free debit limits and pre-debit notification lead times are regulatory and
-  provider-specific; PayMesh validates against the connection's configured limit
-  ([`mandate_amount_exceeds_limit`](../reference/errors/mandate_amount_exceeds_limit.md)), never a
-  hard-coded number. **[Legal review] [Unverified per provider]**
+The customer approves once with their UPI PIN, then you debit them without asking again. It works with
+Razorpay, Cashfree and the sandbox: see [recurring payments](recurring-payments.md).
 
 ## Testing
 

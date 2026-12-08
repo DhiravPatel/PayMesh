@@ -205,7 +205,7 @@ func TestRBACMatrixDashboardMirror(t *testing.T) {
 		ts[m[1]] = cells
 	}
 	// Not rows of the spec's matrix: these follow the scope the server asks for.
-	for key, scope := range map[string]string{"payment_links:manage": ScopePaymentsWrite, "disputes:answer": ScopeDisputesWrite} {
+	for key, scope := range map[string]string{"payment_links:manage": ScopePaymentsWrite, "disputes:answer": ScopeDisputesWrite, "mandates:manage": ScopeMandatesWrite} {
 		for _, role := range Roles {
 			want := ""
 			switch {

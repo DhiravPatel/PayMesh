@@ -389,7 +389,7 @@ func TestActionViewUPI(t *testing.T) {
 		NextAction: &sdk.NextAction{Type: sdk.NextActionUPIIntent, UPIIntent: &sdk.UPIIntentAction{
 			IntentURL:       "upi://pay?pa=merchant@bank&pn=Shop&am=500.00&cu=INR&tr=pay_1",
 			AppSpecificURLs: map[string]string{"phonepe": "phonepe://pay?pa=merchant@bank", "evil": "javascript:alert(1)"}}}}
-	s.actionView(v, nil, p, "live")
+	s.actionView(v, nil, p, "live", "")
 	if v.State != "action" || v.Root.Poll != "fast" || v.Root.ActionRef != "upi_intent" {
 		t.Fatalf("state %+v", v.Root)
 	}
@@ -406,14 +406,14 @@ func TestActionViewUPI(t *testing.T) {
 		t.Fatalf("qr/app links wrong:\n%s", body)
 	}
 
-	// POST redirect: form-action allows the provider origin.
+	// POST redirect: form-action allows the provider and the hosts it redirects to.
 	v = s.newView(nil, "", "live")
 	p.NextAction = &sdk.NextAction{Type: sdk.NextActionRedirect, Redirect: &sdk.RedirectAction{URL: "https://bank.example/acs", Method: "POST",
 		FormFields: map[string]string{"PaReq": `"><x`}}}
-	s.actionView(v, nil, p, "live")
+	s.actionView(v, nil, p, "live", "")
 	w = httptest.NewRecorder()
 	s.renderPage(w, v)
-	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self' https://bank.example;") {
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self' https:;") {
 		t.Fatalf("csp %q", w.Header().Get("Content-Security-Policy"))
 	}
 	if !strings.Contains(w.Body.String(), `name="PaReq" value="&#34;&gt;&lt;x"`) {
@@ -432,7 +432,7 @@ func TestActionViewSandboxSimulator(t *testing.T) {
 		p := &payments.Object{ID: "pay_1", Status: "requires_customer_action", ExpiresAt: stamp.At(time.Date(2026, 1, 2, 10, 4, 0, 0, time.UTC)),
 			NextAction: &sdk.NextAction{Type: sdk.NextActionUPIIntent, UPIIntent: &sdk.UPIIntentAction{
 				IntentURL: "upi://pay?pa=merchant@sandbox&am=2500.00&cu=INR&tr=sbx_pay_0123456789abcdef", AppSpecificURLs: map[string]string{"sandbox": link}}}}
-		s.actionView(v, nil, p, env)
+		s.actionView(v, nil, p, env, "")
 		w := httptest.NewRecorder()
 		s.renderPage(w, v)
 		return v, w.Body.String()
@@ -471,7 +471,7 @@ func TestActionViewSandboxQRSimulator(t *testing.T) {
 		v.Amount = "₹2,500.00"
 		p := &payments.Object{ID: "pay_1", Status: "requires_customer_action",
 			NextAction: &sdk.NextAction{Type: sdk.NextActionUPIQR, UPIQR: &sdk.UPIQRAction{QRPayload: qr}}}
-		s.actionView(v, nil, p, env)
+		s.actionView(v, nil, p, env, "")
 		w := httptest.NewRecorder()
 		s.renderPage(w, v)
 		return w.Body.String()

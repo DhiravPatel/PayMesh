@@ -6,7 +6,7 @@ Saving cards works with **Stripe** and the sandbox. On any other connection a pa
 | Provider | Why not |
 |---|---|
 | Adyen | The token arrives in a separate webhook that PayMesh does not process yet |
-| Razorpay, Cashfree, PayU, PhonePe | These providers keep cards saved on their page for that page only. Charging one from a server needs a PCI DSS certified card integration, which PayMesh is not. Use [mandates](accepting-upi.md#upi-autopay-mandates) for recurring debits |
+| Razorpay, Cashfree, PayU, PhonePe | These providers keep cards saved on their page for that page only. Charging one from a server needs a PCI DSS certified card integration, which PayMesh is not. Use [mandates](recurring-payments.md) for recurring debits |
 
 PayMesh stores **references** to provider-issued tokens (`pmt_...`), never card numbers. A saved
 method belongs to a customer and, in the Community Edition, to the provider connection that
@@ -42,7 +42,7 @@ POST /v1/payments
 - `on_session`: the customer will be present for future payments (one-click checkout).
 - `off_session`: you will charge without the customer present (subject to mandate and stored
   credential rules; recurring card debits in India use e-mandates, see
-  [accepting UPI](accepting-upi.md#upi-autopay-mandates) for the mandate API). **[Legal review]**
+  [recurring payments](recurring-payments.md)). **[Legal review]**
 
 Only card payments can be saved; with another method the request is refused (`400`). Connections
 that cannot save cards are excluded from routing with reason `capability_missing`.

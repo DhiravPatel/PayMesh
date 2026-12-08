@@ -109,6 +109,8 @@ var clientSecretRoutes = []string{
 
 var returnLimits = []PublicLimit{{By: "ip", Limit: RateLimit{Rate: 1, Burst: 30}}, {By: "attempt_id", Limit: RateLimit{Rate: 0.2, Burst: 5}}}
 
+var mandateReturnLimits = []PublicLimit{{By: "ip", Limit: RateLimit{Rate: 1, Burst: 30}}, {By: "mandate_id", Limit: RateLimit{Rate: 0.2, Burst: 5}}}
+
 // publicLimits bound the hosted pages (no API authentication). A customer's real use is a few
 // page loads, one session per payment link visit, one return from the provider and status polls
 // (page.js, every few seconds); the per-object buckets stop one link or attempt from being
@@ -119,17 +121,24 @@ var publicLimits = map[string][]PublicLimit{
 	"POST /pay/{token}": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "token", Limit: RateLimit{Rate: 1, Burst: 30}}},
 	// The provider return asks the provider for the status: once a second per address (burst
 	// 30) and one every 5 s per attempt (burst 5).
-	"GET /checkout/return/{attempt_id}":       returnLimits,
-	"GET /checkout/return/{attempt_id}/done":  returnLimits,
-	"POST /checkout/return/{attempt_id}/done": returnLimits,
+	"GET /checkout/return/{attempt_id}":        returnLimits,
+	"GET /checkout/return/{attempt_id}/done":   returnLimits,
+	"POST /checkout/return/{attempt_id}/done":  returnLimits,
+	"GET /checkout/mandate/{mandate_id}/done":  mandateReturnLimits,
+	"POST /checkout/mandate/{mandate_id}/done": mandateReturnLimits,
 	// The hosted form post starts a payment.
 	"POST /checkout/{cs_id}/pay": {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 20}}},
 	"GET /pay/{token}":           {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
 	// One visit takes up to three requests: the secret moves from the link to a cookie first
 	// (internal/checkout/access.go).
-	"GET /checkout/{cs_id}":                 {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
-	"GET /checkout/pay/{payment_id}":        {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
-	"GET /checkout/pay/{payment_id}/status": {{By: "ip", Limit: RateLimit{Rate: 10, Burst: 100}}},
+	"GET /checkout/{cs_id}":                            {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/pay/{payment_id}":                   {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/pay/{payment_id}/status":            {{By: "ip", Limit: RateLimit{Rate: 10, Burst: 100}}},
+	"GET /checkout/mandate/{mandate_id}":               {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/mandate/{mandate_id}/status":        {{By: "ip", Limit: RateLimit{Rate: 10, Burst: 100}}},
+	"GET /checkout/{cs_id}/provider/open":              {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/pay/{payment_id}/provider/open":     {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/mandate/{mandate_id}/provider/open": {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
 }
 
 // builtinPolicies are the non-default policies, keyed by normalised pattern.
@@ -172,6 +181,7 @@ func builtinPolicies() map[string]RoutePolicy {
 		Public: []PublicLimit{{By: "connection_id", Limit: RateLimit{Rate: 100, Burst: 1000}}}}
 	// Providers that return the customer with a form post: the body is not read.
 	m[normalizePattern("POST /checkout/return/{attempt_id}/done")] = RoutePolicy{Auth: AuthNone, BodyLimit: -1, SkipPAN: true}
+	m[normalizePattern("POST /checkout/mandate/{mandate_id}/done")] = RoutePolicy{Auth: AuthNone, BodyLimit: -1, SkipPAN: true}
 	for p, lims := range publicLimits {
 		pol := m[normalizePattern(p)]
 		pol.Public = lims

@@ -162,6 +162,16 @@
         "next_action": {
           "$ref": "#/$defs/NextAction"
         },
+        "checkout_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Hosted page where the customer sees the terms and approves them. Send the customer here while the status is\n`requires_customer_action`. Not set for mandates set up with a payment: use the payment's `checkout_url`."
+        },
+        "revoke_requested_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When a revocation was sent that the provider has not confirmed yet. The mandate takes no more debits.\nRFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
         "created_at": {
           "type": "string",
           "format": "date-time",

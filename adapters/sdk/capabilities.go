@@ -143,6 +143,23 @@ type MandateCaps struct {
 	Pause            bool             `json:"pause"`
 	PreDebitLeadTime time.Duration    `json:"pre_debit_lead_time,omitempty"`
 	MaxAmountNoAuth  map[string]int64 `json:"max_amount_no_auth,omitempty"` // per currency; configurable data
+	// Flows and Currencies limit a method; one not listed accepts all flows (types of
+	// international_apm) and all currencies of the connection.
+	Flows      map[MethodType][]string `json:"flows,omitempty"`
+	Currencies map[MethodType][]string `json:"currencies,omitempty"`
+	// Frequencies lists the accepted frequencies per method; a method not listed accepts all.
+	Frequencies map[MethodType][]string `json:"frequencies,omitempty"`
+	// NeedsContact: the customer must have an e-mail address and a phone number.
+	NeedsContact bool `json:"needs_contact"`
+	// FirstPayment: CreateMandateRequest.FirstPayment is honoured.
+	FirstPayment bool `json:"first_payment"`
+	// SetupWithPayment: CreatePaymentRequest.MandateSetup is honoured.
+	SetupWithPayment bool `json:"setup_with_payment"`
+	// ScheduleAhead is how far ahead ExecuteMandateRequest.DebitAt may be. 0: the provider debits
+	// as soon as its rules allow and takes no date.
+	ScheduleAhead time.Duration `json:"schedule_ahead,omitempty"`
+	// DebitWindow is how long after the debit date the result can take. 0: one day.
+	DebitWindow time.Duration `json:"debit_window,omitempty"`
 }
 
 // SettlementCaps declares reconciliation data access.

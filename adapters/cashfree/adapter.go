@@ -67,6 +67,7 @@ var (
 	_ sdk.HealthProber       = (*Adapter)(nil)
 	_ sdk.SettlementReporter = (*Adapter)(nil)
 	_ sdk.TransactionLister  = (*Adapter)(nil)
+	_ sdk.MandateProvider    = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -128,7 +129,8 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			// best-practices pages]; order_id and refund_id are unique on top of that (409).
 			CreatePayment: sdk.IdempotencyStrong,
 			CreateRefund:  sdk.IdempotencyStrong,
-			Void:          sdk.IdempotencyWeak, // no key: an old answer would hide the order's real status
+			Void:          sdk.IdempotencyWeak,   // no key: an old answer would hide the order's real status
+			Mandate:       sdk.IdempotencyStrong, // subscription_id and payment_id are unique too
 			KeyHeader:     "x-idempotency-key",
 		},
 		Status: sdk.StatusCaps{
@@ -140,6 +142,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		},
 		Disputes: &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true, Rules: &sdk.EvidenceRules{
 			FileTypes: evidenceFileTypes, FileRequired: true, MaxText: 1000}},
+		Mandates:   mandateCaps(),
 		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
 		Sandbox:    true,
 	}, nil

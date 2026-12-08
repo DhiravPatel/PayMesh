@@ -2,8 +2,8 @@
 # with a Stripe test account before promoting maturity.
 code: stripe
 display_name: Stripe
-version: 0.4.0
-contract: "2.5"
+version: 0.5.0
+contract: "2.6"
 # No Stripe test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
 provider_api_version: "2026-07-29.dahlia"
@@ -46,6 +46,8 @@ rate_limits:
   list_disputes: { rps: 1, burst: 5 }
 deadlines:
   create_payment: 10s
+  mandate_create: 15s
+  mandate_revoke: 10s
   get_payment: 5s
   get_refund: 5s
   create_refund: 10s

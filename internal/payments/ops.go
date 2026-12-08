@@ -136,7 +136,8 @@ func (e *Engine) startModification(ctx context.Context, tx db.Tx, p *Payment, a 
 	if err := markSent(ctx, tx, op, e.now()); err != nil {
 		return nil, err
 	}
-	return &modification{op: op, conn: conn, ref: paymentRef(a), attempt: a.ID}, nil
+	m := &modification{op: op, conn: conn, ref: paymentRef(a), attempt: a.ID}
+	return m, mandateOf(ctx, tx, a, &m.ref)
 }
 
 // runModification calls the provider for a capture / void / cancel_pending and applies the
@@ -471,6 +472,9 @@ func (e *Engine) RetryModification(ctx context.Context, s db.Scope, opID string)
 			return err
 		}
 		m = &modification{op: op, conn: conn, ref: paymentRef(a), attempt: a.ID, final: true}
+		if err := mandateOf(ctx, tx, a, &m.ref); err != nil {
+			return err
+		}
 		if op.PayloadEnc != nil {
 			b, err := e.Vault.DecryptField(ctx, tx, s, "operations", op.ID, "payload_enc", op.PayloadEnc)
 			if err != nil {

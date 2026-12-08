@@ -323,6 +323,9 @@ func (a *Adapter) GetPayment(ctx context.Context, conn sdk.Connection, ref sdk.P
 	if ref.ProviderReference == "" {
 		return sdk.PaymentObservation{}, badRequest("payment ref has no provider reference")
 	}
+	if ref.Mandate != nil {
+		return a.getCharge(ctx, conn, ref)
+	}
 	path := "/orders/" + url.PathEscape(ref.ProviderReference)
 	var o order
 	err := a.call(ctx, conn, "get_payment", "GET", path, nil, nil, &o)
@@ -352,6 +355,9 @@ func (a *Adapter) GetPayment(ctx context.Context, conn sdk.Connection, ref sdk.P
 func (a *Adapter) CancelPending(ctx context.Context, conn sdk.Connection, ref sdk.PaymentRef) (sdk.PaymentObservation, error) {
 	if ref.ProviderReference == "" {
 		return sdk.PaymentObservation{}, badRequest("payment ref has no provider reference")
+	}
+	if ref.Mandate != nil {
+		return a.cancelCharge(ctx, conn, ref)
 	}
 	var o order
 	err := a.call(ctx, conn, "cancel_pending", "PATCH", "/orders/"+url.PathEscape(ref.ProviderReference),

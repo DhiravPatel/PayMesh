@@ -42,6 +42,8 @@ type payment struct {
 	Bank             string          `json:"bank"`
 	Wallet           string          `json:"wallet"`
 	VPA              string          `json:"vpa"`
+	CustomerID       string          `json:"customer_id"`
+	TokenID          string          `json:"token_id"`
 	Card             *card           `json:"card"`
 	Notes            json.RawMessage `json:"notes"`
 	AcquirerData     json.RawMessage `json:"acquirer_data"`

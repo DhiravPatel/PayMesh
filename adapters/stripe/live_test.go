@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/png"
+	"net/url"
 	"testing"
 	"time"
 
@@ -123,5 +124,47 @@ func TestLiveDisputes(t *testing.T) {
 	}
 	if got, err := a.AcceptDispute(ctx, conn, open()); err != nil || got.Status != sdk.DisputeLost {
 		t.Fatalf("accept: %+v %v", got, err)
+	}
+}
+
+// The customer's approval needs a browser, so the test attaches Stripe's test card itself: set-up
+// page, debit, refund, decline, revocation.
+func TestLiveMandates(t *testing.T) {
+	a := New()
+	conn := testkit.LiveConn(t, a)
+	ctx := testkit.LiveContext(t)
+	usd := sdk.Money{Amount: 1000, Currency: "USD"}
+	m := testkit.LiveMandate(t, a, sdk.PaymentMethod{Type: sdk.MethodCard}, usd)
+	debit := func(card string) (sdk.PaymentObservation, sdk.PaymentRef) {
+		t.Helper()
+		_, body, err := a.call(ctx, conn, "POST", "/v1/payment_methods/"+card+"/attach", url.Values{"customer": {m.ProviderCustomerID}}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.ProviderMandateID = rawID(body)
+		r := testkit.LiveRequest(sdk.PaymentMethod{}, usd)
+		obs, err := a.ExecuteMandate(ctx, conn, sdk.ExecuteMandateRequest{OperationID: r.OperationID, ProviderReference: r.ProviderReference, Mandate: m, Amount: usd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obs, sdk.PaymentRef{ProviderReference: r.ProviderReference, ProviderPaymentID: obs.ProviderPaymentID, Amount: usd, Mandate: &m}
+	}
+	if obs, _ := debit("pm_card_chargeCustomerFail"); obs.State != sdk.AttemptFailed {
+		t.Fatalf("decline: %+v", obs)
+	}
+	obs, paid := debit("pm_card_visa")
+	if obs.State != sdk.AttemptSucceeded || obs.AmountCaptured != usd.Amount {
+		t.Fatalf("debit: %+v", obs)
+	}
+	caps, err := a.Capabilities(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.LiveRefund(t, a, conn, caps, paid)
+	if got, err := a.RevokeMandate(ctx, conn, m); err != nil || got.State != sdk.MandateRevoked {
+		t.Fatalf("revoke: %+v %v", got, err)
+	}
+	if got, err := a.GetMandate(ctx, conn, m); err != nil || got.State != sdk.MandateRevoked {
+		t.Fatalf("after revocation: %+v %v", got, err)
 	}
 }

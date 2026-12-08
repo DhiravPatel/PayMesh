@@ -108,7 +108,25 @@ export const customers = {
     api.delete<void>(`/v1/customers/${enc(id)}/payment_methods/${enc(pmtId)}`, k(key)),
 };
 
+export interface MandateInput {
+  customer_id: string;
+  method: { type: string; apm?: { type: string } };
+  amount_rule: string;
+  max_amount: number;
+  currency: string;
+  frequency: string;
+  end_at?: string;
+}
+
+export interface DebitInput {
+  amount: number;
+  order_id: string;
+  description?: string;
+}
+
 export const mandates = {
+  create: (body: MandateInput, key?: string) => api.post<T.Mandate>('/v1/mandates', body, k(key)),
+  debit: (id: string, body: DebitInput, key?: string) => api.post<T.Payment>(`/v1/mandates/${enc(id)}/executions`, body, k(key)),
   list: (q: ListQuery & { customer_id?: string; status?: string }) => list<T.Mandate>('/v1/mandates', q),
   get: (id: string) => api.get<T.Mandate>(`/v1/mandates/${enc(id)}`),
   action: (id: string, action: 'pause' | 'resume' | 'revoke', key?: string) =>

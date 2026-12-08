@@ -1,7 +1,7 @@
 code: cashfree
 display_name: Cashfree Payments
-version: 0.4.0
-contract: "2.5"
+version: 0.5.0
+contract: "2.6"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a Cashfree test account.
 maturity: experimental
@@ -55,6 +55,11 @@ rate_limits:
   create_refund: { rps: 1.5, burst: 10 }
   get_refund: { rps: 0.5, burst: 10 }
   cancel_pending: { rps: 1.5, burst: 10 } # not published [Unverified]
+  # Subscriptions: 60 of each call a minute.
+  create_mandate: { rps: 1, burst: 10 }
+  get_mandate: { rps: 1, burst: 10 }
+  execute_mandate: { rps: 1, burst: 10 }
+  revoke_mandate: { rps: 1, burst: 10 }
   list_transactions: { rps: 0.5, burst: 5 }
   list_settlements: { rps: 0.5, burst: 5 } # 30 a minute live, 20 in test
 deadlines:
@@ -63,6 +68,8 @@ deadlines:
   create_refund: 10s
   get_refund: 5s
   cancel_pending: 10s
+  mandate_create: 10s
+  mandate_revoke: 15s
   validate_credentials: 10s
   list_transactions: 30s
   list_settlements: 30s

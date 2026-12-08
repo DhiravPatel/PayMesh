@@ -579,7 +579,8 @@ self-contradictory. Each names the module that owns it.
 - **Hosted pages:**
   - They are server-rendered and work without JavaScript.
   - They use a strict nonce CSP (`default-src 'none'`, `frame-ancestors 'none'`), `no-store`
-    and `Referrer-Policy: strict-origin`, and load no third-party assets. PhonePe refuses live
+    and `Referrer-Policy: strict-origin`, and load no third-party assets (except the page of §10.24
+    that opens a provider's checkout). PhonePe refuses live
     payments from pages that send no referrer.
   - The UPI QR code is rendered on the server as SVG. App deep links are allow-listed by scheme.
   - Unknown sessions and bad secrets or tokens all show the same 404 page.
@@ -1574,3 +1575,22 @@ No migration: the evidence is the JSON in `disputes.evidence`. Adapter contract 
   disputes (30 days back). Disputes of payments PayMesh did not make are skipped.
 - **Cashfree** sends deadlines without a time zone. They are read as India time, which is earlier than
   UTC. Its dispute is final only once `resolved_at` is set [Unverified].
+
+### 10.24 Provider checkouts on the hosted page, recurring payments
+
+Migration 0027. Adapter contract 2.6: see its changelog in `adapters/sdk/contract.go`.
+
+- **The provider's checkout runs on its own page** (`/checkout/.../provider/open`). Only there does the
+  CSP allow the provider's hosts and inline styles. The client secret is not in that page.
+- **Mandates have an approval page** (`/checkout/mandate/{id}`) with the terms. It shares the template,
+  token and cookie rules of the payment pages. What the browser brings back is not read; PayMesh asks
+  the provider.
+- **The provider's mandate ID can change**: at Stripe it is the Checkout Session until the customer
+  approves, then the PaymentMethod.
+- **A pause belongs to who made it** (`paused_by_merchant`). The provider saying "active" does not end the
+  merchant's pause, and the merchant cannot end the customer's.
+- **Revocation can take time.** `revoke_requested_at` blocks debits until the provider confirms it.
+- **Razorpay** has no way to look up a lost debit by key, so debits are never resent; a debit order without
+  a payment after 15 minutes has failed. The INR 1 of the approval is an adjustment in reconciliation.
+- **Cashfree** mandates are `ON_DEMAND` plans, so its own schedule never charges the customer.
+- **Stripe** cannot debit Indian cards this way, so it is not offered for INR.

@@ -14127,6 +14127,18 @@ components:
           type: string
         next_action:
           $ref: '#/components/schemas/NextAction'
+        checkout_url:
+          type: string
+          format: uri
+          description: |-
+            Hosted page where the customer sees the terms and approves them. Send the customer here while the status is
+            `requires_customer_action`. Not set for mandates set up with a payment: use the payment's `checkout_url`.
+        revoke_requested_at:
+          type: string
+          format: date-time
+          description: |-
+            When a revocation was sent that the provider has not confirmed yet. The mandate takes no more debits.
+            RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
         created_at:
           type: string
           format: date-time
@@ -15567,6 +15579,63 @@ components:
               type: boolean
         mandates:
           type: object
+          description: What the connection can do with mandates. Absent when it supports none.
+          properties:
+            methods:
+              type: array
+              items:
+                type: string
+            pause:
+              type: boolean
+              description: The provider can pause a mandate itself. PayMesh pauses debits either way.
+            pre_debit_lead_time:
+              type: integer
+              format: int64
+              description: How long before a debit the provider tells the customer, in nanoseconds.
+            max_amount_no_auth:
+              type: object
+              description: Highest debit without the customer's authentication, by currency, in minor units.
+              additionalProperties:
+                type: integer
+                format: int64
+            frequencies:
+              type: object
+              description: Accepted frequencies by method. A method that is not listed accepts every frequency.
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+            needs_contact:
+              type: boolean
+              description: The customer needs an e-mail address and a phone number.
+            first_payment:
+              type: boolean
+              description: The mandate can be created with `first_payment`.
+            setup_with_payment:
+              type: boolean
+              description: A payment can set up the mandate.
+            flows:
+              type: object
+              description: The accepted flows per method (types of `international_apm`). A method that is not listed accepts all.
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+            currencies:
+              type: object
+              description: The accepted currencies per method. A method that is not listed accepts those of the connection.
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+            schedule_ahead:
+              type: integer
+              format: int64
+              description: How far ahead `debit_at` can be, in nanoseconds. Absent when debits take no date.
+            debit_window:
+              type: integer
+              format: int64
+              description: How long the result of a debit can take, in nanoseconds.
         settlement:
           type: object
         disputes:

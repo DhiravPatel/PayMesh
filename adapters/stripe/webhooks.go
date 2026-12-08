@@ -160,6 +160,9 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		if json.Unmarshal(ev.Data.Object, &cs) != nil || cs.ID == "" {
 			return ignored, nil
 		}
+		if cs.Mode == "setup" {
+			return parseSetup(ev.Type, cs.Metadata[metaRef], mapSetupSession(cs, sdk.SourceWebhook, at)), nil
+		}
 		obs := a.mapCheckoutSession(conn, cs, sdk.SourceWebhook, at)
 		switch ev.Type {
 		case "checkout.session.async_payment_succeeded":
@@ -174,6 +177,12 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		}
 		return []sdk.Observation{{Kind: sdk.ObsPayment, EventType: ev.Type, Payment: &obs,
 			PaymentRef: &sdk.PaymentRef{ProviderReference: ref, ProviderOrderID: cs.ID, ProviderPaymentID: obs.ProviderPaymentID}}}, nil
+	case evSetupIntent:
+		var si setupIntent
+		if json.Unmarshal(ev.Data.Object, &si) != nil || si.ID == "" {
+			return ignored, nil
+		}
+		return parseSetup(ev.Type, si.Metadata[metaRef], si.observation(sdk.SourceWebhook, at)), nil
 	case evRefund:
 		var r refund
 		if json.Unmarshal(ev.Data.Object, &r) != nil || r.ID == "" || r.Object != "refund" {

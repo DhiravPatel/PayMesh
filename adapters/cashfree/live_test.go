@@ -18,3 +18,11 @@ func TestLive(t *testing.T) {
 }
 
 func TestLivePaid(t *testing.T) { testkit.RunLivePaid(t, New()) }
+
+func TestLiveMandates(t *testing.T) {
+	for _, m := range []sdk.MethodType{sdk.MethodUPI, sdk.MethodCard} {
+		t.Run(string(m), func(t *testing.T) {
+			testkit.LiveMandate(t, New(), sdk.PaymentMethod{Type: m}, sdk.Money{Amount: 50000, Currency: "INR"})
+		})
+	}
+}

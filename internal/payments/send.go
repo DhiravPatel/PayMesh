@@ -40,12 +40,11 @@ type dispatchJob struct {
 // mandateRef reads the mandate an execution debits.
 func mandateRef(ctx context.Context, tx db.Tx, s db.Scope, id string) (sdk.MandateRef, error) {
 	var r sdk.MandateRef
-	var pm *string
-	err := tx.QueryRow(ctx, `SELECT id, provider_reference, provider_mandate_id FROM mandates WHERE id=$1 AND tenant_id=$2`, id, s.TenantID).
-		Scan(&r.MandateID, &r.ProviderReference, &pm)
-	if pm != nil {
-		r.ProviderMandateID = *pm
-	}
+	var method string
+	err := tx.QueryRow(ctx, `SELECT id, provider_reference, coalesce(provider_mandate_id,''), coalesce(provider_customer_id,''), method_type
+		FROM mandates WHERE id=$1 AND tenant_id=$2`, id, s.TenantID).
+		Scan(&r.MandateID, &r.ProviderReference, &r.ProviderMandateID, &r.ProviderCustomerID, &method)
+	r.Method = sdk.MethodType(method)
 	return r, err
 }
 
@@ -83,7 +82,12 @@ func (e *Engine) prepare(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Pay
 		}
 		pr.execute = &sdk.ExecuteMandateRequest{OperationID: op.ID, AttemptID: a.ID, ProviderReference: a.ProviderReference,
 			IdempotencyKey: op.IdempotencyKey, Mandate: ref, Amount: sdk.Money{Amount: p.Amount, Currency: p.Currency},
-			DebitAt: now, Deadline: now.Add(pr.deadline)}
+			DebitAt: now, Deadline: now.Add(pr.deadline), Description: p.Description}
+		cu, err := e.Customers.Get(ctx, tx, p.Scope(), p.CustomerID)
+		if err != nil {
+			return nil, err
+		}
+		pr.execute.Customer = &sdk.Customer{ID: cu.ID, Name: cu.Name, Email: cu.Email, Phone: cu.Phone}
 		if !d.DebitAt.IsZero() && d.DebitAt.After(now) {
 			pr.execute.DebitAt = d.DebitAt
 		}

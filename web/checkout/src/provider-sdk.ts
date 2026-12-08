@@ -211,19 +211,29 @@ async function cashfree(mount: HTMLElement, payload: Payload, cb: HandoffCallbac
   if (!Cashfree) throw new Error("Cashfree SDK unavailable");
   const cf = Cashfree({ mode: payload.mode === "production" ? "production" : "sandbox" }) as {
     checkout(o: unknown): Promise<unknown>;
+    subscriptionsCheckout(o: unknown): Promise<unknown>;
   };
   const target = payload.redirect_target === "inline" ? mount : payload.redirect_target === "_self" ? "_self" : "_modal";
-  cf.checkout({ paymentSessionId: payload.payment_session_id, redirectTarget: target })
-    .then(() => cb.onDone()) // result (success or error) is confirmed by polling PayMesh
+  // A subscription session is the approval of a mandate.
+  (payload.subscription_session_id
+    ? cf.subscriptionsCheckout({ subsSessionId: payload.subscription_session_id, redirectTarget: target })
+    : cf.checkout({ paymentSessionId: payload.payment_session_id, redirectTarget: target })
+  )
+    // The result (success or error) is confirmed by polling PayMesh. `redirect`: the browser is
+    // on its way to Cashfree's page, and nothing here may stop it.
+    .then((r) => {
+      if (!(r as { redirect?: boolean } | undefined)?.redirect) cb.onDone();
+    })
     .catch((e: Error) => cb.onError(e));
   return () => undefined;
 }
 
 /**
  * Stripe.js v3. client_payload: `publishable_key`, `client_secret` (PaymentIntent client secret,
- * documented by Stripe as browser-safe), optional `stripe_account`, optional `return_url`, and
- * `mode`: "next_action" (default: 3DS or other action via stripe.handleNextAction) or
- * "payment_element" (collect payment details with the Payment Element, then confirmPayment).
+ * documented by Stripe as browser-safe), optional `stripe_account` and `return_url`. With
+ * `next_action_type` the PaymentIntent already has a payment method and waits for 3DS or another
+ * action (stripe.handleNextAction). Otherwise the Payment Element collects the payment details and
+ * confirmPayment pays. `mode` ("next_action" or "payment_element") overrides that.
  */
 async function stripe(mount: HTMLElement, payload: Payload, cb: HandoffCallbacks): Promise<() => void> {
   const Stripe = global("Stripe");
@@ -237,7 +247,7 @@ async function stripe(mount: HTMLElement, payload: Payload, cb: HandoffCallbacks
     payload.publishable_key,
     typeof payload.stripe_account === "string" ? { stripeAccount: payload.stripe_account } : undefined,
   ) as StripeLike;
-  if (payload.mode !== "payment_element") {
+  if (payload.mode ? payload.mode !== "payment_element" : !!payload.next_action_type) {
     s.handleNextAction({ clientSecret: payload.client_secret })
       .then(() => cb.onDone())
       .catch((e: Error) => cb.onError(e));
@@ -252,16 +262,22 @@ async function stripe(mount: HTMLElement, payload: Payload, cb: HandoffCallbacks
   btn.type = "button";
   btn.className = "pm-btn pm-btn-block";
   btn.textContent = typeof payload.submit_label === "string" ? payload.submit_label : "Pay";
+  const failed = document.createElement("p");
+  failed.className = "pm-error";
+  failed.setAttribute("role", "alert");
   btn.addEventListener("click", () => {
     btn.disabled = true;
+    failed.textContent = "";
     s.confirmPayment({
       elements,
       redirect: "if_required",
-      confirmParams: typeof payload.return_url === "string" ? { return_url: payload.return_url } : {},
+      // Where a method that leaves the page comes back to: checkout.js resumes there.
+      confirmParams: { return_url: typeof payload.return_url === "string" ? payload.return_url : window.location.href },
     })
       .then((r) => {
         btn.disabled = false;
-        if (!r.error) cb.onDone();
+        if (r.error) failed.textContent = r.error.message || "The payment could not be completed.";
+        else cb.onDone();
       })
       .catch((e: Error) => {
         btn.disabled = false;
@@ -269,6 +285,7 @@ async function stripe(mount: HTMLElement, payload: Payload, cb: HandoffCallbacks
       });
   });
   mount.appendChild(btn);
+  mount.appendChild(failed);
   return () => pe.destroy();
 }
 

@@ -204,6 +204,7 @@ const (
 	evRefund
 	evChargeRefunded
 	evDispute
+	evSetupIntent
 )
 
 // eventTypes lists every subscribed event and how it is parsed. Unlisted types are Ignored.
@@ -219,6 +220,7 @@ var eventTypes = map[string]eventHandler{
 	"checkout.session.expired":                 evCheckoutSession,
 	"checkout.session.async_payment_succeeded": evCheckoutSession,
 	"checkout.session.async_payment_failed":    evCheckoutSession,
+	"setup_intent.succeeded":                   evSetupIntent,
 	"refund.created":                           evRefund,
 	"refund.updated":                           evRefund,
 	"refund.failed":                            evRefund,

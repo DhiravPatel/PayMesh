@@ -173,6 +173,18 @@ The release with migration 0022 changes the provider adapters. Check each provid
 - **Your proxy:** evidence files may have 4 MiB. Raise the body limit of `/v1/admin/files` to 4200 KiB and
   the response timeout of `/v1/disputes/{id}/evidence` to 100 seconds, as in `deploy/`.
 
+## Changes with migration 0027
+
+- **Razorpay and Cashfree payments on the hosted page now work.** Before, payment links, `checkout_url`
+  pages and the dashboard's test payment could not open their checkout. Apple Pay and Google Pay through
+  Stripe, and PayU's form in Chrome, are fixed too. Nothing to configure, but Cashfree blocks domains
+  that are not whitelisted: add the domain of your PayMesh server.
+- **[Recurring payments](recurring-payments.md)** with Razorpay, Cashfree and Stripe need new webhook
+  events, listed in the guide.
+- **Debits before a mandate's `start_at`** are refused with `mandate_not_active`.
+- **A mandate the customer paused** can no longer be resumed by you.
+- **Mandates are looked up at the provider once a day.**
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

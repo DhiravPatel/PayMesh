@@ -459,6 +459,10 @@ class Mandate(PayMeshObject):
     end_at: Optional[str]
     provider_mandate_id: Optional[str]
     next_action: Optional[NextAction]
+    checkout_url: Optional[str]
+    revoke_requested_at: Optional[str]
+    failure_code: Optional[str]
+    failure_message: Optional[str]
     created_at: str
     livemode: bool
 

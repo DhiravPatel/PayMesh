@@ -530,6 +530,12 @@ export interface Mandate {
   end_at?: Timestamp;
   provider_mandate_id?: string;
   next_action?: NextAction;
+  /** Page where the customer approves the mandate. */
+  checkout_url?: string;
+  /** The provider accepted a revocation and has not confirmed it yet. */
+  revoke_requested_at?: Timestamp;
+  failure_code?: string;
+  failure_message?: string;
   created_at: Timestamp;
   livemode: boolean;
 }

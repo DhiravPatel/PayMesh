@@ -117,6 +117,33 @@ func LiveRequest(method sdk.PaymentMethod, amount sdk.Money) sdk.CreatePaymentRe
 		ExpiresAt: time.Now().Add(30 * time.Minute)}
 }
 
+// LiveMandate sets up a mandate at the provider's test account and looks it up. The approval needs
+// a customer, so debits are not covered.
+func LiveMandate(t *testing.T, p sdk.Provider, method sdk.PaymentMethod, limit sdk.Money) sdk.MandateRef {
+	t.Helper()
+	mp, ok := p.(sdk.MandateProvider)
+	if !ok {
+		t.Fatal("not a MandateProvider")
+	}
+	conn, ctx := LiveConn(t, p), LiveContext(t)
+	r := LiveRequest(method, limit)
+	ref := "mdt_" + strings.TrimPrefix(r.ProviderReference, "att_")
+	obs, err := mp.CreateMandate(ctx, conn, sdk.CreateMandateRequest{OperationID: "op_" + ref, MandateID: ref, ProviderReference: ref, IdempotencyKey: ref,
+		Customer: r.Customer, Method: method, AmountRule: "max", MaxAmount: limit, Frequency: "monthly", ReturnURL: r.ReturnURL, NotifyURL: r.NotifyURL,
+		Deadline: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatalf("set up a %s mandate (does the account have recurring payments enabled?): %v", method.Type, err)
+	}
+	if obs.State != sdk.MandateRequiresCustomerAction || obs.NextAction == nil {
+		t.Fatalf("new %s mandate: %+v", method.Type, obs)
+	}
+	m := sdk.MandateRef{MandateID: ref, ProviderReference: ref, ProviderMandateID: obs.ProviderMandateID, ProviderCustomerID: obs.ProviderCustomerID, Method: method.Type}
+	if got, err := mp.GetMandate(ctx, conn, m); err != nil || got.State != sdk.MandateRequiresCustomerAction {
+		t.Fatalf("%s mandate before the approval: %+v %v", method.Type, got, err)
+	}
+	return m
+}
+
 // LiveContext bounds one live provider call sequence.
 func LiveContext(t *testing.T) context.Context {
 	t.Helper()

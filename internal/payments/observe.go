@@ -54,7 +54,7 @@ func (e *Engine) Inquire(ctx context.Context, s db.Scope, attemptID, mode string
 			return nil
 		}
 		ref, connID = paymentRef(a), a.ConnectionID
-		return nil
+		return mandateOf(ctx, tx, a, &ref)
 	})
 	if err != nil || skip {
 		return err
@@ -493,6 +493,9 @@ func (e *Engine) Return(ctx context.Context, attemptID string) (string, error) {
 
 // ---------------- Expiry (03 §3.10) ----------------
 
+// debitCheck is how often the provider is asked about a mandate debit it is still processing.
+const debitCheck = 6 * time.Hour
+
 // expiryStatuses are the payment states the expiry job looks at.
 var expiryStatuses = []string{string(sm.PaymentCreated), string(sm.PaymentRequiresReview), string(sm.PaymentRequiresCustomerAction),
 	string(sm.PaymentProcessing), string(sm.PaymentAuthorized)}
@@ -624,11 +627,21 @@ func (e *Engine) ExpirePayment(ctx context.Context, s db.Scope, id string) error
 				return err
 			}
 		case sm.PaymentRequiresCustomerAction, sm.PaymentProcessing:
+			a := find(atts, p.CurrentAttemptID)
 			if now.Before(p.ExpiresAt) {
 				at(p.ExpiresAt)
+				if p.MandateRole == "execution" {
+					// A debit can take days: keep asking, in case its webhook is lost.
+					at(minTime(p.ExpiresAt, now.Add(debitCheck)))
+					if a != nil && a.Status == sdk.AttemptProcessing && a.NextStatusCheckAt == nil {
+						a.NextStatusCheckAt = &now
+						if err := saveAttempt(ctx, tx, a); err != nil {
+							return err
+						}
+					}
+				}
 				break
 			}
-			a := find(atts, p.CurrentAttemptID)
 			if a == nil || others {
 				// The outcome is unknown: expiry must wait for the inquiry schedule (REQ-SM-001).
 				at(now.Add(10 * time.Minute))

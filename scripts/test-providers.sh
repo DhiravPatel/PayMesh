@@ -58,9 +58,9 @@ check() { # provider, its secret key
     return
   fi
   ran=1
-  tests='^(TestLive|TestLiveCharge|TestLiveDisputes)$'
+  tests='^(TestLive|TestLiveCharge|TestLiveDisputes|TestLiveMandates)$'
   eval "paid=\${PAYMESH_$(echo "$1" | tr a-z A-Z)_PAID_AMOUNT:-}"
-  [ -n "$paid" ] && tests='^(TestLive|TestLiveCharge|TestLiveDisputes|TestLivePaid)$'
+  [ -n "$paid" ] && tests='^(TestLive|TestLiveCharge|TestLiveDisputes|TestLiveMandates|TestLivePaid)$'
   if out=$(go test "./adapters/$1" -count=1 -v -run "$tests" 2>&1); then
     echo "PASSED   $1"
   else

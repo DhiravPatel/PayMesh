@@ -77,6 +77,7 @@ var (
 	_ sdk.SettlementReporter = (*Adapter)(nil)
 	_ sdk.HealthProber       = (*Adapter)(nil)
 	_ sdk.MethodRemover      = (*Adapter)(nil)
+	_ sdk.MandateProvider    = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -104,6 +105,7 @@ func (a *Adapter) Capabilities(_ context.Context, _ sdk.Connection) (sdk.Capabil
 			{Type: sdk.MethodInternationalAPM, Flows: apmFlows, Verified: sdk.MaturityExperimental},
 		},
 		Currencies: append([]string(nil), currencies...),
+		Mandates:   mandateCaps(),
 		Payment: sdk.PaymentCaps{
 			ManualCapture: true, PartialCapture: true, MultipleCapture: false, Void: true,
 			CancelPending: true, ThreeDS: true, SaveMethod: true,
@@ -117,7 +119,7 @@ func (a *Adapter) Capabilities(_ context.Context, _ sdk.Connection) (sdk.Capabil
 		},
 		Idempotency: sdk.IdempotencyCaps{
 			CreatePayment: sdk.IdempotencyStrong, CreateRefund: sdk.IdempotencyStrong,
-			Capture: sdk.IdempotencyStrong, Void: sdk.IdempotencyStrong,
+			Capture: sdk.IdempotencyStrong, Void: sdk.IdempotencyStrong, Mandate: sdk.IdempotencyStrong,
 			KeyHeader: "Idempotency-Key", KeyMaxLen: idempotencyKeyMaxLen, KeyValidity: 24 * time.Hour,
 		},
 		Status: sdk.StatusCaps{

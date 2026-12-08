@@ -1,7 +1,7 @@
 code: razorpay
 display_name: Razorpay
-version: 0.3.0
-contract: "2.5"
+version: 0.4.0
+contract: "2.6"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a Razorpay test account.
 maturity: experimental
@@ -41,6 +41,11 @@ settings_schema:
     checkout_name:
       type: string
       description: Business name shown in Razorpay Checkout. Razorpay expects one; set it before going live.
+    mandate_debit_limit:
+      type: string
+      pattern: "^[0-9]{1,7}$"
+      default: "15000"
+      description: Largest recurring debit, in rupees, that your business category may take without the customer's approval (RBI and NPCI rules). PayMesh refuses larger debits.
 rate_limits:
   # Conservative defaults; Razorpay does not publish per-endpoint limits [Unverified].
   create_payment: { rps: 20, burst: 40 }
@@ -50,6 +55,10 @@ rate_limits:
   capture: { rps: 10, burst: 20 }
   list_transactions: { rps: 2, burst: 4 }
   list_disputes: { rps: 1, burst: 4 }
+  create_mandate: { rps: 10, burst: 20 }
+  get_mandate: { rps: 10, burst: 20 }
+  execute_mandate: { rps: 10, burst: 20 }
+  revoke_mandate: { rps: 5, burst: 10 }
 deadlines:
   create_payment: 10s
   get_payment: 5s
@@ -57,6 +66,8 @@ deadlines:
   get_refund: 5s
   capture: 10s
   validate_credentials: 10s
+  mandate_create: 15s
+  mandate_revoke: 15s
   get_dispute: 20s
   list_disputes: 30s
   accept_dispute: 30s

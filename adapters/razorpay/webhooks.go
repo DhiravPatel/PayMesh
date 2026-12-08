@@ -22,6 +22,7 @@ var subscribedEvents = []string{
 	"refund.created", "refund.processed", "refund.failed", "refund.speed_changed",
 	"payment.dispute.created", "payment.dispute.under_review", "payment.dispute.action_required",
 	"payment.dispute.won", "payment.dispute.lost", "payment.dispute.closed",
+	"token.confirmed", "token.rejected", "token.paused", "token.cancelled",
 }
 
 // autoRefundDelay tells the two kinds of auto-refund apart. Razorpay refunds a second payment
@@ -90,7 +91,23 @@ type webhookEvent struct {
 		Dispute *struct {
 			Entity dispute `json:"entity"`
 		} `json:"dispute"`
+		Token *struct {
+			Entity token `json:"entity"`
+		} `json:"token"`
 	} `json:"payload"`
+}
+
+// registration returns the mandate reference when the event is about a registration payment.
+func (ev *webhookEvent) registration() string {
+	if o := ev.Payload.Order; o != nil && isRegistration(o.Entity.Receipt) {
+		return o.Entity.Receipt
+	}
+	if p := ev.Payload.Payment; p != nil {
+		if ref := notesMap(p.Entity.Notes)[noteRef]; isRegistration(ref) {
+			return ref
+		}
+	}
+	return ""
 }
 
 // ParseWebhook maps a verified Razorpay webhook. Unknown events are ignored, never errors.
@@ -106,7 +123,26 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 	if at.IsZero() {
 		at = conn.Now()
 	}
+	if ref := ev.registration(); ref != "" {
+		// Only the payment itself matters: refunding the ₹1 does not end the mandate.
+		if ev.Payload.Refund == nil && ev.Payload.Dispute == nil && ev.Payload.Payment != nil {
+			if obs, paid := registered(ev.Payload.Payment.Entity, sdk.SourceWebhook, at); paid {
+				return []sdk.Observation{{Kind: sdk.ObsMandate, EventType: ev.Event, Mandate: &obs, MandateRef: &sdk.MandateRef{ProviderReference: ref}}}, nil
+			}
+		}
+		return []sdk.Observation{{EventType: ev.Event, Ignored: true}}, nil
+	}
 	switch ev.Event {
+	case "token.confirmed", "token.rejected", "token.paused", "token.cancelled":
+		if ev.Payload.Token == nil || ev.Payload.Token.Entity.ID == "" {
+			return nil, fmt.Errorf("razorpay webhook: %s without token entity", ev.Event)
+		}
+		// The event is the fact: a token entity can lack recurring_details.
+		t := ev.Payload.Token.Entity
+		obs := t.observation(sdk.SourceWebhook, at)
+		obs.State, _ = tokenStatusMap.Lookup(strings.TrimPrefix(ev.Event, "token."))
+		return []sdk.Observation{{Kind: sdk.ObsMandate, EventType: ev.Event, Mandate: &obs, MandateRef: &sdk.MandateRef{ProviderMandateID: t.ID}}}, nil
+
 	case "payment.authorized", "payment.captured", "payment.failed":
 		if ev.Payload.Payment == nil || ev.Payload.Payment.Entity.ID == "" {
 			return nil, fmt.Errorf("razorpay webhook: %s without payment entity", ev.Event)

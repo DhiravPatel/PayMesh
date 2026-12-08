@@ -376,6 +376,9 @@ func (a *Adapter) GetPayment(ctx context.Context, conn sdk.Connection, ref sdk.P
 	if err != nil {
 		return sdk.PaymentObservation{}, err
 	}
+	if ref.Mandate != nil {
+		return debitObservation(o, payments, now), nil
+	}
 	obs := orderObservation(o, payments, sdk.SourceStatusInquiry, now)
 	if orderID == "" && o.Status == "created" && len(payments) == 0 {
 		// The create response was lost, so nobody saw the next action. The order is still

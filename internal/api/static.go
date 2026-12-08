@@ -35,6 +35,15 @@ func (s *Server) staticRoutes(m httpx.Mux) {
 	m.Handle("GET /checkout/v1/checkout.js", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveCheckoutJS(w, r, co)
 	}))
+	// The script of the hosted provider page (internal/checkout/provider.go), same origin only.
+	m.Handle("GET /checkout/v1/provider.js", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sf, err := co.file("provider.js")
+		if err != nil {
+			notBuilt(w, "provider.js")
+			return
+		}
+		serveStatic(w, r, "provider.js", sf, "no-cache")
+	}))
 }
 
 // staticFS serves files of an fs.FS with strong ETags computed once per file (embedded files

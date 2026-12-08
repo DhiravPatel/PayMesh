@@ -605,6 +605,8 @@ type Object struct {
 	Metadata            map[string]string `json:"metadata"`
 	Attempts            []AttemptObject   `json:"attempts,omitempty"`
 	Refunds             []RefundObject    `json:"refunds,omitempty"`
+
+	CurrentAttemptID string `json:"-"` // for the hosted pages
 }
 
 // riskSummary keeps only non-sensitive risk fields in API output.

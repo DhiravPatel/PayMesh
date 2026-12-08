@@ -65,6 +65,7 @@ var (
 	_ sdk.TransactionLister  = (*Adapter)(nil)
 	_ sdk.SettlementReporter = (*Adapter)(nil)
 	_ sdk.HealthProber       = (*Adapter)(nil)
+	_ sdk.MandateProvider    = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -127,6 +128,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			CreatePayment: create,
 			CreateRefund:  sdk.IdempotencyWeak, // receipt + X-Refund-Idempotency (see README)
 			Capture:       sdk.IdempotencyWeak, // a second capture is rejected ("already captured")
+			Mandate:       sdk.IdempotencyNone, // a lost set-up or debit is resolved by inquiry
 		},
 		Status: sdk.StatusCaps{
 			ByProviderReference: true, // GET /v1/orders?receipt= [Verified 2026-12]
@@ -135,6 +137,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			ConsistentRead:      false,
 			RefundStatus:        true,
 		},
+		Mandates:   mandateCaps(conn),
 		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
 		Disputes: &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true, List: true, Rules: &sdk.EvidenceRules{
 			FileTypes: evidenceFileTypes, FileRequired: true, MaxText: 1000}},

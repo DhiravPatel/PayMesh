@@ -572,6 +572,9 @@ func (e *Engine) sendRefund(ctx context.Context, s db.Scope, id string) error {
 			IdempotencyKey: op.IdempotencyKey, Payment: refundRef(att, r.DuplicatePaymentID), Amount: sdk.Money{Amount: r.Amount, Currency: r.Currency},
 			PaymentAmount: sdk.Money{Amount: att.Amount, Currency: att.Currency}, Reason: r.Reason, Speed: r.SpeedRequested,
 			Deadline: now.Add(deadline)}
+		if err := mandateOf(ctx, tx, att, &req.Payment); err != nil {
+			return err
+		}
 		if err := markSent(ctx, tx, op, now); err != nil {
 			return err
 		}
@@ -873,7 +876,7 @@ func (e *Engine) inquireRefund(ctx context.Context, s db.Scope, id string) error
 		}
 		ref = sdk.RefundRef{RefundID: r.ID, ProviderReference: r.ProviderReference, ProviderRefundID: r.ProviderRefundID, Payment: refundRef(att, r.DuplicatePaymentID)}
 		connID, status = r.ConnectionID, r.Status
-		return nil
+		return mandateOf(ctx, tx, att, &ref.Payment)
 	})
 	if err != nil {
 		return err

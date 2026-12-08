@@ -6,6 +6,9 @@ export const nav = {
   assign(url: string): void {
     window.location.assign(url);
   },
+  replace(url: string): void {
+    window.location.replace(url);
+  },
   submit(form: HTMLFormElement): void {
     form.submit();
   },

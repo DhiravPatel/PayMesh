@@ -109,6 +109,9 @@ func paymentTxn(o order, p payment) sdk.TxnRecord {
 	if st == sdk.AttemptSucceeded {
 		rec.Net = p.Amount - rec.Fee - rec.Tax
 	}
+	if isRegistration(o.Receipt) {
+		rec.Kind = sdk.TxnAdjustment // the ₹1 of a mandate registration is no PayMesh payment
+	}
 	return rec
 }
 
@@ -262,6 +265,9 @@ func (a *Adapter) ListSettlementItems(ctx context.Context, conn sdk.Connection, 
 			Amount: sdk.Money{Amount: it.Amount, Currency: it.Currency},
 			Fee:    it.Fee - it.Tax, Tax: it.Tax, Net: it.Credit - it.Debit,
 			StatusRaw: it.Type, OccurredAt: unixTime(it.CreatedAt), SettledAt: unixTime(it.SettledAt),
+		}
+		if kind == sdk.TxnPayment && isRegistration(it.OrderReceipt) {
+			rec.Kind, kind = sdk.TxnAdjustment, sdk.TxnAdjustment
 		}
 		switch kind {
 		case sdk.TxnPayment:

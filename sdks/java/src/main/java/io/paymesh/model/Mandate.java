@@ -17,6 +17,10 @@ public class Mandate extends ApiResource {
   private String endAt;
   private String providerMandateId;
   private NextAction nextAction;
+  private String checkoutUrl;
+  private String revokeRequestedAt;
+  private String failureCode;
+  private String failureMessage;
   private String createdAt;
   private boolean livemode;
 
@@ -78,6 +82,24 @@ public class Mandate extends ApiResource {
 
   public NextAction getNextAction() {
     return nextAction;
+  }
+
+  /** Page where the customer approves the mandate. */
+  public String getCheckoutUrl() {
+    return checkoutUrl;
+  }
+
+  /** Set while the provider has not confirmed a revocation yet. */
+  public String getRevokeRequestedAt() {
+    return revokeRequestedAt;
+  }
+
+  public String getFailureCode() {
+    return failureCode;
+  }
+
+  public String getFailureMessage() {
+    return failureMessage;
   }
 
   public String getCreatedAt() {
