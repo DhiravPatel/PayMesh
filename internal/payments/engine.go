@@ -116,7 +116,7 @@ func (e *Engine) Render(p *Payment, vpaMasked string, attempts []*Attempt, refun
 		AmountRefundPending: p.AmountRefundPending, RefundStatus: sm.RefundStatusOf(p.AmountRefunded, p.AmountCaptured),
 		FailureCode: p.FailureCode, FailureMessage: p.FailureMessage, CancellationReason: p.CancellationReason,
 		CustomerID: p.CustomerID, MandateID: p.MandateID, CheckoutSessionID: p.CheckoutSessionID, Description: p.Description,
-		ReturnURL: p.ReturnURL, DuplicateDetected: p.DuplicateDetected, ExpiredUnconfirmed: p.ExpiredWithoutConfirmation,
+		ReturnURL: p.ReturnURL, DuplicateDetected: p.DuplicateDetected, CaptureFailed: p.CaptureFailedAt != nil, ExpiredUnconfirmed: p.ExpiredWithoutConfirmation,
 		Risk: riskSummary(p.Risk), ExpiresAt: stamp.At(p.ExpiresAt), CreatedAt: stamp.At(p.CreatedAt), UpdatedAt: stamp.At(p.UpdatedAt),
 		Livemode: p.Environment == "live", Metadata: p.Metadata}
 	if o.Metadata == nil {

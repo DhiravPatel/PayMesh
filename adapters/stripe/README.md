@@ -16,6 +16,7 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 | iDEAL, Bancontact, SEPA Direct Debit, EPS, P24, BLIK, Alipay | Yes, through Stripe.js |
 | Manual capture, partial capture, void | Cards and wallets only. One capture per payment; the rest is released |
 | Refunds | Full, partial and several per payment |
+| Cancel before the customer paid | Yes: the Checkout Session is expired, or the PaymentIntent cancelled |
 | 3-D Secure on request | Cards: `request_three_d_secure=any` |
 | Disputes | Read from webhooks; answer them in the Stripe Dashboard |
 | Transactions and payouts | Yes; payout items only for automatic payouts |

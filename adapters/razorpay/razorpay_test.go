@@ -468,6 +468,18 @@ func TestGetPaymentPrecedenceAndDuplicates(t *testing.T) {
 	if obs.State != sdk.AttemptSucceeded || obs.ProviderPaymentID != "pay_ok" || len(obs.DuplicateProviderPayments) != 1 || obs.DuplicateProviderPayments[0] != "pay_dup" {
 		t.Fatalf("obs = %+v", obs)
 	}
+	// Razorpay lists the newest first: the first payment stays the order's. A refunded extra payment is settled.
+	ps = testkit.NewProviderServer(t)
+	ps.Handle("GET", "/v1/orders/order_X1", testkit.JSON(200, orderJSON("order_X1", "paid")))
+	ps.Handle("GET", "/v1/orders/order_X1/payments", testkit.JSON(200, list(
+		paymentJSON("pay_back", "refunded", map[string]any{"created_at": 1764842470}),
+		paymentJSON("pay_dup", "captured", map[string]any{"created_at": 1764842460}),
+		paymentJSON("pay_ok", "captured", map[string]any{"created_at": 1764842450}),
+	)))
+	obs, err = New().GetPayment(context.Background(), newConn(ps, nil), sdk.PaymentRef{ProviderOrderID: "order_X1"})
+	if err != nil || obs.ProviderPaymentID != "pay_ok" || len(obs.DuplicateProviderPayments) != 1 || obs.DuplicateProviderPayments[0] != "pay_dup" {
+		t.Fatalf("newest first: %+v %v", obs, err)
+	}
 	// Latest failed payment wins when nothing succeeded or authorized.
 	ps2 := testkit.NewProviderServer(t)
 	ps2.Handle("GET", "/v1/orders/order_X1", testkit.JSON(200, orderJSON("order_X1", "attempted")))

@@ -139,6 +139,10 @@
         "provider_refund_id": {
           "type": "string"
         },
+        "provider_payment_id": {
+          "type": "string",
+          "description": "Set when the refund returns a duplicate charge. Such a refund does not change the payment's refunded amounts."
+        },
         "speed_requested": {
           "type": "string",
           "enum": [

@@ -28,6 +28,7 @@ Idempotency-Key: 5b0e...
 | `reason` | no | `requested_by_customer`, `duplicate`, `fraudulent`, `order_cancelled`, `other` |
 | `speed` | no | `normal` or `instant` (only if the connection declares `refund.instant`; providers may charge) **[Unverified per provider]** |
 | `refund_reference` | no | Your reference, unique per tenant |
+| `provider_payment_id` | no | Refund a duplicate charge instead of the payment, see [below](#duplicate-charges) |
 | `metadata` | no | |
 
 Response `201`:
@@ -119,9 +120,24 @@ refunds are separate objects.
 | [`refund_window_expired`](../reference/errors/refund_window_expired.md) | 422 | Provider window passed (for example 180 days; per adapter configuration **[Unverified per provider]**); pay the customer back off-platform |
 | [`capability_not_supported`](../reference/errors/capability_not_supported.md) | 422 | Partial or multiple partial refunds not supported by the provider |
 
+## Duplicate charges
+
+When a customer was charged twice, you get `payment.duplicate_detected`. The duplicate is either a
+second attempt (`duplicate_capture: true`) or a second payment of the same provider order
+(`duplicate_provider_payment_ids` on the attempt). To return it, send its provider payment ID:
+
+```json
+{ "payment_id": "pay_...", "provider_payment_id": "pay_LateOne", "reason": "duplicate" }
+```
+
+This does not change the payment's `amount_refunded`, and the payment itself stays refundable. For a
+second payment of the same order the connection must declare `refund.by_payment` (Razorpay and the
+sandbox); otherwise the answer is `capability_not_supported` and you refund it in the provider's
+dashboard.
+
 ## Automatic refunds
 
-- Duplicate captures (two attempts succeeded) are refunded automatically only if the tenant
+- [Duplicate charges](#duplicate-charges) are refunded automatically only if the tenant
   setting `auto_refund_duplicates` is on (default off); such refunds have
   `origin: "duplicate_auto"`.
 - Provider auto-refunds (for example of late UPI successes, where offered) are ingested with

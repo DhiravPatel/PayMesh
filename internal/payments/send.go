@@ -181,14 +181,22 @@ func (e *Engine) call(ctx context.Context, pr *prepared) (obs sdk.PaymentObserva
 }
 
 // sendOnce sends one attempt; it returns the next attempt to send after a failover.
+//
+// Before a second or later attempt is sent, the provider pages of the declined ones are closed, so
+// that the customer cannot pay both. An attempt whose payment was paid or ended meanwhile is not
+// sent at all.
 func (e *Engine) sendOnce(ctx context.Context, s db.Scope, attemptID string) (string, error) {
+	return e.sendAttempt(ctx, s, attemptID, false)
+}
+
+func (e *Engine) sendAttempt(ctx context.Context, s db.Scope, attemptID string, closed bool) (string, error) {
 	t, err := e.Tenants.Get(ctx, s.TenantID)
 	if err != nil {
 		return "", err
 	}
 	var pr *prepared
 	var prepFailed bool
-	var nextAfterFailure string
+	var nextAfterFailure, closeFirst string
 	err = e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 		a, err := loadAttempt(ctx, tx, s, attemptID)
 		if err != nil {
@@ -206,6 +214,24 @@ func (e *Engine) sendOnce(ctx context.Context, s db.Scope, attemptID string) (st
 		}
 		op, err := latestOp(ctx, tx, s, a.ID, opPaymentCreate, opMandateExecute)
 		if err != nil || op == nil || op.Status != opPending {
+			return err
+		}
+		if a.Sequence > 1 && !closed && !settledPayment(p) {
+			closeFirst = p.ID
+			return nil
+		}
+		if settledPayment(p) {
+			e.Log.Info("attempt not sent: its payment is settled", "payment_id", p.ID, "attempt_id", a.ID, "status", p.Status)
+			if err := finishOp(ctx, tx, op, opFailed, sdk.ReachNo, "payment already settled", nil, e.now()); err != nil {
+				return err
+			}
+			atts, err := loadAttempts(ctx, tx, s, p.ID)
+			if err != nil {
+				return err
+			}
+			_, err = e.apply(ctx, tx, t, p, atts, find(atts, a.ID), applyInput{Source: sdk.SourceSyncResponse,
+				Res: failover.Result{State: sdk.AttemptFailed, Reach: sdk.ReachNo,
+					Failure: sdk.NewFailure(sdk.FailCancelled, "", "not sent: the payment was already settled")}})
 			return err
 		}
 		prep, err := e.prepare(ctx, tx, t, p, a, op)
@@ -247,6 +273,12 @@ func (e *Engine) sendOnce(ctx context.Context, s db.Scope, attemptID string) (st
 	})
 	if err != nil {
 		return "", err
+	}
+	if closeFirst != "" {
+		if err := e.CloseDeclined(ctx, s, closeFirst); err != nil {
+			e.Log.Warn("earlier attempts not closed at the provider", "payment_id", closeFirst, "error", err)
+		}
+		return e.sendAttempt(ctx, s, attemptID, true)
 	}
 	if prepFailed { // the failover procedure already ran
 		return nextAfterFailure, nil

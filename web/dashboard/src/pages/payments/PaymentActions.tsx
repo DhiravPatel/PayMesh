@@ -30,6 +30,25 @@ export function refundableAmount(p: Payment): number {
   return Math.max(0, p.amount_captured - p.amount_refunded - p.amount_refund_pending);
 }
 
+/** One charge a refund can return: the payment itself, or a duplicate charge by its provider id. */
+export interface Charge {
+  id: string;
+  refundable: number;
+}
+
+/** Duplicate charges of a payment the customer paid twice, with what is left to refund on each. */
+export function duplicateCharges(p: Payment): Charge[] {
+  return (p.attempts ?? [])
+    .filter((a) => a.status === 'succeeded')
+    .flatMap((a) => [...(a.duplicate_capture && a.provider_payment_id ? [a.provider_payment_id] : []), ...(a.duplicate_provider_payment_ids ?? [])])
+    .map((id) => {
+      const refunded = (p.refunds ?? [])
+        .filter((r) => r.provider_payment_id === id && r.status !== 'failed' && r.status !== 'cancelled')
+        .reduce((sum, r) => sum + r.amount, 0);
+      return { id, refundable: Math.max(0, p.amount - refunded) };
+    });
+}
+
 const CANCELLABLE = new Set(['created', 'requires_review', 'requires_customer_action', 'authorized']);
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'expired']);
 
@@ -38,7 +57,7 @@ export function PaymentActions({ payment }: { payment: Payment }) {
   const [open, setOpen] = useState<null | 'refund' | 'capture' | 'cancel' | 'approve' | 'reject'>(null);
   const canRefund = useCan('refunds:create');
   const invalidate = [['payments'], ['refunds']];
-  const refundable = refundableAmount(payment);
+  const refundable = refundableAmount(payment) + duplicateCharges(payment).reduce((sum, c) => sum + c.refundable, 0);
   const fmt = (v: number) => formatMoney(v, payment.currency);
 
   const sync = useApiMutation({
@@ -198,7 +217,9 @@ export function PaymentActions({ payment }: { payment: Payment }) {
 
 /** Two-step refund: enter amount/reason, then confirm the exact effect. */
 export function RefundDialog({ open, onClose, payment }: { open: boolean; onClose: () => void; payment: Payment }) {
-  const refundable = refundableAmount(payment);
+  const duplicates = duplicateCharges(payment);
+  const [charge, setCharge] = useState('');
+  const refundable = charge ? (duplicates.find((c) => c.id === charge)?.refundable ?? 0) : refundableAmount(payment);
   const conns = useConnections();
   const [step, setStep] = useState<'form' | 'confirm'>('form');
   const [amountInput, setAmountInput] = useState(minorToDecimalString(refundable, payment.currency));
@@ -231,6 +252,8 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
 
   const close = () => {
     setStep('form');
+    setCharge('');
+    setReason('requested_by_customer');
     setError(null);
     onClose();
   };
@@ -238,7 +261,12 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
   const submit = async () => {
     setError(null);
     try {
-      await refund.mutateAsync({ amount: amount!, reason: reason as CreateRefundRequest['reason'], speed });
+      await refund.mutateAsync({
+        amount: amount!,
+        reason: reason as CreateRefundRequest['reason'],
+        speed,
+        ...(charge ? { provider_payment_id: charge } : {}),
+      });
       close();
     } catch (e) {
       setError(describeError(e));
@@ -274,6 +302,20 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
     >
       {step === 'form' ? (
         <div className="form">
+          {duplicates.length > 0 && (
+            <SelectField
+              label="Charge to refund"
+              value={charge}
+              onChange={(e) => {
+                setCharge(e.target.value);
+                setReason(e.target.value ? 'duplicate' : 'requested_by_customer');
+              }}
+              options={[
+                { value: '', label: 'The payment' },
+                ...duplicates.map((c) => ({ value: c.id, label: `Duplicate charge ${c.id} (${fmt(c.refundable)} refundable)` })),
+              ]}
+            />
+          )}
           <p>
             Captured {fmt(payment.amount_captured)} · refunded {fmt(payment.amount_refunded)} · pending{' '}
             {fmt(payment.amount_refund_pending)} · <strong>refundable {fmt(refundable)}</strong>
@@ -300,7 +342,8 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
       ) : (
         <div className="confirm__effect">
           <p>
-            <strong>{fmt(amount!)}</strong> will be refunded to the customer for payment <strong>{payment.id}</strong> (order{' '}
+            <strong>{fmt(amount!)}</strong> will be refunded to the customer for {charge ? `duplicate charge ${charge} of ` : ''}payment{' '}
+            <strong>{payment.id}</strong> (order{' '}
             {payment.order_id}) through <strong>{payment.connection_id ? conns.name(payment.connection_id) : payment.provider}</strong>
             {speed === 'instant' ? ' as an instant refund' : ''}.
           </p>

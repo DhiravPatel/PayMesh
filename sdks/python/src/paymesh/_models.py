@@ -276,6 +276,8 @@ class PaymentAttempt(PayMeshObject):
     reattempt_reason: Optional[str]
     provider_payment_id: Optional[str]
     provider_order_id: Optional[str]
+    duplicate_capture: Optional[bool]
+    duplicate_provider_payment_ids: Optional[List[str]]
     provider_reference: Optional[str]
     rrn: Optional[str]
     utr: Optional[str]
@@ -295,6 +297,7 @@ class Refund(PayMeshObject):
     status: str
     provider: Optional[str]
     provider_refund_id: Optional[str]
+    provider_payment_id: Optional[str]
     speed_requested: Optional[str]
     speed_processed: Optional[str]
     arn: Optional[str]
@@ -331,6 +334,8 @@ class Payment(PayMeshObject):
     amount_refund_pending: int
     refund_status: str
     late_success: bool
+    capture_failed: Optional[bool]
+    duplicate_detected: Optional[bool]
     failure_code: Optional[str]
     failure_message: Optional[str]
     customer_id: Optional[str]

@@ -569,6 +569,11 @@ type PaymentObservation struct {
 	// DuplicateProviderPayments lists additional provider payment IDs seen for the same
 	// reference (provider-side duplicate capture).
 	DuplicateProviderPayments []string
+	// CaptureFailed reports that a capture the provider had accepted did not go through after
+	// all, so the money will not arrive (contract 2.3). State is then AttemptAuthorized and
+	// Failure says why. ObservedAt must be the provider's event time: an older success that is
+	// delivered later does not undo it.
+	CaptureFailed bool
 }
 
 // FailureCode is a normalized payment failure code (04 §4.12).

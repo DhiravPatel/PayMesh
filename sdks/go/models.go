@@ -326,19 +326,22 @@ type Payment struct {
 	AmountRefundPending int64               `json:"amount_refund_pending"`
 	RefundStatus        RefundStatusSummary `json:"refund_status,omitempty"`
 	LateSuccess         bool                `json:"late_success"`
-	FailureCode         string              `json:"failure_code,omitempty"`
-	FailureMessage      string              `json:"failure_message,omitempty"`
-	CustomerID          string              `json:"customer_id,omitempty"`
-	MandateID           string              `json:"mandate_id,omitempty"`
-	CheckoutSessionID   string              `json:"checkout_session_id,omitempty"`
-	Description         string              `json:"description,omitempty"`
-	ReturnURL           string              `json:"return_url,omitempty"`
-	Simulated           bool                `json:"simulated,omitempty"`
-	ExpiresAt           *time.Time          `json:"expires_at,omitempty"`
-	CreatedAt           time.Time           `json:"created_at"`
-	UpdatedAt           time.Time           `json:"updated_at"`
-	Livemode            bool                `json:"livemode"`
-	Metadata            map[string]string   `json:"metadata,omitempty"`
+	// CaptureFailed: the provider took back a capture, so the money did not arrive.
+	CaptureFailed     bool              `json:"capture_failed,omitempty"`
+	DuplicateDetected bool              `json:"duplicate_detected,omitempty"`
+	FailureCode       string            `json:"failure_code,omitempty"`
+	FailureMessage    string            `json:"failure_message,omitempty"`
+	CustomerID        string            `json:"customer_id,omitempty"`
+	MandateID         string            `json:"mandate_id,omitempty"`
+	CheckoutSessionID string            `json:"checkout_session_id,omitempty"`
+	Description       string            `json:"description,omitempty"`
+	ReturnURL         string            `json:"return_url,omitempty"`
+	Simulated         bool              `json:"simulated,omitempty"`
+	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
+	CreatedAt         time.Time         `json:"created_at"`
+	UpdatedAt         time.Time         `json:"updated_at"`
+	Livemode          bool              `json:"livemode"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
 	// Attempts is populated with expand[]=attempts.
 	Attempts []PaymentAttempt `json:"attempts,omitempty"`
 	// Refunds is populated with expand[]=refunds.
@@ -362,16 +365,19 @@ type PaymentAttempt struct {
 	ThreeDSRequested bool `json:"three_ds_requested,omitempty"`
 	// ReattemptReason is set on a same-connection re-attempt that is not a failover
 	// (authentication_required: re-attempted with 3-D Secure).
-	ReattemptReason   string     `json:"reattempt_reason,omitempty"`
-	ProviderPaymentID string     `json:"provider_payment_id,omitempty"`
-	ProviderOrderID   string     `json:"provider_order_id,omitempty"`
-	ProviderReference string     `json:"provider_reference,omitempty"`
-	RRN               string     `json:"rrn,omitempty"`
-	UTR               string     `json:"utr,omitempty"`
-	ARN               string     `json:"arn,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	RequestSentAt     *time.Time `json:"request_sent_at,omitempty"`
-	CompletedAt       *time.Time `json:"completed_at,omitempty"`
+	ReattemptReason   string `json:"reattempt_reason,omitempty"`
+	ProviderPaymentID string `json:"provider_payment_id,omitempty"`
+	ProviderOrderID   string `json:"provider_order_id,omitempty"`
+	// DuplicateProviderPaymentIDs are further charges of the same provider order.
+	DuplicateProviderPaymentIDs []string   `json:"duplicate_provider_payment_ids,omitempty"`
+	DuplicateCapture            bool       `json:"duplicate_capture,omitempty"`
+	ProviderReference           string     `json:"provider_reference,omitempty"`
+	RRN                         string     `json:"rrn,omitempty"`
+	UTR                         string     `json:"utr,omitempty"`
+	ARN                         string     `json:"arn,omitempty"`
+	CreatedAt                   time.Time  `json:"created_at"`
+	RequestSentAt               *time.Time `json:"request_sent_at,omitempty"`
+	CompletedAt                 *time.Time `json:"completed_at,omitempty"`
 }
 
 // Timeline is the payment timeline (14 §14.2).
@@ -394,27 +400,29 @@ type TimelineEntry struct {
 
 // Refund is a refund object (04 §4.5.1).
 type Refund struct {
-	ID               string            `json:"id"`
-	Object           string            `json:"object"`
-	PaymentID        string            `json:"payment_id"`
-	Amount           int64             `json:"amount"`
-	Currency         string            `json:"currency"`
-	Status           RefundStatus      `json:"status"`
-	Provider         string            `json:"provider,omitempty"`
-	ProviderRefundID string            `json:"provider_refund_id,omitempty"`
-	SpeedRequested   string            `json:"speed_requested,omitempty"`
-	SpeedProcessed   string            `json:"speed_processed,omitempty"`
-	ARN              string            `json:"arn,omitempty"`
-	UTR              string            `json:"utr,omitempty"`
-	RRN              string            `json:"rrn,omitempty"`
-	Reason           string            `json:"reason,omitempty"`
-	RefundReference  string            `json:"refund_reference,omitempty"`
-	FailureCode      string            `json:"failure_code,omitempty"`
-	Origin           string            `json:"origin,omitempty"`
-	Metadata         map[string]string `json:"metadata,omitempty"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
-	Livemode         bool              `json:"livemode"`
+	ID               string       `json:"id"`
+	Object           string       `json:"object"`
+	PaymentID        string       `json:"payment_id"`
+	Amount           int64        `json:"amount"`
+	Currency         string       `json:"currency"`
+	Status           RefundStatus `json:"status"`
+	Provider         string       `json:"provider,omitempty"`
+	ProviderRefundID string       `json:"provider_refund_id,omitempty"`
+	// ProviderPaymentID is set when the refund returns a duplicate charge.
+	ProviderPaymentID string            `json:"provider_payment_id,omitempty"`
+	SpeedRequested    string            `json:"speed_requested,omitempty"`
+	SpeedProcessed    string            `json:"speed_processed,omitempty"`
+	ARN               string            `json:"arn,omitempty"`
+	UTR               string            `json:"utr,omitempty"`
+	RRN               string            `json:"rrn,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	RefundReference   string            `json:"refund_reference,omitempty"`
+	FailureCode       string            `json:"failure_code,omitempty"`
+	Origin            string            `json:"origin,omitempty"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
+	CreatedAt         time.Time         `json:"created_at"`
+	UpdatedAt         time.Time         `json:"updated_at"`
+	Livemode          bool              `json:"livemode"`
 }
 
 // ---- checkout session ----

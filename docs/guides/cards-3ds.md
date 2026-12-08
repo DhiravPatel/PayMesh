@@ -141,6 +141,12 @@ POST /v1/payments
   provider processed it, the worker retries on the same connection (same reference and
   idempotency key) up to 3 times over 10 minutes; `payment.capture_failed` is emitted if it still
   fails.
+- Some providers (Adyen) confirm a capture later, by webhook. If it is refused, you get
+  `payment.capture_failed`, the payment stays `authorized` and you can capture again.
+- A provider can also take back a capture it had confirmed, even days later. You get
+  `payment.capture_failed` and the payment shows `capture_failed: true`. Its status stays
+  `succeeded`, but the money has not arrived: check the provider's dashboard before you ship. If
+  the provider captures again, the field disappears and `payment.succeeded` is sent once more.
 
 ## Card routing
 

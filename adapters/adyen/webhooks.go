@@ -191,11 +191,12 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 		if success {
 			return payment(sdk.AttemptSucceeded, paymentID, nil)
 		}
-		return payment(sdk.AttemptAuthorized, paymentID, sdk.NewFailure(sdk.FailProcessingError, it.EventCode, "capture failed"))
+		return payment(sdk.AttemptAuthorized, paymentID, captureFailure(it))
 	case evCaptureFailed:
-		// The capture was rejected after being accepted: funds were not captured, the payment
-		// is back to authorized (not captured) and needs merchant attention.
-		return payment(sdk.AttemptAuthorized, paymentID, sdk.NewFailure(sdk.FailProcessingError, it.EventCode, "capture failed"))
+		// The capture was rejected after being accepted: the money will not arrive.
+		o := payment(sdk.AttemptAuthorized, paymentID, captureFailure(it))
+		o.Payment.CaptureFailed = true
+		return o
 	case evCancellation:
 		if !success {
 			return ignored
@@ -264,6 +265,18 @@ func captureFromWebhook(conn sdk.Connection, it notificationItem) sdk.CaptureMet
 		return sdk.CaptureManual
 	}
 	return captureFor(conn, it.MerchantReference)
+}
+
+// captureFailure carries Adyen's reason to the merchant: what to do next depends on it.
+func captureFailure(it notificationItem) *sdk.Failure {
+	reason := it.data("refusalReason")
+	if reason == "" {
+		reason = it.Reason
+	}
+	if reason == "" {
+		reason = "capture failed"
+	}
+	return sdk.NewFailure(sdk.FailProcessingError, it.EventCode, sdk.RedactPANs(truncate(reason, 200)))
 }
 
 func refundFailure(it notificationItem) *sdk.Failure {

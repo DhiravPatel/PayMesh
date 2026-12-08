@@ -61,6 +61,9 @@ func (o *Operation) Scope() db.Scope {
 // Read it before markSent.
 func (o *Operation) uncertain() bool { return o.Attempts > 0 && o.Reached == sdk.ReachMaybe }
 
+// open: the provider has the operation and its result is not known yet.
+func (o *Operation) open() bool { return o.Status == opSent || o.Status == opUnknown }
+
 // insertOp writes a pending operation. The provider idempotency key is derived from the
 // operation id when the provider supports keys for this operation.
 func insertOp(ctx context.Context, tx db.Tx, s db.Scope, kind, target, paymentID, connID string, idem sdk.IdempotencyStrength,

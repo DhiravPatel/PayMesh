@@ -244,6 +244,10 @@ export interface PaymentAttempt {
   reattempt_reason?: string;
   provider_payment_id?: string;
   provider_order_id?: string;
+  /** This attempt took the money after another one had. */
+  duplicate_capture?: boolean;
+  /** Further charges of the same provider order. */
+  duplicate_provider_payment_ids?: string[];
   provider_reference?: string;
   rrn?: string;
   utr?: string;
@@ -275,6 +279,9 @@ export interface Payment {
   amount_refund_pending: number;
   refund_status: RefundStatusSummary;
   late_success: boolean;
+  /** The provider took back a capture, so the money did not arrive. */
+  capture_failed?: boolean;
+  duplicate_detected?: boolean;
   failure_code?: string;
   failure_message?: string;
   customer_id?: string;
@@ -429,6 +436,8 @@ export interface Refund {
   status: RefundStatus;
   provider?: string;
   provider_refund_id?: string;
+  /** Set when the refund returns a duplicate charge. */
+  provider_payment_id?: string;
   speed_requested?: RefundSpeed;
   speed_processed?: RefundSpeed;
   arn?: string | null;
@@ -446,6 +455,8 @@ export interface Refund {
 
 export interface RefundCreateParams {
   payment_id: string;
+  /** Refund this duplicate charge instead of the payment itself. */
+  provider_payment_id?: string;
   /** Default: remaining refundable amount. */
   amount?: number;
   reason?: RefundReason;

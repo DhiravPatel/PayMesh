@@ -57,7 +57,9 @@ type RefundCreateParams struct {
 	Params    `json:"-"`
 	PaymentID string `json:"payment_id"`
 	// Amount defaults to the remaining refundable amount.
-	Amount *int64 `json:"amount,omitempty"`
+	// ProviderPaymentID refunds that duplicate charge instead of the payment itself.
+	ProviderPaymentID string `json:"provider_payment_id,omitempty"`
+	Amount            *int64 `json:"amount,omitempty"`
 	// Reason: requested_by_customer, duplicate, fraudulent, order_cancelled, other.
 	Reason string `json:"reason,omitempty"`
 	// Speed: normal or instant.

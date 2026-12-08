@@ -12,6 +12,7 @@ public class Refund extends ApiResource {
   private RefundStatus status;
   private String provider;
   private String providerRefundId;
+  private String providerPaymentId;
   private String speedRequested;
   private String speedProcessed;
   private String arn;
@@ -80,6 +81,11 @@ public class Refund extends ApiResource {
 
   public String getReason() {
     return reason;
+  }
+
+  /** Set when the refund returns a duplicate charge. */
+  public String getProviderPaymentId() {
+    return providerPaymentId;
   }
 
   public String getRefundReference() {

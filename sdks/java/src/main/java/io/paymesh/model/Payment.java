@@ -24,6 +24,8 @@ public class Payment extends ApiResource {
   private long amountRefundPending;
   private String refundStatus;
   private boolean lateSuccess;
+  private boolean captureFailed;
+  private boolean duplicateDetected;
   private String failureCode;
   private String failureMessage;
   private String customerId;
@@ -113,6 +115,15 @@ public class Payment extends ApiResource {
 
   public String getRefundStatus() {
     return refundStatus;
+  }
+
+  /** The provider took back a capture, so the money did not arrive. */
+  public boolean isCaptureFailed() {
+    return captureFailed;
+  }
+
+  public boolean isDuplicateDetected() {
+    return duplicateDetected;
   }
 
   public boolean isLateSuccess() {

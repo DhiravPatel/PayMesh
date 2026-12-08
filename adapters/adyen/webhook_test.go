@@ -197,6 +197,16 @@ func TestParseWebhookPayments(t *testing.T) {
 			t.Fatalf("%s failure %+v", tc.name, o.Payment.Failure)
 		}
 	}
+	// Only CAPTURE_FAILED takes back a confirmed capture; a refused CAPTURE request does not.
+	captureRefused := capture
+	captureRefused.success, captureRefused.reason = "false", "Insufficient balance on payment"
+	if o := parseOne(t, newConn(nil), captureRefused); o.Payment.State != sdk.AttemptAuthorized || o.Payment.CaptureFailed ||
+		o.Payment.Failure.Message != captureRefused.reason {
+		t.Fatalf("refused capture %+v", o.Payment)
+	}
+	if o := parseOne(t, newConn(nil), captureFailed); !o.Payment.CaptureFailed {
+		t.Fatal("CAPTURE_FAILED does not say that the capture was taken back")
+	}
 	if o := parseOne(t, newConn(nil), withMeta); o.Payment.AmountAuthorized != 1130 || o.Payment.MethodDetails.CardLast4 != "1111" {
 		t.Fatalf("amount/details %+v", o.Payment)
 	}

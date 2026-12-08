@@ -291,9 +291,13 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 	}
 	others := false
 	for _, x := range atts {
-		if x.ID != a.ID && uncertain(x.Status) {
-			others = true
+		if x.ID == a.ID || !uncertain(x.Status) {
+			continue
 		}
+		if x.Status == sdk.AttemptInitialized && (in.Res.State == sdk.AttemptSucceeded || in.Res.State == sdk.AttemptAuthorized) {
+			continue // not sent, and not going to be now that the payment is paid (sendAttempt)
+		}
+		others = true
 	}
 	conn, connErr := e.Registry.Get(ctx, p.Scope(), a.ConnectionID)
 	var caps sdk.Capabilities
@@ -317,11 +321,21 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 		}
 	}
 
+	// An older success delivered after the provider took the capture back changes nothing.
+	if in.Source == sdk.SourceWebhook && in.Res.State == sdk.AttemptSucceeded && p.CaptureFailedAt != nil && a.ID == p.CurrentAttemptID &&
+		!in.Obs.ObservedAt.After(*p.CaptureFailedAt) {
+		return out, e.recordObservation(ctx, tx, a, in, false, "older_than_capture_failure")
+	}
+	fresh := newDuplicates(a, &in.Obs)
+
 	dec := sm.ApplyAttempt(a.Status, a.LastObservationSeq, sm.AttemptObservation{State: in.Res.State, Source: in.Source, Sequence: in.Obs.Sequence})
 	if err := e.recordObservation(ctx, tx, a, in, dec.Applied, dec.Reason); err != nil {
 		return out, err
 	}
 	if !dec.Applied {
+		if handled, err := e.captureFailed(ctx, tx, p, a, in); handled || err != nil {
+			return out, err
+		}
 		if dec.Reason == "same_state" {
 			// Same state with new facts (e.g. provider ids, a refreshed next action).
 			before := a.NextAction
@@ -338,6 +352,20 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 			mergeObservation(a, obs)
 			if err := saveAttempt(ctx, tx, a); err != nil {
 				return out, err
+			}
+			c := newChange(p)
+			if in.Source == sdk.SourceWebhook && a.Status == sdk.AttemptSucceeded && a.ID == p.CurrentAttemptID &&
+				p.CaptureFailedAt != nil && in.Obs.ObservedAt.After(*p.CaptureFailedAt) {
+				p.CaptureFailedAt = nil // captured after all: tell the merchant
+				c.event(sm.EvPaymentSucceeded, nil)
+			}
+			if err := e.flagDuplicates(ctx, tx, t, c, a, fresh); err != nil {
+				return out, err
+			}
+			if len(c.events) > 0 {
+				if err := e.commit(ctx, tx, c); err != nil {
+					return out, err
+				}
 			}
 			if saved, err := e.saveMethod(ctx, tx, p, a, in.Obs); err != nil {
 				return out, err
@@ -565,16 +593,11 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 			return out, err
 		}
 	}
-	// A provider-side duplicate capture (two provider payments for one reference, e.g. sandbox
-	// magic 22) is a suspected double charge: flag it and alert the merchant (17 runbook,
-	// payment.duplicate_detected). There is no second PayMesh attempt to refund: refund manual.
-	if len(in.Obs.DuplicateProviderPayments) > 0 && !p.DuplicateDetected &&
-		(a.Status == sdk.AttemptSucceeded || a.Status == sdk.AttemptAuthorized) {
-		p.DuplicateDetected = true
-		e.Log.Warn("provider reported a duplicate capture", "payment_id", p.ID, "attempt_id", a.ID,
-			"duplicates", len(in.Obs.DuplicateProviderPayments))
-		c.event(sm.EvPaymentDuplicate, map[string]any{"attempts": []AttemptObject{a.Object()},
-			"duplicate_provider_payment_ids": in.Obs.DuplicateProviderPayments})
+	if a.Status == sdk.AttemptSucceeded && a.ID == p.CurrentAttemptID {
+		p.CaptureFailedAt = nil // a later capture went through
+	}
+	if err := e.flagDuplicates(ctx, tx, t, c, a, fresh); err != nil {
+		return out, err
 	}
 	return out, e.commit(ctx, tx, c)
 }
@@ -606,15 +629,11 @@ func (e *Engine) onSuccess(ctx context.Context, tx db.Tx, t *tenant.Tenant, c *c
 			c.event(sm.EvPaymentDuplicate, map[string]any{"attempts": []AttemptObject{x.Object(), a.Object()}})
 			e.Log.Warn("duplicate capture detected", "payment_id", p.ID, "first_attempt", x.ID, "duplicate_attempt", a.ID)
 			if t.Settings.AutoRefundDuplicates {
-				rid, err := e.createDuplicateRefund(ctx, tx, p, a)
+				rid, err := e.createDuplicateRefund(ctx, tx, p, a, "")
 				if err != nil {
 					return err
 				}
 				out.RefundID = rid
-				if err := jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobRefundSend, TenantID: p.TenantID, Environment: p.Environment,
-					Payload: map[string]string{"refund_id": rid}, UniqueKey: "refund.send:" + rid}); err != nil {
-					return err
-				}
 			}
 			return nil
 		}

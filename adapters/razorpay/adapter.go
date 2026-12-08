@@ -113,6 +113,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Refund: sdk.RefundCaps{
 			Supported: true, Partial: true, Multiple: true, Instant: true, StatusInquiry: true,
 			OnDisputed: false, // "refund ... blocked due to ongoing dispute investigation" [Verified 2026-12]
+			ByPayment:  true,  // POST /v1/payments/{id}/refund
 			WindowDays: 180,   // normal refunds fail for payments older than 6 months [Verified 2026-12]
 		},
 		Webhooks: sdk.WebhookCaps{

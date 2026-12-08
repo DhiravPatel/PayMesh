@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,9 @@ type Refund struct {
 	UpdatedAt         time.Time
 	CompletedAt       *time.Time
 
+	// DuplicatePaymentID is the duplicate provider payment this refund returns ("": the payment).
+	DuplicatePaymentID string
+
 	Provider string // adapter code (join)
 }
 
@@ -69,7 +73,8 @@ const refundCols = `r.id, r.tenant_id, r.environment, r.payment_id, r.attempt_id
 	coalesce(r.provider_status_raw,''), coalesce(r.speed_requested,''), coalesce(r.speed_processed,''), r.origin, r.reversed,
 	coalesce(r.arn,''), coalesce(r.utr,''), coalesce(r.rrn,''), coalesce(r.failure_code,''), coalesce(r.failure_message,''),
 	r.status_check_count, r.next_status_check_at, r.not_found_count, r.first_not_found_at, r.manual_review, r.metadata, r.version,
-	coalesce(r.created_by,''), r.created_at, r.updated_at, r.completed_at, coalesce(a.adapter_code,'')`
+	coalesce(r.created_by,''), r.created_at, r.updated_at, r.completed_at, coalesce(a.adapter_code,''),
+	coalesce(r.provider_payment_id,'')`
 
 const refundFrom = ` FROM refunds r LEFT JOIN payment_attempts a ON a.id = r.attempt_id `
 
@@ -81,7 +86,7 @@ func scanRefund(row interface{ Scan(...any) error }) (*Refund, error) {
 		&r.Reason, &r.RefundReference, &r.ProviderReference, &r.ProviderRefundID, &r.ProviderStatusRaw, &r.SpeedRequested,
 		&r.SpeedProcessed, &r.Origin, &r.Reversed, &r.ARN, &r.UTR, &r.RRN, &r.FailureCode, &r.FailureMessage,
 		&r.StatusCheckCount, &r.NextStatusCheckAt, &r.NotFoundCount, &r.FirstNotFoundAt, &r.ManualReview, &meta, &r.Version,
-		&r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.CompletedAt, &r.Provider)
+		&r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.CompletedAt, &r.Provider, &r.DuplicatePaymentID)
 	if err != nil {
 		return nil, err
 	}
@@ -137,39 +142,42 @@ func saveRefund(ctx context.Context, tx db.Tx, r *Refund) error {
 
 // RefundObject is the refund representation (04 §4.5.1).
 type RefundObject struct {
-	ID               string            `json:"id"`
-	Object           string            `json:"object"`
-	PaymentID        string            `json:"payment_id"`
-	Amount           int64             `json:"amount"`
-	Currency         string            `json:"currency"`
-	Status           string            `json:"status"`
-	Provider         string            `json:"provider"`
-	ConnectionID     string            `json:"connection_id"`
-	ProviderRefundID string            `json:"provider_refund_id,omitempty"`
-	SpeedRequested   string            `json:"speed_requested,omitempty"`
-	SpeedProcessed   string            `json:"speed_processed,omitempty"`
-	Reason           string            `json:"reason,omitempty"`
-	RefundReference  string            `json:"refund_reference,omitempty"`
-	FailureCode      string            `json:"failure_code,omitempty"`
-	FailureMessage   string            `json:"failure_message,omitempty"`
-	Origin           string            `json:"origin"`
-	Reversed         bool              `json:"reversed,omitempty"`
-	ARN              *string           `json:"arn"`
-	UTR              string            `json:"utr,omitempty"`
-	RRN              string            `json:"rrn,omitempty"`
-	Metadata         map[string]string `json:"metadata"`
-	Livemode         bool              `json:"livemode"`
-	Simulated        bool              `json:"simulated,omitempty"`
-	CreatedAt        stamp.Time        `json:"created_at"`
-	UpdatedAt        stamp.Time        `json:"updated_at"`
-	CompletedAt      *stamp.Time       `json:"completed_at,omitempty"`
+	ID               string `json:"id"`
+	Object           string `json:"object"`
+	PaymentID        string `json:"payment_id"`
+	Amount           int64  `json:"amount"`
+	Currency         string `json:"currency"`
+	Status           string `json:"status"`
+	Provider         string `json:"provider"`
+	ConnectionID     string `json:"connection_id"`
+	ProviderRefundID string `json:"provider_refund_id,omitempty"`
+	// ProviderPaymentID is set when the refund returns a duplicate charge, which is not part of
+	// the payment's amounts.
+	ProviderPaymentID string            `json:"provider_payment_id,omitempty"`
+	SpeedRequested    string            `json:"speed_requested,omitempty"`
+	SpeedProcessed    string            `json:"speed_processed,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	RefundReference   string            `json:"refund_reference,omitempty"`
+	FailureCode       string            `json:"failure_code,omitempty"`
+	FailureMessage    string            `json:"failure_message,omitempty"`
+	Origin            string            `json:"origin"`
+	Reversed          bool              `json:"reversed,omitempty"`
+	ARN               *string           `json:"arn"`
+	UTR               string            `json:"utr,omitempty"`
+	RRN               string            `json:"rrn,omitempty"`
+	Metadata          map[string]string `json:"metadata"`
+	Livemode          bool              `json:"livemode"`
+	Simulated         bool              `json:"simulated,omitempty"`
+	CreatedAt         stamp.Time        `json:"created_at"`
+	UpdatedAt         stamp.Time        `json:"updated_at"`
+	CompletedAt       *stamp.Time       `json:"completed_at,omitempty"`
 }
 
 // Object renders a refund.
 func (r *Refund) Object() RefundObject {
 	o := RefundObject{ID: r.ID, Object: "refund", PaymentID: r.PaymentID, Amount: r.Amount, Currency: r.Currency,
 		Status: string(r.Status), Provider: r.Provider, ConnectionID: r.ConnectionID, ProviderRefundID: r.ProviderRefundID,
-		SpeedRequested: r.SpeedRequested, SpeedProcessed: r.SpeedProcessed, Reason: r.Reason, RefundReference: r.RefundReference,
+		ProviderPaymentID: r.DuplicatePaymentID, SpeedRequested: r.SpeedRequested, SpeedProcessed: r.SpeedProcessed, Reason: r.Reason, RefundReference: r.RefundReference,
 		FailureCode: r.FailureCode, FailureMessage: r.FailureMessage, Origin: r.Origin, Reversed: r.Reversed, UTR: r.UTR, RRN: r.RRN,
 		Metadata: r.Metadata, Livemode: r.Environment == "live", Simulated: r.Provider == "sandbox",
 		CreatedAt: stamp.At(r.CreatedAt), UpdatedAt: stamp.At(r.UpdatedAt), CompletedAt: stamp.Ptr(r.CompletedAt)}
@@ -192,6 +200,9 @@ type RefundParams struct {
 	RefundReference string
 	Metadata        map[string]string
 	IdempotencyKey  string
+	// ProviderPaymentID picks one charge of a payment the customer paid twice: the id of a
+	// duplicate reported in payment.duplicate_detected. Empty refunds the payment itself.
+	ProviderPaymentID string
 	// ActorID is the user or API key creating the refund (refunds.created_by).
 	ActorID string
 	// RefundLimit caps what ActorID may refund over any 24 hours (RefundWindow), per currency
@@ -261,7 +272,11 @@ func (e *Engine) CreateRefund(ctx context.Context, s db.Scope, rp RefundParams) 
 		if err != nil {
 			return err
 		}
-		r, err := e.newRefund(ctx, tx, p, nil, rp, "merchant")
+		att, rp, err := pickCharge(ctx, tx, p, rp)
+		if err != nil {
+			return err
+		}
+		r, err := e.newRefund(ctx, tx, p, att, rp, "merchant")
 		if err != nil {
 			return err
 		}
@@ -280,7 +295,46 @@ func (e *Engine) CreateRefund(ctx context.Context, s db.Scope, rp RefundParams) 
 	return e.GetRefund(ctx, s, refundID)
 }
 
-// newRefund validates and reserves a refund inside the payment-locking transaction.
+// pickCharge resolves RefundParams.ProviderPaymentID to the attempt that took that charge. The
+// payment's own charge is refunded like a request without an id.
+func pickCharge(ctx context.Context, tx db.Tx, p *Payment, rp RefundParams) (*Attempt, RefundParams, error) {
+	if rp.ProviderPaymentID == "" {
+		return nil, rp, nil
+	}
+	atts, err := loadAttempts(ctx, tx, p.Scope(), p.ID)
+	if err != nil {
+		return nil, rp, err
+	}
+	for _, a := range atts {
+		if a.Status != sdk.AttemptSucceeded {
+			continue
+		}
+		if slices.Contains(a.DuplicateIDs, rp.ProviderPaymentID) {
+			return a, rp, nil
+		}
+		if a.ProviderPaymentID == rp.ProviderPaymentID {
+			if !a.DuplicateCapture {
+				rp.ProviderPaymentID = ""
+			}
+			return a, rp, nil
+		}
+	}
+	return nil, rp, apierr.Invalid("provider_payment_id", "payment %s has no captured provider payment %q", p.ID, rp.ProviderPaymentID)
+}
+
+// refundRef is what the provider is told to refund. A duplicate of the same order is named by its
+// own id alone: our reference would lead to the order's first payment.
+func refundRef(a *Attempt, duplicateID string) sdk.PaymentRef {
+	ref := paymentRef(a)
+	if duplicateID != "" && duplicateID != a.ProviderPaymentID {
+		ref.AttemptID, ref.ProviderReference, ref.ProviderPaymentID = "", "", duplicateID
+	}
+	return ref
+}
+
+// newRefund validates and reserves a refund inside the payment-locking transaction. With
+// rp.ProviderPaymentID it refunds that duplicate charge of att; duplicates are outside the
+// payment's own amounts.
 func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attempt, rp RefundParams, origin string) (*Refund, error) {
 	if p.Status != sm.PaymentSucceeded {
 		return nil, apierr.New("payment_not_refundable", "payment %s is %s; only succeeded payments can be refunded", p.ID, p.Status)
@@ -308,23 +362,27 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 	if !caps.Refund.Supported {
 		return nil, apierr.New("capability_not_supported", "connection %s does not support refunds", conn.ID)
 	}
-	captured := att.AmountCaptured
-	if att.DuplicateCapture || captured == 0 {
-		captured = att.Amount
+	dupID := rp.ProviderPaymentID
+	if slices.Contains(att.DuplicateIDs, dupID) && !caps.Refund.ByPayment {
+		return nil, apierr.Param("capability_not_supported", "provider_payment_id",
+			"connection %s refunds orders, not single payments of an order; refund the duplicate in the provider's dashboard", conn.ID)
 	}
-	if !att.DuplicateCapture {
-		captured = p.AmountCaptured
+	duplicate := att.DuplicateCapture || dupID != ""
+	captured := p.AmountCaptured
+	if duplicate {
+		captured = att.Amount
 	}
 	var already int64
 	var activeCount int
 	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount) FILTER (WHERE status NOT IN ('failed','cancelled')),0),
-		count(*) FILTER (WHERE status NOT IN ('failed','cancelled')) FROM refunds WHERE payment_id=$3 AND attempt_id=$1 AND tenant_id=$2`,
-		att.ID, att.TenantID, att.PaymentID).
+		count(*) FILTER (WHERE status NOT IN ('failed','cancelled')) FROM refunds WHERE payment_id=$3 AND attempt_id=$1 AND tenant_id=$2
+		AND ($5 OR coalesce(provider_payment_id,'')=$4)`,
+		att.ID, att.TenantID, att.PaymentID, dupID, att.DuplicateCapture && !slices.Contains(att.DuplicateIDs, dupID)).
 		Scan(&already, &activeCount); err != nil {
 		return nil, err
 	}
 	refundable := captured - already
-	if !att.DuplicateCapture {
+	if !duplicate {
 		refundable = p.AmountCaptured - p.AmountRefunded - p.AmountRefundPending
 	}
 	amount := refundable
@@ -364,28 +422,29 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 	}
 	r := &Refund{ID: ids.New(ids.Refund), TenantID: p.TenantID, Environment: p.Environment, PaymentID: p.ID, AttemptID: att.ID,
 		ConnectionID: conn.ID, Amount: amount, Currency: p.Currency, Status: sdk.RefundPending, Reason: rp.Reason,
-		RefundReference: rp.RefundReference, SpeedRequested: rp.Speed, Origin: origin, Metadata: rp.Metadata, CreatedBy: rp.ActorID}
+		RefundReference: rp.RefundReference, SpeedRequested: rp.Speed, Origin: origin, Metadata: rp.Metadata, CreatedBy: rp.ActorID,
+		DuplicatePaymentID: dupID}
 	if r.SpeedRequested == "" {
 		r.SpeedRequested = "normal"
 	}
 	r.ProviderReference = ProviderReference(r.ID, caps.Payment)
 	meta, _ := json.Marshal(nonNilMap(r.Metadata))
 	if _, err := tx.Exec(ctx, `INSERT INTO refunds (id, tenant_id, environment, payment_id, attempt_id, connection_id, amount, currency, status,
-		reason, refund_reference, provider_reference, speed_requested, origin, metadata, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',NULLIF($9,''),NULLIF($10,''),$11,$12,$13,$14,NULLIF($15,''))`,
+		reason, refund_reference, provider_reference, speed_requested, origin, metadata, created_by, provider_payment_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',NULLIF($9,''),NULLIF($10,''),$11,$12,$13,$14,NULLIF($15,''),NULLIF($16,''))`,
 		r.ID, r.TenantID, r.Environment, r.PaymentID, r.AttemptID, r.ConnectionID, r.Amount, r.Currency, r.Reason,
-		r.RefundReference, r.ProviderReference, r.SpeedRequested, r.Origin, meta, r.CreatedBy); err != nil {
+		r.RefundReference, r.ProviderReference, r.SpeedRequested, r.Origin, meta, r.CreatedBy, dupID); err != nil {
 		if db.IsUniqueViolation(err, "refund_reference") {
 			return nil, apierr.Param("invalid_request", "refund_reference", "refund_reference %q was already used", r.RefundReference)
 		}
 		return nil, err
 	}
-	hash := requestHash(opRefundCreate, r.ProviderReference, r.Amount, r.Currency, att.ProviderPaymentID)
+	hash := requestHash(opRefundCreate, r.ProviderReference, r.Amount, r.Currency, refundRef(att, dupID).ProviderPaymentID)
 	if _, err := insertOp(ctx, tx, p.Scope(), opRefundCreate, r.ID, p.ID, conn.ID, caps.Idempotency.CreateRefund, caps.Idempotency.KeyMaxLen, hash, nil); err != nil {
 		return nil, err
 	}
 	// INV-02: refunded + pending ≤ captured (CHECK on payments enforces it in this transaction).
-	if !att.DuplicateCapture {
+	if !duplicate {
 		p.AmountRefundPending += amount
 		if err := savePayment(ctx, tx, p); err != nil {
 			if db.IsCheckViolation(err) {
@@ -452,16 +511,21 @@ func nonNilMap(m map[string]string) map[string]string {
 	return m
 }
 
-// createDuplicateRefund refunds a duplicate capture (REQ-SM-003, auto_refund_duplicates).
-func (e *Engine) createDuplicateRefund(ctx context.Context, tx db.Tx, p *Payment, dup *Attempt) (string, error) {
+// createDuplicateRefund refunds a duplicate capture (REQ-SM-003, auto_refund_duplicates): the
+// attempt dup or, with dupID, a duplicate provider payment of that attempt. It enqueues the send.
+func (e *Engine) createDuplicateRefund(ctx context.Context, tx db.Tx, p *Payment, dup *Attempt, dupID string) (string, error) {
+	if dupID == "" {
+		dupID = dup.ProviderPaymentID
+	}
 	saved := p.Status
 	p.Status = sm.PaymentSucceeded // the payment is (or is becoming) succeeded with the first attempt
-	r, err := e.newRefund(ctx, tx, p, dup, RefundParams{Reason: "duplicate"}, "duplicate_auto")
+	r, err := e.newRefund(ctx, tx, p, dup, RefundParams{Reason: "duplicate", ProviderPaymentID: dupID}, "duplicate_auto")
 	p.Status = saved
 	if err != nil {
 		return "", err
 	}
-	return r.ID, nil
+	return r.ID, jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobRefundSend, TenantID: p.TenantID, Environment: p.Environment,
+		Payload: map[string]string{"refund_id": r.ID}, UniqueKey: "refund.send:" + r.ID})
 }
 
 // sendRefund dispatches a pending refund.
@@ -505,7 +569,7 @@ func (e *Engine) sendRefund(ctx context.Context, s db.Scope, id string) error {
 		}
 		now := e.now()
 		req = sdk.CreateRefundRequest{OperationID: op.ID, RefundID: r.ID, ProviderReference: r.ProviderReference,
-			IdempotencyKey: op.IdempotencyKey, Payment: paymentRef(att), Amount: sdk.Money{Amount: r.Amount, Currency: r.Currency},
+			IdempotencyKey: op.IdempotencyKey, Payment: refundRef(att, r.DuplicatePaymentID), Amount: sdk.Money{Amount: r.Amount, Currency: r.Currency},
 			PaymentAmount: sdk.Money{Amount: att.Amount, Currency: att.Currency}, Reason: r.Reason, Speed: r.SpeedRequested,
 			Deadline: now.Add(deadline)}
 		if err := markSent(ctx, tx, op, now); err != nil {
@@ -691,7 +755,7 @@ func (e *Engine) applyRefund(ctx context.Context, tx db.Tx, p *Payment, r *Refun
 		return err
 	}
 	countRefundChange(tx, r, att.AdapterCode, obs.Failure)
-	if !att.DuplicateCapture && (delta.Pending != 0 || delta.Refunded != 0) {
+	if !att.DuplicateCapture && r.DuplicatePaymentID == "" && (delta.Pending != 0 || delta.Refunded != 0) {
 		p.AmountRefundPending += delta.Pending
 		p.AmountRefunded += delta.Refunded
 		if err := savePayment(ctx, tx, p); err != nil {
@@ -806,7 +870,7 @@ func (e *Engine) inquireRefund(ctx context.Context, s db.Scope, id string) error
 		if err != nil {
 			return err
 		}
-		ref = sdk.RefundRef{RefundID: r.ID, ProviderReference: r.ProviderReference, ProviderRefundID: r.ProviderRefundID, Payment: paymentRef(att)}
+		ref = sdk.RefundRef{RefundID: r.ID, ProviderReference: r.ProviderReference, ProviderRefundID: r.ProviderRefundID, Payment: refundRef(att, r.DuplicatePaymentID)}
 		connID, status = r.ConnectionID, r.Status
 		return nil
 	})

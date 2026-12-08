@@ -1,7 +1,7 @@
 code: razorpay
 display_name: Razorpay
 version: 0.2.0
-contract: "2.2"
+contract: "2.3"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a Razorpay test account.
 maturity: experimental

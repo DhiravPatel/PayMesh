@@ -1,7 +1,9 @@
 package razorpay
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -553,8 +555,13 @@ func orderObservation(o order, payments []payment, src sdk.ObservationSource, no
 	var obs sdk.PaymentObservation
 	switch {
 	case len(captured) > 0:
+		// The first payment is the order's; Razorpay lists the newest first.
+		slices.SortStableFunc(captured, func(a, b payment) int { return cmp.Compare(a.CreatedAt, b.CreatedAt) })
 		obs = paymentObservation(captured[0], src, now)
 		for _, p := range captured[1:] {
+			if p.Status == "refunded" {
+				continue // paid twice, but already returned
+			}
 			obs.DuplicateProviderPayments = append(obs.DuplicateProviderPayments, p.ID)
 		}
 	case len(authorized) > 0:

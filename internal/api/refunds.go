@@ -21,6 +21,7 @@ func (s *Server) refundRoutes(m httpx.Mux) {
 
 type refundRequest struct {
 	PaymentID       string            `json:"payment_id"`
+	ProviderPayment string            `json:"provider_payment_id"`
 	Amount          *int64            `json:"amount"`
 	Reason          string            `json:"reason"`
 	Speed           string            `json:"speed"`
@@ -30,6 +31,7 @@ type refundRequest struct {
 
 // paymentRefundRequest is the body of POST /v1/payments/{id}/refunds (payment in the path).
 type paymentRefundRequest struct {
+	ProviderPayment string            `json:"provider_payment_id"`
 	Amount          *int64            `json:"amount"`
 	Reason          string            `json:"reason"`
 	Speed           string            `json:"speed"`
@@ -62,7 +64,7 @@ func (s *Server) createPaymentRefund(w http.ResponseWriter, r *http.Request) err
 	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
 	}
-	return s.refund(w, r, refundRequest{PaymentID: id, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
+	return s.refund(w, r, refundRequest{PaymentID: id, ProviderPayment: req.ProviderPayment, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
 		RefundReference: req.RefundReference, Metadata: req.Metadata})
 }
 
@@ -80,7 +82,7 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 	}
 	sc := httpx.Scope(r)
 	// The engine enforces both limits below over the actor's refunds of the last 24 hours.
-	rp := payments.RefundParams{PaymentID: req.PaymentID, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
+	rp := payments.RefundParams{PaymentID: req.PaymentID, ProviderPaymentID: req.ProviderPayment, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
 		RefundReference: req.RefundReference, Metadata: req.Metadata, IdempotencyKey: IdempotencyKey(r.Context()),
 		ActorID: p.ActorID(), RefundLimit: p.RefundLimit}
 	if p.Kind == auth.KindAPIKey && s.cfg.Keys != nil {

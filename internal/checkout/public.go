@@ -187,6 +187,20 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 	}
 	switch {
 	case cur == nil || terminalFailure(cur.Status):
+		if cur != nil {
+			// The customer may still have the provider's page of the declined payment open. Close
+			// it before taking the money elsewhere; the page may even have been paid meanwhile.
+			if err := s.engine.CloseDeclined(ctx, sc, cur.ID); err != nil {
+				s.log.Warn("declined payment not closed at the provider", "payment_id", cur.ID, "error", err)
+			}
+			again, err := s.engine.Get(ctx, sc, cur.ID, payments.Expand{})
+			if err != nil {
+				return nil, err
+			}
+			if !terminalFailure(again.Status) {
+				return s.PublicSession(ctx, sc, id)
+			}
+		}
 		if err := s.newPayment(ctx, sc, cs, pm, o); err != nil {
 			return nil, err
 		}

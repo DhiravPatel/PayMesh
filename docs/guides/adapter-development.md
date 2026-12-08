@@ -1,7 +1,7 @@
 # Adapter development
 
 An adapter teaches PayMesh to talk to one payment provider. Every provider implements the same
-contract (adapter contract **2.2**, Go package `adaptersdk` in `adapters/sdk`). The core never
+contract (adapter contract **2.3**, Go package `adaptersdk` in `adapters/sdk`). The core never
 imports provider packages, and adapters never import the core.
 
 ## What an adapter does and does not do
@@ -283,6 +283,32 @@ paymesh adapter test --adapter acmepay --env test --suite full --live-test-accou
 
 The suite writes `conformance-report.json`.
 
+### Live tests
+
+`TestLive` in each adapter's `live_test.go` runs `testkit.RunLive` against the provider's **test**
+account: good and wrong credentials, create, resend, status and cancel. It skips without
+`--live-test-account` and refuses live keys. Every credential and setting of the manifest is an
+environment variable named `PAYMESH_<ADAPTER>_<NAME>`:
+
+```bash
+export PAYMESH_RAZORPAY_KEY_ID=rzp_test_...
+export PAYMESH_RAZORPAY_KEY_SECRET=...
+export PAYMESH_RAZORPAY_WEBHOOK_SECRET=...
+paymesh adapter test --adapter razorpay --suite full --live-test-account --report razorpay.json
+```
+
+Stripe's test cards pay without a browser, so `TestLiveCharge` also covers charge, decline, refund,
+capture and void. For the other providers a person pays first, and `TestLivePaid` then looks the
+payment up and refunds a small part of it:
+
+1. Pay a test payment through PayMesh with a test connection of the same account.
+2. Copy the IDs from the payment's attempt into `PAYMESH_<ADAPTER>_PAID_REFERENCE`,
+   `_PAID_PAYMENT_ID` and `_PAID_ORDER_ID`.
+3. Set `_PAID_AMOUNT` (minor units) and, if it is not INR, `_PAID_CURRENCY`.
+
+Adyen adds `-manual` or `-direct` to its references and reports results only by webhook, so check
+its webhooks in the dashboard as well.
+
 Money: never use floating point. Amounts are integer minor units with exponents from the ISO 4217
 table shipped with the binary; convert to provider formats (for example a decimal rupee string)
 with integer arithmetic and string formatting only.
@@ -336,7 +362,9 @@ suspected, follow the [malicious adapter runbook](../operations/runbooks/malicio
 - Within a major, contract minors only add optional fields and capabilities: the core loads an
   adapter that declares an older minor of its major (for example a `2.0` adapter on a `2.1` core)
   and treats it as not knowing the newer fields; it refuses a newer minor than its own.
-- Contract changelog: **2.2** adds saved methods with a provider-side customer record
+- Contract changelog: **2.3** adds `PaymentObservation.CaptureFailed` (a confirmed capture that did
+  not go through) and `Refund.ByPayment` (a refund names one provider payment, not an order);
+  **2.2** adds saved methods with a provider-side customer record
   (`ProviderCustomerID`, `OffSession`, `MethodRemover`) and `BillingAddress`/`ShippingAddress`;
   **2.1** adds `CreatePaymentRequest.RequestThreeDS` and redefines
   `Payment.ThreeDS` as "honours `RequestThreeDS`"; **2.0** is the initial contract of this major.

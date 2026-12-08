@@ -9558,7 +9558,7 @@ webhooks:
   payment.capture_failed:
     post:
       operationId: event_payment_capture_failed
-      summary: '`payment.capture_failed` — Capture call failed'
+      summary: '`payment.capture_failed` — A capture failed, or the provider took one back (data.object.capture_failed)'
       tags:
       - Events
       parameters:
@@ -9594,13 +9594,18 @@ webhooks:
                   properties:
                     object:
                       $ref: '#/components/schemas/Payment'
+                    failure_code:
+                      $ref: '#/components/schemas/FailureCode'
+                    failure_message:
+                      type: string
+                      description: The provider's reason, when it gave one.
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   payment.duplicate_detected:
     post:
       operationId: event_payment_duplicate_detected
-      summary: '`payment.duplicate_detected` — Two attempts succeeded; data.attempts carries both attempts'
+      summary: '`payment.duplicate_detected` — The customer was charged twice; data.attempts carries the attempts'
       tags:
       - Events
       parameters:
@@ -9636,6 +9641,11 @@ webhooks:
                   properties:
                     object:
                       $ref: '#/components/schemas/Payment'
+                    duplicate_provider_payment_ids:
+                      type: array
+                      items:
+                        type: string
+                      description: The duplicate payments at the provider, when one order was paid twice.
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
@@ -12039,6 +12049,12 @@ components:
         duplicate_capture:
           type: boolean
           description: This attempt also took the money after another one had succeeded.
+        duplicate_provider_payment_ids:
+          type: array
+          items:
+            type: string
+          description: Further payments that took the money for this attempt at the provider (the customer paid the
+            same order twice). Refund one with `provider_payment_id`.
         late_success:
           type: boolean
           description: The provider confirmed this attempt after the payment was final.
@@ -12189,7 +12205,12 @@ components:
           description: Reason sent with the cancel request, or set by PayMesh.
         duplicate_detected:
           type: boolean
-          description: A second attempt also took the money. See `auto_refund_duplicates`.
+          description: The customer was charged twice. The attempts show which charge is the duplicate. See
+            `auto_refund_duplicates`.
+        capture_failed:
+          type: boolean
+          description: The provider took back a capture it had accepted, so the money did not arrive. The status
+            stays as it was. Omitted when false, and again once a later capture succeeds.
         risk:
           type: object
           description: Outcome of the risk rules for this payment.
@@ -12470,6 +12491,10 @@ components:
           pattern: ^conn_[0-9A-Za-z]+$
         provider_refund_id:
           type: string
+        provider_payment_id:
+          type: string
+          description: Set when the refund returns a duplicate charge. Such a refund does not change the
+            payment's refunded amounts.
         speed_requested:
           type: string
           enum:
@@ -12541,6 +12566,11 @@ components:
         payment_id:
           type: string
           pattern: ^pay_[0-9A-Za-z]+$
+        provider_payment_id:
+          type: string
+          description: Refund a duplicate charge of this payment instead of the payment itself. The id is in
+            `attempts[].duplicate_provider_payment_ids`, or is the `provider_payment_id` of an attempt with
+            `duplicate_capture`. Duplicates of one order need the capability `refund.by_payment`.
         amount:
           $ref: '#/components/schemas/Amount'
           description: 'Default: remaining refundable amount.'
@@ -12569,6 +12599,11 @@ components:
     PaymentRefundCreateRequest:
       type: object
       properties:
+        provider_payment_id:
+          type: string
+          description: Refund a duplicate charge of this payment instead of the payment itself. The id is in
+            `attempts[].duplicate_provider_payment_ids`, or is the `provider_payment_id` of an attempt with
+            `duplicate_capture`. Duplicates of one order need the capability `refund.by_payment`.
         amount:
           $ref: '#/components/schemas/Amount'
           description: 'Default: remaining refundable amount.'
@@ -14208,6 +14243,9 @@ components:
             window_days:
               type: integer
               description: '0: unknown.'
+            by_payment:
+              type: boolean
+              description: One payment of an order that was paid twice can be refunded (adapter contract 2.3).
         webhooks:
           type: object
         idempotency:

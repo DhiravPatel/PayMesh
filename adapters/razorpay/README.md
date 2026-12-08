@@ -81,8 +81,8 @@ Good to know:
 | Payment `failed` | `failed` |
 | Refund `pending` / `processed` / `failed` | `processing` / `succeeded` / `failed` |
 
-- A captured payment wins over the others of the same order; further captured ones are reported as
-  duplicates. An authorized payment wins over a later failed one.
+- The first captured payment is the order's; further captured ones are reported as duplicates and
+  can be refunded one by one. An authorized payment wins over a later failed one.
 - Failure codes follow Razorpay's [error list](https://razorpay.com/docs/errors/payments/list).
   Unknown ones become `unknown`.
 - "Duplicate request", "already processed", "in progress", HTTP 409 and server errors sent with

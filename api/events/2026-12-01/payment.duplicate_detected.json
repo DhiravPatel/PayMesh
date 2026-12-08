@@ -496,7 +496,11 @@
         },
         "duplicate_detected": {
           "type": "boolean",
-          "description": "A second attempt also took the money. See `auto_refund_duplicates`."
+          "description": "The customer was charged twice. The attempts show which charge is the duplicate. See `auto_refund_duplicates`."
+        },
+        "capture_failed": {
+          "type": "boolean",
+          "description": "The provider took back a capture it had accepted, so the money did not arrive. The status stays as it was. Omitted when false, and again once a later capture succeeds."
         },
         "risk": {
           "type": "object",
@@ -660,6 +664,13 @@
         "duplicate_capture": {
           "type": "boolean",
           "description": "This attempt also took the money after another one had succeeded."
+        },
+        "duplicate_provider_payment_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Further payments that took the money for this attempt at the provider (the customer paid the same order twice). Refund one with `provider_payment_id`."
         },
         "late_success": {
           "type": "boolean",
@@ -958,6 +969,10 @@
         },
         "provider_refund_id": {
           "type": "string"
+        },
+        "provider_payment_id": {
+          "type": "string",
+          "description": "Set when the refund returns a duplicate charge. Such a refund does not change the payment's refunded amounts."
         },
         "speed_requested": {
           "type": "string",

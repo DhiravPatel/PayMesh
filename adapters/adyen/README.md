@@ -86,8 +86,9 @@ Read on 2026-12-08 in the page named, unless marked **[Unverified]**.
 
 ## Known limits
 
-- `CAPTURE_FAILED` can arrive days after a capture succeeded. The adapter reports it, but the core
-  keeps a succeeded payment as it is. Watch these events in the Customer Area.
+- `CAPTURE_FAILED` can arrive days after a capture succeeded. The payment stays `succeeded` with
+  `capture_failed: true`, and you get `payment.capture_failed` with Adyen's reason. What to do
+  depends on it: https://docs.adyen.com/online-payments/capture/failure-reasons/
 - After a refused card the customer can try again in the same session. PayMesh reports the refusal
   as a failed attempt and corrects it if a later try is captured.
 - `PREARBITRATION_ISSUER_WITHDRAWN` stays under review, because it can be pending or won.

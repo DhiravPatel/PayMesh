@@ -530,6 +530,41 @@ describe('Users & roles', () => {
   });
 });
 
+describe('Money outcomes', () => {
+  it('warns about a capture taken back and refunds a duplicate charge', async () => {
+    const user = userEvent.setup();
+    const payment: Payment = {
+      ...PAYMENT,
+      amount_refunded: 250000,
+      capture_failed: true,
+      duplicate_detected: true,
+      attempts: [{ ...PAYMENT.attempts![0]!, duplicate_provider_payment_ids: ['pay_dup'] }],
+      refunds: [],
+    };
+    const { calls } = mockFetch({
+      ...base,
+      [`GET /v1/payments/${PAYMENT.id}`]: { body: payment },
+      [`POST /v1/payments/${PAYMENT.id}/refunds`]: { status: 201, body: { id: 'rfd_1', object: 'refund', status: 'processing' } },
+    });
+    renderApp(`/payments/${PAYMENT.id}`);
+    expect(await screen.findByText(/did not go through/)).toBeInTheDocument();
+    expect(screen.getByText(/charged twice/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Refund' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.selectOptions(within(dialog).getByLabelText(/Charge to refund/), 'pay_dup');
+    await user.click(within(dialog).getByRole('button', { name: 'Review refund' }));
+    expect(within(dialog).getByText(/duplicate charge pay_dup/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /^Refund/ }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.pathname.endsWith('/refunds'))).toBe(true));
+    expect(calls.find((c) => c.method === 'POST' && c.url.pathname.endsWith('/refunds'))!.body).toEqual({
+      amount: 250000,
+      reason: 'duplicate',
+      speed: 'normal',
+      provider_payment_id: 'pay_dup',
+    });
+  });
+});
+
 describe('Routing policy activation', () => {
   it('warns that parallel attempts while unknown may charge customers twice', async () => {
     const user = userEvent.setup();

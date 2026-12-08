@@ -209,7 +209,14 @@ If two attempts of one payment both succeed (only possible through late success 
 that was failed or unknown, or with parallel-on-unknown enabled), the payment is `succeeded` with
 the first confirmed attempt, the second attempt is flagged `duplicate_capture`, and PayMesh emits
 `payment.duplicate_detected`. If `auto_refund_duplicates` is on (default off), PayMesh creates a
-refund on the duplicate attempt (`origin: "duplicate_auto"`); otherwise you must refund it. See the
+refund on the duplicate attempt (`origin: "duplicate_auto"`); otherwise you must refund it
+with [`provider_payment_id`](refunds.md#duplicate-charges). The same happens when the customer pays
+one provider order twice.
+
+To avoid this, PayMesh closes the provider page of a declined attempt before it sends the customer
+elsewhere: a failover, a 3DS re-attempt, or another try in the checkout session. This works with
+Stripe, Cashfree and the sandbox. If the page was paid meanwhile, the payment succeeds and the next
+attempt is not sent. See the
 [suspected double charge runbook](../operations/runbooks/suspected-double-charge.md).
 
 ## Testing failover in the sandbox

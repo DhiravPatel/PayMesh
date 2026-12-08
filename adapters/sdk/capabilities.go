@@ -131,6 +131,10 @@ type RefundCaps struct {
 	StatusInquiry bool `json:"status_inquiry"`
 	OnDisputed    bool `json:"on_disputed"`
 	WindowDays    int  `json:"window_days"` // 0 = unknown
+	// ByPayment: a refund goes to the provider payment named in PaymentRef.ProviderPaymentID, not
+	// to an order, so one of several payments of an order can be refunded (contract 2.3). The
+	// core then sends only the provider's ids, without our reference.
+	ByPayment bool `json:"by_payment"`
 }
 
 // MandateCaps declares mandate support.

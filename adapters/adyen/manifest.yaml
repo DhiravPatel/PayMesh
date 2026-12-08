@@ -3,7 +3,7 @@
 code: adyen
 display_name: Adyen
 version: 0.3.0
-contract: "2.2"
+contract: "2.3"
 # No Adyen test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
 provider_api_version: "Checkout v71"

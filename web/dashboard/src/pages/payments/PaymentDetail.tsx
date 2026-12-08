@@ -91,6 +91,19 @@ export default function PaymentDetail() {
         </Callout>
       )}
 
+      {p.capture_failed && (
+        <Callout tone="warning">
+          The provider reported that a capture <strong>did not go through</strong>, so the money has not arrived. The
+          payment’s events show the reason. Check the provider’s dashboard before you ship the order.
+        </Callout>
+      )}
+      {p.duplicate_detected && (
+        <Callout tone="warning">
+          The customer was <strong>charged twice</strong>. Refund the duplicate charge with “Refund”, or in the provider’s
+          dashboard if the provider cannot refund a single charge of an order.
+        </Callout>
+      )}
+
       <Section title="Summary" id="pay-summary">
         <DescriptionList
           items={[

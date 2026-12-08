@@ -159,6 +159,7 @@ class _RefundCreateRequired(TypedDict):
 
 
 class RefundCreateParams(_RefundCreateRequired, RequestOptions, total=False):
+    provider_payment_id: str
     amount: int
     reason: str
     speed: str

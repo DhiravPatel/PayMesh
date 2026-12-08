@@ -117,6 +117,15 @@ The release with migration 0022 changes the provider adapters. Check each provid
 - **PayU:** payments need an e-mail of at most 50 characters and a phone number, or the settings
   `default_email` and `default_phone`. Cardless EMI needs the billing postal code.
 
+## Changes with migration 0023
+
+- **New events you may see:** `payment.capture_failed` can now arrive for a `succeeded` payment whose
+  capture the provider took back, and `payment.succeeded` again if it captures later. Make your
+  handlers idempotent per payment.
+- **Stripe** payments waiting for the customer are now really closed at Stripe when you cancel them
+  or they expire. A restricted key needs write access to Checkout Sessions and PaymentIntents.
+- **`auto_refund_duplicates`** now also refunds an order paid twice at Razorpay.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

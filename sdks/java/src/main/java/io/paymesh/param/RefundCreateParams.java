@@ -15,6 +15,8 @@ public final class RefundCreateParams extends ApiParams {
   /** Builder; paymentId is required for {@code refunds().create}. */
   public static final class Builder extends ApiParams.Builder<Builder> {
     public Builder paymentId(String v) { return set("payment_id", v); }
+    /** Refund this duplicate charge instead of the payment itself. */
+    public Builder providerPaymentId(String v) { return set("provider_payment_id", v); }
     /** Default: remaining refundable amount. */
     public Builder amount(Long v) { return set("amount", v); }
     /** requested_by_customer, duplicate, fraudulent, order_cancelled, other. */

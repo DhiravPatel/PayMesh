@@ -446,6 +446,51 @@ func (a *Adapter) Void(ctx context.Context, conn sdk.Connection, req sdk.VoidReq
 	return a.mapPaymentIntent(conn, pi, sdk.SourceSyncResponse, time.Time{}), nil
 }
 
+// CancelPending implements sdk.Canceller: it closes a payment the customer has not completed. A
+// hosted payment is closed by expiring its Checkout Session (only an open one can be expired, and
+// its PaymentIntent cannot be cancelled directly), any other by cancelling the PaymentIntent
+// [Verified 2026-12-08: https://docs.stripe.com/api/checkout/sessions/expire,
+// https://docs.stripe.com/api/payment_intents/cancel]. When Stripe refuses because the payment has
+// moved on, the status inquiry gives the answer.
+func (a *Adapter) CancelPending(ctx context.Context, conn sdk.Connection, ref sdk.PaymentRef) (sdk.PaymentObservation, error) {
+	session := strings.HasPrefix(ref.ProviderOrderID, "cs_")
+	var path string
+	switch {
+	case session:
+		path = "/v1/checkout/sessions/" + pathID(ref.ProviderOrderID) + "/expire"
+	case ref.ProviderPaymentID != "":
+		path = "/v1/payment_intents/" + pathID(ref.ProviderPaymentID) + "/cancel"
+	default:
+		return sdk.PaymentObservation{}, badRequest("cancel needs the PaymentIntent or Checkout Session ID")
+	}
+	_, body, err := a.call(ctx, conn, http.MethodPost, path, url.Values{}, "")
+	if ae := sdk.AsAdapterError(err); ae != nil {
+		if ae.Class != sdk.ErrBadRequest || ae.ReachedProvider == sdk.ReachNo {
+			return sdk.PaymentObservation{}, err
+		}
+		if session { // ask about the session: it is what decides whether the page is closed
+			ref.ProviderPaymentID = ""
+		}
+		obs, err := a.GetPayment(ctx, conn, ref)
+		obs.NextAction = nil // the payment is being closed: do not send the customer to pay
+		return obs, err
+	}
+	if session {
+		var cs checkoutSession
+		if err := json.Unmarshal(body, &cs); err != nil || cs.ID == "" {
+			return sdk.PaymentObservation{}, sdk.ProtocolError(http.StatusOK, errors.New("stripe: unparseable checkout session"))
+		}
+		obs := a.mapCheckoutSession(conn, cs, sdk.SourceSyncResponse, time.Time{})
+		obs.NextAction = nil
+		return obs, nil
+	}
+	pi, err := decodePI(body)
+	if err != nil {
+		return sdk.PaymentObservation{}, err
+	}
+	return a.mapPaymentIntent(conn, pi, sdk.SourceSyncResponse, time.Time{}), nil
+}
+
 // ---- mapping helpers ----
 
 func decodePI(b []byte) (paymentIntent, error) {

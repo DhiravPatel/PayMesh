@@ -87,6 +87,7 @@ type Payment struct {
 	OutcomeUncertain     bool
 	LateSuccess          bool
 	DuplicateDetected    bool
+	CaptureFailedAt      *time.Time // the provider took an accepted capture back
 	CaptureMethod        sdk.CaptureMethod
 	Method               *sdk.PaymentMethod // VPA removed (kept encrypted in Details)
 	CustomerID           string
@@ -150,7 +151,7 @@ const paymentCols = `p.id, p.tenant_id, p.environment, p.order_id, p.amount, p.c
 	coalesce(p.failure_message,''), coalesce(p.cancellation_reason,''), p.risk, coalesce(p.description,''),
 	coalesce(p.statement_descriptor,''), coalesce(p.return_url,''), coalesce(p.cancel_url,''), coalesce(p.setup_future_usage,''),
 	coalesce(p.channel,''), p.details_enc, p.expires_at, p.metadata, p.version, p.created_at, p.updated_at,
-	coalesce(a.adapter_code,''), a.method_details`
+	coalesce(a.adapter_code,''), a.method_details, p.capture_failed_at`
 
 const paymentFrom = ` FROM payments p LEFT JOIN payment_attempts a ON a.id = p.current_attempt_id `
 
@@ -164,7 +165,7 @@ func scanPayment(row interface{ Scan(...any) error }) (*Payment, error) {
 		&p.SelectedConnectionID, &p.RoutingPolicyID, &override, &p.AttemptCount, &nextAction, &p.FailureCode,
 		&p.FailureMessage, &p.CancellationReason, &p.Risk, &p.Description, &p.StatementDescriptor, &p.ReturnURL,
 		&p.CancelURL, &p.SetupFutureUsage, &p.Channel, &p.DetailsEnc, &p.ExpiresAt, &meta, &p.Version, &p.CreatedAt,
-		&p.UpdatedAt, &p.Provider, &details)
+		&p.UpdatedAt, &p.Provider, &details, &p.CaptureFailedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -258,13 +259,13 @@ func savePayment(ctx context.Context, tx db.Tx, p *Payment) error {
 		current_attempt_id=NULLIF($17,''), selected_connection_id=NULLIF($18,''), routing_policy_id=NULLIF($19,''),
 		routing_override=$20, attempt_count=$21, next_action=$22, failure_code=NULLIF($23,''), failure_message=NULLIF($24,''),
 		cancellation_reason=NULLIF($25,''), risk=$26, return_url=NULLIF($27,''), details_enc=$28, expires_at=$29, metadata=$30,
-		expired_unconfirmed=$31, mandate_role=NULLIF($32,''), version=version+1
+		expired_unconfirmed=$31, mandate_role=NULLIF($32,''), capture_failed_at=$36, version=version+1
 		WHERE id=$1 AND version=$2 AND tenant_id=$33 AND created_at BETWEEN $34 AND $35`,
 		p.ID, p.Version, p.AmountCapturable, p.AmountCaptured, p.AmountRefunded, p.AmountRefundPending, string(p.Status),
 		p.OutcomeUncertain, p.LateSuccess, p.DuplicateDetected, string(p.MethodType()), method, p.CustomerID, p.MandateID,
 		p.TokenID, p.CheckoutSessionID, p.CurrentAttemptID, p.SelectedConnectionID, p.RoutingPolicyID, ro, p.AttemptCount, na,
 		p.FailureCode, p.FailureMessage, p.CancellationReason, risk, p.ReturnURL, p.DetailsEnc, p.ExpiresAt, jsonb(meta),
-		p.ExpiredWithoutConfirmation, p.MandateRole, p.TenantID, p.CreatedAt.Add(-time.Second), p.CreatedAt.Add(time.Second))
+		p.ExpiredWithoutConfirmation, p.MandateRole, p.TenantID, p.CreatedAt.Add(-time.Second), p.CreatedAt.Add(time.Second), p.CaptureFailedAt)
 	if err != nil {
 		return err
 	}
@@ -305,6 +306,7 @@ type Attempt struct {
 	ThreeDSRequested    bool   // sent with CreatePaymentRequest.RequestThreeDS
 	ReattemptReason     string // why a same-connection re-attempt exists (not a failover), e.g. authentication_required
 	DuplicateCapture    bool
+	DuplicateIDs        []string // further provider payments that took the money for this attempt
 	LateSuccess         bool
 	AmountAuthorized    int64
 	AmountCaptured      int64
@@ -337,7 +339,8 @@ const attemptCols = `id, payment_id, tenant_id, environment, sequence, connectio
 	provider_fee, provider_tax, method_details, next_action, coalesce(provider_status_raw,''), coalesce(rrn,''), coalesce(utr,''),
 	coalesce(arn,''), latency_ms, status_check_count, next_status_check_at, not_found_count, first_not_found_at, manual_review,
 	last_observation_at, last_observation_seq,
-	created_at, updated_at, request_sent_at, completed_at, three_ds_requested, coalesce(reattempt_reason,'')`
+	created_at, updated_at, request_sent_at, completed_at, three_ds_requested, coalesce(reattempt_reason,''),
+	duplicate_provider_payment_ids`
 
 func scanAttempt(row interface{ Scan(...any) error }) (*Attempt, error) {
 	var a Attempt
@@ -351,7 +354,7 @@ func scanAttempt(row interface{ Scan(...any) error }) (*Attempt, error) {
 		&a.ProviderFee, &a.ProviderTax, &details, &na, &a.ProviderStatusRaw, &a.RRN, &a.UTR,
 		&a.ARN, &a.LatencyMS, &a.StatusCheckCount, &a.NextStatusCheckAt, &a.NotFoundCount, &a.FirstNotFoundAt, &a.ManualReview,
 		&a.LastObservationAt, &a.LastObservationSeq,
-		&a.CreatedAt, &a.UpdatedAt, &a.RequestSentAt, &a.CompletedAt, &a.ThreeDSRequested, &a.ReattemptReason)
+		&a.CreatedAt, &a.UpdatedAt, &a.RequestSentAt, &a.CompletedAt, &a.ThreeDSRequested, &a.ReattemptReason, &a.DuplicateIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -413,14 +416,14 @@ func saveAttempt(ctx context.Context, tx db.Tx, a *Attempt) error {
 		method_details=$20, next_action=$21, provider_status_raw=NULLIF($22,''), rrn=NULLIF($23,''), utr=NULLIF($24,''),
 		arn=NULLIF($25,''), latency_ms=$26, status_check_count=$27, next_status_check_at=$28, last_observation_at=$29,
 		last_observation_seq=$30, request_sent_at=$31, completed_at=$32, not_found_count=$33, first_not_found_at=$34,
-		manual_review=$35
+		manual_review=$35, duplicate_provider_payment_ids=coalesce($37, '{}'::text[])
 		WHERE id=$1 AND tenant_id=$36`,
 		a.ID, a.ProviderPaymentID, a.ProviderOrderID, string(a.Status), string(a.ReachedProvider), a.ReachedCustomer,
 		a.CustomerActed, a.FailureCategory, a.FailureCode, a.FailureCodeProvider, a.FailureMessage, a.FailoverReason,
 		a.DuplicateCapture, a.LateSuccess, a.AmountAuthorized, a.AmountCaptured, a.CaptureBefore, a.ProviderFee, a.ProviderTax,
 		details, na, a.ProviderStatusRaw, a.RRN, a.UTR, a.ARN, a.LatencyMS, a.StatusCheckCount, a.NextStatusCheckAt,
 		a.LastObservationAt, a.LastObservationSeq, a.RequestSentAt, a.CompletedAt, a.NotFoundCount, a.FirstNotFoundAt,
-		a.ManualReview, a.TenantID)
+		a.ManualReview, a.TenantID, a.DuplicateIDs)
 }
 
 // uncertain reports attempt states that block failover and terminal payment failure.
@@ -453,6 +456,7 @@ type AttemptObject struct {
 	UTR               string      `json:"utr,omitempty"`
 	ARN               string      `json:"arn,omitempty"`
 	DuplicateCapture  bool        `json:"duplicate_capture,omitempty"`
+	DuplicateIDs      []string    `json:"duplicate_provider_payment_ids,omitempty"`
 	LateSuccess       bool        `json:"late_success,omitempty"`
 	RoutingDecisionID string      `json:"routing_decision_id"`
 	CreatedAt         stamp.Time  `json:"created_at"`
@@ -468,7 +472,7 @@ func (a *Attempt) Object() AttemptObject {
 		FailureMessage: a.FailureMessage, FailoverReason: a.FailoverReason, ThreeDSRequested: a.ThreeDSRequested,
 		ReattemptReason: a.ReattemptReason, ProviderPaymentID: a.ProviderPaymentID,
 		ProviderOrderID: a.ProviderOrderID, ProviderReference: a.ProviderReference, RRN: a.RRN, UTR: a.UTR, ARN: a.ARN,
-		DuplicateCapture: a.DuplicateCapture, LateSuccess: a.LateSuccess, RoutingDecisionID: a.RoutingDecisionID,
+		DuplicateCapture: a.DuplicateCapture, DuplicateIDs: a.DuplicateIDs, LateSuccess: a.LateSuccess, RoutingDecisionID: a.RoutingDecisionID,
 		CreatedAt: stamp.At(a.CreatedAt), RequestSentAt: stamp.Ptr(a.RequestSentAt), CompletedAt: stamp.Ptr(a.CompletedAt)}
 }
 
@@ -587,6 +591,7 @@ type Object struct {
 	Description         string            `json:"description,omitempty"`
 	ReturnURL           string            `json:"return_url,omitempty"`
 	DuplicateDetected   bool              `json:"duplicate_detected,omitempty"`
+	CaptureFailed       bool              `json:"capture_failed,omitempty"`
 	ExpiredUnconfirmed  bool              `json:"expired_without_confirmation,omitempty"`
 	Risk                json.RawMessage   `json:"risk,omitempty"`
 	ExpiresAt           stamp.Time        `json:"expires_at"`

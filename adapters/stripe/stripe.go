@@ -106,7 +106,7 @@ func (a *Adapter) Capabilities(_ context.Context, _ sdk.Connection) (sdk.Capabil
 		Currencies: append([]string(nil), currencies...),
 		Payment: sdk.PaymentCaps{
 			ManualCapture: true, PartialCapture: true, MultipleCapture: false, Void: true,
-			CancelPending: false, ThreeDS: true, SaveMethod: true,
+			CancelPending: true, ThreeDS: true, SaveMethod: true,
 			ProviderReferenceMaxLen: referenceMaxLen,
 		},
 		Refund: sdk.RefundCaps{Supported: true, Partial: true, Multiple: true, Instant: false,

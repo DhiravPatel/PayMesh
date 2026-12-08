@@ -11,15 +11,22 @@ updated with every release.
   (reviewed 2026-12-08). None has passed the
   suite against a provider test account, so every capability except the sandbox's is "declared,
   not verified" in the [capability matrix](release-evidence.md). Do not use them for live
-  payments before a passing `paymesh adapter test --suite full --live-test-account` report.
+  payments before a passing `paymesh adapter test --suite full --live-test-account` report. These
+  [live tests](../guides/adapter-development.md#live-tests) exist for all six and only need your
+  test keys.
 - **3-D Secure re-attempts only where the connection can request 3DS.** After an
   `authentication_required` soft decline, PayMesh re-attempts once with 3DS on Stripe, Adyen and
   sandbox connections. The India adapters cannot request it per payment (their hosted pages
   always authenticate), so there the decline stays final. Saved-card payments and mandate
   executions are never re-attempted.
-- **Provider-reported duplicate payments are flagged, not refunded.** When a provider reports a
-  second payment for one PayMesh attempt, the payment gets `duplicate_detected` and
-  `payment.duplicate_detected` is sent; refund the duplicate in the provider dashboard.
+- **An order paid twice at Cashfree or PhonePe cannot be refunded from PayMesh.** These providers
+  refund orders, not single payments of an order. PayMesh flags the duplicate
+  (`payment.duplicate_detected`); refund it in the provider's dashboard.
+- **Only Stripe, Cashfree and sandbox pages can be closed.** After a decline the customer can often
+  try again on the same provider page. Before PayMesh sends the customer elsewhere it closes that
+  page. At the other providers it stays open, so a customer who pays both is charged twice: turn on
+  `auto_refund_duplicates`. A new payment you create yourself for the same order does not close the
+  page of the old one.
 - **Dispute acceptance and dispute listing** are recorded in PayMesh only: no adapter exposes a
   provider operation for them.
 - **No out-of-process adapter plugins.** The plugin host of spec 05 §5.6 is not built. Every
@@ -31,8 +38,9 @@ updated with every release.
 - **Saving a card works with Stripe and the sandbox only.** Elsewhere a payment with
   `setup_future_usage` ends in `routing_no_eligible_provider`. See
   [saved methods](../guides/saved-methods.md) for the reasons.
-- **A failed Adyen capture after success is not reported.** Adyen can send `CAPTURE_FAILED` after it
-  confirmed a capture. The payment stays `succeeded`, so check Adyen's settlement report.
+- **A capture Adyen took back cannot be repeated in PayMesh.** The payment stays `succeeded` with
+  `capture_failed: true`. Adyen captures some of these again by itself; for the others, use its
+  Customer Area.
 - **Some payment fields reach only some providers.** `statement_descriptor`: Stripe and Adyen.
   Addresses: Stripe (shipping), Adyen and PayU (billing). EMI tenure: PayU. Installments: Adyen, in
   Brazil. Elsewhere the provider's page or dashboard decides.

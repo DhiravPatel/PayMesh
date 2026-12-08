@@ -1486,3 +1486,24 @@ requests were also validated against the official OpenAPI files. No provider acc
 
 **PhonePe** was rewritten for Standard Checkout v2. Its webhook authentication does not cover the
 body, so `ParseWebhook` takes only the event and the reference from it and asks the status API.
+
+### 10.19 Money outcomes after a payment is final
+
+Migration 0023, adapter contract 2.3.
+
+- **Failed captures** (`internal/payments/outcomes.go`). A refused asynchronous capture now ends its
+  operation; before, it stayed in progress and blocked every further capture. A capture the provider
+  takes back (`PaymentObservation.CaptureFailed`) sets `payments.capture_failed_at` and leaves the
+  status alone, because refunds, disputes and settlements depend on `succeeded`. An older success
+  delivered late does not clear it.
+- **Duplicates of one provider order** are found after the first success too, and the first payment
+  stays the attempt's own whatever order the provider lists them in. `refunds.provider_payment_id`
+  marks a refund of a duplicate; such refunds are outside the payment's totals (also in
+  `paymesh verify`).
+- **Declined pages are closed** before the customer is sent elsewhere (`CloseDeclined`): once per
+  attempt, at most 5 seconds, best effort. A page that cannot be closed is looked up; a paid one
+  becomes a late success.
+- **A queued attempt of a settled payment is not sent.** Before, a late success between the failover
+  decision and the send did not stop the second charge.
+- **Live tests** (`adapters/sdk/testkit/live.go`) are ready for all six providers. They have not run
+  against an account.

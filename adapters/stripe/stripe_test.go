@@ -868,3 +868,42 @@ func TestReconciliation(t *testing.T) {
 		t.Fatalf("settlement items %+v %v", items, err)
 	}
 }
+
+func TestCancelPending(t *testing.T) {
+	ctx := context.Background()
+	refused := testkit.JSON(400, map[string]any{"error": map[string]any{"type": "invalid_request_error", "message": "not in an expireable state"}})
+	open := sdk.PaymentRef{ProviderOrderID: "cs_1", ProviderPaymentID: "pi_3Abc"}
+
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("POST", "/v1/checkout/sessions/cs_1/expire", testkit.JSON(200, map[string]any{"id": "cs_1", "status": "expired",
+		"payment_status": "unpaid", "payment_intent": "pi_3Abc"}))
+	obs, err := New().CancelPending(ctx, newConn(ps), open)
+	if err != nil || obs.State != sdk.AttemptExpired || obs.NextAction != nil || len(ps.Calls()) != 1 {
+		t.Fatalf("open session: %+v %v", obs, err)
+	}
+
+	// Paid meanwhile: Stripe refuses, the session says what happened.
+	ps = testkit.NewProviderServer(t)
+	ps.Handle("POST", "/v1/checkout/sessions/cs_1/expire", refused)
+	ps.Handle("GET", "/v1/checkout/sessions/cs_1", testkit.JSON(200, map[string]any{"id": "cs_1", "status": "complete", "payment_status": "paid",
+		"payment_intent": pi("succeeded", map[string]any{"amount_received": 125000})}))
+	if obs, err = New().CancelPending(ctx, newConn(ps), open); err != nil || obs.State != sdk.AttemptSucceeded {
+		t.Fatalf("paid session: %+v %v", obs, err)
+	}
+
+	ps = testkit.NewProviderServer(t)
+	ps.Handle("POST", "/v1/payment_intents/pi_3Abc/cancel", testkit.JSON(200, pi("canceled", nil)))
+	if obs, err = New().CancelPending(ctx, newConn(ps), sdk.PaymentRef{ProviderPaymentID: "pi_3Abc"}); err != nil || obs.State != sdk.AttemptCancelled {
+		t.Fatalf("payment intent: %+v %v", obs, err)
+	}
+
+	// A lost answer is not a refusal.
+	ps = testkit.NewProviderServer(t)
+	ps.Handle("POST", "/v1/checkout/sessions/cs_1/expire", testkit.JSON(503, map[string]any{}))
+	if _, err = New().CancelPending(ctx, newConn(ps), open); err == nil || len(ps.Calls()) != 1 {
+		t.Fatalf("503: %v after %d calls", err, len(ps.Calls()))
+	}
+	if _, err = New().CancelPending(ctx, newConn(ps), sdk.PaymentRef{}); adapterErr(t, err).ReachedProvider != sdk.ReachNo {
+		t.Fatal("cancel without an id")
+	}
+}

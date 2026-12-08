@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/payment.capture_failed.json",
   "title": "payment.capture_failed",
-  "description": "Capture call failed. Envelope per spec 07 §7.2.1; `data.object` is a Payment rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "description": "A capture failed, or the provider took back one it had accepted (`data.object.capture_failed`). `data.failure_message` is the provider's reason, when it gave one. Envelope per spec 07 §7.2.1; `data.object` is a Payment rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
   "type": "object",
   "required": [
     "id",
@@ -53,6 +53,13 @@
         "previous_attributes": {
           "type": "object",
           "description": "Changed fields with their previous values."
+        },
+        "failure_code": {
+          "type": "string",
+          "description": "Normalized failure code."
+        },
+        "failure_message": {
+          "type": "string"
         }
       }
     },
@@ -481,7 +488,11 @@
         },
         "duplicate_detected": {
           "type": "boolean",
-          "description": "A second attempt also took the money. See `auto_refund_duplicates`."
+          "description": "The customer was charged twice. The attempts show which charge is the duplicate. See `auto_refund_duplicates`."
+        },
+        "capture_failed": {
+          "type": "boolean",
+          "description": "The provider took back a capture it had accepted, so the money did not arrive. The status stays as it was. Omitted when false, and again once a later capture succeeds."
         },
         "risk": {
           "type": "object",
@@ -645,6 +656,13 @@
         "duplicate_capture": {
           "type": "boolean",
           "description": "This attempt also took the money after another one had succeeded."
+        },
+        "duplicate_provider_payment_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Further payments that took the money for this attempt at the provider (the customer paid the same order twice). Refund one with `provider_payment_id`."
         },
         "late_success": {
           "type": "boolean",
@@ -943,6 +961,10 @@
         },
         "provider_refund_id": {
           "type": "string"
+        },
+        "provider_payment_id": {
+          "type": "string",
+          "description": "Set when the refund returns a duplicate charge. Such a refund does not change the payment's refunded amounts."
         },
         "speed_requested": {
           "type": "string",

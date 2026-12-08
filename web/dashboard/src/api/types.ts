@@ -328,6 +328,8 @@ export interface PaymentAttempt {
   created_at: Timestamp;
   request_sent_at?: Timestamp;
   completed_at?: Timestamp;
+  duplicate_capture?: boolean;
+  duplicate_provider_payment_ids?: string[];
 }
 
 export type RefundStatus = Open<'pending' | 'processing' | 'succeeded' | 'failed' | 'unknown' | 'cancelled'>;
@@ -342,6 +344,7 @@ export interface Refund {
   status: RefundStatus;
   provider: string;
   provider_refund_id?: string;
+  provider_payment_id?: string;
   speed_requested?: Open<'normal' | 'instant'>;
   speed_processed?: Open<'normal' | 'instant'>;
   arn?: string | null;
@@ -377,6 +380,8 @@ export interface Payment {
   amount_refund_pending: number;
   refund_status: Open<'none' | 'partial' | 'full'>;
   late_success: boolean;
+  capture_failed?: boolean;
+  duplicate_detected?: boolean;
   failure_code?: string;
   failure_message?: string;
   customer_id?: Id;
@@ -437,6 +442,7 @@ export interface Timeline {
 }
 
 export interface CreateRefundRequest {
+  provider_payment_id?: string;
   amount?: number;
   reason?: RefundReason;
   speed?: 'normal' | 'instant';

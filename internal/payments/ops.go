@@ -225,6 +225,9 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 			}
 			switch obs.State {
 			case sdk.AttemptProcessing:
+				if op.Status != opSent {
+					return nil // the provider's webhook settled it before this response was stored
+				}
 				// Asynchronous modification (e.g. Adyen): the attempt keeps its state; the
 				// result arrives by webhook or inquiry (IMPLEMENTATION_NOTES §7.2).
 				t := e.now().Add(time.Minute)

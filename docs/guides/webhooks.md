@@ -389,8 +389,8 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `payment.attempt_failed` | One attempt failed and PayMesh failed over | payment (+ `data.attempt`) |
 | `payment.cancelled` | Cancelled or voided | payment |
 | `payment.expired` | Expired | payment |
-| `payment.capture_failed` | Capture call failed | payment |
-| `payment.duplicate_detected` | Two attempts succeeded | payment (+ attempts) |
+| `payment.capture_failed` | A capture failed, or the provider took one back (`capture_failed: true` on the payment) | payment (+ `data.failure_code`, `data.failure_message`) |
+| `payment.duplicate_detected` | The customer was charged twice | payment (+ attempts, and `data.duplicate_provider_payment_ids` when one provider order was paid twice) |
 | `refund.created` | Refund created | refund |
 | `refund.processing` | Accepted by provider | refund |
 | `refund.succeeded` | Confirmed | refund |

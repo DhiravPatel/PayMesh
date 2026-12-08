@@ -5,7 +5,8 @@ PayMesh payment), or for two PayMesh payments of the same order.
 
 ## Detection
 
-- Event `payment.duplicate_detected` (two attempts of one payment succeeded, REQ-SM-003).
+- Event `payment.duplicate_detected` (two attempts of one payment succeeded, or the customer paid
+  one provider order twice, REQ-SM-003).
 - Reconciliation item outcome `duplicate` (two provider transactions for one attempt) — alert
   `PayMeshReconciliationDiscrepancies`.
 - Customer complaint or support ticket with two bank debits (UTR/RRN/ARN).
@@ -51,10 +52,12 @@ PayMesh payment), or for two PayMesh payments of the same order.
 ## Recovery
 
 1. Refund the duplicate attempt's funds. If `auto_refund_duplicates` is on, a refund already exists
-   on the second attempt; check `GET /v1/refunds?payment_id=...`. Otherwise create one:
-   `POST /v1/refunds` with `{"payment_id":"pay_...","amount":<duplicate amount>,"reason":"duplicate"}`
-   and an `Idempotency-Key`. The refund executes on the connection that captured the funds
-   (REQ-RFD-001).
+   for the duplicate; check `GET /v1/refunds?payment_id=...`. Otherwise create one:
+   `POST /v1/refunds` with
+   `{"payment_id":"pay_...","provider_payment_id":"<the duplicate>","reason":"duplicate"}` and an
+   `Idempotency-Key`. Without `provider_payment_id` you refund the payment itself. If the answer is
+   `capability_not_supported`, refund the duplicate in the provider's dashboard. See
+   [Duplicate charges](../../guides/refunds.md#duplicate-charges).
 2. For two PayMesh payments of the same order: refund the later payment in full.
 3. Follow the refund until `refund.succeeded`; capture the ARN/UTR for the customer.
 

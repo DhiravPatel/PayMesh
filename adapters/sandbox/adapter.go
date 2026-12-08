@@ -282,7 +282,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Currencies: []string{"INR", "USD", "EUR", "GBP", "SGD", "AED"},
 		Payment: sdk.PaymentCaps{ManualCapture: true, PartialCapture: true, Void: true, CancelPending: true, ThreeDS: true,
 			SaveMethod: true, ProviderReferenceMaxLen: 40, ProviderReferenceCharset: `^[A-Za-z0-9_-]+$`},
-		Refund: sdk.RefundCaps{Supported: true, Partial: true, Multiple: true, Instant: true, StatusInquiry: true, WindowDays: 180},
+		Refund: sdk.RefundCaps{Supported: true, Partial: true, Multiple: true, Instant: true, StatusInquiry: true, WindowDays: 180, ByPayment: true},
 		Webhooks: sdk.WebhookCaps{Supported: true, SignatureScheme: "hmac-sha256-v1", HasEventID: true, HasTimestamp: true,
 			ReplayWindow: 5 * time.Minute, Events: []string{"payment.*", "refund.*", "mandate.*", "dispute.*"}},
 		Idempotency: sdk.IdempotencyCaps{CreatePayment: idem, CreateRefund: idem, Capture: idem, Void: idem, Mandate: idem,

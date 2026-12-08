@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
@@ -380,18 +381,21 @@ func (e *Engine) observeRefund(ctx context.Context, conn *registry.Conn, o sdk.O
 		r := &Refund{ID: ids.New(ids.Refund), TenantID: p.TenantID, Environment: p.Environment, PaymentID: p.ID, AttemptID: a.ID,
 			ConnectionID: conn.ID, Amount: amount, Currency: a.Currency, Status: sdk.RefundPending, Reason: "other",
 			ProviderReference: "ext_" + obs.ProviderRefundID, Origin: "provider_auto", SpeedRequested: "normal", CreatedAt: e.now()}
+		if id := ref.Payment.ProviderPaymentID; slices.Contains(a.DuplicateIDs, id) {
+			r.DuplicatePaymentID = id // money of the duplicate charge, not of the payment
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO refunds (id, tenant_id, environment, payment_id, attempt_id, connection_id, amount, currency, status,
-			reason, provider_reference, provider_refund_id, speed_requested, origin, metadata)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9,$10,$11,'normal','provider_auto','{}')`,
+			reason, provider_reference, provider_refund_id, speed_requested, origin, metadata, provider_payment_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9,$10,$11,'normal','provider_auto','{}',NULLIF($12,''))`,
 			r.ID, r.TenantID, r.Environment, r.PaymentID, r.AttemptID, r.ConnectionID, r.Amount, r.Currency, r.Reason,
-			r.ProviderReference, obs.ProviderRefundID); err != nil {
+			r.ProviderReference, obs.ProviderRefundID, r.DuplicatePaymentID); err != nil {
 			if db.IsUniqueViolation(err) {
 				return nil // recorded concurrently by a duplicate delivery
 			}
 			return err
 		}
 		r.Version = 1
-		if !a.DuplicateCapture {
+		if !a.DuplicateCapture && r.DuplicatePaymentID == "" {
 			p.AmountRefundPending += amount
 			if err := savePayment(ctx, tx, p); err != nil {
 				if db.IsCheckViolation(err) {
@@ -966,7 +970,7 @@ func (e *Engine) recoverSent(ctx context.Context, s db.Scope, opID, kind, target
 // processing, lost responses) once an observation shows their effect.
 func settleModifications(ctx context.Context, tx db.Tx, a *Attempt, now time.Time) error {
 	op, err := latestOp(ctx, tx, a.Scope(), a.ID, opCapture, opVoid, opCancelPending)
-	if err != nil || op == nil || (op.Status != opSent && op.Status != opUnknown) {
+	if err != nil || op == nil || !op.open() {
 		return err
 	}
 	done := false

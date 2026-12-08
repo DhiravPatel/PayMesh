@@ -316,7 +316,7 @@ func (h *harness) assertRefundBookkeeping() {
 				sum(r.amount) FILTER (WHERE r.status = 'succeeded') AS refunded,
 				sum(r.amount) FILTER (WHERE r.status IN ('pending','processing','unknown')) AS pending
 			FROM refunds r JOIN payment_attempts a ON a.id = r.attempt_id
-			WHERE NOT a.duplicate_capture GROUP BY r.payment_id) s ON s.payment_id = p.id
+			WHERE NOT a.duplicate_capture AND r.provider_payment_id IS NULL GROUP BY r.payment_id) s ON s.payment_id = p.id
 		WHERE p.amount_refunded <> coalesce(s.refunded, 0) OR p.amount_refund_pending <> coalesce(s.pending, 0)`)
 	if n != 0 {
 		h.t.Fatalf("%d payments whose refund totals do not match their refunds", n)
