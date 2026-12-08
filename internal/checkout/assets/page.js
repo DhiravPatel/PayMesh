@@ -83,6 +83,13 @@
     }
   }
 
+  // Receipt.
+  var print = document.getElementById('pm-print');
+  if (print) {
+    print.hidden = false;
+    print.addEventListener('click', function () { window.print(); });
+  }
+
   // Automatic return to the merchant after a result, with a visible countdown and a way to stay.
   var ret = document.getElementById('pm-return');
   if (ret) {

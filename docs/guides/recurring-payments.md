@@ -103,7 +103,8 @@ the customer to pay another way.
 - **Revoke** before the approval withdraws it: the link stops working. If the customer still approves on a
   provider page they have open, the mandate is revoked at once.
 - **Revoke** later cancels the mandate at the provider for good. Razorpay confirms UPI
-  revocations later: until then `revoke_requested_at` is set and debits are refused.
+  revocations later: until then `revoke_requested_at` is set and debits are refused. If the provider does not
+  answer or refuses, PayMesh tries again until the mandate is cancelled.
 - A customer can cancel in their bank or UPI app. PayMesh hears it by webhook, and asks once a day in
   case the webhook was lost.
 - Revoke a customer's mandates before you delete the customer. Deleting does not cancel them at the

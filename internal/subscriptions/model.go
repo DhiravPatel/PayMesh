@@ -193,13 +193,13 @@ func (s *Service) save(ctx context.Context, tx db.Tx, x *sub) error {
 		t := x.CreatedAt.Add(approvalWindow)
 		earliest(&t)
 	}
-	if x.billing() {
+	if x.billing() || x.Status == StatusPaused && x.CancelAtPeriodEnd {
 		earliest(x.NextBillingAt)
 	}
 	if x.Status != StatusPaused {
 		var t *time.Time
-		if err := tx.QueryRow(ctx, `SELECT min(next_attempt_at) FROM subscription_charges WHERE subscription_id = $1 AND tenant_id = $2`,
-			x.ID, x.TenantID).Scan(&t); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT min(next_attempt_at) FROM subscription_charges WHERE subscription_id = $1 AND tenant_id = $2
+			AND (status <> 'retrying' OR $3)`, x.ID, x.TenantID, x.Status != StatusUnpaid).Scan(&t); err != nil {
 			return err
 		}
 		earliest(t)

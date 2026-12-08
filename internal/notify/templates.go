@@ -271,6 +271,9 @@ type Subscription struct {
 	RetryAt   *time.Time // when it is tried again; nil: it is not
 	StartsAt  *time.Time // approved: the date of the first payment
 	EndsAt    *time.Time // cancelled by the customer: the last day
+	Continues *time.Time // the merchant took the customer's cancellation back: the next payment
+	NewPrice  *time.Time // Amount is a new price, from this date
+	Limit     int64      // approval: the most that one payment can take
 	ManageURL string     // the customer's subscription page
 }
 
@@ -298,6 +301,15 @@ func (m *Mailer) Subscription(ctx context.Context, tx db.Tx, in Subscription) er
 		msg.Text = fmt.Sprintf("Hello,\n\nyour subscription is active: %s from %s, for %s.\n\nThe first payment is due on %s. Your bank may take a day or more to send it.\n%s",
 			plan, tenant, amount, date(in.StartsAt), manage)
 		return m.Enqueue(ctx, tx, msg)
+	case in.Continues != nil:
+		msg.Subject = "Your subscription to " + tenant + " continues"
+		msg.Text = fmt.Sprintf("Hello,\n\n%s took back the cancellation of your subscription: %s. The next payment of %s is due on %s.\n\n"+
+			"If you did not ask for this, cancel it again or contact %s.\n%s", tenant, plan, amount, date(in.Continues), tenant, manage)
+		return m.Enqueue(ctx, tx, msg)
+	case in.NewPrice != nil:
+		msg.Subject = "The price of your subscription to " + tenant + " changes"
+		msg.Text = fmt.Sprintf("Hello,\n\nthe price of your subscription changes: %s from %s costs %s from %s.\n%s", plan, tenant, amount, date(in.NewPrice), manage)
+		return m.Enqueue(ctx, tx, msg)
 	case in.EndsAt != nil:
 		msg.Subject = "Your subscription to " + tenant + " was cancelled"
 		msg.Text = fmt.Sprintf("Hello,\n\nyour subscription was cancelled: %s from %s. It ends on %s, and no new payment is taken after that.\n%s",
@@ -306,8 +318,16 @@ func (m *Mailer) Subscription(ctx context.Context, tx db.Tx, in Subscription) er
 	}
 	if !in.Failed {
 		every := map[string]string{"weekly": "week", "monthly": "month", "quarterly": "3 months", "half_yearly": "6 months", "yearly": "year"}[in.Frequency]
-		msg.Text = fmt.Sprintf("Hello,\n\n%s asks you to approve automatic payments of %s every %s for: %s.\n\nApprove securely:\n%s\n\n"+
-			"If you do not recognise this request, do not approve it and contact the sender.\n", tenant, amount, every, plan, in.URL)
+		limit := ""
+		if in.Limit > in.Amount {
+			most, err := sdk.FormatDecimal(in.Limit, in.Currency)
+			if err != nil {
+				return err
+			}
+			limit = "You allow up to " + in.Currency + " " + most + " for each payment, in case the price changes.\n\n"
+		}
+		msg.Text = fmt.Sprintf("Hello,\n\n%s asks you to approve automatic payments of %s every %s for: %s.\n\n%sApprove securely:\n%s\n\n"+
+			"If you do not recognise this request, do not approve it and contact the sender.\n", tenant, amount, every, plan, limit, in.URL)
 		return m.Enqueue(ctx, tx, msg)
 	}
 	msg.Subject = "Your payment to " + tenant + " did not go through"
@@ -323,4 +343,28 @@ func (m *Mailer) Subscription(ctx context.Context, tx db.Tx, in Subscription) er
 	}
 	msg.Text = fmt.Sprintf("Hello,\n\nthe automatic payment of %s to %s for %s did not go through.\n\n%s\n%s", amount, tenant, plan, next, manage)
 	return m.Enqueue(ctx, tx, msg)
+}
+
+// Receipt tells a customer that their payment was received.
+type Receipt struct {
+	To, Tenant           string
+	Amount               int64
+	Currency             string
+	OrderID, Description string
+	URL                  string
+}
+
+// Receipt queues the message.
+func (m *Mailer) Receipt(ctx context.Context, tx db.Tx, in Receipt) error {
+	tenant := cleanLine(in.Tenant, 100)
+	amount, err := sdk.FormatDecimal(in.Amount, in.Currency)
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf("Hello,\n\n%s received your payment of %s %s.\n\n", tenant, in.Currency, amount)
+	if d := cleanLine(in.Description, 200); d != "" {
+		text += "For: " + d + "\n"
+	}
+	text += "Order: " + cleanLine(in.OrderID, 100) + "\n\nYour receipt:\n" + in.URL + "\n"
+	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "receipt", Subject: "Your payment to " + tenant, Text: text})
 }

@@ -18,6 +18,7 @@ public class Payment extends ApiResource {
   private String connectionId;
   private NextAction nextAction;
   private String checkoutUrl;
+  private String receiptUrl;
   private long amountCaptured;
   private long amountRefunded;
   private long amountCapturable;
@@ -95,6 +96,11 @@ public class Payment extends ApiResource {
 
   public String getCheckoutUrl() {
     return checkoutUrl;
+  }
+
+  /** The customer's receipt page, once the payment has succeeded. */
+  public String getReceiptUrl() {
+    return receiptUrl;
   }
 
   public long getAmountCaptured() {

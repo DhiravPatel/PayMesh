@@ -7,7 +7,6 @@ import (
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/db"
-	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
 )
 
@@ -47,14 +46,15 @@ type SubscriptionCharge struct {
 	Uncertain bool // the provider has not reported the result
 	RetryAt   *time.Time
 	PayURL    string
-	PaymentID string
+	// ReceiptURL is set for a paid charge.
+	ReceiptURL string
 }
 
 // Subscriptions is implemented by the subscriptions package.
 type Subscriptions interface {
 	Subscription(ctx context.Context, id string) (*Subscription, error)
-	CustomerCancel(ctx context.Context, id, how, ip string) error
-	CustomerKeep(ctx context.Context, id, ip string) error
+	CustomerCancel(ctx context.Context, id, how string) error
+	CustomerKeep(ctx context.Context, id string) error
 }
 
 type subscriptionView struct {
@@ -63,7 +63,7 @@ type subscriptionView struct {
 	Charges []chargeView
 }
 
-type chargeView struct{ Date, Amount, Status, PayURL, Reference string }
+type chargeView struct{ Date, Amount, Status, PayURL, ReceiptURL string }
 
 func (s *Service) subscriptionPage(id string) hostedPage {
 	return hostedPage{id: id, path: s.basePath() + "/checkout/subscription/" + id, param: "token"}
@@ -94,7 +94,7 @@ func (s *Service) handleSubscriptionPage(w http.ResponseWriter, r *http.Request)
 		v.Terms = append(v.Terms, termView{"How often", l})
 	}
 	// page.js keeps the token for the case that the cookie gets lost.
-	v.Root = rootData{Kind: "payment", PaymentID: id, ClientSecret: v.ClientSecret, ReloadURL: page.url(v.ClientSecret, acc.cookie), Done: true}
+	v.Root = rootData{Kind: "payment", PaymentID: id, ClientSecret: v.ClientSecret, ReloadURL: page.url(v.ClientSecret, acc.cookie)}
 	sv := &subscriptionView{Subscription: x}
 	switch x.Status {
 	case "incomplete":
@@ -123,7 +123,7 @@ func (s *Service) handleSubscriptionPage(w http.ResponseWriter, r *http.Request)
 		cv := chargeView{Date: formatDate(c.Date, t), Amount: formatAmount(c.Amount, x.Currency), Status: "Not paid", PayURL: c.PayURL}
 		switch {
 		case c.Status == "paid":
-			cv.Status, cv.Reference = "Paid", c.PaymentID
+			cv.Status, cv.ReceiptURL = "Paid", c.ReceiptURL
 		case c.Status == "void":
 			cv.Status = "Not charged"
 		case c.Uncertain:
@@ -152,15 +152,11 @@ func (s *Service) handleSubscriptionChange(w http.ResponseWriter, r *http.Reques
 		countWrongSecret(token, err)
 		return err
 	}
-	ip := ""
-	if a := httpx.ClientIP(r); a.IsValid() {
-		ip = a.String()
-	}
 	var err error
 	if r.PathValue("action") == "keep" {
-		err = s.Subscriptions.CustomerKeep(r.Context(), id, ip)
+		err = s.Subscriptions.CustomerKeep(r.Context(), id)
 	} else {
-		err = s.Subscriptions.CustomerCancel(r.Context(), id, r.PostFormValue("how"), ip)
+		err = s.Subscriptions.CustomerCancel(r.Context(), id, r.PostFormValue("how"))
 	}
 	if ae, ok := apierr.As(err); ok && ae.Status() < http.StatusInternalServerError && !isNotFound(err) {
 		return &pageError{status: http.StatusConflict, heading: "This cannot be changed here", message: "Nothing was changed. Please contact the merchant."}

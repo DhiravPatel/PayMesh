@@ -32,7 +32,7 @@ func (s *Service) manageURL(id string) string {
 // nothing to cancel.
 func selfCancel(x *sub) string {
 	switch {
-	case x.ended() || x.CancelAtPeriodEnd, x.billing() && x.NextBillingAt == nil: // the last period is paid
+	case x.ended() || x.CancelAtPeriodEnd, x.Status == StatusActive && x.NextBillingAt == nil: // the last period is paid
 		return ""
 	case x.Status == StatusActive && x.Cycles > 0:
 		return checkout.CancelLater
@@ -80,8 +80,12 @@ func (s *Service) Subscription(ctx context.Context, id string) (*checkout.Subscr
 		}
 		for i := len(list) - 1; i >= 0 && len(out.Charges) < pageCharges; i-- {
 			c := s.show(x, list[i])
-			out.Charges = append(out.Charges, checkout.SubscriptionCharge{Date: *c.PeriodStart.Std(), Amount: c.Amount, Status: c.Status,
-				Uncertain: c.FailureCode == codeUncertain, RetryAt: c.NextAttemptAt.Std(), PayURL: c.PayURL, PaymentID: c.PaymentID})
+			v := checkout.SubscriptionCharge{Date: *c.PeriodStart.Std(), Amount: c.Amount, Status: c.Status,
+				Uncertain: c.FailureCode == codeUncertain, RetryAt: c.NextAttemptAt.Std(), PayURL: c.PayURL}
+			if c.Status == ChargePaid {
+				v.ReceiptURL = s.Engine.ReceiptURL(c.PaymentID)
+			}
+			out.Charges = append(out.Charges, v)
 		}
 		return nil
 	})
@@ -90,8 +94,8 @@ func (s *Service) Subscription(ctx context.Context, id string) (*checkout.Subscr
 
 // CustomerCancel implements checkout.Subscriptions. how is what the page offered: if that has changed,
 // nothing happens and the page shows the new state.
-func (s *Service) CustomerCancel(ctx context.Context, id, how, ip string) error {
-	return s.byCustomer(ctx, id, ip, "subscription.cancelled", func(tx db.Tx, x *sub) (bool, error) {
+func (s *Service) CustomerCancel(ctx context.Context, id, how string) error {
+	return s.byCustomer(ctx, id, "subscription.cancelled", func(tx db.Tx, x *sub) (bool, error) {
 		if how == "" || selfCancel(x) != how {
 			return false, nil
 		}
@@ -112,8 +116,8 @@ func (s *Service) CustomerCancel(ctx context.Context, id, how, ip string) error 
 }
 
 // CustomerKeep implements checkout.Subscriptions: it takes back the customer's own cancellation.
-func (s *Service) CustomerKeep(ctx context.Context, id, ip string) error {
-	return s.byCustomer(ctx, id, ip, "subscription.kept", func(tx db.Tx, x *sub) (bool, error) {
+func (s *Service) CustomerKeep(ctx context.Context, id string) error {
+	return s.byCustomer(ctx, id, "subscription.kept", func(tx db.Tx, x *sub) (bool, error) {
 		if !x.CancelAtPeriodEnd || x.CancelReason != reasonCustomer || !x.billing() {
 			return false, nil
 		}
@@ -122,7 +126,8 @@ func (s *Service) CustomerKeep(ctx context.Context, id, ip string) error {
 	})
 }
 
-func (s *Service) byCustomer(ctx context.Context, id, ip, action string, fn func(tx db.Tx, x *sub) (bool, error)) error {
+// byCustomer does not record the customer's IP address: audit entries outlive an erasure.
+func (s *Service) byCustomer(ctx context.Context, id, action string, fn func(tx db.Tx, x *sub) (bool, error)) error {
 	sc, err := s.scopeOf(ctx, id)
 	if err != nil {
 		return err
@@ -140,7 +145,7 @@ func (s *Service) byCustomer(ctx context.Context, id, ip, action string, fn func
 			return err
 		}
 		_, err = audit.Write(ctx, tx, audit.Event{TenantID: sc.TenantID, Environment: sc.Environment, ActorType: audit.ActorSystem, Action: action,
-			ObjectType: "subscription", ObjectID: id, IP: ip, Details: map[string]any{"by": "customer", "status": x.Status}})
+			ObjectType: "subscription", ObjectID: id, Details: map[string]any{"by": "customer", "status": x.Status}})
 		return err
 	})
 }

@@ -27,6 +27,8 @@ type mandateProvider struct {
 	debited []sdk.ExecuteMandateRequest
 	setups  []string // references sent to CreateMandate
 	refuse  bool
+	revokes int
+	revoke  error // answer to RevokeMandate
 	slow    func()
 	asked   []sdk.PaymentRef
 }
@@ -70,7 +72,10 @@ func (p *mandateProvider) GetMandate(context.Context, sdk.Connection, sdk.Mandat
 }
 
 func (p *mandateProvider) RevokeMandate(context.Context, sdk.Connection, sdk.MandateRef) (sdk.MandateObservation, error) {
-	return sdk.MandateObservation{}, nil // accepted
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.revokes++
+	return sdk.MandateObservation{}, p.revoke // accepted, when nil
 }
 
 func (p *mandateProvider) ExecuteMandate(_ context.Context, _ sdk.Connection, r sdk.ExecuteMandateRequest) (sdk.PaymentObservation, error) {
@@ -468,5 +473,161 @@ func TestMandateConnectionLimits(t *testing.T) {
 		return tx.QueryRow(h.ctx, `SELECT count(*) FROM mandates WHERE tenant_id=$1`, h.s.TenantID).Scan(&n)
 	}); err != nil || n != 0 {
 		t.Errorf("%d mandates left behind, %v", n, err)
+	}
+}
+
+// sendMandateOps runs the queued mandate jobs.
+func (h *harness) sendMandateOps() {
+	h.t.Helper()
+	var list []string
+	if err := h.d.System(h.ctx, func(tx db.Tx) error {
+		return tx.QueryRow(h.ctx, `WITH d AS (DELETE FROM jobs WHERE kind=$1 RETURNING payload->>'operation_id' AS id) SELECT coalesce(array_agg(id),'{}') FROM d`, JobMandateSend).Scan(&list)
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+	for _, id := range list {
+		if err := h.e.RetryMandateOp(h.ctx, h.s, id); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+// The answer to a revocation is lost: no more debits, and it is sent until the provider has done it.
+func TestMandateRevokeLost(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m := h.activeMandate(p)
+	p.revoke = &sdk.AdapterError{Class: sdk.ErrTimeout, ReachedProvider: sdk.ReachMaybe, Err: errors.New("timeout")}
+	got, err := h.e.RevokeMandate(h.ctx, h.s, m)
+	if err != nil || got.RevokeRequestedAt == nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := h.e.ExecuteMandate(h.ctx, h.s, m, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_")}); code(err) != "mandate_not_active" {
+		t.Fatalf("debit after a lost revocation: %v", err)
+	}
+	h.checkMandates()
+	h.sendMandateOps()
+	if p.revokes != 2 {
+		t.Fatalf("%d revocations sent, want 2", p.revokes)
+	}
+	p.set(func() { p.revoke = nil })
+	if _, err := h.e.RevokeMandate(h.ctx, h.s, m); err != nil { // the merchant can ask again, too
+		t.Fatal(err)
+	}
+	for range 3 { // accepted: it is not sent again and again
+		h.checkMandates()
+		h.sendMandateOps()
+	}
+	if p.revokes != 3 {
+		t.Fatalf("%d revocations sent, want 3", p.revokes)
+	}
+}
+
+// The customer pauses in their app before PayMesh hears of the approval.
+func TestMandatePausedBeforeActive(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m, err := h.newMandate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.set(func() { p.state = sdk.MandateObservation{State: sdk.MandatePaused, ProviderMandateID: "token_1"} })
+	h.checkMandates()
+	if got := h.mandate(m.ID); got.Status != sdk.MandatePaused {
+		t.Fatalf("%+v", got)
+	}
+	// Withdrawn, approved and paused: it is revoked.
+	if m, err = h.newMandate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.e.RevokeMandate(h.ctx, h.s, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.checkMandates()
+	h.sendMandateOps()
+	if p.revokes != 1 {
+		t.Fatalf("%d revocations", p.revokes)
+	}
+}
+
+// The provider's page stays open after approve_by: the link ends, and a late approval is revoked.
+func TestMandateApproveByWithOpenPage(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m, err := h.newMandate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.set(func() { p.state = sdk.MandateObservation{State: sdk.MandateRequiresCustomerAction} })
+	for range 25 {
+		h.checkMandates()
+	}
+	if got := h.mandate(m.ID); got.Status != sdk.MandateRequiresCustomerAction || got.CheckoutURL == "" {
+		t.Fatalf("before approve_by: %+v", got)
+	}
+	h.sql(`UPDATE mandates SET approve_by = now() - interval '1 hour' WHERE id=$1`, m.ID)
+	h.checkMandates()
+	if got := h.mandate(m.ID); got.CheckoutURL != "" || got.RevokeRequestedAt == nil {
+		t.Fatalf("after approve_by: %+v", got)
+	}
+	h.sql(`UPDATE mandates SET approve_by = now() - interval '4 days' WHERE id=$1`, m.ID)
+	h.checkMandates()
+	if got := h.mandate(m.ID); got.Status != sdk.MandateExpired {
+		t.Fatalf("%+v", got)
+	}
+	conn, err := h.e.Registry.Get(h.ctx, h.s, m.ConnectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.ApplyObservation(h.ctx, conn, sdk.Observation{Kind: sdk.ObsMandate, Mandate: &sdk.MandateObservation{State: sdk.MandateActive, ProviderMandateID: "token_9"},
+		MandateRef: &sdk.MandateRef{MandateID: m.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	h.sendMandateOps()
+	if got := h.mandate(m.ID); p.revokes != 1 || got.Status != sdk.MandateExpired {
+		t.Fatalf("approved after it expired: %d revocations, %+v", p.revokes, got)
+	}
+}
+
+// An answer that was on its way while the customer approved does not bring the old id back.
+func TestMandateStaleAnswer(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m := h.activeMandate(p)
+	p.set(func() {
+		p.state = sdk.MandateObservation{State: sdk.MandateRequiresCustomerAction, ProviderMandateID: "session_1", NextAction: &sdk.NextAction{Type: sdk.NextActionRedirect}}
+	})
+	h.checkMandates()
+	if got := h.mandate(m); got.ProviderMandateID != "token_1" || got.NextAction != nil {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A debit that waits for a risk review keeps its window, and is not sent if the mandate was stopped.
+func TestMandateDebitAfterReview(t *testing.T) {
+	h, p := newMandateHarness(t)
+	h.addConn(0, nil)
+	m := h.activeMandate(p)
+	h.riskRules(`{"rules":[{"id":"all","when":{"field":"amount","op":"gt","value":1},"action":"review"}]}`)
+	for _, paused := range []bool{false, true} {
+		o, err := h.e.ExecuteMandate(h.ctx, h.s, m, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_")})
+		if err != nil || o.Status != "requires_review" {
+			t.Fatalf("%+v %v", o, err)
+		}
+		if paused {
+			if _, err := h.e.PauseMandate(h.ctx, h.s, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if o, err = h.e.Review(h.ctx, h.s, o.ID, "approve"); err != nil {
+			t.Fatal(err)
+		}
+		if paused {
+			if o.Status != "failed" || len(p.debited) != 1 {
+				t.Fatalf("debited a paused mandate: %+v", o)
+			}
+		} else if left := time.Until(o.ExpiresAt.Time); len(p.debited) != 1 || left < 6*24*time.Hour {
+			t.Fatalf("the result is awaited for %v, want 7 days", left)
+		}
 	}
 }

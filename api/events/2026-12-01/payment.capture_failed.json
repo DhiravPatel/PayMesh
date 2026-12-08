@@ -138,6 +138,7 @@
         "provider_configuration_error",
         "risk_rejected_by_provider",
         "amount_limit_exceeded",
+        "cancelled",
         "expired",
         "not_found_at_provider",
         "processing_error",
@@ -374,6 +375,11 @@
         },
         "next_action": {
           "$ref": "#/$defs/NextAction"
+        },
+        "receipt_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "The customer's receipt page, once the payment has `succeeded`. Anyone with the link can open it."
         },
         "checkout_url": {
           "type": "string",

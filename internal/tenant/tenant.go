@@ -77,6 +77,8 @@ type Settings struct {
 	CustomerRetentionDays int `json:"customer_retention_days,omitempty"`
 	// SubscriptionSelfCancel lets customers cancel on their subscription page (default on).
 	SubscriptionSelfCancel *bool `json:"subscription_self_cancel,omitempty"`
+	// EmailReceipts e-mails customers a receipt for every live payment (default off).
+	EmailReceipts bool `json:"email_receipts,omitempty"`
 }
 
 // SelfCancelOn reports whether customers can cancel their own subscriptions.

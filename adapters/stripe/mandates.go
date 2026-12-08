@@ -235,6 +235,6 @@ func mandateCaps() *sdk.MandateCaps {
 			sdk.MethodCard:             slices.DeleteFunc(slices.Clone(currencies), func(c string) bool { return c == "INR" }),
 			sdk.MethodInternationalAPM: {"EUR"},
 		},
-		DebitWindow: 14 * 24 * time.Hour,
+		DebitWindow: 22 * 24 * time.Hour, // SEPA: up to 14 business days
 	}
 }

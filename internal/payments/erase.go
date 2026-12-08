@@ -353,8 +353,8 @@ func (e *Engine) eraseMandates(ctx context.Context, tx db.Tx, s db.Scope, custom
 		return err
 	}
 	rows, err = tx.Query(ctx, `SELECT id, payload_enc FROM operations WHERE tenant_id=$1 AND environment=$2 AND target_id = ANY($3)
-		AND kind=$4 AND status IN ($5, $6) AND payload_enc IS NOT NULL FOR UPDATE`,
-		s.TenantID, s.Environment, mandates, opMandateCreate, opSucceeded, opFailed)
+		AND kind=$4 AND status IN ($5, $6, $7) AND payload_enc IS NOT NULL FOR UPDATE`,
+		s.TenantID, s.Environment, mandates, opMandateCreate, opSucceeded, opFailed, opUnknown)
 	if err != nil {
 		return err
 	}

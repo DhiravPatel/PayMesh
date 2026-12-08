@@ -20,6 +20,7 @@ import (
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
+	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/risk"
@@ -61,7 +62,9 @@ type Engine struct {
 	// DebitHook is called inside the transaction that changes the status of a mandate debit, and
 	// MandateHook inside the one that changes the status of a mandate (set by the subscriptions
 	// package). The payment or mandate row is locked.
-	DebitHook   SessionHook
+	DebitHook SessionHook
+	// Mail sends receipts (may be nil).
+	Mail        *notify.Mailer
 	MandateHook func(ctx context.Context, tx db.Tx, m *Mandate) error
 	// Credentials, when set, is told that a provider refused a connection's credentials, or
 	// accepted them again (connections.Service.CredentialsSeen).
@@ -137,6 +140,9 @@ func (e *Engine) Render(p *Payment, vpaMasked string, attempts []*Attempt, refun
 	}
 	if p.Status == sm.PaymentRequiresCustomerAction && p.NextAction != nil && e.BaseURL != "" {
 		o.CheckoutURL = e.BaseURL + "/checkout/pay/" + p.ID + "?token=" + e.PageToken(p.ID)
+	}
+	if p.Status == sm.PaymentSucceeded {
+		o.ReceiptURL = e.ReceiptURL(p.ID)
 	}
 	if p.Provider == "sandbox" {
 		o.Simulated = true
@@ -312,6 +318,9 @@ func (e *Engine) commit(ctx context.Context, tx db.Tx, c *change) error {
 		if err := e.DebitHook(ctx, tx, p); err != nil {
 			return err
 		}
+	}
+	if c.prevStatus != p.Status && p.Status == sm.PaymentSucceeded {
+		e.mailReceipt(ctx, tx, p)
 	}
 	if len(c.events) == 0 {
 		return nil

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { audit, auth, exportsApi, license, users } from '../../api/endpoints';
-import { SelfCancelSetting } from './SelfCancelSetting';
+import { CustomerSettings } from './CustomerSettings';
 import { CustomerRetentionSetting } from './CustomerRetentionSetting';
 import { RequireMfaSetting } from './RequireMfaSetting';
 import { ReturnDomainsSetting } from './ReturnDomainsSetting';
@@ -97,7 +97,7 @@ function AccountTab() {
       <RequireMfaSetting />
       <ReturnDomainsSetting />
       <CustomerRetentionSetting />
-      <SelfCancelSetting />
+      <CustomerSettings />
     </>
   );
 }

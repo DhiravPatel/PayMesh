@@ -93,6 +93,7 @@ info:
     | `provider_configuration_error` | `configuration_error` | Yes, and alert merchant |
     | `risk_rejected_by_provider` | `risk_rejected` | No (default; configurable) |
     | `amount_limit_exceeded` | `declined` | Yes (another provider may allow) |
+    | `cancelled` | `customer_abandoned` | No |
     | `expired` | `expired` | No |
     | `not_found_at_provider` | `provider_error` | Yes |
     | `processing_error` | `provider_error` | Configurable |
@@ -13495,6 +13496,7 @@ components:
       - provider_configuration_error
       - risk_rejected_by_provider
       - amount_limit_exceeded
+      - cancelled
       - expired
       - not_found_at_provider
       - processing_error
@@ -14406,6 +14408,10 @@ components:
           pattern: ^conn_[0-9A-Za-z]+$
         next_action:
           $ref: '#/components/schemas/NextAction'
+        receipt_url:
+          type: string
+          format: uri
+          description: The customer's receipt page, once the payment has `succeeded`. Anyone with the link can open it.
         checkout_url:
           type: string
           description: PayMesh-hosted page that handles any next_action.
@@ -15893,7 +15899,7 @@ components:
         manage_url:
           type: string
           format: uri
-          description: The customer's page for this subscription. They see their payments, pay a failed one and cancel. Anyone with the link can do this. Returned for one subscription, not in lists or events.
+          description: The customer's page for this subscription. They see their payments, pay a failed one and cancel. Anyone with the link can do this. Returned for one subscription, to callers with `mandates:write`.
         metadata:
           $ref: '#/components/schemas/Metadata'
         livemode:
@@ -19505,6 +19511,10 @@ components:
         upi_collect_enabled:
           type: boolean
           description: Offer the UPI collect flow on hosted checkout.
+          default: false
+        email_receipts:
+          type: boolean
+          description: E-mail customers a receipt for every live payment, if their e-mail address is known.
           default: false
         subscription_self_cancel:
           type: boolean

@@ -1665,3 +1665,17 @@ No migration. `internal/checkout/subscription.go` and `internal/subscriptions/ma
   nothing happens and the page shows the new state.
 - **Only their own cancellation can be taken back** by customers (`requested_by_customer`).
 - Audit entries have the actor `system` and the detail `by: customer`.
+
+### 10.30 Receipts, and a review of recurring payments
+
+No migration. Three independent reviews of 10.24 to 10.29; every finding has a test (`review_test.go`,
+`mandates_test.go`).
+
+- **A revocation is repeated until the provider has done it** (`revokeAgain`), ever more slowly, and blocks debits from
+  the first request. A mandate approved after PayMesh gave it up is revoked, too.
+- **A dead-lettered job keeps its unique key.** A cron that queues jobs by key must delete the dead one first.
+- **A debit created but not confirmed** (crash) is confirmed by the next billing run (`ResumeCreate`).
+- **Payments nobody reports on** (`manual_review`) end as `outcome_uncertain` charges (`GiveUp`, hourly).
+- **Creates are tied to their Idempotency-Key** through the request context (`idempotency.Key`).
+- **Receipt links** have their own token: it opens no other page. A receipt e-mail never stops a payment from being
+  recorded.

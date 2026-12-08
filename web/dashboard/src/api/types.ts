@@ -373,6 +373,7 @@ export interface Payment {
   provider?: string;
   connection_id?: Id;
   next_action?: NextAction;
+  receipt_url?: string;
   checkout_url?: string;
   amount_captured: number;
   amount_capturable: number;

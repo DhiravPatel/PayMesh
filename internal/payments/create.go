@@ -69,6 +69,7 @@ type CreateParams struct {
 	MandateID         string // mandate execution
 	MandateConnection string
 	DebitAt           time.Time // mandate execution: scheduled debit
+	DebitWindow       time.Duration
 	OrderOnce         bool      // refuse a used order_id even when the tenant allows reuse
 	ExpiresAt         time.Time // mandate execution: overrides ExpiresIn and the default
 	ActorID           string
@@ -382,7 +383,7 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 		pay.ExpiresAt = p.ExpiresAt
 	}
 	d := &Details{OffSession: p.OffSession, Billing: p.Billing, Shipping: p.Shipping, BrowserInfo: p.BrowserInfo, IP: p.ClientIP, IPCountry: p.IPCountry, Mandate: p.Mandate,
-		DebitAt: p.DebitAt, ExpiresIn: p.ExpiresIn}
+		DebitAt: p.DebitAt, DebitWindow: p.DebitWindow, ExpiresIn: p.ExpiresIn}
 	if p.Method != nil && p.Method.UPI != nil && p.Method.UPI.VPA != "" {
 		d.VPA = strings.ToLower(p.Method.UPI.VPA)
 		m := *p.Method

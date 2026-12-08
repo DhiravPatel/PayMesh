@@ -502,7 +502,9 @@ func (e *Engine) routeAndSend(ctx context.Context, s db.Scope, id string, t *ten
 			}
 		}
 		if approved {
-			if d.ExpiresIn > 0 {
+			if d.DebitWindow > 0 {
+				p.ExpiresAt = maxTime(e.now(), d.DebitAt).Add(d.DebitWindow)
+			} else if d.ExpiresIn > 0 {
 				p.ExpiresAt = e.now().Add(time.Duration(d.ExpiresIn) * time.Second) // the review replaced it
 			} else {
 				p.ExpiresAt = maxTime(p.ExpiresAt, e.now().Add(t.Settings.DefaultExpiry(p.MethodType())))

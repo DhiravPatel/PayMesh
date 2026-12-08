@@ -229,7 +229,7 @@
         "manage_url": {
           "type": "string",
           "format": "uri",
-          "description": "The customer's page for this subscription. They see their payments, pay a failed one and cancel. Anyone with the link can do this. Returned for one subscription, not in lists or events."
+          "description": "The customer's page for this subscription. They see their payments, pay a failed one and cancel. Anyone with the link can do this. Returned for one subscription, to callers with `mandates:write`."
         },
         "metadata": {
           "$ref": "#/$defs/Metadata"

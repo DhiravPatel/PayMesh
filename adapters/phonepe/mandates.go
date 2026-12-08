@@ -43,7 +43,7 @@ func isMandate(reference string) bool { return strings.HasPrefix(reference, "mdt
 // isDebit tells a mandate debit from a payment on PhonePe's page: nobody has to act on it.
 func isDebit(o order) bool { return strings.Contains(o.PaymentFlow.Type, "REDEMPTION") }
 
-// subscriptionStateMap leaves out the states of a set-up: the set-up order decides those. A
+// subscriptionStateMap leaves out the states of a set-up (also FAILED): the set-up order decides those. A
 // revocation under way changes nothing until it is done.
 var subscriptionStateMap = sdk.StatusMap[sdk.MandateState]{
 	"ACTIVE":              sdk.MandateActive,
@@ -55,7 +55,6 @@ var subscriptionStateMap = sdk.StatusMap[sdk.MandateState]{
 	"CANCELLED":           sdk.MandateRevoked,
 	"REVOKED":             sdk.MandateRevoked,
 	"EXPIRED":             sdk.MandateExpired,
-	"FAILED":              sdk.MandateFailed,
 }
 
 type subscriptionDetails struct {
@@ -157,6 +156,9 @@ func (a *Adapter) GetMandate(ctx context.Context, conn sdk.Connection, ref sdk.M
 			return sdk.MandateObservation{}, serr
 		}
 		obs.State = sdk.MandatePendingConfirmation
+		if s.State == "FAILED" {
+			obs.State = sdk.MandateFailed
+		}
 	case "FAILED":
 		obs.State, obs.Failure = sdk.MandateFailed, mapFailure(o)
 	}

@@ -23,9 +23,11 @@ import (
 
 // Job kinds.
 const (
-	JobSweep  = "subscriptions.sweep" // cron: subscriptions with something due
-	JobBill   = "subscription.bill"
-	JobRevoke = "subscription.revoke_mandate"
+	JobSweep        = "subscriptions.sweep" // cron: subscriptions with something due
+	JobBill         = "subscription.bill"
+	JobRevoke       = "subscription.revoke_mandate"
+	JobStuck        = "subscriptions.give_up" // cron: payments whose result nobody reports
+	JobClosePayment = "subscription.close_payment"
 )
 
 const (
@@ -46,6 +48,17 @@ var finalCodes = map[string]bool{string(sdk.FailExpiredCard): true, string(sdk.F
 func (s *Service) Register(r *jobs.Runner) {
 	r.Handle(JobSweep, time.Minute, func(ctx context.Context, _ *jobs.Job) error { return s.Sweep(ctx) })
 	r.Every(jobs.Cron{Kind: JobSweep, Interval: 15 * time.Second})
+	r.Handle(JobStuck, time.Minute, func(ctx context.Context, _ *jobs.Job) error { return s.GiveUp(ctx) })
+	r.Every(jobs.Cron{Kind: JobStuck, Interval: time.Hour})
+	r.Handle(JobClosePayment, 90*time.Second, func(ctx context.Context, j *jobs.Job) error {
+		return scoped(j, "payment_id", func(sc db.Scope, id string) error {
+			_, err := s.Engine.Cancel(ctx, sc, id, "abandoned")
+			if ae, ok := apierr.As(err); ok && ae.Status() < http.StatusInternalServerError {
+				return nil // it cannot be cancelled any more
+			}
+			return err
+		})
+	})
 	r.Handle(JobBill, 90*time.Second, func(ctx context.Context, j *jobs.Job) error {
 		return scoped(j, "subscription_id", func(sc db.Scope, id string) error { return s.Bill(ctx, sc, id) })
 	})
@@ -71,7 +84,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		err := s.DB.System(ctx, func(tx db.Tx) error {
 			now := s.now()
 			rows, err := tx.Query(ctx, `UPDATE subscriptions SET next_run_at = $2 WHERE id IN (SELECT id FROM subscriptions
-				WHERE next_run_at <= $1 ORDER BY next_run_at LIMIT 500 FOR UPDATE SKIP LOCKED) RETURNING id, tenant_id, environment`, now, now.Add(sendLease))
+				WHERE next_run_at <= $1 AND EXISTS (SELECT 1 FROM tenants t WHERE t.id = subscriptions.tenant_id AND t.status = 'active') ORDER BY next_run_at LIMIT 500 FOR UPDATE SKIP LOCKED) RETURNING id, tenant_id, environment`, now, now.Add(sendLease))
 			if err != nil {
 				return err
 			}
@@ -91,6 +104,10 @@ func (s *Service) Sweep(ctx context.Context) error {
 				return err
 			}
 			for _, j := range specs {
+				// A job that failed for good keeps its key, and would block this one.
+				if _, err := tx.Exec(ctx, `DELETE FROM jobs WHERE unique_key=$1 AND failed_at IS NOT NULL`, j.UniqueKey); err != nil {
+					return err
+				}
 				if err := jobs.Enqueue(ctx, tx, j); err != nil {
 					return err
 				}
@@ -172,7 +189,17 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 			}
 			return s.save(ctx, tx, x)
 		case StatusPaused:
+			if x.CancelAtPeriodEnd && x.NextBillingAt != nil && !now.Before(*x.NextBillingAt) {
+				return s.end(ctx, tx, x, StatusCancelled, x.CancelReason)
+			}
 			return s.save(ctx, tx, x)
+		}
+		late := false
+		if !force {
+			var err error
+			if late, err = s.dropOverdue(ctx, tx, x); err != nil {
+				return err
+			}
 		}
 		usable, waiting := debitable(m, now), false
 		due, err := charges(ctx, tx, x, `next_attempt_at IS NOT NULL`)
@@ -182,6 +209,9 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 		for _, c := range due {
 			if c.nextAttempt.After(now) && (!force || c.Status != ChargeRetrying) {
 				continue
+			}
+			if c.Status == ChargeRetrying && x.Status == StatusUnpaid {
+				continue // nothing is debited until the unpaid charge is settled
 			}
 			switch {
 			case c.Status == ChargeProcessing: // sent or not: the last send did not finish
@@ -218,6 +248,9 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 				send = append(send, x.debit(c, false))
 			}
 		}
+		if late {
+			return s.settle(ctx, tx, x)
+		}
 		next := x.billing() && x.NextBillingAt != nil
 		if next && ((force && len(send) == 0 && !waiting) || !now.Before(*x.NextBillingAt)) {
 			switch {
@@ -243,6 +276,82 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 		err = errors.Join(err, s.send(ctx, sc, d))
 	}
 	return err
+}
+
+// dropOverdue gives up the retries of charges whose next period has begun (after an outage or a
+// pause): the customer is never debited for two periods at once. They can still be paid or retried.
+func (s *Service) dropOverdue(ctx context.Context, tx db.Tx, x *sub) (bool, error) {
+	if x.ended() || x.NextBillingAt == nil || s.now().Before(*x.NextBillingAt) {
+		return false, nil
+	}
+	list, err := charges(ctx, tx, x, `status = 'retrying'`)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range list {
+		c.Status, c.nextAttempt = ChargeUnpaid, nil
+		if err := saveCharge(ctx, tx, x.scope(), c); err != nil {
+			return false, err
+		}
+	}
+	return len(list) > 0, nil
+}
+
+// GiveUp ends the wait for payments that PayMesh cannot find out about any more (the provider never
+// answered for a week): their charge becomes unpaid with an uncertain outcome, for the merchant to settle.
+func (s *Service) GiveUp(ctx context.Context) error {
+	type stuck struct {
+		sc                db.Scope
+		charge, paymentID string
+	}
+	var list []stuck
+	if err := s.DB.System(ctx, func(tx db.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT c.tenant_id, c.environment, c.id, p.id FROM subscription_charges c
+			LEFT JOIN checkout_sessions cs ON cs.subscription_charge_id = c.id AND cs.tenant_id = c.tenant_id AND c.status <> 'processing'
+			JOIN payments p ON p.tenant_id = c.tenant_id AND p.id = CASE WHEN c.status = 'processing' THEN c.payment_id ELSE cs.payment_id END
+			JOIN payment_attempts a ON a.id = p.current_attempt_id AND a.tenant_id = p.tenant_id
+			WHERE c.status IN ('processing','retrying','unpaid') AND coalesce(c.failure_code,'') <> $1 AND a.manual_review
+			AND p.outcome_uncertain AND p.status NOT IN ('succeeded','failed','cancelled','expired') LIMIT 500`, codeUncertain)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var x stuck
+			if err := rows.Scan(&x.sc.TenantID, &x.sc.Environment, &x.charge, &x.paymentID); err != nil {
+				return err
+			}
+			list = append(list, x)
+		}
+		return rows.Err()
+	}); err != nil {
+		return err
+	}
+	for _, x := range list {
+		if err := s.DB.Tenant(ctx, x.sc, func(tx db.Tx) error {
+			c, err := readCharge(ctx, tx, x.sc, x.charge)
+			if err != nil {
+				return err
+			}
+			sub, err := lockSub(ctx, tx, x.sc, c.SubscriptionID)
+			if err != nil {
+				return err
+			}
+			if c, err = readCharge(ctx, tx, x.sc, x.charge); err != nil || c.Status == ChargePaid || c.Status == ChargeVoid || c.FailureCode == codeUncertain {
+				return err
+			}
+			if c.Status == ChargeProcessing {
+				if err := setDebit(ctx, tx, x.sc, orderID(c), "uncertain", x.paymentID); err != nil {
+					return err
+				}
+			}
+			c.PaymentID = x.paymentID
+			return s.fail(ctx, tx, sub, c, codeUncertain, "the provider did not report the result of the payment", true)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // nextCharge creates the charge of the next period and its first debit. Periods that ended while
@@ -291,7 +400,7 @@ func (x *sub) debit(c *Charge, find bool) debit {
 func (s *Service) send(ctx context.Context, sc db.Scope, d debit) error {
 	var sendErr error
 	if !d.find {
-		o, err := s.Engine.ExecuteMandate(ctx, sc, d.mandateID, payments.ExecuteParams{Amount: d.amount, OrderID: d.orderID, Description: d.planName,
+		o, err := s.Engine.ExecuteMandate(ctx, sc, d.mandateID, payments.ExecuteParams{Amount: d.amount, OrderID: d.orderID, Description: shorten(d.planName),
 			Metadata: map[string]string{"subscription_id": d.subID, "subscription_charge_id": d.chargeID}, OrderOnce: true})
 		if err == nil {
 			return s.Engine.ReplayDebit(ctx, sc, o.ID)
@@ -304,6 +413,14 @@ func (s *Service) send(ctx context.Context, sc db.Scope, d debit) error {
 			sc.TenantID, sc.Environment, d.orderID).Scan(&paymentID)
 	})
 	if err == nil {
+		if !d.find {
+			// The earlier send may have stopped after it created the payment.
+			if _, rerr := s.Engine.ResumeCreate(ctx, sc, paymentID); rerr != nil {
+				if ae, ok := apierr.As(rerr); !ok || ae.Status() >= http.StatusInternalServerError {
+					return rerr
+				}
+			}
+		}
 		return s.Engine.ReplayDebit(ctx, sc, paymentID)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -440,7 +557,8 @@ func (s *Service) fail(ctx context.Context, tx db.Tx, x *sub, c *Charge, code, m
 		c.payToken = ids.Random(payTokenLen)
 	}
 	delays := retryDelays(x.Frequency)
-	if !uncertain && !finalCodes[code] && !x.ended() && c.Attempts <= len(delays) {
+	stop := x.ended() || x.CancelAtPeriodEnd && x.CancelReason == reasonCustomer // they were told that nothing more is taken
+	if !uncertain && !finalCodes[code] && !stop && c.Attempts <= len(delays) {
 		t := now.Add(delays[c.Attempts-1])
 		if x.BankCycles && closesCycle(t, x.Frequency) {
 			if t = t.Add(-day); t.Before(now.Add(time.Hour)) {
@@ -494,6 +612,9 @@ func (s *Service) settle(ctx context.Context, tx db.Tx, x *sub) error {
 
 // resume leaves the paused state. Periods that started during a merchant's pause are not billed.
 func (s *Service) resume(ctx context.Context, tx db.Tx, x *sub) error {
+	if _, err := s.dropOverdue(ctx, tx, x); err != nil {
+		return err
+	}
 	if x.PauseReason == "merchant" {
 		x.skip(s.now(), true)
 	}
@@ -515,6 +636,21 @@ func (s *Service) end(ctx context.Context, tx db.Tx, x *sub, status, reason stri
 		c.Status, c.nextAttempt = ChargeVoid, nil
 		if err := saveCharge(ctx, tx, x.scope(), c); err != nil {
 			return err
+		}
+	}
+	if open, err = charges(ctx, tx, x, `status IN ('void','unpaid')`); err != nil {
+		return err
+	}
+	for _, c := range open { // the customer may be paying one on the provider's page
+		id, uncertain, err := customerPayment(ctx, tx, x.scope(), c.ID)
+		if err != nil {
+			return err
+		}
+		if id != "" && !uncertain {
+			if err := jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobClosePayment, TenantID: x.TenantID, Environment: x.Environment,
+				Payload: map[string]string{"payment_id": id}, UniqueKey: JobClosePayment + ":" + id}); err != nil {
+				return err
+			}
 		}
 	}
 	now := s.now()
@@ -571,7 +707,7 @@ func (s *Service) onMandate(ctx context.Context, tx db.Tx, m *payments.Mandate) 
 	switch m.Status {
 	case sdk.MandateRequiresCustomerAction:
 		if x.Status == StatusIncomplete {
-			return s.mailApproval(ctx, tx, x, s.Engine.MandatePage(m))
+			return s.mailApproval(ctx, tx, x, m)
 		}
 	case sdk.MandateActive:
 		switch {
@@ -610,11 +746,12 @@ func (s *Service) activate(ctx context.Context, tx db.Tx, x *sub, m *payments.Ma
 // maxEmailsPerHour bounds the customer e-mails of one tenant.
 const maxEmailsPerHour = 500
 
-func (s *Service) mailApproval(ctx context.Context, tx db.Tx, x *sub, url string) error {
+func (s *Service) mailApproval(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate) error {
+	url := s.Engine.MandatePage(m)
 	if url == "" {
 		return nil
 	}
-	return s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, URL: url})
+	return s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, Limit: m.MaxAmount, URL: url})
 }
 
 func (s *Service) mailFailed(ctx context.Context, tx db.Tx, x *sub, c *Charge) error {

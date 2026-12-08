@@ -185,6 +185,19 @@ func (s *Store) Begin(ctx context.Context, sc db.Scope, key, method, path string
 	return res, err
 }
 
+type keyCtx struct{}
+
+// WithKey puts the request's idempotency key into the context, for AttachResource.
+func WithKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, keyCtx{}, key)
+}
+
+// Key returns the request's idempotency key, or "".
+func Key(ctx context.Context) string {
+	k, _ := ctx.Value(keyCtx{}).(string)
+	return k
+}
+
 // AttachResource records the created resource inside the transaction that creates it, so a
 // crash afterwards resumes with the resource instead of creating a second one.
 func AttachResource(ctx context.Context, tx db.Tx, sc db.Scope, key, resourceID string) error {

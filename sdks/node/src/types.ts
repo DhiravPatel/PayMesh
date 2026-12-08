@@ -283,6 +283,8 @@ export interface Payment {
   connection_id?: string;
   next_action?: NextAction;
   /** PayMesh-hosted page that handles any `next_action` (13 §13.4). */
+  /** The customer's receipt page, once the payment has succeeded. */
+  receipt_url?: string;
   checkout_url?: string;
   amount_capturable: number;
   amount_captured: number;

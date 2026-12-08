@@ -226,6 +226,18 @@ No migration. Subscriptions have a [page for the customer](subscriptions.md#the-
 cancel unless you switch that off** (`subscription_self_cancel`). `notify_customer` sends two more e-mails: when the
 subscription starts, and when the customer cancels it.
 
+## Receipts and fixes for recurring payments
+
+No migration.
+
+- **Every paid payment has a `receipt_url`**, a page the customer can print. Receipts by e-mail are off until you
+  turn them on in **Settings** (`email_receipts`). A receipt is not a tax invoice.
+- **An overdue retry is no longer debited** together with the next period. The charge becomes `unpaid`.
+- **A revocation stops debits at once**, even if the provider does not answer.
+- **`manage_url` needs the scope `mandates:write`.**
+- **UPI subscriptions count their dates in India's time zone** when you create them, whatever your account uses.
+- `failure_code` can be `cancelled`.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

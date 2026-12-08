@@ -9,6 +9,7 @@ import (
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/jobs"
 )
 
 // The provider's approval page works for an hour to a day, the mandate's own page until approve_by.
@@ -27,7 +28,15 @@ const (
 	setupBusy = time.Minute
 	// lostSetupChecks: after so many answers "not found" (about 4 minutes) a set-up request is lost.
 	lostSetupChecks = 3
+	// approvalGrace: how long after approve_by the provider is still asked about an open set-up.
+	approvalGrace = 3 * 24 * time.Hour
+	// revokeRetry: a revocation the provider accepted but did not carry out is sent again.
+	revokeRetry = 48 * time.Hour
 )
+
+func (m *Mandate) final() bool {
+	return m.Status == sdk.MandateRevoked || m.Status == sdk.MandateExpired || m.Status == sdk.MandateFailed
+}
 
 // waiting reports a mandate that is not approved yet.
 func (m *Mandate) waiting() bool {
@@ -64,6 +73,15 @@ func (e *Engine) endWaiting(ctx context.Context, s db.Scope, id string) error {
 		if err != nil || !m.idle() {
 			return err
 		}
+		busy, err := e.settingUp(ctx, tx, m)
+		if err != nil {
+			return err
+		}
+		if busy {
+			t := e.now().Add(setupBusy)
+			m.NextStatusCheckAt = &t
+			return saveMandate(ctx, tx, m)
+		}
 		if m.renewable(e.now()) {
 			scheduleMandateCheck(m, e.now(), true)
 			return saveMandate(ctx, tx, m)
@@ -80,11 +98,55 @@ func (e *Engine) withdraw(ctx context.Context, tx db.Tx, m *Mandate) error {
 	}
 	now := e.now()
 	m.RevokeRequestedAt = &now
-	if m.idle() {
-		return e.applyMandate(ctx, tx, m, sdk.MandateObservation{State: sdk.MandateFailed, Source: sdk.SourceManual,
-			Failure: sdk.NewFailure(sdk.FailCancelled, "", "the approval was withdrawn")})
+	busy, err := e.settingUp(ctx, tx, m)
+	if err != nil {
+		return err
+	}
+	if m.idle() && !busy {
+		return e.applyMandate(ctx, tx, m, withdrawn())
 	}
 	return saveMandate(ctx, tx, m)
+}
+
+func withdrawn() sdk.MandateObservation {
+	return sdk.MandateObservation{State: sdk.MandateFailed, Source: sdk.SourceManual, Failure: sdk.NewFailure(sdk.FailCancelled, "", "the approval was withdrawn")}
+}
+
+// settingUp reports a set-up request that may still be answered.
+func (e *Engine) settingUp(ctx context.Context, tx db.Tx, m *Mandate) (bool, error) {
+	op, err := latestOp(ctx, tx, m.Scope(), m.ID, opMandateCreate)
+	return op != nil && (op.open() || op.Status == opPending) && e.now().Sub(op.CreatedAt) < setupBusy, err
+}
+
+// closeApproval takes the link back when approve_by has passed but the provider's page is still open.
+// A late approval there is revoked.
+func (e *Engine) closeApproval(ctx context.Context, tx db.Tx, m *Mandate) error {
+	now := e.now()
+	if m.idle() || m.ApproveBy == nil || now.Before(*m.ApproveBy) || m.RevokeRequestedAt != nil || m.SetupPaymentID != "" {
+		return nil
+	}
+	m.RevokeRequestedAt = &now
+	return saveMandate(ctx, tx, m)
+}
+
+// revokeAgain sends a revocation, unless one is under way or was accepted a short while ago. Revoking
+// is idempotent at every provider.
+func (e *Engine) revokeAgain(ctx context.Context, tx db.Tx, m *Mandate) error {
+	prev, err := latestOp(ctx, tx, m.Scope(), m.ID, opMandateRevoke)
+	if err != nil {
+		return err
+	}
+	now := e.now()
+	if prev != nil && (prev.Status == opPending || prev.Status == opSent ||
+		prev.Status == opSucceeded && prev.CompletedAt != nil && now.Sub(*prev.CompletedAt) < revokeRetry) {
+		return nil
+	}
+	op, err := e.revokeOp(ctx, tx, m)
+	if err != nil {
+		return err
+	}
+	return jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobMandateSend, TenantID: m.TenantID, Environment: m.Environment,
+		Payload: map[string]string{"operation_id": op.ID}, RunAt: now, UniqueKey: "mandate.send:" + op.ID})
 }
 
 // setupOp records a set-up request that is sent next.
@@ -123,7 +185,7 @@ func (e *Engine) RenewMandate(ctx context.Context, id string) error {
 		if n >= maxSetups {
 			return apierr.Transition("mandate %s was started too often", m.ID)
 		}
-		cu, err := e.Customers.Get(ctx, tx, s, m.CustomerID)
+		cu, err := e.Customers.GetForShare(ctx, tx, s, m.CustomerID) // an erasure waits, then scrubs this set-up too
 		if err != nil {
 			return err
 		}

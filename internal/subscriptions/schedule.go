@@ -1,6 +1,7 @@
 package subscriptions
 
 import (
+	"strings"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
@@ -114,4 +115,12 @@ func (x *sub) skip(now time.Time, started bool) {
 func covers(m, f string) bool {
 	rank := map[string]int{"as_presented": 0, "daily": 1, "weekly": 2, "monthly": 3, "quarterly": 4, "half_yearly": 5, "yearly": 6}
 	return rank[m] <= rank[f]
+}
+
+// shorten cuts a text to the 255 bytes of a payment description.
+func shorten(s string) string {
+	if len(s) > 255 {
+		s = strings.ToValidUTF8(s[:255], "")
+	}
+	return s
 }

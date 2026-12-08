@@ -20,7 +20,9 @@ import (
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
+	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
 )
 
@@ -404,12 +406,19 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		if meta == nil {
 			meta = map[string]string{}
 		}
+		zone := t.Timezone
+		if cycleRule(m.MethodType, m.Frequency) {
+			zone = "Asia/Kolkata" // the bank counts its cycles there
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO subscriptions (id, tenant_id, environment, customer_id, plan_id, mandate_id, owns_mandate, bank_cycles, status,
 			amount, currency, frequency, timezone, start_at, trial_days, total_cycles, notify_customer, next_run_at, metadata, created_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'incomplete',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
 			id, sc.TenantID, sc.Environment, req.CustomerID, plan.ID, m.ID, req.MandateID == "", cycleRule(m.MethodType, m.Frequency),
-			plan.Amount, plan.Currency, plan.Frequency, t.Timezone, req.StartAt, plan.TrialDays, req.TotalCycles, req.NotifyCustomer,
+			plan.Amount, plan.Currency, plan.Frequency, zone, req.StartAt, plan.TrialDays, req.TotalCycles, req.NotifyCustomer,
 			now.Add(approvalWindow), mustJSON(meta), now)
+		if err == nil {
+			err = idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), id)
+		}
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.ConstraintName == "subscriptions_one_per_mandate" {
 			return apierr.Invalid("mandate_id", "mandate %s already has a subscription; every subscription needs its own mandate", m.ID)
@@ -472,6 +481,9 @@ func (s *Service) respond(w http.ResponseWriter, r *http.Request, status int, id
 	if err != nil {
 		return err
 	}
+	if httpx.Require(r, auth.ScopeMandatesWrite) == nil { // whoever has the link can cancel
+		o.ManageURL = s.manageURL(id)
+	}
 	httpx.JSON(w, status, o)
 	return nil
 }
@@ -496,7 +508,6 @@ func (s *Service) Get(ctx context.Context, sc db.Scope, id string) (*Object, err
 		url = m.CheckoutURL
 	}
 	o := x.object(url)
-	o.ManageURL = s.manageURL(x.ID)
 	return &o, nil
 }
 
@@ -601,7 +612,13 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				return apierr.Invalid("cancel_at_period_end", "use POST /v1/subscriptions/{id}/cancel with at_period_end to plan a cancellation")
 			}
 			if x.CancelAtPeriodEnd {
+				told := x.CancelReason == reasonCustomer
 				x.CancelAtPeriodEnd, x.CancelReason = false, ""
+				if told { // they expect no more payments
+					if err := s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, Continues: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if req.PlanID != nil && *req.PlanID != x.PlanID {
@@ -622,7 +639,13 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 			if err := checkMandate(m, caps, p.Amount, p.Currency, p.Frequency); err != nil {
 				return err
 			}
-			x.PlanID, x.Amount = p.ID, p.Amount
+			changed := x.Amount != p.Amount
+			x.PlanID, x.PlanName, x.Amount = p.ID, p.Name, p.Amount
+			if changed && x.billing() && x.NextBillingAt != nil {
+				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: p.Amount, NewPrice: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
+					return err
+				}
+			}
 		}
 		if req.TotalCycles != nil {
 			if err := checkCycles(req.TotalCycles, x.Cycles); err != nil {
@@ -717,7 +740,7 @@ func (s *Service) billNow(w http.ResponseWriter, r *http.Request) error {
 		return writeAudit(ctx, tx, r, "subscription.bill_now", "subscription", id, nil)
 	})
 	if err == nil {
-		err = s.bill(ctx, sc, id, true)
+		err = s.bill(context.WithoutCancel(ctx), sc, id, true)
 	}
 	if err != nil {
 		return missing(err, "subscription", id)
@@ -808,7 +831,7 @@ func (s *Service) changeCharge(w http.ResponseWriter, r *http.Request, action st
 		}
 		if paying, uncertain, err := customerPayment(ctx, tx, sc, c.ID); err != nil {
 			return err
-		} else if paying != "" && (!uncertain || action == "retried") {
+		} else if paying != "" && (!uncertain && c.FailureCode != codeUncertain || action == "retried") {
 			return errCustomerPaying(c.ID, paying, uncertain)
 		}
 		if send, err = fn(ctx, tx, x, m, c); err != nil {
@@ -823,7 +846,7 @@ func (s *Service) changeCharge(w http.ResponseWriter, r *http.Request, action st
 		return missing(err, "subscription", id)
 	}
 	if send != nil {
-		if err := s.send(ctx, sc, *send); err != nil {
+		if err := s.send(context.WithoutCancel(ctx), sc, *send); err != nil { // a client that hangs up does not stop it halfway
 			return err
 		}
 	}
@@ -857,7 +880,7 @@ func (s *Service) retryCharge(w http.ResponseWriter, r *http.Request) error {
 			return nil, apierr.Transition("subscription %s is %s", x.ID, x.Status)
 		case !debitable(m, s.now()):
 			return nil, apierr.New("mandate_not_active", "mandate %s takes no debits now (%s)", m.ID, m.Status)
-		case last == "uncertain":
+		case last == "uncertain" || c.FailureCode == codeUncertain:
 			return nil, apierr.Transition("the result of payment %s is not known, so a new debit could charge the customer twice; "+
 				"check it at the provider, and void this charge if you settle it another way", c.PaymentID)
 		case c.Attempts >= maxDebits:

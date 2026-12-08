@@ -57,6 +57,8 @@ type prepared struct {
 	deadline time.Duration
 }
 
+var errMandateStopped = errors.New("the mandate is not active any more")
+
 // prepare marks the operation sent and builds the provider request from stored state.
 func (e *Engine) prepare(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payment, a *Attempt, op *Operation) (*prepared, error) {
 	conn, err := e.Registry.Get(ctx, p.Scope(), a.ConnectionID)
@@ -76,6 +78,15 @@ func (e *Engine) prepare(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Pay
 	}
 	now := e.now()
 	if p.MandateRole == "execution" {
+		// A review can take a day, and the customer or merchant may have stopped the mandate meanwhile.
+		var usable bool
+		if err := tx.QueryRow(ctx, `SELECT status='active' AND revoke_requested_at IS NULL FROM mandates WHERE id=$1 AND tenant_id=$2 FOR SHARE`,
+			p.MandateID, p.TenantID).Scan(&usable); err != nil {
+			return nil, err
+		}
+		if !usable {
+			return nil, errMandateStopped
+		}
 		ref, err := mandateRef(ctx, tx, p.Scope(), p.MandateID)
 		if err != nil {
 			return nil, err
@@ -245,6 +256,9 @@ func (e *Engine) sendAttempt(ctx context.Context, s db.Scope, attemptID string, 
 			e.Log.Error("attempt cannot be prepared", "attempt_id", a.ID, "error", err)
 			res := failover.Result{State: sdk.AttemptFailed, Reach: sdk.ReachNo,
 				Failure: sdk.NewFailure(sdk.FailProviderConfiguration, "", "the provider connection is not usable")}
+			if errors.Is(err, errMandateStopped) {
+				res.Failure = sdk.NewFailure(sdk.FailCancelled, "", err.Error())
+			}
 			if ferr := finishOp(ctx, tx, op, opFailed, sdk.ReachNo, err.Error(), nil, e.now()); ferr != nil {
 				return ferr
 			}

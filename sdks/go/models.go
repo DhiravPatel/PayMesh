@@ -320,6 +320,7 @@ type Payment struct {
 	ConnectionID        string              `json:"connection_id,omitempty"`
 	NextAction          *NextAction         `json:"next_action,omitempty"`
 	CheckoutURL         string              `json:"checkout_url,omitempty"`
+	ReceiptURL          string              `json:"receipt_url,omitempty"` // the customer's receipt page, once succeeded
 	AmountCapturable    int64               `json:"amount_capturable"`
 	AmountCaptured      int64               `json:"amount_captured"`
 	AmountRefunded      int64               `json:"amount_refunded"`

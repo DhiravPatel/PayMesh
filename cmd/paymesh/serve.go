@@ -262,6 +262,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 		return fail(err)
 	}
 	s.eng.SessionHook = s.checkout.Hook()
+	s.eng.Mail = s.mail
 	s.subs = subscriptions.New(d, s.eng, s.mail, log)
 	s.checkout.Charges, s.checkout.Subscriptions = s.subs, s.subs
 	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Log: log})
@@ -375,8 +376,12 @@ func (s *stack) apiServer() (*api.Server, error) {
 		Users:       s.users,
 		Idempotency: &idempotency.Store{DB: d, Retention: s.c.IdempotencyRetention, Sealer: s.v},
 		Payments:    s.eng,
-		Tenants:     s.tenants,
-		Sandbox:     s.sbx,
+		ResumeResolvers: map[string]api.ResumeResolver{"sub_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+			o, err := s.subs.Get(ctx, sc, id)
+			return o, err == nil, err
+		}},
+		Tenants: s.tenants,
+		Sandbox: s.sbx,
 		AuthenticateClientSecret: func(ctx context.Context, sessionID, secret string) (*auth.Principal, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},

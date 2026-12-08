@@ -51,7 +51,7 @@ func TestCustomerCancels(t *testing.T) {
 	h.run()
 	token := h.e.PageToken(id)
 	body := h.visit(id)
-	h.has(body, "Your subscription is active", "499.00", "Every month", "Next payment", "Paid", "Reference: pay_", "end of the period you paid for")
+	h.has(body, "Your subscription is active", "499.00", "Every month", "Next payment", "Paid", "/checkout/receipt/pay_", "end of the period you paid for")
 	if strings.Contains(body, "Asha") || strings.Contains(body, "asha@") || strings.Contains(body, "cus_") {
 		t.Fatal("personal data on the page")
 	}

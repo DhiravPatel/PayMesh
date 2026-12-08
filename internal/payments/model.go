@@ -57,6 +57,8 @@ type Details struct {
 	Mandate     *MandateParams   `json:"mandate,omitempty"`
 	// DebitAt is the scheduled debit time of a mandate execution.
 	DebitAt time.Time `json:"debit_at,omitempty"`
+	// DebitWindow is how long after the debit date its result can take. A review must not shorten it.
+	DebitWindow time.Duration `json:"debit_window,omitempty"`
 	// ExpiresIn is the lifetime in seconds the merchant asked for (0: the method's default). It
 	// keeps confirm and review approval from stretching it.
 	ExpiresIn int `json:"expires_in,omitempty"`
@@ -580,6 +582,7 @@ type Object struct {
 	ConnectionID        string            `json:"connection_id,omitempty"`
 	NextAction          *sdk.NextAction   `json:"next_action,omitempty"`
 	CheckoutURL         string            `json:"checkout_url,omitempty"`
+	ReceiptURL          string            `json:"receipt_url,omitempty"`
 	AmountCapturable    int64             `json:"amount_capturable"`
 	AmountCaptured      int64             `json:"amount_captured"`
 	AmountRefunded      int64             `json:"amount_refunded"`

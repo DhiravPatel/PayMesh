@@ -29,7 +29,7 @@
 <div id="pm-root" data-kind="{{.Root.Kind}}" data-poll="{{.Root.Poll}}" data-poll-src="{{.Root.PollURL}}" data-client-secret="{{.Root.ClientSecret}}" data-session-id="{{.Root.SessionID}}" data-session-status="{{.Root.SessionStatus}}" data-payment-id="{{.Root.PaymentID}}" data-payment-status="{{.Root.PaymentStatus}}" data-action-ref="{{.Root.ActionRef}}" data-reload-href="{{.Root.ReloadURL}}"{{if .Root.Done}} data-done="1"{{end}}>
 <div id="pm-live" class="pm-sr" role="status" aria-live="polite" aria-atomic="true"></div>
 {{if .Alert}}<div class="pm-alert" role="alert"><span class="pm-alert-icon" aria-hidden="true">!</span><p><span class="pm-sr">Error: </span>{{.Alert}}</p></div>{{end}}
-{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "start"}}{{template "start" .}}{{else if eq .State "subscription"}}{{template "subscription" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
+{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "start"}}{{template "start" .}}{{else if eq .State "subscription"}}{{template "subscription" .}}{{else if eq .State "receipt"}}{{template "receipt" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
 </div>
 </main>
 </div>
@@ -198,12 +198,18 @@
 {{if .ApproveURL}}<p><a class="pm-btn pm-btn-block" href="{{.ApproveURL}}">Approve the payments</a></p>{{end}}
 {{if .CanKeep}}<form method="post" action="{{$.FormAction}}/keep"><input type="hidden" name="token" value="{{$.ClientSecret}}"><button class="pm-btn pm-btn-block" type="submit">Keep my subscription</button></form>{{end}}
 {{if .Charges}}<h2 class="pm-subheading">Payments</h2>
-<ul class="pm-charges">{{range .Charges}}<li><p><strong>{{.Date}}</strong> <span>{{.Amount}}</span></p><p class="pm-help">{{.Status}}{{if .Reference}}<br>Reference: {{.Reference}}{{end}}</p>{{if .PayURL}}<p><a class="pm-btn pm-btn-block" href="{{.PayURL}}">Pay {{.Amount}} now</a></p>{{end}}</li>
+<ul class="pm-charges">{{range .Charges}}<li><p><strong>{{.Date}}</strong> <span>{{.Amount}}</span></p><p class="pm-help">{{.Status}}{{if .ReceiptURL}}. <a href="{{.ReceiptURL}}">Receipt</a>{{end}}</p>{{if .PayURL}}<p><a class="pm-btn pm-btn-block" href="{{.PayURL}}">Pay {{.Amount}} now</a></p>{{end}}</li>
 {{end}}</ul>{{end}}
 {{if .Cancel}}<details class="pm-cancel"><summary>Cancel subscription</summary>
 <p>{{if eq .Cancel "later"}}You keep it until the end of the period you paid for. No new payment is taken after that.{{else}}Your subscription ends now, and no new payment is taken.{{end}} A payment that your bank is already processing can still go through.</p>
 <form method="post" action="{{$.FormAction}}/cancel"><input type="hidden" name="token" value="{{$.ClientSecret}}"><input type="hidden" name="how" value="{{.Cancel}}"><button class="pm-btn pm-btn-secondary pm-btn-block" type="submit">Yes, cancel my subscription</button></form></details>{{end}}
 {{end}}{{end}}
+
+{{define "receipt"}}
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+<p>{{.MerchantOr}} received this payment. This is a payment receipt, not a tax invoice.</p>
+<p class="pm-noprint"><button type="button" id="pm-print" class="pm-btn pm-btn-secondary pm-btn-block" hidden>Print or save as PDF</button></p>
+{{end}}
 
 {{define "start"}}
 <h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
@@ -232,6 +238,7 @@
 </div>
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{if .AgainSessionID}}<p><a id="pm-again" class="pm-btn pm-btn-block" href="#pm-main" data-session-id="{{.AgainSessionID}}" data-href="{{.AgainURL}}" hidden>Try another payment method</a></p>{{end}}
+{{if .ReceiptURL}}<p class="pm-secondary"><a href="{{.ReceiptURL}}">View receipt</a></p>{{end}}
 {{if .ReturnURL}}
 <p><a class="pm-btn{{if .AgainSessionID}} pm-btn-secondary{{end}} pm-btn-block" href="{{.ReturnURL}}">Return to {{.MerchantOr}}</a></p>
 {{if .AutoReturn}}<p id="pm-return" class="pm-help" data-target="{{.ReturnURL}}" data-delay="5" hidden>Returning to {{.MerchantOr}} in <span id="pm-return-count">5</span> seconds. <button type="button" id="pm-stay" class="pm-link-btn">Stay on this page</button></p>{{end}}

@@ -74,9 +74,10 @@ func RefundStatusOf(refunded, captured int64) string {
 // ---------------- Mandates (03 §3.12) ----------------
 
 var mandateEdges = map[sdk.MandateState][]sdk.MandateState{
-	sdk.MandateCreated:                {sdk.MandateRequiresCustomerAction, sdk.MandatePendingConfirmation, sdk.MandateActive, sdk.MandateFailed},
-	sdk.MandateRequiresCustomerAction: {sdk.MandatePendingConfirmation, sdk.MandateActive, sdk.MandateFailed, sdk.MandateExpired},
-	sdk.MandatePendingConfirmation:    {sdk.MandateActive, sdk.MandateFailed},
+	// Paused from a waiting state: the customer approved, and paused before PayMesh heard of it.
+	sdk.MandateCreated:                {sdk.MandateRequiresCustomerAction, sdk.MandatePendingConfirmation, sdk.MandateActive, sdk.MandatePaused, sdk.MandateFailed},
+	sdk.MandateRequiresCustomerAction: {sdk.MandatePendingConfirmation, sdk.MandateActive, sdk.MandatePaused, sdk.MandateFailed, sdk.MandateExpired},
+	sdk.MandatePendingConfirmation:    {sdk.MandateActive, sdk.MandatePaused, sdk.MandateFailed},
 	sdk.MandateActive:                 {sdk.MandatePaused, sdk.MandateRevoked, sdk.MandateExpired},
 	sdk.MandatePaused:                 {sdk.MandateActive, sdk.MandateRevoked, sdk.MandateExpired},
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/failover"
+	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/outbox"
@@ -244,10 +245,18 @@ func scheduleMandateCheck(m *Mandate, now time.Time, reset bool) {
 			m.NextStatusCheckAt = m.ApproveBy
 			return
 		}
-		if d, ok := mandatePoll(m.StatusCheckCount); ok {
-			t := now.Add(d)
-			m.NextStatusCheckAt = &t
+		d, ok := mandatePoll(m.StatusCheckCount)
+		if !ok && m.ApproveBy != nil && now.Before(m.ApproveBy.Add(approvalGrace)) {
+			d, ok = 24*time.Hour, true
 		}
+		if !ok {
+			return
+		}
+		t := now.Add(d)
+		if m.Status == sdk.MandateRequiresCustomerAction && m.ApproveBy != nil && m.ApproveBy.After(now) && t.After(*m.ApproveBy) {
+			t = *m.ApproveBy
+		}
+		m.NextStatusCheckAt = &t
 	case sdk.MandateActive, sdk.MandatePaused:
 		// Once a day, in case the webhook of a customer's cancellation was lost; sooner while the
 		// provider confirms a revocation.
@@ -288,16 +297,19 @@ func (e *Engine) applyMandate(ctx context.Context, tx db.Tx, m *Mandate, obs sdk
 		return e.waitAgain(ctx, tx, m, obs.Failure)
 	}
 	obs = mandateEnded(m.Status, obs)
-	if obs.ProviderMandateID != "" {
-		m.ProviderMandateID = obs.ProviderMandateID
-	}
-	if obs.ProviderCustomerID != "" {
-		m.ProviderCustomerID = obs.ProviderCustomerID
-	}
 	if m.Status == sdk.MandatePaused && m.PausedByMerchant && obs.State == sdk.MandateActive && obs.Source != sdk.SourceManual {
 		obs.State = m.Status // the provider does not know about the merchant's pause
 	}
-	if obs.NextAction != nil {
+	refused := obs.State != "" && obs.State != m.Status && sm.MandateTransition(m.Status, obs.State) != nil
+	if !refused || m.final() { // an answer that comes too late must not bring back an old id
+		if obs.ProviderMandateID != "" {
+			m.ProviderMandateID = obs.ProviderMandateID
+		}
+		if obs.ProviderCustomerID != "" {
+			m.ProviderCustomerID = obs.ProviderCustomerID
+		}
+	}
+	if obs.NextAction != nil && !refused && !m.final() {
 		m.NextAction = obs.NextAction
 	}
 	if obs.State == "" || obs.State == m.Status {
@@ -306,9 +318,16 @@ func (e *Engine) applyMandate(ctx context.Context, tx db.Tx, m *Mandate, obs sdk
 		}
 		return saveMandate(ctx, tx, m)
 	}
-	if err := sm.MandateTransition(m.Status, obs.State); err != nil {
+	if refused {
 		e.Log.Warn("mandate observation ignored", "mandate_id", m.ID, "from", m.Status, "to", obs.State, "source", obs.Source)
-		return saveMandate(ctx, tx, m)
+		scheduleMandateCheck(m, now, false)
+		if err := saveMandate(ctx, tx, m); err != nil {
+			return err
+		}
+		if (m.Status == sdk.MandateFailed || m.Status == sdk.MandateExpired) && (obs.State == sdk.MandateActive || obs.State == sdk.MandatePaused) && obs.Source != sdk.SourceManual {
+			return e.revokeAgain(ctx, tx, m) // approved after PayMesh gave up: nobody would ever use it
+		}
+		return nil
 	}
 	m.Status = obs.State
 	m.PausedByMerchant = m.Status == sdk.MandatePaused && obs.Source == sdk.SourceManual
@@ -325,13 +344,8 @@ func (e *Engine) applyMandate(ctx context.Context, tx db.Tx, m *Mandate, obs sdk
 	if err := saveMandate(ctx, tx, m); err != nil {
 		return err
 	}
-	if m.Status == sdk.MandateActive && m.RevokeRequestedAt != nil { // approved after it was withdrawn
-		op, err := e.revokeOp(ctx, tx, m)
-		if err != nil {
-			return err
-		}
-		if err := jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobMandateSend, TenantID: m.TenantID, Environment: m.Environment,
-			Payload: map[string]string{"operation_id": op.ID}, RunAt: now, UniqueKey: "mandate.send:" + op.ID}); err != nil {
+	if (m.Status == sdk.MandateActive || m.Status == sdk.MandatePaused) && m.RevokeRequestedAt != nil { // approved after it was withdrawn
+		if err := e.revokeAgain(ctx, tx, m); err != nil {
 			return err
 		}
 	}
@@ -570,8 +584,11 @@ func (e *Engine) CreateMandate(ctx context.Context, s db.Scope, p CreateMandateP
 		if err != nil {
 			return err
 		}
-		if opID, err = e.setupOp(ctx, tx, m, caps, payload); err != nil || p.OnCreate == nil {
+		if opID, err = e.setupOp(ctx, tx, m, caps, payload); err != nil {
 			return err
+		}
+		if p.OnCreate == nil {
+			return idempotency.AttachResource(ctx, tx, s, idempotency.Key(ctx), m.ID)
 		}
 		return p.OnCreate(ctx, tx, m, caps.Mandates)
 	})
@@ -730,9 +747,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 				obs.State = sdk.MandateRequiresCustomerAction
 			}
 			if kind == opMandateRevoke && obs.State != sdk.MandateRevoked {
-				// Accepted; the provider confirms it later. No debits meanwhile.
-				m.RevokeRequestedAt = &now
-				scheduleMandateCheck(m, now, true)
+				scheduleMandateCheck(m, now, true) // accepted; the provider confirms it later
 			}
 			return e.applyMandate(ctx, tx, m, obs)
 		}
@@ -767,9 +782,13 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 			}
 			if kind == opMandateRevoke {
 				if ae.Class == sdk.ErrUnsupported {
+					m.RevokeRequestedAt = nil
+					if err := saveMandate(ctx, tx, m); err != nil {
+						return err
+					}
 					result = apierr.New("capability_not_supported", "connection %s does not support revoking mandates", conn.ID)
 				} else {
-					result = apierr.New("provider_rejected", "the provider rejected the revocation")
+					result = apierr.New("provider_rejected", "the provider rejected the revocation; PayMesh takes no more debits and tries again")
 				}
 				return nil
 			}
@@ -781,6 +800,10 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 		default: // unknown: resolved by inquiry
 			if err := finishOp(ctx, tx, op, opUnknown, sdk.ReachMaybe, errString(callErr), opResult{ErrorClass: errClass(callErr)}, now); err != nil {
 				return err
+			}
+			if kind == opMandateRevoke {
+				scheduleMandateCheck(m, now, false) // the check sends it again (revokeAgain), ever more slowly
+				return saveMandate(ctx, tx, m)
 			}
 			if again {
 				m.FailureCode, m.FailureMessage = string(sdk.FailProviderUnavailable), "the provider did not answer"
@@ -973,8 +996,18 @@ func (e *Engine) RevokeMandate(ctx context.Context, s db.Scope, id string) (*Man
 		}
 		if prev, err := latestOp(ctx, tx, s, m.ID, opMandateRevoke); err != nil {
 			return err
-		} else if prev != nil && (prev.Status == opPending || prev.Status == opSent || prev.Status == opUnknown) {
+		} else if prev != nil && (prev.Status == opPending || prev.Status == opSent) {
 			return apierr.New("idempotency_request_in_progress", "a revocation of this mandate is already in progress")
+		}
+		// No debits from now on, whatever happens to the request. It is sent again until the provider
+		// has cancelled the mandate (revokeAgain).
+		if m.RevokeRequestedAt == nil {
+			now := e.now()
+			m.RevokeRequestedAt = &now
+		}
+		scheduleMandateCheck(m, e.now(), true)
+		if err := saveMandate(ctx, tx, m); err != nil {
+			return err
 		}
 		op, err := e.revokeOp(ctx, tx, m)
 		if err != nil {
@@ -1082,7 +1115,7 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 		Confirm: true, Metadata: xp.Metadata, IdempotencyKey: xp.IdempotencyKey, MandateID: m.ID,
 		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: ChannelRecurring, OrderOnce: xp.OrderOnce}
 	// Pre-debit notifications are the provider's: the payment stays open until its result is due.
-	cp.ExpiresAt = now.Add(window)
+	cp.ExpiresAt, cp.DebitWindow = now.Add(window), window
 	if xp.DebitAt != nil {
 		cp.DebitAt = *xp.DebitAt
 		if xp.DebitAt.After(now) {
@@ -1208,6 +1241,9 @@ func (e *Engine) InquireMandate(ctx context.Context, s db.Scope, id string) erro
 		m.StatusCheckCount++
 		now := e.now()
 		if callErr != nil || obs.NotFound || obs.State == "" {
+			if m.Status == sdk.MandateCreated && obs.NotFound && m.RevokeRequestedAt != nil && m.StatusCheckCount >= lostSetupChecks {
+				return e.applyMandate(ctx, tx, m, withdrawn())
+			}
 			if m.Status == sdk.MandateCreated && obs.NotFound && m.ApproveBy != nil && m.StatusCheckCount >= lostSetupChecks {
 				// The set-up request got lost. Nobody has its page, so the customer can start a new one.
 				return e.applyMandate(ctx, tx, m, sdk.MandateObservation{State: sdk.MandateRequiresCustomerAction, Source: sdk.SourceStatusInquiry})
@@ -1222,12 +1258,29 @@ func (e *Engine) InquireMandate(ctx context.Context, s db.Scope, id string) erro
 				return e.applyMandate(ctx, tx, m, sdk.MandateObservation{State: sdk.MandateFailed, Source: sdk.SourceStatusInquiry,
 					Failure: sdk.NewFailure(sdk.FailProviderUnavailable, "", "the provider did not receive the mandate")})
 			}
-			return saveMandate(ctx, tx, m)
+			if err := saveMandate(ctx, tx, m); err != nil || m.Status != sdk.MandateRequiresCustomerAction {
+				return err
+			}
+			return e.closeApproval(ctx, tx, m)
 		}
 		if obs.Source == "" {
 			obs.Source = sdk.SourceStatusInquiry
 		}
-		return e.applyMandate(ctx, tx, m, obs)
+		if err := e.applyMandate(ctx, tx, m, obs); err != nil {
+			return err
+		}
+		switch m.Status {
+		case sdk.MandateActive, sdk.MandatePaused:
+			if m.RevokeRequestedAt != nil {
+				return e.revokeAgain(ctx, tx, m)
+			}
+		case sdk.MandateRequiresCustomerAction:
+			if m.NextStatusCheckAt == nil { // the provider's page stays open, but nobody approved in time
+				return e.applyMandate(ctx, tx, m, sdk.MandateObservation{State: sdk.MandateExpired, Source: sdk.SourceStatusInquiry})
+			}
+			return e.closeApproval(ctx, tx, m)
+		}
+		return nil
 	})
 }
 

@@ -80,6 +80,14 @@ func IdempotencyKey(ctx context.Context) string {
 	return ""
 }
 
+// logPath leaves the token out of /pay/ links: whoever has it can open them.
+func logPath(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/pay/") {
+		return "/pay/***"
+	}
+	return r.URL.Path
+}
+
 // recoverer turns panics into a 500 envelope (when nothing was written yet) and logs the stack.
 func (s *Server) recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -354,7 +362,7 @@ func (s *Server) observe(next http.Handler) http.Handler {
 				errCode = string(m[1])
 			}
 		}
-		attrs := []any{"method", r.Method, "path", r.URL.Path, "route", route, "status", status,
+		attrs := []any{"method", r.Method, "path", logPath(r), "route", route, "status", status,
 			"duration_ms", float64(dur.Microseconds()) / 1000, "bytes", sw.bytes, "ip", st.ip.String()}
 		if p := st.principal; p != nil {
 			attrs = append(attrs, "tenant_id", p.TenantID, "environment", p.Environment, "actor_type", p.ActorType())

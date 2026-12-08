@@ -74,7 +74,9 @@ After an outage, PayMesh bills only the period that is running, not the ones it 
 ## Failed payments
 
 A failed debit is tried again after 1, 2 and 3 more days (weekly plans: 1, 1 and 2), but never on or after the
-next billing date. Failures that cannot get better, such as an expired card, are not tried again.
+next billing date. Failures that cannot get better, such as an expired card, are not tried again. If a retry is
+overdue when the next period begins, after an outage or a pause, the charge becomes `unpaid` instead:
+customers are never debited for two periods at once.
 
 The customer can also pay the failed charge themselves, with any payment method and any of your
 providers. Send them its `pay_url`: it is in `subscription_charge.failed`, in the list of charges, in the
@@ -98,7 +100,8 @@ When the subscription is `unpaid`, choose one:
   once. A crash or a second worker cannot send it again.
 - A debit whose result is unknown is never repeated automatically. If the money arrives later, the
   charge becomes `paid`. You cannot retry such a charge either: check it at the provider, and void it
-  if you settle it another way.
+  if you settle it another way. After about a week without an answer, its charge becomes `unpaid` with
+  `outcome_uncertain`.
 - A charge is never debited while the customer is paying it, and the other way round. Retry and void
   are refused meanwhile.
 - A provider can report a failure and still take the money later. If the charge was paid again by then,
@@ -117,7 +120,8 @@ a cancellation.
 - Cancelling keeps the period they paid for. During a trial, or when a payment has failed, the
   subscription ends at once and the payment is not tried again. `cancellation_reason` is
   `requested_by_customer`.
-- Anyone with the link can cancel, so send it only to the customer. It shows no name, e-mail or card data.
+- Anyone with the link can cancel, so send it only to the customer. The API returns it only to keys and
+  users with `mandates:write`. It shows no name, e-mail or card data.
 - To handle cancellations yourself, switch them off in **Settings**, or with `subscription_self_cancel`. Many
   countries require an easy way to cancel. **[Legal review]**
 
@@ -129,7 +133,7 @@ a cancellation.
   billed later. If the customer paused in their UPI app, only they can resume; the running period is
   then billed.
 - **Cancel** (`POST .../cancel`): now, or with `{"at_period_end": true}` on the next billing date. Nothing
-  is refunded. `PATCH` with `{"cancel_at_period_end": false}` takes a planned cancellation back. A mandate made for the subscription is revoked; one you gave as `mandate_id` is not.
+  is refunded. `PATCH` with `{"cancel_at_period_end": false}` takes a planned cancellation back. If the customer had cancelled, `notify_customer` tells them. A mandate made for the subscription is revoked; one you gave as `mandate_id` is not.
 - The subscription also ends when its mandate is revoked or expires, and when the customer is deleted.
 
 ## Not possible yet

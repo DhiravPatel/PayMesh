@@ -48,6 +48,10 @@ test('a customer approves on the second try and pays a failed subscription charg
   await shopper.goto(manage_url);
   await expect(shopper.getByText('Your subscription is active.')).toBeVisible();
   await expectAccessible(shopper, 'subscription page');
+  await shopper.getByRole('link', { name: 'Receipt' }).click();
+  await expect(shopper.getByText('not a tax invoice')).toBeVisible();
+  await expect(shopper.getByRole('button', { name: 'Print or save as PDF' })).toBeVisible();
+  await shopper.goBack();
   await shopper.getByText('Cancel subscription').click();
   await shopper.getByRole('button', { name: 'Yes, cancel my subscription' }).click();
   await expect(shopper.getByText(/It ends on/)).toBeVisible();

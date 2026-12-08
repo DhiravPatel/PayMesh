@@ -99,7 +99,7 @@ func (s *Server) idempotent(w http.ResponseWriter, r *http.Request, st *reqState
 			s.releaseKey(bg, sc, key)
 		}
 	}()
-	h.ServeHTTP(cw, r)
+	h.ServeHTTP(cw, r.WithContext(idempotency.WithKey(ctx, key)))
 	finished = true
 	status := cw.status
 	if status == 0 {

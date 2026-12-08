@@ -333,6 +333,7 @@ class Payment(PayMeshObject):
     provider: Optional[str]
     connection_id: Optional[str]
     next_action: Optional[NextAction]
+    receipt_url: Optional[str]
     checkout_url: Optional[str]
     amount_capturable: int
     amount_captured: int

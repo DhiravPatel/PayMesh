@@ -114,11 +114,12 @@ type pageView struct {
 	Subscription                      *subscriptionView // subscription.go
 	Root                              rootData
 	Alert                             string
-	State                             string // methods | action | start | subscription | waiting | link | error | success | failure | closed
+	State                             string // methods | action | start | subscription | receipt | waiting | link | error | success | failure | closed
 	Heading, Message                  string
 	Methods                           []methodView
 	FormAction, ClientSecret          string
 	ReturnURL                         string
+	ReceiptURL                        string
 	AutoReturn                        bool
 	AgainSessionID, AgainURL          string
 	Action                            *actionView
@@ -230,7 +231,7 @@ func (s *Service) pageHandler(fn pageFunc) http.Handler {
 		case isNotFound(err):
 			pe = notFoundPage()
 		default:
-			s.log.Error("hosted page failed", "path", r.URL.Path, "error", err)
+			s.log.Error("hosted page failed", "page", r.Pattern, "error", err)
 			pe = &pageError{status: http.StatusInternalServerError, heading: "Something went wrong",
 				message: "We could not load this page. Please wait a moment and reload it. If you already paid, do not pay again."}
 		}
@@ -457,6 +458,9 @@ func (s *Service) successView(v *pageView, returnURL, sessionID string, p *payme
 	}
 	v.ReturnURL = returnWith(v.allowedReturn(returnURL), envOf(v), sessionID, p, status)
 	v.AutoReturn = v.ReturnURL != ""
+	if p != nil {
+		v.ReceiptURL = p.ReceiptURL
+	}
 	v.Root.Poll, v.Root.Done = "", true
 }
 
