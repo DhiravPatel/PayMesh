@@ -222,6 +222,11 @@ func (s *PaymentLinksService) Deactivate(ctx context.Context, id string, opts ..
 	return doObj[PaymentLink](ctx, s.c, http.MethodPost, pathf("/v1/payment_links/%s/deactivate", id), nil, nil, opts)
 }
 
+// Send e-mails an active live link to its customer_notify.email again (at most once an hour).
+func (s *PaymentLinksService) Send(ctx context.Context, id string, opts ...RequestOption) (*PaymentLink, error) {
+	return doObj[PaymentLink](ctx, s.c, http.MethodPost, pathf("/v1/payment_links/%s/send", id), nil, nil, opts)
+}
+
 // ===================== Mandates =====================
 
 // MandatesService accesses /v1/mandates.

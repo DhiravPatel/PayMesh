@@ -339,6 +339,7 @@ export interface PaymentListParams {
   provider?: string;
   connection_id?: string;
   payment_method_type?: PaymentMethodType;
+  payment_link_id?: string;
   currency?: string;
   created?: RangeFilter<string>;
   amount?: RangeFilter<number>;
@@ -531,11 +532,13 @@ export interface PaymentLink {
   amount: number;
   currency: string;
   description?: string;
-  status?: Loose<"active" | "inactive" | "expired">;
+  status?: Loose<"active" | "inactive" | "expired" | "completed">;
   active?: boolean;
   max_uses?: number;
   uses?: number;
   customer_notify?: unknown;
+  /** When the link was last e-mailed to the customer. */
+  emailed_at?: Timestamp | null;
   expires_at?: Timestamp;
   created_at: Timestamp;
   livemode?: boolean;
@@ -847,6 +850,64 @@ export interface WebhookEndpointUpdateParams {
   events?: string[];
   api_version?: string;
   description?: string;
+}
+
+export interface Alert {
+  id: string;
+  object: "alert";
+  /** For example `breaker_open` or `dispute_deadline`; new kinds can be added. */
+  kind: string;
+  severity: Loose<"warning" | "critical">;
+  status: Loose<"open" | "ended">;
+  summary: string;
+  details: Record<string, unknown>;
+  /** The affected object in the dashboard. */
+  url: string;
+  opened_at: Timestamp;
+  ended_at: Timestamp | null;
+  livemode: boolean;
+}
+
+export interface AlertChannel {
+  id: string;
+  object: "alert_channel";
+  type: Loose<"email" | "slack" | "teams" | "webhook">;
+  name: string;
+  /** The e-mail address, or the host of the URL. */
+  target: string;
+  alerts: string[];
+  status: Loose<"active" | "paused">;
+  last_sent_at: Timestamp | null;
+  last_error: string | null;
+  last_error_at: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+  /** Signs the messages of a `webhook` channel; only in the create response. */
+  secret?: string;
+  deleted?: boolean;
+}
+
+export interface AlertChannelCreateParams {
+  type: "email" | "slack" | "teams" | "webhook";
+  name: string;
+  /** For `email`. */
+  email?: string;
+  /** For `slack`, `teams` and `webhook`. */
+  url?: string;
+  /** Default `["*"]`, every alert. */
+  alerts?: string[];
+}
+
+export interface AlertChannelUpdateParams {
+  name?: string;
+  alerts?: string[];
+  status?: "active" | "paused";
+}
+
+export interface AlertChannelTest {
+  object: "alert_channel_test";
+  sent: boolean;
+  error: string | null;
 }
 
 export interface WebhookDelivery {

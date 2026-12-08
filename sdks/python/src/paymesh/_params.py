@@ -104,6 +104,7 @@ class PaymentListParams(ListParams, total=False):
     provider: str
     connection_id: str
     payment_method_type: str
+    payment_link_id: str
     currency: str
     amount: RangeFilter
     outcome_uncertain: bool
@@ -357,6 +358,27 @@ class WebhookEndpointUpdateParams(RequestOptions, total=False):
     events: Sequence[str]
     api_version: str
     description: str
+
+
+class AlertListParams(ListParams, total=False):
+    status: str
+
+
+class _AlertChannelCreateRequired(TypedDict):
+    type: str
+    name: str
+
+
+class AlertChannelCreateParams(_AlertChannelCreateRequired, RequestOptions, total=False):
+    email: str
+    url: str
+    alerts: Sequence[str]
+
+
+class AlertChannelUpdateParams(RequestOptions, total=False):
+    name: str
+    alerts: Sequence[str]
+    status: str
 
 
 class WebhookEndpointRotateSecretParams(RequestOptions, total=False):

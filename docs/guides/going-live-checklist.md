@@ -59,8 +59,8 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
 ## Webhooks and operations
 
 - [ ] Live webhook endpoints are HTTPS, reachable, and subscribed to the events you handle.
-- [ ] Someone receives alerts for breaker open, unknown outcomes, webhook DLQ, credentials
-      invalid and reconciliation discrepancies.
+- [ ] An [alert channel](alerts.md) exists in the live environment, its test message arrived, and
+      someone reads it.
 - [ ] Daily reconciliation runs are scheduled for each live connection and someone owns the
       discrepancy queue.
 

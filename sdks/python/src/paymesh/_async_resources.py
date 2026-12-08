@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from ._base_client import path_param as _p
 from ._models import (
+    Alert,
+    AlertChannel,
     Adapter,
     AnalyticsSummary,
     ApiKey,
@@ -46,6 +48,9 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
     from ._params import (
+        AlertChannelCreateParams,
+        AlertChannelUpdateParams,
+        AlertListParams,
         AnalyticsParams,
         ApiKeyCreateParams,
         ApiKeyRollParams,
@@ -221,6 +226,10 @@ class AsyncPaymentLinks(AsyncResource):
         return await self._request(
             "POST", "/v1/payment_links/%s/deactivate" % _p(id), params, PaymentLink
         )
+
+    async def send(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:
+        """E-mail an active live link to its ``customer_notify.email`` again."""
+        return await self._request("POST", "/v1/payment_links/%s/send" % _p(id), params, PaymentLink)
 
 
 class AsyncMandates(AsyncResource):
@@ -398,6 +407,36 @@ class AsyncAdminRoutingDecisions(AsyncResource):
         )
 
 
+class AsyncAdminAlerts(AsyncResource):
+    async def list(self, **params: Unpack[AlertListParams]) -> AsyncPage[Alert]:
+        return await self._list("/v1/admin/alerts", params, Alert)
+
+
+class AsyncAdminAlertChannels(AsyncResource):
+    async def create(self, **params: Unpack[AlertChannelCreateParams]) -> AlertChannel:
+        """A ``webhook`` channel returns ``secret`` (``whsec_...``) once."""
+        return await self._request("POST", "/v1/admin/alert_channels", params, AlertChannel)
+
+    async def list(self, **params: Unpack[ListParams]) -> AsyncPage[AlertChannel]:
+        return await self._list("/v1/admin/alert_channels", params, AlertChannel)
+
+    async def update(self, id: str, **params: Unpack[AlertChannelUpdateParams]) -> AlertChannel:
+        return await self._request(
+            "PATCH", "/v1/admin/alert_channels/%s" % _p(id), params, AlertChannel
+        )
+
+    async def delete(self, id: str, **params: Unpack[RequestOptions]) -> AlertChannel:
+        return await self._request(
+            "DELETE", "/v1/admin/alert_channels/%s" % _p(id), params, AlertChannel
+        )
+
+    async def test(self, id: str, **params: Unpack[RequestOptions]) -> PayMeshObject:
+        """``sent`` is false, with the reason in ``error``, when the receiver refused it."""
+        return await self._request(
+            "POST", "/v1/admin/alert_channels/%s/test" % _p(id), params, PayMeshObject
+        )
+
+
 class AsyncAdminWebhookEndpoints(AsyncResource):
     async def create(self, **params: Unpack[WebhookEndpointCreateParams]) -> WebhookEndpoint:
         """Returns ``secret`` (``whsec_...``) once."""
@@ -538,6 +577,8 @@ class AsyncAdmin(AsyncResource):
         self.connections = AsyncAdminConnections(client)
         self.routing_policies = AsyncAdminRoutingPolicies(client)
         self.routing_decisions = AsyncAdminRoutingDecisions(client)
+        self.alerts = AsyncAdminAlerts(client)
+        self.alert_channels = AsyncAdminAlertChannels(client)
         self.webhook_endpoints = AsyncAdminWebhookEndpoints(client)
         self.events = AsyncAdminEvents(client)
         self.api_keys = AsyncAdminApiKeys(client)

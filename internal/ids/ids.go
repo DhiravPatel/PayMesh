@@ -36,6 +36,8 @@ const (
 	File            = "file_"
 	Export          = "exp_"
 	PaymentLink     = "plink_"
+	Alert           = "alr_"
+	AlertChannel    = "alc_"
 	Request         = "req_"
 	BlocklistEntry  = "ble_"
 	Session         = "ses_"

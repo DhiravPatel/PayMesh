@@ -369,6 +369,7 @@ type Filter struct {
 	OrderID          string
 	CustomerID       string
 	MandateID        string
+	PaymentLinkID    string
 	Provider         string
 	ConnectionID     string
 	MethodType       string
@@ -411,6 +412,10 @@ func (e *Engine) List(ctx context.Context, s db.Scope, f Filter) ([]Object, bool
 		}
 		if f.MandateID != "" {
 			add("p.mandate_id = ?", f.MandateID)
+		}
+		if f.PaymentLinkID != "" {
+			// The last payment of each checkout opened from the link.
+			add("p.id IN (SELECT cs.payment_id FROM checkout_sessions cs WHERE cs.tenant_id = $1 AND cs.environment = $2 AND cs.payment_link_id = ?)", f.PaymentLinkID)
 		}
 		if f.ConnectionID != "" {
 			add("EXISTS (SELECT 1 FROM payment_attempts x WHERE x.payment_id = p.id AND x.connection_id = ?)", f.ConnectionID)

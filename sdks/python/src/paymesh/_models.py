@@ -47,6 +47,8 @@ __all__ = [
     "ValidationIssue",
     "ValidationResult",
     "RoutingDecision",
+    "Alert",
+    "AlertChannel",
     "WebhookEndpoint",
     "WebhookDelivery",
     "ApiKey",
@@ -435,6 +437,7 @@ class PaymentLink(PayMeshObject):
     expires_at: Optional[str]
     max_uses: Optional[int]
     status: Optional[str]
+    emailed_at: Optional[str]
     created_at: str
     livemode: bool
 
@@ -619,6 +622,38 @@ class RoutingDecision(PayMeshObject):
     object: str
     payment_id: Optional[str]
     created_at: Optional[str]
+
+
+class Alert(PayMeshObject):
+    OBJECT_NAME = "alert"
+    id: str
+    object: str
+    kind: str
+    severity: str
+    status: str
+    summary: str
+    details: Dict[str, Any]
+    url: str
+    opened_at: str
+    ended_at: Optional[str]
+    livemode: bool
+
+
+class AlertChannel(PayMeshObject):
+    OBJECT_NAME = "alert_channel"
+    id: str
+    object: str
+    type: str
+    name: str
+    target: str
+    alerts: List[str]
+    status: str
+    last_sent_at: Optional[str]
+    last_error: Optional[str]
+    last_error_at: Optional[str]
+    secret: Optional[str]
+    livemode: bool
+    created_at: str
 
 
 class WebhookEndpoint(PayMeshObject):

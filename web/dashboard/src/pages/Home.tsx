@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { analytics, payments } from '../api/endpoints';
+import { alerts as alertsApi, analytics, payments } from '../api/endpoints';
 import { Badge } from '../components/Badge';
 import { BarChart } from '../components/BarChart';
 import { FirstPayment } from '../components/FirstPayment';
@@ -95,6 +95,7 @@ function PaymentsTrend() {
 export default function Home() {
   const { environment } = useSession();
   const q = useQuery({ queryKey: ['analytics', 'overview'], queryFn: analytics.overview, refetchInterval: 60_000 });
+  const open = useQuery({ queryKey: ['alerts', 'open'], queryFn: () => alertsApi.list({ status: 'open', limit: 4 }), refetchInterval: 60_000 });
   const conns = useConnections();
   const tenant = useTenant();
   const o = q.data;
@@ -113,6 +114,21 @@ export default function Home() {
       <QueryState query={q}>
         {o && (
           <>
+            {open.data && open.data.data.length > 0 && (
+              <Callout tone={open.data.data.some((a) => a.severity === 'critical') ? 'danger' : 'warning'}>
+                <p>
+                  <strong>Open alerts</strong>
+                </p>
+                <ul>
+                  {open.data.data.slice(0, 3).map((a) => (
+                    <li key={a.id}>{a.summary}</li>
+                  ))}
+                </ul>
+                <p>
+                  <Link to="/alerts">See all alerts</Link>
+                </p>
+              </Callout>
+            )}
             {disabledEndpoints > 0 && (
               // 07 §7.2.3: the owner is told in the dashboard when PayMesh disables an endpoint.
               <Callout tone="danger">

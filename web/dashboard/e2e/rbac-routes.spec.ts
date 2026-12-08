@@ -26,6 +26,7 @@ const PREFIXES: [string, string, string][] = [
   ['/v1/admin/routing_policies/', 'id', 'rtp_'],
   ['/v1/admin/blocklists/{list}/entries/', 'entry_id', 'ble_'],
   ['/v1/admin/webhook_endpoints/', 'id', 'whe_'],
+  ['/v1/admin/alert_channels/', 'id', 'alc_'],
   ['/v1/admin/connections/', 'id', 'conn_'],
   ['/v1/admin/events/', 'id', 'evt_'],
   ['/v1/admin/exports/', 'id', 'exp_'],

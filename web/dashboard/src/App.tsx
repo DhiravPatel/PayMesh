@@ -20,6 +20,9 @@ const PaymentsList = lazy(() => import('./pages/payments/PaymentsList'));
 const PaymentDetail = lazy(() => import('./pages/payments/PaymentDetail'));
 const RefundsList = lazy(() => import('./pages/refunds/RefundsList'));
 const RefundDetail = lazy(() => import('./pages/refunds/RefundDetail'));
+const PaymentLinksList = lazy(() => import('./pages/links/PaymentLinksList'));
+const PaymentLinkDetail = lazy(() => import('./pages/links/PaymentLinkDetail'));
+const AlertsPage = lazy(() => import('./pages/alerts/AlertsPage'));
 const DisputesList = lazy(() => import('./pages/disputes/DisputesList'));
 const DisputeDetail = lazy(() => import('./pages/disputes/DisputeDetail'));
 const CustomersList = lazy(() => import('./pages/customers/CustomersList'));
@@ -104,6 +107,8 @@ export function AppRoutes() {
           <Route index element={<Home />} />
           <Route path="payments" element={<PaymentsList />} />
           <Route path="payments/:id" element={<PaymentDetail />} />
+          <Route path="payment-links" element={<PaymentLinksList />} />
+          <Route path="payment-links/:id" element={<PaymentLinkDetail />} />
           <Route path="refunds" element={<RefundsList />} />
           <Route path="refunds/:id" element={<RefundDetail />} />
           <Route path="disputes" element={<DisputesList />} />
@@ -120,6 +125,7 @@ export function AppRoutes() {
           <Route path="routing/new" element={<PolicyEditorPage />} />
           <Route path="routing/:id" element={<PolicyEditorPage />} />
           <Route path="risk" element={<RiskPage />} />
+          <Route path="alerts" element={<AlertsPage />} />
           <Route path="webhooks" element={<WebhooksList />} />
           <Route path="webhooks/:id" element={<WebhookDetail />} />
           <Route path="reconciliation" element={<ReconRunsList />} />

@@ -29,4 +29,10 @@ final class PaymentLinkService extends AbstractService
     {
         return $this->request('POST', self::path('/v1/payment_links/%s/deactivate', $id), [], $opts);
     }
+
+    /** E-mails an active live link to its customer_notify.email again (at most once an hour). */
+    public function send(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/payment_links/%s/send', $id), [], $opts);
+    }
 }

@@ -111,6 +111,17 @@ func (s *Service) loadEndpoint(ctx context.Context, tx db.Tx, sc db.Scope, id st
 	return e, err
 }
 
+// CheckURL validates a merchant URL like an endpoint URL (internal/alerts).
+func (s *Service) CheckURL(ctx context.Context, raw, environment string) (string, error) {
+	return s.checkURL(ctx, raw, environment)
+}
+
+// HTTPClient returns the client that may reach merchant URLs (REQ-WHO-003).
+func (s *Service) HTTPClient() *http.Client { return s.client }
+
+// DescribeError turns an error of HTTPClient into a short message without the URL.
+func (s *Service) DescribeError(err error) string { return describeError(err) }
+
 // checkURL validates an endpoint URL statically and by resolution.
 func (s *Service) checkURL(ctx context.Context, raw, environment string) (string, error) {
 	u, err := validateURL(strings.TrimSpace(raw), environment, s.cfg.AllowPrivate)

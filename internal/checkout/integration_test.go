@@ -411,6 +411,44 @@ func TestSessionDeclineThenRetry(t *testing.T) {
 	}
 }
 
+// The provider page of an earlier session for the same order is closed before a new one takes the money.
+func TestSecondSessionClosesEarlierPage(t *testing.T) {
+	h := newHarness(t)
+	h.addConn()
+	params := CreateSessionParams{Amount: 125000, Currency: "INR", OrderID: "ord_two_sessions", ReturnURL: "https://shop.example/r"}
+	pay := func(method *sdk.PaymentMethod) (*PublicSession, error) {
+		cs, err := h.svc.CreateSession(h.ctx, h.s, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.svc.Pay(h.ctx, h.s, cs.ID, method, PayOptions{})
+	}
+	closed := func(payment string) (n int) {
+		if err := h.d.TenantRead(h.ctx, h.s, func(tx db.Tx) error {
+			return tx.QueryRow(h.ctx, `SELECT count(*) FROM operations WHERE tenant_id = $1 AND payment_id = $2 AND kind = 'cancel_pending'`,
+				h.s.TenantID, payment).Scan(&n)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	first, err := pay(upiMethod("intent", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.sim(first.Payment.ID, "decline")
+	if n := closed(first.Payment.ID); n != 0 {
+		t.Fatalf("closed before another checkout: %d", n)
+	}
+	second, err := pay(upiMethod("qr", ""))
+	if err != nil || second.Payment.ID == first.Payment.ID {
+		t.Fatalf("second session: %+v %v", second, err)
+	}
+	if n := closed(first.Payment.ID); n != 1 {
+		t.Fatalf("first page closed %d times, want 1", n)
+	}
+}
+
 func TestCheckoutFormValidation(t *testing.T) {
 	h := newHarness(t)
 	h.addConn()

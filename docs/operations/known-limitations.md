@@ -25,8 +25,8 @@ updated with every release.
 - **Only Stripe, Cashfree and sandbox pages can be closed.** After a decline the customer can often
   try again on the same provider page. Before PayMesh sends the customer elsewhere it closes that
   page. At the other providers it stays open, so a customer who pays both is charged twice: turn on
-  `auto_refund_duplicates`. A new payment you create yourself for the same order does not close the
-  page of the old one.
+  `auto_refund_duplicates`. A second checkout session for the same `order_id` closes the page of the
+  first; a new payment with another `order_id` does not.
 - **Dispute acceptance and dispute listing** are recorded in PayMesh only: no adapter exposes a
   provider operation for them.
 - **No out-of-process adapter plugins.** The plugin host of spec 05 §5.6 is not built. Every
@@ -71,11 +71,15 @@ updated with every release.
   `--old-master-key-file` accepts a local master key file; a backup wrapped by a different Vault
   Transit key needs that key configured as the KEK.
 - **E-mail is plain text, in English, over SMTP.** There is no SMS or push channel. With
-  `PAYMESH_EMAIL_TRANSPORT=off` (the production default) nothing is sent: alert on the warning
-  log line `webhook endpoint disabled automatically` instead. A message that cannot be delivered
+  `PAYMESH_EMAIL_TRANSPORT=off` (the production default) nothing is sent: add a Slack, Teams or
+  webhook [alert channel](../guides/alerts.md), and alert on the warning log line `webhook endpoint
+  disabled automatically`. A message that cannot be delivered
   is retried for about a day and then stays, encrypted, as a failed job (`jobs_dead`).
-- **Payment links are e-mailed once, in live mode, at creation.** There are no reminders, and
-  `customer_notify.phone` is only stored.
+- **Payment links are e-mailed at creation and when you send them again**, in live mode only. There
+  are no automatic reminders, and `customer_notify.phone` is only stored.
+- **Alerts come from the worker and the database.** When the worker, PostgreSQL or the whole server
+  is down, no alert is sent: monitor those from outside ([metrics](../reference/metrics.md)). Slack
+  and Teams messages were tested against a local server, not the real services.
 - **Tracing exports OTLP over HTTP with JSON only.** gRPC and protobuf are not supported. Webhook
   delivery spans are parented on the event's trace rather than linked; job spans start new
   traces; no trace headers are sent to providers or merchant endpoints.

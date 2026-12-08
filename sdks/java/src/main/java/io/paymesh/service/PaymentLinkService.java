@@ -44,4 +44,13 @@ public final class PaymentLinkService extends BaseService {
   public PaymentLink deactivate(String id, RequestOptions opts) {
     return request("POST", path("/v1/payment_links/%s/deactivate", id), null, opts, PaymentLink.class);
   }
+
+  /** E-mails an active live link to its {@code customer_notify.email} again (at most once an hour). */
+  public PaymentLink send(String id) {
+    return send(id, RequestOptions.NONE);
+  }
+
+  public PaymentLink send(String id, RequestOptions opts) {
+    return request("POST", path("/v1/payment_links/%s/send", id), null, opts, PaymentLink.class);
+  }
 }

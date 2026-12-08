@@ -44,5 +44,7 @@ export {
   Reconciliation,
   RoutingDecisions,
   RoutingPolicies,
+  Alerts,
+  AlertChannels,
   WebhookEndpoints,
 } from "./resources/admin.js";

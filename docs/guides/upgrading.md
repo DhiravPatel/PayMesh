@@ -126,6 +126,20 @@ The release with migration 0022 changes the provider adapters. Check each provid
   or they expire. A restricted key needs write access to Checkout Sessions and PaymentIntents.
 - **`auto_refund_duplicates`** now also refunds an order paid twice at Razorpay.
 
+## Changes with migration 0024
+
+- **Owners get alert e-mails.** Live [alerts](alerts.md) go to the account's owners by e-mail until
+  you add an alert channel. Problems that already exist, such as undelivered webhooks of the last 7
+  days, are reported within a minute of the upgrade.
+- **Large databases:** the migration builds an index on `payment_attempts`, which blocks payments
+  while it runs. With many attempts, build it beforehand:
+
+  ```sql
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS payment_attempts_unknown
+    ON payment_attempts (tenant_id, environment, created_at) WHERE status = 'unknown';
+  ```
+- **Deactivating a payment link** that is already `completed` no longer changes its status.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

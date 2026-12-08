@@ -12,6 +12,7 @@ public class PaymentLink extends ApiResource {
   private Boolean active;
   private String expiresAt;
   private Integer maxUses;
+  private String emailedAt;
   private String createdAt;
   private boolean livemode;
 
@@ -53,6 +54,11 @@ public class PaymentLink extends ApiResource {
 
   public Integer getMaxUses() {
     return maxUses;
+  }
+
+  /** When the link was last e-mailed to the customer. */
+  public String getEmailedAt() {
+    return emailedAt;
   }
 
   public String getCreatedAt() {

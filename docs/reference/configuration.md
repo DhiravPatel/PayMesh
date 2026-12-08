@@ -95,8 +95,8 @@ The **Source** column says where the name comes from:
 ### E-mail and security keys
 
 PayMesh e-mails invitations, password reset links, security notices to dashboard users, notices
-of automatically disabled webhook endpoints to the owners, and live payment links with
-`customer_notify.email`. Messages are queued in PostgreSQL, encrypted, and sent by the worker.
+of automatically disabled webhook endpoints to the owners, [alerts](../guides/alerts.md), and live
+payment links with `customer_notify.email`. Messages are queued in PostgreSQL, encrypted, and sent by the worker.
 
 | Variable | Default | Source | Description |
 |---|---|---|---|

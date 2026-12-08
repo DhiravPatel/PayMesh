@@ -44,6 +44,7 @@ const (
 	MethodNotAllowedTotal = "paymesh_http_method_not_allowed_total" // counter: method
 	RefundsCreatedTotal   = "paymesh_refunds_created_total"         // counter: environment, origin
 	RefundBurstsTotal     = "paymesh_refund_bursts_total"           // counter: environment
+	AlertMessagesTotal    = "paymesh_alert_messages_total"          // counter: type, outcome
 )
 
 // HTTP holds the HTTP server metrics of 15 §15.1.2.

@@ -187,17 +187,26 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 	}
 	switch {
 	case cur == nil || terminalFailure(cur.Status):
+		prev := ""
 		if cur != nil {
+			prev = cur.ID
+		} else if prev, err = s.earlierCheckout(ctx, sc, cs.OrderID); err != nil {
+			return nil, err
+		}
+		if prev != "" {
 			// The customer may still have the provider's page of the declined payment open. Close
 			// it before taking the money elsewhere; the page may even have been paid meanwhile.
-			if err := s.engine.CloseDeclined(ctx, sc, cur.ID); err != nil {
-				s.log.Warn("declined payment not closed at the provider", "payment_id", cur.ID, "error", err)
+			if err := s.engine.CloseDeclined(ctx, sc, prev); err != nil {
+				s.log.Warn("declined payment not closed at the provider", "payment_id", prev, "error", err)
 			}
-			again, err := s.engine.Get(ctx, sc, cur.ID, payments.Expand{})
+			again, err := s.engine.Get(ctx, sc, prev, payments.Expand{})
 			if err != nil {
 				return nil, err
 			}
 			if !terminalFailure(again.Status) {
+				if cur == nil {
+					return nil, apierr.New("checkout_session_closed", "this order has already been paid")
+				}
 				return s.PublicSession(ctx, sc, id)
 			}
 		}
@@ -222,6 +231,21 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 		return nil, apierr.Transition("the payment of this checkout session is already %s", cur.Status)
 	}
 	return s.PublicSession(ctx, sc, id)
+}
+
+// earlierCheckout returns the failed payment of an earlier checkout session for the same order ("" if
+// there is none). It holds the order_id, which newPayment releases.
+func (s *Service) earlierCheckout(ctx context.Context, sc db.Scope, orderID string) (string, error) {
+	var id string
+	err := s.db.TenantRead(ctx, sc, func(tx db.Tx) error {
+		return db.NotFound(tx.QueryRow(ctx, `SELECT o.payment_id FROM payment_order_ids o JOIN payments p ON p.id = o.payment_id
+			WHERE o.tenant_id=$1 AND o.environment=$2 AND o.order_id=$3 AND p.checkout_session_id IS NOT NULL
+			AND p.status IN ('failed','cancelled','expired')`, sc.TenantID, sc.Environment, orderID).Scan(&id))
+	})
+	if errors.Is(err, db.ErrNotFound) {
+		return "", nil
+	}
+	return id, err
 }
 
 // newPayment creates the session's next payment, links it, then confirms it.

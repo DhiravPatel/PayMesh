@@ -35,6 +35,118 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/v1/admin/alert_channels/{id}/test",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/admin/alert_channels/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/admin/alert_channels/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/alert_channels",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/alert_channels",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/alerts",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
       "method": "GET",
       "path": "/v1/admin/analytics/overview",
       "allowed": {
@@ -1898,6 +2010,23 @@
     {
       "method": "POST",
       "path": "/v1/payment_links/{id}/deactivate",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/payment_links/{id}/send",
       "allowed": {
         "live": [
           "owner",

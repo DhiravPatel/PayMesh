@@ -17,6 +17,8 @@ final class AdminService
     public readonly Admin\RoutingService $routing;
     public readonly Admin\RiskService $risk;
     public readonly Admin\WebhookEndpointService $webhookEndpoints;
+    public readonly Admin\AlertService $alerts;
+    public readonly Admin\AlertChannelService $alertChannels;
     public readonly Admin\EventAdminService $events;
     public readonly Admin\FileService $files;
     public readonly Admin\ReconciliationService $reconciliation;
@@ -38,6 +40,8 @@ final class AdminService
         $this->routing = new Admin\RoutingService($requestor);
         $this->risk = new Admin\RiskService($requestor);
         $this->webhookEndpoints = new Admin\WebhookEndpointService($requestor);
+        $this->alerts = new Admin\AlertService($requestor);
+        $this->alertChannels = new Admin\AlertChannelService($requestor);
         $this->events = new Admin\EventAdminService($requestor);
         $this->files = new Admin\FileService($requestor);
         $this->reconciliation = new Admin\ReconciliationService($requestor);

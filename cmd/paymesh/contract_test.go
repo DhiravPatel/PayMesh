@@ -202,9 +202,32 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "POST", "/v1/checkout/sessions/"+str(session(), "id")+"/expire", "")
 	link := str(a.call(201, "POST", "/v1/payment_links", `{"amount":5000,"currency":"INR","description":"d","expires_at":"`+end+`","max_uses":2,
 		"customer_notify":{"email":"asha@example.com","phone":"+919876543210"},"allowed_methods":["upi"],"return_url":"https://shop.example/r","metadata":{"k":"v"}}`), "id")
-	a.call(200, "GET", "/v1/payment_links/"+link, "")
+	if l := a.call(200, "GET", "/v1/payment_links/"+link+"?expand%5B%5D=qr_code", ""); !strings.HasPrefix(str(l, "qr_code"), "<svg") {
+		t.Errorf("qr_code %v", l["qr_code"])
+	}
+	a.call(200, "GET", "/v1/payments?payment_link_id="+link, "")
+	a.call(400, "POST", "/v1/payment_links/"+link+"/send", "") // test links are not e-mailed
 	a.call(200, "GET", "/v1/payment_links?limit=2", "")
 	a.call(200, "POST", "/v1/payment_links/"+link+"/deactivate", "")
+
+	// Alerts.
+	channel := str(a.call(201, "POST", "/v1/admin/alert_channels", `{"type":"email","name":"Ops","email":"ops@example.com","alerts":["breaker_open"]}`), "id")
+	a.call(200, "GET", "/v1/admin/alert_channels", "")
+	a.call(200, "PATCH", "/v1/admin/alert_channels/"+channel, `{"name":"On-call","alerts":["*"],"status":"active"}`)
+	if r := a.call(200, "POST", "/v1/admin/alert_channels/"+channel+"/test", ""); r["sent"] != true {
+		t.Errorf("test message %v", r)
+	}
+	a.call(200, "DELETE", "/v1/admin/alert_channels/"+channel, "")
+	if err := s.d.Tenant(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, func(tx db.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO alerts (id, tenant_id, environment, kind, subject, severity, summary, opened_at, last_seen_at)
+			VALUES ($1, $2, 'test', 'capture_failed', 'pay_x', 'critical', 's', now(), now())`, ids.New(ids.Alert), tenantID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := a.call(200, "GET", "/v1/admin/alerts?status=open", "")["data"].([]any); len(l) == 0 {
+		t.Error("no alerts listed")
+	}
 
 	// Reports.
 	day := now.AddDate(0, 0, -1).Format("2006-01-02") + "T00:00:00Z"
@@ -290,7 +313,7 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	for _, op := range spec.Operations() {
 		p := op.Path
 		mine := strings.HasPrefix(p, "/v1/payment") || strings.HasPrefix(p, "/v1/mandates") || strings.HasPrefix(p, "/v1/refunds") ||
-			strings.HasPrefix(p, "/v1/checkout/") || strings.HasPrefix(p, "/v1/admin/reconciliation/")
+			strings.HasPrefix(p, "/v1/checkout/") || strings.HasPrefix(p, "/v1/admin/alert") || strings.HasPrefix(p, "/v1/admin/reconciliation/")
 		if mine && !spec.Covered(op.Key()) && notCalled[op.Key()] == "" {
 			t.Errorf("%s: no successful call was checked; add one here", op.Key())
 		}
@@ -300,5 +323,6 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 // notCalled lists operations TestMerchantOperationsMatchTheContract does not call, and why.
 var notCalled = map[string]string{
 	"POST /v1/checkout/sessions/{id}/otp": "always refused: no adapter takes one-time passwords yet",
+	"POST /v1/payment_links/{id}/send":    "live links only; internal/checkout",
 	"POST /v1/refunds/{id}/cancel":        "only refunds waiting for approval; internal/api",
 }

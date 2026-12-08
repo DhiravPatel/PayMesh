@@ -12,6 +12,7 @@ export type NavGroup = 'Overview' | 'Money movement' | 'Orchestration' | 'Operat
 export const NAV: { to: string; label: string; end?: boolean; icon: GlyphName; group: NavGroup }[] = [
   { to: '/', label: 'Home', end: true, icon: 'home', group: 'Overview' },
   { to: '/payments', label: 'Payments', icon: 'payments', group: 'Money movement' },
+  { to: '/payment-links', label: 'Payment links', icon: 'links', group: 'Money movement' },
   { to: '/refunds', label: 'Refunds', icon: 'refunds', group: 'Money movement' },
   { to: '/disputes', label: 'Disputes', icon: 'disputes', group: 'Money movement' },
   { to: '/customers', label: 'Customers', icon: 'customers', group: 'Money movement' },
@@ -19,6 +20,7 @@ export const NAV: { to: string; label: string; end?: boolean; icon: GlyphName; g
   { to: '/providers', label: 'Providers', icon: 'providers', group: 'Orchestration' },
   { to: '/routing', label: 'Routing', icon: 'routing', group: 'Orchestration' },
   { to: '/risk', label: 'Risk', icon: 'risk', group: 'Orchestration' },
+  { to: '/alerts', label: 'Alerts', icon: 'alerts', group: 'Operations' },
   { to: '/webhooks', label: 'Webhooks', icon: 'webhooks', group: 'Operations' },
   { to: '/reconciliation', label: 'Reconciliation', icon: 'reconciliation', group: 'Operations' },
   { to: '/analytics', label: 'Analytics', icon: 'analytics', group: 'Operations' },

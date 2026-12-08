@@ -34,6 +34,7 @@ type Filters = Record<FilterKey, string>;
 
 const ID_ROUTES: [string, string][] = [
   ['pay_', '/payments/'],
+  ['plink_', '/payment-links/'],
   ['rfd_', '/refunds/'],
   ['cus_', '/customers/'],
   ['mdt_', '/mandates/'],

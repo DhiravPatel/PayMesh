@@ -133,6 +133,11 @@ export class PaymentLinks extends APIResource {
   deactivate(id: string, options?: RequestOptions): Promise<WithResponse<PaymentLink>> {
     return this._post<PaymentLink>(`/v1/payment_links/${seg(id)}/deactivate`, undefined, options);
   }
+
+  /** E-mail an active live link to its `customer_notify.email` again (at most once an hour). */
+  send(id: string, options?: RequestOptions): Promise<WithResponse<PaymentLink>> {
+    return this._post<PaymentLink>(`/v1/payment_links/${seg(id)}/send`, undefined, options);
+  }
 }
 
 /** `/v1/mandates` (04 §4.8). */

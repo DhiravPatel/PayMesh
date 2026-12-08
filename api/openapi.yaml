@@ -358,6 +358,13 @@ paths:
         schema:
           type: string
           pattern: '^mdt_'
+      - name: payment_link_id
+        in: query
+        required: false
+        description: Payments made through this payment link.
+        schema:
+          type: string
+          pattern: '^plink_'
       - name: ending_before
         in: query
         required: false
@@ -2222,6 +2229,7 @@ paths:
           type: string
           pattern: ^plink_
         description: Payment link ID.
+      - $ref: '#/components/parameters/Expand'
       - $ref: '#/components/parameters/PayMeshVersion'
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
@@ -2264,6 +2272,68 @@ paths:
       - Payment links
       x-paymesh-scopes:
       - payments:write
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^plink_
+        description: Payment link ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentLink'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_links/{id}/send:
+    post:
+      operationId: sendPaymentLink
+      summary: E-mail a payment link again
+      tags:
+      - Payment links
+      x-paymesh-scopes:
+      - payments:write
+      description: 'Sends the link to its `customer_notify.email` again. Only for an active live link, at most once an hour for each link and 500 payment link e-mails an hour per account (`429 rate_limited`).'
       security:
       - secretKey: []
       - sessionCookie: []
@@ -5246,6 +5316,362 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/alerts:
+    get:
+      operationId: listAlerts
+      summary: List alerts
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - analytics:read
+      description: 'Newest first. Ended alerts are kept for 90 days.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+          - ended
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/alert_channels:
+    post:
+      operationId: createAlertChannel
+      summary: Create an alert channel
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:write
+      description: 'At most 20 channels in each environment. A `webhook` channel returns `secret` (`whsec_...`) once.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertChannelCreateRequest'
+            example:
+              type: slack
+              name: Payments on-call
+              url: https://hooks.slack.com/services/T000/B000/XXXX
+              alerts:
+              - breaker_open
+              - credentials_invalid
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannel'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listAlertChannels
+      summary: List alert channels
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannelList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/alert_channels/{id}:
+    patch:
+      operationId: updateAlertChannel
+      summary: Update an alert channel
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:write
+      description: 'The address or URL of a channel cannot be changed; create a new channel instead.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^alc_
+        description: Alert channel ID.
+      - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertChannelUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannel'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deleteAlertChannel
+      summary: Delete an alert channel
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:write
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^alc_
+        description: Alert channel ID.
+      - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannel'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/alert_channels/{id}/test:
+    post:
+      operationId: testAlertChannel
+      summary: Send a test message
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:write
+      description: 'Answers `200` with `sent: false` and the reason when the receiver refused the message. At most 20 an hour per account.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^alc_
+        description: Alert channel ID.
+      - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertChannelTest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -10712,7 +11138,7 @@ components:
       required: false
       style: form
       explode: true
-      description: 'Include related objects inline (max depth 2). Payments: `attempts`, `refunds`. Customers: `customer_pii` (unmasked personal data; needs `customers:read_pii`, and the read is audited). Webhook deliveries: `attempts`. Routing decisions: `inputs`. Other values are ignored.'
+      description: 'Include related objects inline (max depth 2). Payments: `attempts`, `refunds`. Customers: `customer_pii` (unmasked personal data; needs `customers:read_pii`, and the read is audited). Webhook deliveries: `attempts`. One payment link: `qr_code`. Routing decisions: `inputs`. Other values are ignored.'
       schema:
         type: array
         items:
@@ -13113,11 +13539,22 @@ components:
           - active
           - inactive
           - expired
+          - completed
+          description: '`completed` once `max_uses` payments succeeded.'
         customer_notify:
           oneOf:
           - $ref: '#/components/schemas/CustomerNotify'
           - type: 'null'
           description: Masked copy.
+        emailed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: When the link was last e-mailed to `customer_notify.email`.
+        qr_code:
+          type: string
+          description: A QR code of `url` as an SVG image; only with `expand[]=qr_code` on one payment link.
         created_at:
           type: string
           format: date-time
@@ -16344,6 +16781,11 @@ components:
           description: A live refund made in the dashboard above this amount (minor units) needs a fresh re-authentication. It does not ask a second person. 0 switches it off.
           format: int64
           minimum: 0
+        reconciliation_alert_threshold:
+          type: integer
+          description: The open reconciliation differences of a connection raise an alert above this total (minor units). A payment missing on one side always does.
+          format: int64
+          minimum: 0
         require_mfa:
           type: string
           enum:
@@ -17758,6 +18200,251 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BlocklistEntry'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    Alert:
+      type: object
+      description: Something that needs attention. It ends by itself when the problem is gone.
+      required:
+      - id
+      - object
+      - kind
+      - severity
+      - status
+      - summary
+      - details
+      - url
+      - opened_at
+      - ended_at
+      - livemode
+      properties:
+        id:
+          type: string
+          pattern: ^alr_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: alert
+        kind:
+          type: string
+          description: New kinds can be added.
+          enum:
+          - breaker_open
+          - credentials_invalid
+          - success_rate_drop
+          - unknown_outcomes
+          - webhook_delivery_failed
+          - reconciliation_discrepancy
+          - dispute_deadline
+          - capture_failed
+          - duplicate_charge
+          - refund_burst
+        severity:
+          type: string
+          enum:
+          - warning
+          - critical
+        status:
+          type: string
+          enum:
+          - open
+          - ended
+        summary:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+        url:
+          type: string
+          description: The affected object in the dashboard.
+        opened_at:
+          type: string
+          format: date-time
+        ended_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        livemode:
+          type: boolean
+    AlertChannel:
+      type: object
+      required:
+      - id
+      - object
+      - type
+      - name
+      - target
+      - alerts
+      - status
+      - last_sent_at
+      - last_error
+      - last_error_at
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^alc_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: alert_channel
+        type:
+          type: string
+          enum:
+          - email
+          - slack
+          - teams
+          - webhook
+        name:
+          type: string
+        target:
+          type: string
+          description: The e-mail address, or the host of the URL. The URL itself is stored encrypted and never returned.
+        alerts:
+          type: array
+          description: '`["*"]` for every alert, or alert kinds.'
+          items:
+            type: string
+        status:
+          type: string
+          enum:
+          - active
+          - paused
+        last_sent_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        last_error:
+          type:
+          - string
+          - 'null'
+          description: Why the last message failed; `null` after a message got through.
+        last_error_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        secret:
+          type: string
+          description: Signs the messages of a `webhook` channel like webhook deliveries. Only in the create response.
+        deleted:
+          type: boolean
+    AlertChannelCreateRequest:
+      type: object
+      required:
+      - type
+      - name
+      properties:
+        type:
+          type: string
+          enum:
+          - email
+          - slack
+          - teams
+          - webhook
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          description: Required for `email`, not allowed otherwise.
+        url:
+          type: string
+          format: uri
+          description: Required for `slack`, `teams` and `webhook`. HTTPS for live.
+        alerts:
+          type: array
+          description: '`["*"]` for every alert, or alert kinds.'
+          items:
+            type: string
+      additionalProperties: false
+    AlertChannelUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        alerts:
+          type: array
+          description: '`["*"]` for every alert, or alert kinds.'
+          items:
+            type: string
+        status:
+          type: string
+          enum:
+          - active
+          - paused
+      additionalProperties: false
+    AlertChannelTest:
+      type: object
+      required:
+      - object
+      - sent
+      - error
+      properties:
+        object:
+          type: string
+          const: alert_channel_test
+        sent:
+          type: boolean
+          description: The receiver accepted the message. For `email`, the message was queued.
+        error:
+          type:
+          - string
+          - 'null'
+    AlertList:
+      type: object
+      description: Cursor-paginated list of Alert objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alert'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    AlertChannelList:
+      type: object
+      description: Cursor-paginated list of AlertChannel objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertChannel'
         has_more:
           type: boolean
         next_cursor:

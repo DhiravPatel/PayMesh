@@ -73,6 +73,23 @@ export const payments = {
     api.post<T.Refund>(`/v1/payments/${enc(id)}/refunds`, body, k(key)),
 };
 
+export interface PaymentLinkInput {
+  amount: number;
+  currency: string;
+  description?: string;
+  expires_at?: string;
+  max_uses?: number;
+  customer_notify?: { email: string };
+}
+
+export const paymentLinks = {
+  list: (q: ListQuery = {}) => list<T.PaymentLink>('/v1/payment_links', q),
+  get: (id: string) => api.get<T.PaymentLink>(`/v1/payment_links/${enc(id)}`, { query: { 'expand[]': ['qr_code'] } }),
+  create: (body: PaymentLinkInput, key?: string) => api.post<T.PaymentLink>('/v1/payment_links', body, k(key)),
+  send: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/send`, {}, k(key)),
+  deactivate: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/deactivate`, {}, k(key)),
+};
+
 export const refunds = {
   list: (q: ListQuery & { payment_id?: string; status?: string }) => list<T.Refund>('/v1/refunds', q),
   get: (id: string) => api.get<T.Refund>(`/v1/refunds/${enc(id)}`),
@@ -197,6 +214,24 @@ export interface WebhookEndpointInput {
   api_version?: string;
   description?: string;
 }
+
+export interface AlertChannelInput {
+  type: string;
+  name: string;
+  email?: string;
+  url?: string;
+  alerts: string[];
+}
+
+export const alerts = {
+  list: (q: ListQuery & { status?: string } = {}) => list<T.Alert>('/v1/admin/alerts', q),
+  channels: () => list<T.AlertChannel>('/v1/admin/alert_channels', { limit: 100 }),
+  createChannel: (body: AlertChannelInput, key?: string) => api.post<T.AlertChannel>('/v1/admin/alert_channels', body, k(key)),
+  updateChannel: (id: string, body: { name?: string; alerts?: string[]; status?: string }, key?: string) =>
+    api.patch<T.AlertChannel>(`/v1/admin/alert_channels/${enc(id)}`, body, k(key)),
+  removeChannel: (id: string, key?: string) => api.delete<T.AlertChannel>(`/v1/admin/alert_channels/${enc(id)}`, k(key)),
+  testChannel: (id: string, key?: string) => api.post<T.AlertChannelTest>(`/v1/admin/alert_channels/${enc(id)}/test`, {}, k(key)),
+};
 
 export const webhooks = {
   list: (q: ListQuery = {}) => list<T.WebhookEndpoint>('/v1/admin/webhook_endpoints', q),

@@ -460,6 +460,75 @@ describe('Webhooks', () => {
   });
 });
 
+describe('Alerts', () => {
+  const ALERT = {
+    id: 'alr_1', object: 'alert', kind: 'breaker_open', severity: 'critical', status: 'open', summary: 'Razorpay is not answering for upi',
+    details: {}, url: 'http://localhost:8080/dashboard/providers/conn_1', opened_at: '2026-12-04T00:00:00.000Z', ended_at: null,
+  };
+  const CHANNEL = {
+    id: 'alc_1', object: 'alert_channel', type: 'slack', name: 'On-call', target: 'hooks.slack.com', alerts: ['breaker_open'], status: 'active',
+    last_sent_at: null, last_error: null, last_error_at: null, created_at: '2026-12-04T00:00:00.000Z',
+  };
+
+  it('lists open alerts, adds a signed webhook channel and reports a refused test', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/admin/alerts': { body: { ...EMPTY_LIST, data: [ALERT] } },
+      'GET /v1/admin/alert_channels': { body: { ...EMPTY_LIST, data: [CHANNEL] } },
+      'POST /v1/admin/alert_channels': { status: 201, body: { ...CHANNEL, id: 'alc_2', type: 'webhook', secret: 'whsec_alerts' } },
+      'POST /v1/admin/alert_channels/alc_1/test': { body: { object: 'alert_channel_test', sent: false, error: 'HTTP 404' } },
+    });
+    renderApp('/alerts');
+    expect(await screen.findByRole('link', { name: /Razorpay is not answering/ })).toHaveAttribute('href', '/providers/conn_1');
+    await user.click(await screen.findByRole('button', { name: 'Send a test to On-call' }));
+    expect(await screen.findByText('The test message was not accepted.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Add channel' }));
+    await user.selectOptions(screen.getByLabelText('Send to'), 'webhook');
+    await user.type(screen.getByLabelText(/^Name/), 'Pager');
+    await user.type(screen.getByLabelText(/^URL/), 'https://m.example/alerts');
+    await user.click(screen.getByLabelText('Every alert'));
+    expect(screen.getByRole('button', { name: 'Save channel' })).toBeDisabled();
+    await user.click(screen.getByLabelText('Capture failed'));
+    await user.click(screen.getByRole('button', { name: 'Save channel' }));
+    expect(await screen.findByTestId('secret-value')).toHaveTextContent('whsec_alerts');
+    expect(calls.find((c) => c.method === 'POST' && c.url.pathname === '/v1/admin/alert_channels')!.body).toEqual({
+      type: 'webhook', name: 'Pager', alerts: ['capture_failed'], url: 'https://m.example/alerts',
+    });
+  });
+});
+
+describe('Payment links', () => {
+  const LINK = {
+    id: 'plink_1', object: 'payment_link', url: 'https://pay.example/l/abc', amount: 49900, currency: 'INR', description: 'Invoice 7', status: 'active',
+    max_uses: 1, use_count: 0, emailed_at: null, qr_code: '<svg xmlns="http://www.w3.org/2000/svg"/>', expires_at: null, created_at: '2026-12-04T00:00:00.000Z',
+  };
+
+  it('creates a link in minor units and shows it with its QR code and payments', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/payment_links': { body: EMPTY_LIST },
+      'POST /v1/payment_links': { status: 201, body: LINK },
+      'GET /v1/payment_links/plink_1': { body: LINK },
+      'GET /v1/payments': { body: { ...EMPTY_LIST, data: [PAYMENT] } },
+    });
+    renderApp('/payment-links');
+    await user.click(await screen.findByRole('button', { name: 'Create link' }));
+    await user.type(screen.getByLabelText(/^Amount/), '499');
+    await user.type(screen.getByLabelText(/^Description/), 'Invoice 7');
+    await user.type(screen.getByLabelText(/^Number of payments/), '1');
+    await user.click(screen.getByRole('button', { name: 'Create payment link' }));
+    expect(await screen.findByRole('img', { name: /QR code/ })).toHaveAttribute('src', expect.stringMatching(/^data:image\/svg\+xml,/));
+    expect(await screen.findByRole('link', { name: PAYMENT.id })).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ amount: 49900, currency: 'INR', description: 'Invoice 7', max_uses: 1 });
+    expect(calls.find((c) => c.url.pathname === '/v1/payments')!.url.searchParams.get('payment_link_id')).toBe('plink_1');
+    // Test links are not e-mailed.
+    expect(screen.queryByRole('button', { name: /by e-mail/ })).not.toBeInTheDocument();
+  });
+});
+
 describe('Webhook endpoint disabled by PayMesh', () => {
   it('explains why and re-enables it through resume', async () => {
     const user = userEvent.setup();

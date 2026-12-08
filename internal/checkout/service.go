@@ -121,6 +121,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/payment_links", s.handleListLinks)
 	httpx.Route(m, "GET /v1/payment_links/{id}", s.handleGetLink)
 	httpx.Route(m, "POST /v1/payment_links/{id}/deactivate", s.handleDeactivateLink)
+	httpx.Route(m, "POST /v1/payment_links/{id}/send", s.handleSendLink)
 	httpx.Route(m, "GET /v1/payment_methods", s.handlePaymentMethods)
 
 	// Browser API (client secret, optional publishable key), with CORS.

@@ -405,6 +405,7 @@ export interface PaymentListFilters {
   customer_id?: string;
   /** Not in 04 §4.3.4 — requested from backend (mandate executions list). */
   mandate_id?: string;
+  payment_link_id?: string;
   provider?: string;
   connection_id?: string;
   payment_method_type?: string;
@@ -859,6 +860,60 @@ export interface BlocklistEntry {
 // ---------------------------------------------------------------------------
 // Webhooks
 // ---------------------------------------------------------------------------
+
+export interface PaymentLink {
+  id: Id;
+  object: 'payment_link';
+  url: string;
+  amount: number;
+  currency: string;
+  description?: string;
+  status: Open<'active' | 'inactive' | 'expired' | 'completed'>;
+  max_uses?: number | null;
+  use_count: number;
+  allowed_methods?: string[];
+  /** Masked copy. */
+  customer_notify?: { email?: string; phone?: string } | null;
+  emailed_at?: Timestamp | null;
+  /** SVG image, only on a single link with expand[]=qr_code. */
+  qr_code?: string;
+  expires_at?: Timestamp | null;
+  created_at: Timestamp;
+}
+
+export interface Alert {
+  id: Id;
+  object: 'alert';
+  kind: string;
+  severity: Open<'warning' | 'critical'>;
+  status: Open<'open' | 'ended'>;
+  summary: string;
+  details: Record<string, unknown>;
+  url: string;
+  opened_at: Timestamp;
+  ended_at: Timestamp | null;
+}
+
+export interface AlertChannel {
+  id: Id;
+  object: 'alert_channel';
+  type: Open<'email' | 'slack' | 'teams' | 'webhook'>;
+  name: string;
+  target: string;
+  alerts: string[];
+  status: Open<'active' | 'paused'>;
+  last_sent_at: Timestamp | null;
+  last_error: string | null;
+  last_error_at: Timestamp | null;
+  created_at: Timestamp;
+  secret?: string;
+}
+
+export interface AlertChannelTest {
+  object: 'alert_channel_test';
+  sent: boolean;
+  error: string | null;
+}
 
 export interface WebhookEndpoint {
   id: Id;

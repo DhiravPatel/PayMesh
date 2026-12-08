@@ -94,6 +94,7 @@ var IdempotencyAllowlist = []string{
 	"POST /v1/admin/routing/decisions/{id}/replay",
 	"POST /v1/admin/risk/simulate",
 	"POST /v1/admin/webhook_endpoints/{id}/test",
+	"POST /v1/admin/alert_channels/{id}/test",
 	"POST /v1/admin/files",
 	"POST /v1/admin/audit/verify",
 	"POST /v1/checkout/sessions/{id}/otp",

@@ -11,6 +11,8 @@ const CONTROLS: { page: string; heading: string; control: (p: Page) => Locator; 
   { page: '/providers', heading: 'Providers', control: (p) => p.getByRole('link', { name: 'Add connection' }), roles: ['owner', 'admin', 'developer'] },
   { page: '/routing', heading: 'Routing', control: (p) => p.getByRole('link', { name: 'New policy' }), roles: ['owner', 'admin', 'developer'] },
   { page: '/webhooks', heading: 'Webhooks', control: (p) => p.getByRole('button', { name: 'Add endpoint' }), roles: ['owner', 'admin', 'developer'] },
+  { page: '/alerts', heading: 'Alerts', control: (p) => p.getByRole('button', { name: 'Add channel' }), roles: ['owner', 'admin', 'developer'] },
+  { page: '/payment-links', heading: 'Payment links', control: (p) => p.getByRole('button', { name: 'Create link' }), roles: ['owner', 'admin', 'developer', 'finance'] },
   { page: '/developers/api-keys', heading: 'Developers', control: (p) => p.getByRole('button', { name: 'Create API key' }), roles: ['owner', 'admin', 'developer'] },
   { page: '/settings/users', heading: 'Settings', control: (p) => p.getByRole('button', { name: 'Invite user' }), roles: ['owner', 'admin'] },
 ];
@@ -75,7 +77,7 @@ test.describe('invitation', () => {
     for (const c of CONTROLS) {
       await openDashboard(invitee, c.page, c.heading);
       await invitee.waitForLoadState('networkidle');
-      await expect(c.control(invitee), `finance on ${c.page}`).toHaveCount(0);
+      await expect(c.control(invitee), `finance on ${c.page}`).toHaveCount(c.roles.includes('finance') ? 1 : 0);
     }
     // …and the server refuses the action anyway.
     const csrf = await invitee.evaluate(async () => ((await (await fetch('/v1/auth/session')).json()) as { csrf_token: string }).csrf_token);

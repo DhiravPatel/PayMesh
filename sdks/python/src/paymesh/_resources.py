@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from ._base_client import path_param as _p
 from ._models import (
+    Alert,
+    AlertChannel,
     Adapter,
     AnalyticsSummary,
     ApiKey,
@@ -48,6 +50,9 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
     from ._params import (
+        AlertChannelCreateParams,
+        AlertChannelUpdateParams,
+        AlertListParams,
         AnalyticsParams,
         ApiKeyCreateParams,
         ApiKeyRollParams,
@@ -223,6 +228,10 @@ class PaymentLinks(SyncResource):
         return self._request(
             "POST", "/v1/payment_links/%s/deactivate" % _p(id), params, PaymentLink
         )
+
+    def send(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:
+        """E-mail an active live link to its ``customer_notify.email`` again."""
+        return self._request("POST", "/v1/payment_links/%s/send" % _p(id), params, PaymentLink)
 
 
 class Mandates(SyncResource):
@@ -400,6 +409,36 @@ class AdminRoutingDecisions(SyncResource):
         )
 
 
+class AdminAlerts(SyncResource):
+    def list(self, **params: Unpack[AlertListParams]) -> Page[Alert]:
+        return self._list("/v1/admin/alerts", params, Alert)
+
+
+class AdminAlertChannels(SyncResource):
+    def create(self, **params: Unpack[AlertChannelCreateParams]) -> AlertChannel:
+        """A ``webhook`` channel returns ``secret`` (``whsec_...``) once."""
+        return self._request("POST", "/v1/admin/alert_channels", params, AlertChannel)
+
+    def list(self, **params: Unpack[ListParams]) -> Page[AlertChannel]:
+        return self._list("/v1/admin/alert_channels", params, AlertChannel)
+
+    def update(self, id: str, **params: Unpack[AlertChannelUpdateParams]) -> AlertChannel:
+        return self._request(
+            "PATCH", "/v1/admin/alert_channels/%s" % _p(id), params, AlertChannel
+        )
+
+    def delete(self, id: str, **params: Unpack[RequestOptions]) -> AlertChannel:
+        return self._request(
+            "DELETE", "/v1/admin/alert_channels/%s" % _p(id), params, AlertChannel
+        )
+
+    def test(self, id: str, **params: Unpack[RequestOptions]) -> PayMeshObject:
+        """``sent`` is false, with the reason in ``error``, when the receiver refused it."""
+        return self._request(
+            "POST", "/v1/admin/alert_channels/%s/test" % _p(id), params, PayMeshObject
+        )
+
+
 class AdminWebhookEndpoints(SyncResource):
     def create(self, **params: Unpack[WebhookEndpointCreateParams]) -> WebhookEndpoint:
         """Returns ``secret`` (``whsec_...``) once."""
@@ -540,6 +579,8 @@ class Admin(SyncResource):
         self.connections = AdminConnections(client)
         self.routing_policies = AdminRoutingPolicies(client)
         self.routing_decisions = AdminRoutingDecisions(client)
+        self.alerts = AdminAlerts(client)
+        self.alert_channels = AdminAlertChannels(client)
         self.webhook_endpoints = AdminWebhookEndpoints(client)
         self.events = AdminEvents(client)
         self.api_keys = AdminApiKeys(client)

@@ -20,6 +20,8 @@ public final class AdminService {
   private final Routing routing;
   private final Risk risk;
   private final WebhookEndpoints webhookEndpoints;
+  private final Alerts alerts;
+  private final AlertChannels alertChannels;
   private final Events events;
   private final Reconciliation reconciliation;
   private final Analytics analytics;
@@ -40,6 +42,8 @@ public final class AdminService {
     this.routing = new Routing(requestor);
     this.risk = new Risk(requestor);
     this.webhookEndpoints = new WebhookEndpoints(requestor);
+    this.alerts = new Alerts(requestor);
+    this.alertChannels = new AlertChannels(requestor);
     this.events = new Events(requestor);
     this.reconciliation = new Reconciliation(requestor);
     this.analytics = new Analytics(requestor);
@@ -76,6 +80,14 @@ public final class AdminService {
 
   public WebhookEndpoints webhookEndpoints() {
     return webhookEndpoints;
+  }
+
+  public Alerts alerts() {
+    return alerts;
+  }
+
+  public AlertChannels alertChannels() {
+    return alertChannels;
   }
 
   public Events events() {
@@ -448,6 +460,74 @@ public final class AdminService {
 
     public PayMeshObject deleteBlocklistEntry(String id, String entryId, RequestOptions opts) {
       return requestObject("DELETE", path("/v1/admin/blocklists/%s/entries/%s", id, entryId), null, opts);
+    }
+  }
+
+  /** Alerts: things that need attention. */
+  public static final class Alerts extends BaseService {
+    Alerts(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/alerts {status}} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/alerts", params, opts, PayMeshObject.class);
+    }
+  }
+
+  /** Alert channels: where alerts are sent. A webhook channel returns its secret only on create. */
+  public static final class AlertChannels extends BaseService {
+    AlertChannels(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code POST /v1/admin/alert_channels {type, name, email, url, alerts}} */
+    public PayMeshObject create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject create(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", "/v1/admin/alert_channels", params, opts);
+    }
+
+    /** {@code GET /v1/admin/alert_channels} */
+    public PagedList<PayMeshObject> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/alert_channels", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code PATCH /v1/admin/alert_channels/{id} {name, alerts, status}} */
+    public PayMeshObject update(String id, Map<String, Object> params) {
+      return update(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject update(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("PATCH", path("/v1/admin/alert_channels/%s", id), params, opts);
+    }
+
+    /** {@code DELETE /v1/admin/alert_channels/{id}} */
+    public PayMeshObject delete(String id) {
+      return delete(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject delete(String id, RequestOptions opts) {
+      return requestObject("DELETE", path("/v1/admin/alert_channels/%s", id), null, opts);
+    }
+
+    /** {@code POST /v1/admin/alert_channels/{id}/test} */
+    public PayMeshObject test(String id) {
+      return test(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject test(String id, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/alert_channels/%s/test", id), null, opts);
     }
   }
 

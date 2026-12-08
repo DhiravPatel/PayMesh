@@ -16,6 +16,8 @@ type AdminService struct {
 	RoutingPolicies  *RoutingPoliciesService
 	RoutingDecisions *RoutingDecisionsService
 	WebhookEndpoints *WebhookEndpointsService
+	Alerts           *AlertsService
+	AlertChannels    *AlertChannelsService
 	Events           *AdminEventsService
 	APIKeys          *APIKeysService
 	Reconciliation   *ReconciliationService
@@ -29,6 +31,8 @@ func newAdminService(c *Client) *AdminService {
 		RoutingPolicies:  &RoutingPoliciesService{c},
 		RoutingDecisions: &RoutingDecisionsService{c},
 		WebhookEndpoints: &WebhookEndpointsService{c},
+		Alerts:           &AlertsService{c},
+		AlertChannels:    &AlertChannelsService{c},
 		Events:           &AdminEventsService{c},
 		APIKeys:          &APIKeysService{c},
 		Reconciliation:   &ReconciliationService{c},
@@ -575,6 +579,113 @@ func (s *WebhookEndpointsService) Deliveries(ctx context.Context, id string, par
 // IterDeliveries iterates over all of the endpoint's deliveries.
 func (s *WebhookEndpointsService) IterDeliveries(ctx context.Context, id string, params *WebhookDeliveryListParams, opts ...RequestOption) *Iter[WebhookDelivery] {
 	return iterList[WebhookDelivery](ctx, s.c, pathf("/v1/admin/webhook_endpoints/%s/deliveries", id), encodeQuery(params), opts)
+}
+
+// ===================== Alerts =====================
+
+// Alert is something that needs attention; it ends by itself when the problem is gone.
+type Alert struct {
+	ID     string `json:"id"`
+	Object string `json:"object"`
+	// Kind is for example breaker_open or dispute_deadline; new kinds can be added.
+	Kind     string         `json:"kind"`
+	Severity string         `json:"severity"` // warning or critical
+	Status   string         `json:"status"`   // open or ended
+	Summary  string         `json:"summary"`
+	Details  map[string]any `json:"details"`
+	URL      string         `json:"url"` // the affected object in the dashboard
+	OpenedAt time.Time      `json:"opened_at"`
+	EndedAt  *time.Time     `json:"ended_at"`
+	Livemode bool           `json:"livemode"`
+}
+
+// AlertListParams filters GET /v1/admin/alerts.
+type AlertListParams struct {
+	ListParams
+	Status string `query:"status"` // open or ended
+}
+
+// AlertsService accesses /v1/admin/alerts.
+type AlertsService struct{ c *Client }
+
+// List returns one page of alerts, newest first.
+func (s *AlertsService) List(ctx context.Context, params *AlertListParams, opts ...RequestOption) (*List[Alert], error) {
+	return getList[Alert](ctx, s.c, "/v1/admin/alerts", encodeQuery(params), opts)
+}
+
+// Iter iterates over all alerts.
+func (s *AlertsService) Iter(ctx context.Context, params *AlertListParams, opts ...RequestOption) *Iter[Alert] {
+	return iterList[Alert](ctx, s.c, "/v1/admin/alerts", encodeQuery(params), opts)
+}
+
+// AlertChannel is where alerts are sent. Secret is returned only when a webhook channel is created.
+type AlertChannel struct {
+	ID          string     `json:"id"`
+	Object      string     `json:"object"`
+	Type        string     `json:"type"` // email, slack, teams or webhook
+	Name        string     `json:"name"`
+	Target      string     `json:"target"` // the e-mail address, or the host of the URL
+	Alerts      []string   `json:"alerts"`
+	Status      string     `json:"status"` // active or paused
+	LastSentAt  *time.Time `json:"last_sent_at"`
+	LastError   string     `json:"last_error"`
+	LastErrorAt *time.Time `json:"last_error_at"`
+	Livemode    bool       `json:"livemode"`
+	CreatedAt   time.Time  `json:"created_at"`
+	Secret      string     `json:"secret,omitempty"`
+}
+
+// AlertChannelCreateParams is the body of POST /v1/admin/alert_channels.
+type AlertChannelCreateParams struct {
+	Params `json:"-"`
+	Type   string   `json:"type"`
+	Name   string   `json:"name"`
+	Email  string   `json:"email,omitempty"`  // for email
+	URL    string   `json:"url,omitempty"`    // for slack, teams and webhook
+	Alerts []string `json:"alerts,omitempty"` // default: every alert
+}
+
+// AlertChannelUpdateParams is the body of PATCH /v1/admin/alert_channels/{id}.
+type AlertChannelUpdateParams struct {
+	Params `json:"-"`
+	Name   string   `json:"name,omitempty"`
+	Alerts []string `json:"alerts,omitempty"`
+	Status string   `json:"status,omitempty"` // active or paused
+}
+
+// AlertChannelTest is the result of a test message.
+type AlertChannelTest struct {
+	Object string `json:"object"`
+	Sent   bool   `json:"sent"`
+	Error  string `json:"error"`
+}
+
+// AlertChannelsService accesses /v1/admin/alert_channels.
+type AlertChannelsService struct{ c *Client }
+
+// Create creates a channel.
+func (s *AlertChannelsService) Create(ctx context.Context, params *AlertChannelCreateParams, opts ...RequestOption) (*AlertChannel, error) {
+	return doObj[AlertChannel](ctx, s.c, http.MethodPost, "/v1/admin/alert_channels", nil, params, opts)
+}
+
+// List returns one page of channels.
+func (s *AlertChannelsService) List(ctx context.Context, params *ListParams, opts ...RequestOption) (*List[AlertChannel], error) {
+	return getList[AlertChannel](ctx, s.c, "/v1/admin/alert_channels", encodeQuery(params), opts)
+}
+
+// Update updates a channel (PATCH).
+func (s *AlertChannelsService) Update(ctx context.Context, id string, params *AlertChannelUpdateParams, opts ...RequestOption) (*AlertChannel, error) {
+	return doObj[AlertChannel](ctx, s.c, http.MethodPatch, pathf("/v1/admin/alert_channels/%s", id), nil, params, opts)
+}
+
+// Delete deletes a channel.
+func (s *AlertChannelsService) Delete(ctx context.Context, id string, opts ...RequestOption) error {
+	return s.c.call(ctx, http.MethodDelete, pathf("/v1/admin/alert_channels/%s", id), nil, nil, nil, opts)
+}
+
+// Test sends a test message.
+func (s *AlertChannelsService) Test(ctx context.Context, id string, opts ...RequestOption) (*AlertChannelTest, error) {
+	return doObj[AlertChannelTest](ctx, s.c, http.MethodPost, pathf("/v1/admin/alert_channels/%s/test", id), nil, nil, opts)
 }
 
 // AdminEventsService accesses /v1/admin/events.

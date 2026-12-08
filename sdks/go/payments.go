@@ -49,6 +49,7 @@ type PaymentListParams struct {
 	Provider          string            `query:"provider"`
 	ConnectionID      string            `query:"connection_id"`
 	PaymentMethodType PaymentMethodType `query:"payment_method_type"`
+	PaymentLinkID     string            `query:"payment_link_id"`
 	Currency          string            `query:"currency"`
 	Created           *TimeRange        `query:"created"`
 	Amount            *AmountRange      `query:"amount"`

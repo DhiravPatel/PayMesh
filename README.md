@@ -179,6 +179,7 @@ bin/paymesh sandbox start                   # sets up the database, prints the k
   [saved methods](docs/guides/saved-methods.md) ·
   [refunds](docs/guides/refunds.md) ·
   [webhooks](docs/guides/webhooks.md) ·
+  [alerts](docs/guides/alerts.md) ·
   [routing rules](docs/guides/routing-rules.md) ·
   [failover behaviour](docs/guides/failover-behaviour.md) ·
   [going live](docs/guides/going-live-checklist.md) ·

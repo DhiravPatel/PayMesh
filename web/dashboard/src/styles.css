@@ -605,6 +605,7 @@ code,
 .action-bar,
 .btn-group,
 .form-actions,
+.row-actions,
 .toolbar,
 .outcome-filters,
 .card__actions {
@@ -1691,6 +1692,12 @@ select.input {
   background: transparent;
   border: 0;
   padding: 0;
+}
+
+/* ---------- Payment link QR code ---------- */
+.qr {
+  border: 1px solid var(--border);
+  border-radius: 10px;
 }
 
 /* ---------- First payment ---------- */

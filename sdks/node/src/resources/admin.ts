@@ -2,6 +2,11 @@ import type { ApiClient, RequestOptions, WithResponse } from "../core.js";
 import type { ListParams, PagePromise } from "../pagination.js";
 import type {
   Adapter,
+  Alert,
+  AlertChannel,
+  AlertChannelCreateParams,
+  AlertChannelTest,
+  AlertChannelUpdateParams,
   AnalyticsOverview,
   AnalyticsSummary,
   AnalyticsSummaryParams,
@@ -205,6 +210,38 @@ export class WebhookEndpoints extends APIResource {
   }
 }
 
+/** `/v1/admin/alerts`. */
+export class Alerts extends APIResource {
+  list(params?: ListParams & { status?: "open" | "ended" }, options?: RequestOptions): PagePromise<Alert> {
+    return this._list<Alert>("/v1/admin/alerts", params, options);
+  }
+}
+
+/** `/v1/admin/alert_channels`. */
+export class AlertChannels extends APIResource {
+  /** A `webhook` channel returns `secret` (`whsec_...`) exactly once. */
+  create(params: AlertChannelCreateParams, options?: RequestOptions): Promise<WithResponse<AlertChannel>> {
+    return this._post<AlertChannel>("/v1/admin/alert_channels", params, options);
+  }
+
+  list(params?: ListParams, options?: RequestOptions): PagePromise<AlertChannel> {
+    return this._list<AlertChannel>("/v1/admin/alert_channels", params, options);
+  }
+
+  update(id: string, params: AlertChannelUpdateParams, options?: RequestOptions): Promise<WithResponse<AlertChannel>> {
+    return this._send<AlertChannel>("PATCH", `/v1/admin/alert_channels/${seg(id)}`, params, options);
+  }
+
+  delete(id: string, options?: RequestOptions): Promise<WithResponse<AlertChannel>> {
+    return this._send<AlertChannel>("DELETE", `/v1/admin/alert_channels/${seg(id)}`, undefined, options);
+  }
+
+  /** Send a test message; `sent` is false with the reason in `error` when it was refused. */
+  test(id: string, options?: RequestOptions): Promise<WithResponse<AlertChannelTest>> {
+    return this._post<AlertChannelTest>(`/v1/admin/alert_channels/${seg(id)}/test`, undefined, options);
+  }
+}
+
 /** `/v1/admin/events/{id}/redeliver`. */
 export class AdminEvents extends APIResource {
   /** Manually redeliver an event to an endpoint (same event ID; audited). */
@@ -288,6 +325,8 @@ export class Admin {
   readonly routingPolicies: RoutingPolicies;
   readonly routingDecisions: RoutingDecisions;
   readonly webhookEndpoints: WebhookEndpoints;
+  readonly alerts: Alerts;
+  readonly alertChannels: AlertChannels;
   readonly events: AdminEvents;
   readonly apiKeys: ApiKeys;
   readonly reconciliation: Reconciliation;
@@ -299,6 +338,8 @@ export class Admin {
     this.routingPolicies = new RoutingPolicies(client);
     this.routingDecisions = new RoutingDecisions(client);
     this.webhookEndpoints = new WebhookEndpoints(client);
+    this.alerts = new Alerts(client);
+    this.alertChannels = new AlertChannels(client);
     this.events = new AdminEvents(client);
     this.apiKeys = new ApiKeys(client);
     this.reconciliation = new Reconciliation(client);

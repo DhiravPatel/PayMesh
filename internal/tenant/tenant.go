@@ -45,6 +45,9 @@ type Settings struct {
 	// RefundApprovalThreshold, in minor units: a live dashboard refund above it needs a fresh
 	// re-authentication. Nothing requires a second approver. 0 switches it off.
 	RefundApprovalThreshold int64 `json:"refund_approval_threshold,omitempty"`
+	// ReconciliationAlertThreshold, in minor units: open amount differences of a connection up to
+	// this total raise no alert. 0: any difference does.
+	ReconciliationAlertThreshold int64 `json:"reconciliation_alert_threshold,omitempty"`
 	// AllowedCurrencies restricts currencies accepted by the API (empty = any ISO 4217).
 	AllowedCurrencies []string `json:"allowed_currencies,omitempty"`
 	// RequestLogBodies has no effect: request logs hold metadata only (IMPLEMENTATION_NOTES
@@ -221,6 +224,10 @@ func (s Settings) Check(changed []string) error {
 			}
 		case "refund_approval_threshold":
 			if s.RefundApprovalThreshold < 0 {
+				err = errors.New("must not be negative")
+			}
+		case "reconciliation_alert_threshold":
+			if s.ReconciliationAlertThreshold < 0 {
 				err = errors.New("must not be negative")
 			}
 		case "allowed_currencies":

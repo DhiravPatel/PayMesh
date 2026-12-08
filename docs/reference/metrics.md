@@ -173,6 +173,7 @@ the caller chooses; the audit log says who. Not in 15 §15.1.2.
 | `paymesh_access_denied_total` | counter | `code` | 403 responses by error code. `permission_denied` from an authenticated caller is also logged (`access denied`) and audited (`access.denied`); codes such as `reauthentication_required` are normal use. |
 | `paymesh_rate_limited_requests_total` | counter | `class` | Requests refused by a rate limit: `read`, `write` (tenant API limits), `checkout` (per checkout session), `public` (hosted pages and provider webhooks), `login` (sign-in, re-authentication, password reset). |
 | `paymesh_http_method_not_allowed_total` | counter | `method` | 405 responses. |
+| `paymesh_alert_messages_total` | counter | `type`, `outcome` | [Alert](../guides/alerts.md) messages to `slack`, `teams` and `webhook` channels: `sent`, `retry` (failed, tried again) or `failed` (given up) (worker). |
 | `paymesh_refund_bursts_total` | counter | `environment` | Tenants whose refunds of the last hour were far above their own normal, at most once an hour each (worker). [How it is decided](../operations/runbooks/suspicious-activity.md#refund-bursts). |
 
 ## Alerts

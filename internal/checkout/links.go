@@ -59,6 +59,7 @@ type link struct {
 	ReturnURL      string
 	Metadata       map[string]string
 	ExpiresAt      *time.Time
+	EmailedAt      *time.Time
 	CreatedAt      time.Time
 }
 
@@ -98,13 +99,13 @@ type NotifyInput struct {
 }
 
 const linkCols = `id, tenant_id, environment, token, status, amount, currency, coalesce(description,''), allowed_methods, max_uses, uses,
-	customer_notify, coalesce(return_url,''), metadata, expires_at, created_at`
+	customer_notify, coalesce(return_url,''), metadata, expires_at, emailed_at, created_at`
 
 func scanLink(row pgx.Row) (*link, error) {
 	var l link
 	var notify, meta []byte
 	if err := row.Scan(&l.ID, &l.TenantID, &l.Environment, &l.Token, &l.Status, &l.Amount, &l.Currency, &l.Description, &l.AllowedMethods,
-		&l.MaxUses, &l.Uses, &notify, &l.ReturnURL, &meta, &l.ExpiresAt, &l.CreatedAt); err != nil {
+		&l.MaxUses, &l.Uses, &notify, &l.ReturnURL, &meta, &l.ExpiresAt, &l.EmailedAt, &l.CreatedAt); err != nil {
 		return nil, db.NotFound(err)
 	}
 	l.Currency = strings.TrimSpace(l.Currency)
@@ -134,6 +135,8 @@ type LinkObject struct {
 	UseCount       int               `json:"use_count"` // same as uses
 	CustomerNotify *NotifyInput      `json:"customer_notify"`
 	ExpiresAt      *stamp.Time       `json:"expires_at"`
+	EmailedAt      *stamp.Time       `json:"emailed_at"`        // last e-mail to the customer
+	QRCode         string            `json:"qr_code,omitempty"` // SVG, with expand[]=qr_code
 	AllowedMethods []string          `json:"allowed_methods,omitempty"`
 	ReturnURL      string            `json:"return_url,omitempty"`
 	Metadata       map[string]string `json:"metadata"`
@@ -151,7 +154,22 @@ func (s *Service) renderLink(l *link) LinkObject {
 		t := ms(*l.ExpiresAt)
 		o.ExpiresAt = stamp.Ptr(&t)
 	}
+	if l.EmailedAt != nil {
+		t := ms(*l.EmailedAt)
+		o.EmailedAt = stamp.Ptr(&t)
+	}
 	return o
+}
+
+// qrSVG draws a QR code of data as an SVG image.
+func qrSVG(data string) (string, error) {
+	q, err := encodeQR([]byte(data))
+	if err != nil {
+		return "", err
+	}
+	path, size := q.svgPath()
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %[1]d %[1]d" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h%[1]dv%[1]dH0z"/><path d="%[2]s"/></svg>`,
+		size, path), nil
 }
 
 // CreateLinkParams is POST /v1/payment_links (04 §4.7).
@@ -279,18 +297,23 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 // the installation's mail server to send spam.
 const maxLinkEmailsPerHour = 500
 
-// notifyCustomer queues the e-mail of a new link to its customer_notify.email, in the link's own
+// linkEmailInterval is how long a link must wait before it can be e-mailed again. With at most one
+// e-mail per link in an hour, counting the links e-mailed in the last hour counts the e-mails.
+const linkEmailInterval = time.Hour
+
+// notifyCustomer queues the e-mail of a link to its customer_notify.email, in the caller's
 // transaction. Test links are never sent: their addresses are often made up.
 func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName string, l *link, n *NotifyInput) (bool, error) {
 	if n == nil || n.Email == "" || l.Environment != "live" || !s.mail.Enabled() {
 		return false, nil
 	}
-	var recent int // includes l
+	now := s.now()
+	var recent int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM payment_links WHERE tenant_id = $1 AND environment = $2
-		AND created_at > $3 AND customer_notify ? 'email'`, l.TenantID, l.Environment, l.CreatedAt.Add(-time.Hour)).Scan(&recent); err != nil {
+		AND emailed_at > $3`, l.TenantID, l.Environment, now.Add(-linkEmailInterval)).Scan(&recent); err != nil {
 		return false, err
 	}
-	if recent > maxLinkEmailsPerHour {
+	if recent >= maxLinkEmailsPerHour {
 		return false, apierr.Param("rate_limited", "customer_notify.email",
 			"at most %d payment links an hour can be e-mailed to customers; try later, or create the link without customer_notify.email", maxLinkEmailsPerHour)
 	}
@@ -299,7 +322,70 @@ func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName strin
 	if errors.Is(err, notify.ErrRecipient) {
 		return false, apierr.Invalid("customer_notify.email", "a valid email address is required")
 	}
+	if err != nil {
+		return false, err
+	}
+	l.EmailedAt = &now
+	_, err = tx.Exec(ctx, `UPDATE payment_links SET emailed_at = $4 WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
+		l.ID, l.TenantID, l.Environment, now)
 	return err == nil, err
+}
+
+// SendLink e-mails an active live link to its customer_notify.email again.
+func (s *Service) SendLink(ctx context.Context, sc db.Scope, id string, actor *audit.Event) (*LinkObject, error) {
+	if sc.Environment != "live" {
+		return nil, apierr.New("invalid_request", "test payment links are not e-mailed; share the link's url instead")
+	}
+	if !s.mail.Enabled() {
+		return nil, apierr.New("invalid_request", "this server does not send e-mail (PAYMESH_EMAIL_TRANSPORT); share the link's url instead")
+	}
+	t, err := s.tenants.Get(ctx, sc.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	var l *link
+	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
+		var err error
+		if l, err = scanLink(tx.QueryRow(ctx, `SELECT `+linkCols+` FROM payment_links WHERE id = $1 AND tenant_id = $2 AND environment = $3 FOR UPDATE`,
+			id, sc.TenantID, sc.Environment)); err != nil {
+			return err
+		}
+		if st := l.effectiveStatus(s.now()); st != LinkActive {
+			return apierr.Transition("the payment link is %s", st)
+		}
+		if l.EmailedAt != nil && s.now().Sub(*l.EmailedAt) < linkEmailInterval {
+			return apierr.New("rate_limited", "this payment link was e-mailed at %s; it can be sent again an hour later", l.EmailedAt.UTC().Format("15:04 MST"))
+		}
+		var enc []byte
+		if err := tx.QueryRow(ctx, `SELECT customer_notify_enc FROM payment_links WHERE id = $1 AND tenant_id = $2`, id, sc.TenantID).Scan(&enc); err != nil {
+			return err
+		}
+		var n NotifyInput
+		if len(enc) > 0 {
+			raw, err := s.vault.DecryptField(ctx, tx, sc, "payment_links", id, "customer_notify_enc", enc)
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(raw, &n); err != nil {
+				return err
+			}
+		}
+		if n.Email == "" {
+			return apierr.New("invalid_request", "the payment link has no customer_notify.email; share its url instead")
+		}
+		if _, err := s.notifyCustomer(ctx, tx, t.Name, l, &n); err != nil {
+			return err
+		}
+		return writeAudit(ctx, tx, actor, "payment_link.send", id, nil)
+	})
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, apierr.Missing("payment_link", id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	o := s.renderLink(l)
+	return &o, nil
 }
 
 func writeAudit(ctx context.Context, tx db.Tx, actor *audit.Event, action, id string, details map[string]any) error {
@@ -377,7 +463,7 @@ func (s *Service) DeactivateLink(ctx context.Context, sc db.Scope, id string, ac
 	var l *link
 	err := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		var err error
-		l, err = scanLink(tx.QueryRow(ctx, `UPDATE payment_links SET status = 'inactive' WHERE id = $1 AND tenant_id = $2 AND environment = $3 RETURNING `+linkCols,
+		l, err = scanLink(tx.QueryRow(ctx, `UPDATE payment_links SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE status END WHERE id = $1 AND tenant_id = $2 AND environment = $3 RETURNING `+linkCols,
 			id, sc.TenantID, sc.Environment))
 		if err != nil {
 			return err
@@ -521,11 +607,24 @@ func (s *Service) handleGetLink(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if httpx.Expand(r)["qr_code"] {
+		if o.QRCode, err = qrSVG(o.URL); err != nil {
+			return err
+		}
+	}
 	httpx.OK(w, o)
 	return nil
 }
 
 func (s *Service) handleDeactivateLink(w http.ResponseWriter, r *http.Request) error {
+	return s.linkAction(w, r, s.DeactivateLink)
+}
+
+func (s *Service) handleSendLink(w http.ResponseWriter, r *http.Request) error {
+	return s.linkAction(w, r, s.SendLink)
+}
+
+func (s *Service) linkAction(w http.ResponseWriter, r *http.Request, do func(context.Context, db.Scope, string, *audit.Event) (*LinkObject, error)) error {
 	if err := requireAny(r, auth.ScopePaymentsWrite, auth.ScopePaymentLinksWrite); err != nil {
 		return err
 	}
@@ -536,7 +635,7 @@ func (s *Service) handleDeactivateLink(w http.ResponseWriter, r *http.Request) e
 	if err := httpx.Decode(w, r, &struct{}{}); err != nil {
 		return err
 	}
-	o, err := s.DeactivateLink(r.Context(), httpx.Scope(r), id, actorOf(r))
+	o, err := do(r.Context(), httpx.Scope(r), id, actorOf(r))
 	if err != nil {
 		return err
 	}

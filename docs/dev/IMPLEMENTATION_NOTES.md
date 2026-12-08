@@ -1507,3 +1507,20 @@ Migration 0023, adapter contract 2.3.
   decision and the send did not stop the second charge.
 - **Live tests** (`adapters/sdk/testkit/live.go`) are ready for all six providers. They have not run
   against an account.
+
+### 10.20 Alerts and payment links in the dashboard
+
+Migration 0024.
+
+- **`internal/alerts`** evaluates all rules in one job a minute (spec 14 §14.3.3). A rule is a query
+  that returns everything wrong now; the `alerts` table remembers what was already sent. An alert
+  ends after 10 minutes unseen, so a flapping breaker does not send pairs of messages.
+- **Floors** (200 finished attempts, 3 unknown outcomes) are additions to the spec's thresholds: a
+  handful of payments must not raise an alert.
+- **Channel URLs are secrets** (a Slack URL lets anyone post), stored in the vault under owner type
+  `alert_channel`. The API returns only the host.
+- **Owners are the default receivers** in live, so a new account is not silent.
+- **Payment link e-mails** are counted by `payment_links.emailed_at`: one an hour for each link and
+  500 an hour per tenant, for creating and sending again together.
+- **A second checkout session for an order** closes the declined page of the first
+  (`earlierCheckout`). The API refuses to reuse an `order_id` for payments made without checkout.

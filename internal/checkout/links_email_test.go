@@ -2,6 +2,7 @@ package checkout
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/paymesh/paymesh/internal/audit"
@@ -48,8 +49,8 @@ func TestPaymentLinkCustomerEmail(t *testing.T) {
 	}
 	var notified int
 	if err := h.d.System(h.ctx, func(tx db.Tx) error {
-		if _, err := tx.Exec(h.ctx, `INSERT INTO payment_links (id, tenant_id, environment, token, status, amount, currency, customer_notify)
-			SELECT 'plink_bulk_' || i, $1, 'live', 'bulk-token-' || i, 'active', 100, 'INR', '{"email":"x***@example.com"}' FROM generate_series(1, $2::int) i`,
+		if _, err := tx.Exec(h.ctx, `INSERT INTO payment_links (id, tenant_id, environment, token, status, amount, currency, emailed_at)
+			SELECT 'plink_bulk_' || i, $1, 'live', 'bulk-token-' || i, 'active', 100, 'INR', now() FROM generate_series(1, $2::int) i`,
 			live.TenantID, maxLinkEmailsPerHour); err != nil {
 			return err
 		}
@@ -65,5 +66,42 @@ func TestPaymentLinkCustomerEmail(t *testing.T) {
 	}
 	if err := create(live, nil); err != nil {
 		t.Fatalf("a link without an address is not limited: %v", err)
+	}
+}
+
+func TestSendPaymentLink(t *testing.T) {
+	h := newHarness(t)
+	live := db.Scope{TenantID: h.s.TenantID, Environment: "live"}
+	create := func(sc db.Scope, n *NotifyInput) string {
+		t.Helper()
+		o, err := h.svc.CreateLink(h.ctx, sc, CreateLinkParams{Amount: 25000, Currency: "INR", CustomerNotify: n}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.ID
+	}
+	send := func(sc db.Scope, id, want string) {
+		t.Helper()
+		o, err := h.svc.SendLink(h.ctx, sc, id, nil)
+		if want != "" && !isCode(err, want) || want == "" && (err != nil || o.EmailedAt == nil) {
+			t.Fatalf("send: %+v %v, want %q", o, err, want)
+		}
+	}
+	old := create(live, &NotifyInput{Email: "ravi@example.com"}) // created before e-mail was configured
+	send(live, old, "invalid_request")
+	h.svc.mail = &notify.Mailer{From: "PayMesh <no-reply@paymesh.test>", Transport: discard{}, Sealer: h.v, BaseURL: testBase}
+	send(live, old, "")
+	send(live, old, "rate_limited")
+	send(live, create(live, &NotifyInput{Email: "ravi@example.com"}), "rate_limited") // sent when created
+	send(live, create(live, nil), "invalid_request")
+	send(h.s, create(h.s, &NotifyInput{Email: "ravi@example.com"}), "invalid_request")
+	closed := create(live, nil)
+	if _, err := h.svc.DeactivateLink(h.ctx, live, closed, nil); err != nil {
+		t.Fatal(err)
+	}
+	send(live, closed, "state_transition_invalid")
+	svg, err := qrSVG(testBase + "/pay/abc")
+	if err != nil || !strings.HasPrefix(svg, "<svg xmlns=") {
+		t.Fatalf("%v %s", err, svg)
 	}
 }

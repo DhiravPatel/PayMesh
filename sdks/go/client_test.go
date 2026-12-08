@@ -615,6 +615,17 @@ func TestRoutesAndBodies(t *testing.T) {
 			return e
 		}, "POST", "/v1/admin/connections/conn_1/health/override", `{"method":"upi","state":"forced_open"}`},
 		{func() error { return c.Admin.WebhookEndpoints.Delete(ctx, "we_1") }, "DELETE", "/v1/admin/webhook_endpoints/we_1", ``},
+		{func() error { _, e := c.PaymentLinks.Send(ctx, "plink_1"); return e }, "POST", "/v1/payment_links/plink_1/send", `{}`},
+		{func() error { _, e := c.Admin.Alerts.List(ctx, &AlertListParams{Status: "open"}); return e }, "GET", "/v1/admin/alerts", ``},
+		{func() error {
+			_, e := c.Admin.AlertChannels.Create(ctx, &AlertChannelCreateParams{Type: "email", Name: "Ops", Email: "ops@example.com"})
+			return e
+		}, "POST", "/v1/admin/alert_channels", `{"type":"email","name":"Ops","email":"ops@example.com"}`},
+		{func() error {
+			_, e := c.Admin.AlertChannels.Update(ctx, "alc_1", &AlertChannelUpdateParams{Status: "paused"})
+			return e
+		}, "PATCH", "/v1/admin/alert_channels/alc_1", `{"status":"paused"}`},
+		{func() error { _, e := c.Admin.AlertChannels.Test(ctx, "alc_1"); return e }, "POST", "/v1/admin/alert_channels/alc_1/test", `{}`},
 		{func() error {
 			_, e := c.Admin.Events.Redeliver(ctx, "evt_1", &EventRedeliverParams{EndpointID: "we_1"})
 			return e

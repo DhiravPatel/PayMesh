@@ -509,6 +509,7 @@ type PaymentLink struct {
 	MaxUses        int               `json:"max_uses,omitempty"`
 	Uses           int               `json:"uses,omitempty"`
 	CustomerNotify json.RawMessage   `json:"customer_notify,omitempty"`
+	EmailedAt      *time.Time        `json:"emailed_at,omitempty"` // last e-mail to the customer
 	ExpiresAt      *time.Time        `json:"expires_at,omitempty"`
 	CreatedAt      time.Time         `json:"created_at"`
 	Livemode       bool              `json:"livemode"`

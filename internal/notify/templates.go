@@ -211,6 +211,24 @@ Revoke the API key or remove the user that created them, and cancel the refunds 
 	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "refund_burst", Subject: "Unusual refund activity for " + tenant, Text: b.String()})
 }
 
+// Alert tells someone on the merchant's team about a problem (internal/alerts).
+type Alert struct {
+	To          string
+	Tenant      string
+	Environment string
+	Title       string
+	Lines       []string
+}
+
+// Alert queues the message.
+func (m *Mailer) Alert(ctx context.Context, tx db.Tx, in Alert) error {
+	tenant := cleanLine(in.Tenant, 100)
+	text := fmt.Sprintf("Hello,\n\n%s\n\nAccount: %s (%s)\nAll alerts, and who receives them:\n%s\n", strings.Join(in.Lines, "\n\n"), tenant,
+		cleanLine(in.Environment, 10), m.Link("/dashboard/alerts"))
+	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "alert", Subject: fmt.Sprintf("PayMesh %s: %s (%s)", cleanLine(in.Environment, 10),
+		cleanLine(in.Title, 100), tenant), Text: text})
+}
+
 // PaymentLink asks a customer to pay through a payment link (customer_notify.email).
 type PaymentLink struct {
 	To          string

@@ -20,6 +20,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/admin"
+	"github.com/paymesh/paymesh/internal/alerts"
 	"github.com/paymesh/paymesh/internal/analytics"
 	"github.com/paymesh/paymesh/internal/anomaly"
 	"github.com/paymesh/paymesh/internal/api"
@@ -165,6 +166,7 @@ type stack struct {
 	admin    *admin.Service
 	mail     *notify.Mailer
 	users    *auth.Users
+	alerts   *alerts.Service
 }
 
 func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, error) {
@@ -253,6 +255,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 			}
 		},
 	})
+	s.alerts = &alerts.Service{DB: d, Vault: s.v, Mail: s.mail, Dest: s.hooks, BaseURL: strings.TrimRight(c.BaseURL(), "/"), Log: log}
 	if s.checkout, err = checkout.New(checkout.Config{DB: d, Engine: s.eng, Health: s.mon, Mail: s.mail, Log: log}); err != nil {
 		return fail(err)
 	}
@@ -373,7 +376,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},
 		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.files, s.recon,
-			s.analytic, s.exports, licenseModule{s.ed}},
+			s.analytic, s.exports, s.alerts, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
 		PageKey: deriveKey(peps.Current, "api-page-key"),
@@ -442,6 +445,8 @@ func (s *stack) worker() *jobs.Runner {
 	audit.Register(r, s.d, s.log) // hourly "audit anchor" log line: an off-database anchor (09 §9.4)
 	// Refund bursts far above a tenant's own normal, every 5 minutes (ASVS V11.1.8).
 	(&anomaly.Detector{DB: s.d, Mail: s.mail, Log: s.log}).Register(r)
+	// Problems that need a person, every minute (14 §14.3.3).
+	s.alerts.Register(r)
 	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
 	// hashes plus a mask, hourly until none is left.
 	risk.Register(r, s.d, peppers(s.c, s.kek), s.log)
