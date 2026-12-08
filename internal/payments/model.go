@@ -69,6 +69,9 @@ type RoutingOverride struct {
 	ConnectionID string   `json:"connection_id,omitempty"`
 	PolicyID     string   `json:"policy_id,omitempty"`
 	Exclude      []string `json:"exclude,omitempty"`
+	// Test marks the dashboard's test payment of ConnectionID, which may also use a connection that
+	// is disabled_for_new_payments. Only the checkout package sets it; the API refuses it.
+	Test bool `json:"test,omitempty"`
 }
 
 // Payment is a payments row.

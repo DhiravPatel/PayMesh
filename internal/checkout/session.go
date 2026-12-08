@@ -82,6 +82,7 @@ type session struct {
 	SecretHash     []byte
 	PaymentID      string
 	PaymentLinkID  string
+	ConnectionID   string // test payment of this connection (testpayment.go)
 	Metadata       map[string]string
 	ExpiresAt      time.Time
 	CompletedAt    *time.Time
@@ -99,14 +100,14 @@ func (cs *session) expiredAt(now time.Time) bool { return !now.Before(cs.Expires
 
 const sessionCols = `id, tenant_id, environment, status, amount, currency, order_id, allowed_methods, method_order,
 	coalesce(customer_id,''), customer_enc, coalesce(description,''), coalesce(return_url,''), ui, client_secret_hash,
-	coalesce(payment_id,''), coalesce(payment_link_id,''), metadata, expires_at, completed_at, version, created_at, updated_at`
+	coalesce(payment_id,''), coalesce(payment_link_id,''), coalesce(connection_id,''), metadata, expires_at, completed_at, version, created_at, updated_at`
 
 func scanSession(row pgx.Row) (*session, error) {
 	var cs session
 	var ui, meta []byte
 	if err := row.Scan(&cs.ID, &cs.TenantID, &cs.Environment, &cs.Status, &cs.Amount, &cs.Currency, &cs.OrderID, &cs.AllowedMethods,
 		&cs.MethodOrder, &cs.CustomerID, &cs.CustomerEnc, &cs.Description, &cs.ReturnURL, &ui, &cs.SecretHash, &cs.PaymentID,
-		&cs.PaymentLinkID, &meta, &cs.ExpiresAt, &cs.CompletedAt, &cs.Version, &cs.CreatedAt, &cs.UpdatedAt); err != nil {
+		&cs.PaymentLinkID, &cs.ConnectionID, &meta, &cs.ExpiresAt, &cs.CompletedAt, &cs.Version, &cs.CreatedAt, &cs.UpdatedAt); err != nil {
 		return nil, db.NotFound(err)
 	}
 	cs.Currency = strings.TrimSpace(cs.Currency)
@@ -129,11 +130,11 @@ func loadSession(ctx context.Context, tx db.Tx, sc db.Scope, id string, forUpdat
 func insertSession(ctx context.Context, tx db.Tx, cs *session) error {
 	_, err := tx.Exec(ctx, `INSERT INTO checkout_sessions (id, tenant_id, environment, status, amount, currency, order_id, allowed_methods,
 		method_order, customer_id, customer_enc, description, return_url, ui, client_secret_hash, payment_link_id, metadata, expires_at,
-		created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,NULLIF($12,''),NULLIF($13,''),$14,$15,NULLIF($16,''),$17,$18,$19,$19)`,
+		created_at, updated_at, connection_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,NULLIF($12,''),NULLIF($13,''),$14,$15,NULLIF($16,''),$17,$18,$19,$19,NULLIF($20,''))`,
 		cs.ID, cs.TenantID, cs.Environment, cs.Status, cs.Amount, cs.Currency, cs.OrderID, cs.AllowedMethods, cs.MethodOrder,
 		cs.CustomerID, cs.CustomerEnc, cs.Description, cs.ReturnURL, mustJSON(cs.UI), cs.SecretHash, cs.PaymentLinkID,
-		mustJSON(cs.Metadata), cs.ExpiresAt, cs.CreatedAt)
+		mustJSON(cs.Metadata), cs.ExpiresAt, cs.CreatedAt, cs.ConnectionID)
 	return err
 }
 
@@ -244,6 +245,8 @@ type CreateSessionParams struct {
 
 	// Internal: sessions created by a payment link (return_url optional).
 	paymentLinkID string
+	// Internal: the test payment of one connection (return_url optional).
+	connectionID string
 }
 
 var (
@@ -298,7 +301,7 @@ func validateSession(p *CreateSessionParams, env string, allowedCurrencies []str
 		}
 	}
 	p.AllowedMethods, p.MethodOrder = allowed, order
-	if p.ReturnURL == "" && p.paymentLinkID == "" {
+	if p.ReturnURL == "" && p.paymentLinkID == "" && p.connectionID == "" {
 		return apierr.Invalid("return_url", "return_url is required")
 	}
 	if p.ReturnURL != "" && !payments.ValidURL(p.ReturnURL, env) {
@@ -458,7 +461,7 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 	now := s.now()
 	cs := &session{ID: ids.New(ids.CheckoutSession), TenantID: sc.TenantID, Environment: sc.Environment, Status: StatusOpen,
 		Amount: p.Amount, Currency: p.Currency, OrderID: p.OrderID, AllowedMethods: p.AllowedMethods, MethodOrder: p.MethodOrder,
-		Description: p.Description, ReturnURL: p.ReturnURL, UI: *p.UI, PaymentLinkID: p.paymentLinkID, Metadata: p.Metadata,
+		Description: p.Description, ReturnURL: p.ReturnURL, UI: *p.UI, PaymentLinkID: p.paymentLinkID, ConnectionID: p.connectionID, Metadata: p.Metadata,
 		ExpiresAt: now.Add(time.Duration(p.ExpiresIn) * time.Second), CreatedAt: now, Version: 1}
 	if cs.Metadata == nil {
 		cs.Metadata = map[string]string{}

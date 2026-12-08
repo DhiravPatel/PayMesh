@@ -74,6 +74,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/admin/connections/{id}/health", s.health)
 	httpx.Route(m, "POST /v1/admin/connections/{id}/health/override", s.overrideHealth)
 	httpx.Route(m, "GET /v1/admin/connections/{id}/capabilities", s.capabilities)
+	httpx.Route(m, "GET /v1/admin/connections/{id}/verification", s.getVerification)
 }
 
 // auditEvent builds an audit entry for the request's principal.

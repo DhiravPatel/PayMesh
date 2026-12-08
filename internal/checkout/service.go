@@ -117,6 +117,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/checkout/sessions", s.handleCreateSession)
 	httpx.Route(m, "GET /v1/checkout/sessions/{id}", s.handleGetSession)
 	httpx.Route(m, "POST /v1/checkout/sessions/{id}/expire", s.handleExpireSession)
+	httpx.Route(m, "POST /v1/admin/connections/{id}/test_payment", s.handleTestPayment)
 	httpx.Route(m, "POST /v1/payment_links", s.handleCreateLink)
 	httpx.Route(m, "GET /v1/payment_links", s.handleListLinks)
 	httpx.Route(m, "GET /v1/payment_links/{id}", s.handleGetLink)

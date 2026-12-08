@@ -140,6 +140,14 @@ The release with migration 0022 changes the provider adapters. Check each provid
   ```
 - **Deactivating a payment link** that is already `completed` no longer changes its status.
 
+## Changes with migration 0025
+
+- **Every connection starts its [check](connection-check.md) unfinished.** Normal traffic completes
+  it: only payments, webhooks, status lookups and refunds after the upgrade count. Until then live
+  connections show a warning in the dashboard; payments are not affected.
+- **Live connections added in the dashboard start switched off for customers.** Test and enable
+  them, or clear the option in the last step. The API still creates `active` connections.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

@@ -134,6 +134,7 @@ type Connection struct {
 	CredentialFingerprint string                    `json:"credential_fingerprint,omitempty"`
 	WebhookURL            string                    `json:"webhook_url,omitempty"`
 	Adapter               *ConnectionAdapter        `json:"adapter,omitempty"`
+	VerifiedAt            *time.Time                `json:"verified_at,omitempty"` // set once every check has passed
 	CreatedAt             time.Time                 `json:"created_at"`
 	UpdatedAt             time.Time                 `json:"updated_at"`
 	Livemode              bool                      `json:"livemode"`
@@ -193,6 +194,34 @@ type ConnectionCreateParams struct {
 	Fees              []ConnectionFee           `json:"fees,omitempty"`
 	Settings          map[string]any            `json:"settings,omitempty"`
 	AllowExperimental *bool                     `json:"allow_experimental,omitempty"`
+	// Status "disabled_for_new_payments" keeps customers away until the connection is tested and enabled.
+	Status ConnectionStatus `json:"status,omitempty"`
+}
+
+// ConnectionVerification is what a connection has proved with real traffic.
+type ConnectionVerification struct {
+	ConnectionID string            `json:"connection_id"`
+	Verified     bool              `json:"verified"`
+	VerifiedAt   *time.Time        `json:"verified_at,omitempty"`
+	Checks       []ConnectionCheck `json:"checks"`
+	Livemode     bool              `json:"livemode"`
+}
+
+// ConnectionCheck is one check: credentials, payment, webhook, status_lookup or refund.
+type ConnectionCheck struct {
+	Name      string     `json:"name"`
+	Status    string     `json:"status"` // passed, pending or failed
+	PassedAt  *time.Time `json:"passed_at,omitempty"`
+	Message   string     `json:"message,omitempty"`
+	PaymentID string     `json:"payment_id,omitempty"`
+	RefundID  string     `json:"refund_id,omitempty"`
+}
+
+// ConnectionTestPaymentParams is the body of POST .../test_payment.
+type ConnectionTestPaymentParams struct {
+	Params   `json:"-"`
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
 }
 
 // ConnectionUpdateParams is the body of PATCH /v1/admin/connections/{id}.
@@ -288,6 +317,17 @@ func (s *ConnectionsService) Capabilities(ctx context.Context, id string, opts .
 		return nil, err
 	}
 	return out, nil
+}
+
+// Verification returns what the connection has proved with real traffic.
+func (s *ConnectionsService) Verification(ctx context.Context, id string, opts ...RequestOption) (*ConnectionVerification, error) {
+	return doObj[ConnectionVerification](ctx, s.c, http.MethodGet, pathf("/v1/admin/connections/%s/verification", id), nil, nil, opts)
+}
+
+// TestPayment creates a checkout session whose payment can only use this connection: open its URL
+// and pay. Live mode takes real money.
+func (s *ConnectionsService) TestPayment(ctx context.Context, id string, params *ConnectionTestPaymentParams, opts ...RequestOption) (*CheckoutSession, error) {
+	return doObj[CheckoutSession](ctx, s.c, http.MethodPost, pathf("/v1/admin/connections/%s/test_payment", id), nil, params, opts)
 }
 
 // ===================== Routing =====================

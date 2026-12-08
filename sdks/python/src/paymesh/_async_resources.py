@@ -59,6 +59,7 @@ if TYPE_CHECKING:
         ConnectionHealthOverrideParams,
         ConnectionListParams,
         ConnectionRotateCredentialsParams,
+        ConnectionTestPaymentParams,
         ConnectionUpdateParams,
         CustomerCreateParams,
         CustomerListParams,
@@ -340,6 +341,23 @@ class AsyncAdminConnections(AsyncResource):
             "/v1/admin/connections/%s/health/override" % _p(id),
             params,
             ConnectionHealth,
+        )
+
+    async def verification(self, id: str, **params: Unpack[RequestOptions]) -> PayMeshObject:
+        """What the connection has proved with real traffic."""
+        return await self._request(
+            "GET", "/v1/admin/connections/%s/verification" % _p(id), params, PayMeshObject
+        )
+
+    async def test_payment(
+        self, id: str, **params: Unpack[ConnectionTestPaymentParams]
+    ) -> CheckoutSession:
+        """A checkout session whose payment can only use this connection: open its url and pay.
+
+        Live mode takes real money.
+        """
+        return await self._request(
+            "POST", "/v1/admin/connections/%s/test_payment" % _p(id), params, CheckoutSession
         )
 
     async def capabilities(self, id: str, **params: Unpack[RequestOptions]) -> PayMeshObject:

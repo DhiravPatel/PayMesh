@@ -750,6 +750,7 @@ func (e *Engine) applyRefund(ctx context.Context, tx db.Tx, p *Payment, r *Refun
 	if err := saveRefund(ctx, tx, r); err != nil {
 		return err
 	}
+	e.proveRefund(ctx, tx, p, r, obs.Source)
 	att, err := loadAttempt(ctx, tx, p.Scope(), r.AttemptID)
 	if err != nil {
 		return err

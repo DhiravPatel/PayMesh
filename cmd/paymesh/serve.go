@@ -262,6 +262,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.eng.SessionHook = s.checkout.Hook()
 	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Log: log})
 	s.eng.Credentials = s.conns.CredentialsSeen
+	s.eng.Proved = s.conns.Proved
 	s.admin = admin.New(admin.Config{DB: d, Registry: s.reg, Health: s.mon, Facts: facts, Enterprise: enterprise, Log: log})
 	s.recon = recon.New(d, s.reg, s.files, s.eng, log)
 	s.analytic = analytics.New(d, log)

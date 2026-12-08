@@ -156,6 +156,9 @@ export const connections = {
   setEnabled: (id: string, enabled: boolean, key?: string) =>
     api.post<T.Connection>(`/v1/admin/connections/${enc(id)}/${enabled ? 'enable' : 'disable'}`, {}, k(key)),
   health: (id: string) => api.get<T.ConnectionHealth>(`/v1/admin/connections/${enc(id)}/health`),
+  verification: (id: string) => api.get<T.ConnectionVerification>(`/v1/admin/connections/${enc(id)}/verification`),
+  testPayment: (id: string, body: { amount: number; currency: string }, key?: string) =>
+    api.post<{ id: string; url: string }>(`/v1/admin/connections/${enc(id)}/test_payment`, body, k(key)),
   capabilities: (id: string) => api.get<T.ConnectionCapabilities>(`/v1/admin/connections/${enc(id)}/capabilities`),
   overrideHealth: (
     id: string,

@@ -492,6 +492,21 @@
     },
     {
       "method": "POST",
+      "path": "/v1/admin/connections/{id}/test_payment",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "POST",
       "path": "/v1/admin/connections/{id}/validate",
       "allowed": {
         "live": [
@@ -502,6 +517,30 @@
           "owner",
           "admin",
           "developer"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/connections/{id}/verification",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
         ]
       }
     },

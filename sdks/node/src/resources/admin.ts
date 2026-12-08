@@ -15,12 +15,15 @@ import type {
   ApiKey,
   ApiKeyCreateParams,
   ApiKeyRollParams,
+  CheckoutSession,
   Connection,
   ConnectionCreateParams,
   ConnectionHealth,
   ConnectionHealthOverrideParams,
   ConnectionRotateCredentialsParams,
+  ConnectionTestPaymentParams,
   ConnectionUpdateParams,
+  ConnectionVerification,
   DeletedObject,
   FeeAuditParams,
   ReconciliationItem,
@@ -99,6 +102,16 @@ export class Connections extends APIResource {
     options?: RequestOptions,
   ): Promise<WithResponse<ConnectionHealth>> {
     return this._post<ConnectionHealth>(`/v1/admin/connections/${seg(id)}/health/override`, params, options);
+  }
+
+  /** What the connection has proved with real traffic. */
+  verification(id: string, options?: RequestOptions): Promise<WithResponse<ConnectionVerification>> {
+    return this._get<ConnectionVerification>(`/v1/admin/connections/${seg(id)}/verification`, undefined, options);
+  }
+
+  /** A checkout session whose payment can only use this connection: open its `url` and pay. Live mode takes real money. */
+  testPayment(id: string, params: ConnectionTestPaymentParams, options?: RequestOptions): Promise<WithResponse<CheckoutSession>> {
+    return this._post<CheckoutSession>(`/v1/admin/connections/${seg(id)}/test_payment`, params, options);
   }
 
   capabilities(id: string, options?: RequestOptions): Promise<WithResponse<Record<string, unknown>>> {

@@ -261,6 +261,27 @@ public final class AdminService {
       return requestObject("GET", path("/v1/admin/connections/%s/health", id), null, opts);
     }
 
+    /** {@code GET /v1/admin/connections/{id}/verification}: what the connection has proved with real traffic. */
+    public PayMeshObject verification(String id) {
+      return verification(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject verification(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/connections/%s/verification", id), null, opts);
+    }
+
+    /**
+     * {@code POST /v1/admin/connections/{id}/test_payment} {@code {amount, currency}}. Open the returned
+     * {@code url} and pay. Live mode takes real money.
+     */
+    public PayMeshObject testPayment(String id, Map<String, Object> params) {
+      return testPayment(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject testPayment(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/connections/%s/test_payment", id), params, opts);
+    }
+
     /** {@code GET /v1/admin/connections/{id}/capabilities} */
     public PayMeshObject capabilities(String id) {
       return capabilities(id, RequestOptions.NONE);

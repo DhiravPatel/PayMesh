@@ -293,6 +293,9 @@ func (e *Engine) validate(p *CreateParams, s db.Scope, t *tenant.Tenant) error {
 		}
 	}
 	if p.Routing != nil {
+		if p.Routing.Test && p.CheckoutSessionID == "" {
+			return apierr.Invalid("routing.test", "unknown field: routing.test")
+		}
 		if p.Routing.ConnectionID != "" && !ids.Valid(p.Routing.ConnectionID, ids.Connection) {
 			return apierr.Invalid("routing.connection_id", "routing.connection_id must be a conn_ id")
 		}

@@ -280,6 +280,16 @@ class ConnectionCreateParams(RequestOptions, total=False):
     fees: Sequence[Mapping[str, Any]]
     settings: Mapping[str, Any]
     allow_experimental: bool
+    status: str
+
+
+class _ConnectionTestPaymentRequired(TypedDict):
+    amount: int
+    currency: str
+
+
+class ConnectionTestPaymentParams(_ConnectionTestPaymentRequired, RequestOptions, total=False):
+    pass
 
 
 class ConnectionUpdateParams(RequestOptions, total=False):

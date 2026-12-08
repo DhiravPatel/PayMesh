@@ -36,6 +36,7 @@ export default function AddConnectionWizard() {
   const [fees, setFees] = useState<FeeRowDraft[]>([]);
   const [settingsText, setSettingsText] = useState('{}');
   const [allowExperimental, setAllowExperimental] = useState(false);
+  const [testFirst, setTestFirst] = useState(true);
   const [stepError, setStepError] = useState<string | null>(null);
   const [created, setCreated] = useState<Connection | null>(null);
 
@@ -104,6 +105,7 @@ export default function AddConnectionWizard() {
       fees: feeRows,
       settings,
       allow_experimental: allowExperimental,
+      ...(environment === 'live' && testFirst ? { status: 'disabled_for_new_payments' as const } : {}),
     };
   }
 
@@ -161,7 +163,7 @@ export default function AddConnectionWizard() {
               Validate credentials now
             </Button>
             <Link className="btn btn--primary" to={`/providers/${created.id}`}>
-              Open connection
+              Open connection and test it
             </Link>
           </div>
         </Section>
@@ -328,7 +330,15 @@ export default function AddConnectionWizard() {
                   ]}
                 />
                 {environment === 'live' && (
-                  <Callout tone="warning">This connection will be able to process real payments once a routing policy sends traffic to it.</Callout>
+                  <>
+                    <CheckboxField
+                      label="Test it before customers can use it (recommended)"
+                      hint="The connection stays off for customers. Make a test payment on its page, then enable it."
+                      checked={testFirst}
+                      onChange={(e) => setTestFirst(e.target.checked)}
+                    />
+                    {!testFirst && <Callout tone="warning">Customers can pay through this connection as soon as it is created.</Callout>}
+                  </>
                 )}
               </>
             )}

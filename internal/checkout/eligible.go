@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/routing"
 )
@@ -61,6 +62,7 @@ type eligQuery struct {
 	AllowCollect bool
 	Amount       int64
 	Currency     string
+	ConnectionID string // only this connection (test payment)
 }
 
 type eligEntry struct {
@@ -78,7 +80,7 @@ func (s *Service) eligibleMethods(ctx context.Context, sc db.Scope, q eligQuery)
 	} else {
 		return nil, err
 	}
-	key := fmt.Sprintf("%s|%s|%d|%s|%t", sc.TenantID, sc.Environment, q.Amount, q.Currency, q.AllowCollect)
+	key := fmt.Sprintf("%s|%s|%d|%s|%t|%s", sc.TenantID, sc.Environment, q.Amount, q.Currency, q.AllowCollect, q.ConnectionID)
 	now := s.now()
 	if s.eligTTL > 0 {
 		s.eligMu.Lock()
@@ -97,7 +99,13 @@ func (s *Service) eligibleMethods(ctx context.Context, sc db.Scope, q eligQuery)
 	if err != nil {
 		return nil, err
 	}
+	if q.ConnectionID != "" {
+		conns = slices.DeleteFunc(conns, func(c *registry.Conn) bool { return c.ID != q.ConnectionID })
+	}
 	infos := s.registry.RoutingInfo(ctx, conns)
+	if q.ConnectionID != "" {
+		payments.AllowTest(infos, q.ConnectionID)
+	}
 	var health map[string]map[sdk.MethodType]routing.HealthEntry
 	if s.health != nil {
 		health, _ = s.health.RoutingSnapshot()

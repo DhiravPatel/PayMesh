@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -60,6 +61,10 @@ type Engine struct {
 	// Credentials, when set, is told that a provider refused a connection's credentials, or
 	// accepted them again (connections.Service.CredentialsSeen).
 	Credentials func(ctx context.Context, s db.Scope, connectionID string, accepted bool) error
+	// Proved, when set, stores what a payment or refund proved about its connection
+	// (connections.Service.Proved). It reports whether the proof counts.
+	Proved func(ctx context.Context, s db.Scope, p Proof) (bool, error)
+	proofs sync.Map // proofKey: already stored
 	// Now is the clock (tests).
 	Now func() time.Time
 	// Deadlines for provider calls (05 §5.4).

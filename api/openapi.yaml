@@ -4044,6 +4044,131 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/admin/connections/{id}/verification:
+    get:
+      operationId: getConnectionVerification
+      summary: Connection check
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - connections:read
+      description: 'What the connection has proved with real traffic since its credentials or settings last changed: the keys work, a payment was taken, a webhook arrived, a status lookup was answered and a refund was accepted.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^conn_
+        description: Provider connection ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionVerification'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/connections/{id}/test_payment:
+    post:
+      operationId: createConnectionTestPayment
+      summary: Make a test payment
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - connections:write
+      description: 'Creates a checkout session whose payment can only use this connection. Open its `url` and pay. Also works on a `disabled_for_new_payments` connection, so you can test it before customers use it. In live mode it takes real money: refund it afterwards.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^conn_
+        description: Provider connection ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionTestPaymentRequest'
+            example:
+              amount: 10000
+              currency: INR
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/connections/{id}/capabilities:
     get:
       operationId: getConnectionCapabilities
@@ -14320,6 +14445,79 @@ components:
           type: string
           format: date-time
           description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        verified_at:
+          type: string
+          format: date-time
+          description: When the last step of the connection check passed. Absent until all of them have, and after the credentials or settings change.
+    ConnectionVerification:
+      type: object
+      required:
+      - object
+      - connection_id
+      - verified
+      - checks
+      - livemode
+      properties:
+        object:
+          type: string
+          const: connection_verification
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+        verified:
+          type: boolean
+          description: Every check has passed.
+        verified_at:
+          type: string
+          format: date-time
+        checks:
+          type: array
+          description: Checks the provider does not support are left out.
+          items:
+            type: object
+            required:
+            - name
+            - status
+            properties:
+              name:
+                type: string
+                enum:
+                - credentials
+                - payment
+                - webhook
+                - status_lookup
+                - refund
+              status:
+                type: string
+                enum:
+                - passed
+                - pending
+                - failed
+              passed_at:
+                type: string
+                format: date-time
+              message:
+                type: string
+                description: What to do next.
+              payment_id:
+                type: string
+                description: The payment that proved it.
+              refund_id:
+                type: string
+                description: The refund that proved it.
+        livemode:
+          type: boolean
+    ConnectionTestPaymentRequest:
+      type: object
+      required:
+      - amount
+      - currency
+      properties:
+        amount:
+          $ref: '#/components/schemas/Amount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+      additionalProperties: false
     ConnectionCreateRequest:
       type: object
       required:
@@ -14372,6 +14570,13 @@ components:
         allow_experimental:
           type: boolean
           default: false
+        status:
+          type: string
+          description: '`disabled_for_new_payments` keeps customers away until you have tested the connection and enabled it.'
+          enum:
+          - active
+          - disabled_for_new_payments
+          default: active
         maintenance:
           type: array
           description: Planned windows in which routing skips the connection.

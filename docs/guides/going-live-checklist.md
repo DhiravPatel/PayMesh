@@ -14,6 +14,8 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
       `POST /v1/admin/connections/{id}/validate` succeeds for each.
 - [ ] The `webhook_url` of every live connection is configured in that provider's dashboard, and a
       provider test event arrives (`paymesh_inbound_webhooks_total{outcome="ok"}` increases).
+- [ ] Every live connection has passed its [connection check](connection-check.md): a small real
+      payment, its webhook, a status lookup and the refund.
 - [ ] Fee schedules are entered per connection if you use `lowest_cost` routing or fee analytics.
 - [ ] Every method you route in live has maturity `test_account_verified` or `production` on its
       connection, or you have consciously set `allow_experimental: true` for that connection.

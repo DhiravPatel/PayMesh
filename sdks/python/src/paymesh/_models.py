@@ -537,6 +537,7 @@ class Connection(PayMeshObject):
     credential_fingerprint: str
     webhook_url: str
     adapter: AdapterRef
+    verified_at: Optional[str]
     created_at: str
     updated_at: str
 

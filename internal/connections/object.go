@@ -32,15 +32,18 @@ type Object struct {
 	AllowExperimental     bool                                   `json:"allow_experimental"`
 	CredentialFingerprint string                                 `json:"credential_fingerprint"`
 	// CredentialFields lists the configured credential names (never values).
-	CredentialFields  []string    `json:"credential_fields"`
-	CredentialsStatus string      `json:"credentials_status"`
-	WebhookURL        string      `json:"webhook_url"`
-	Adapter           AdapterRef  `json:"adapter"`
-	ConfigVersion     int         `json:"config_version"`
-	DisabledAt        *stamp.Time `json:"disabled_at,omitempty"`
-	CreatedAt         stamp.Time  `json:"created_at"`
-	UpdatedAt         stamp.Time  `json:"updated_at"`
-	Livemode          bool        `json:"livemode"`
+	CredentialFields  []string   `json:"credential_fields"`
+	CredentialsStatus string     `json:"credentials_status"`
+	WebhookURL        string     `json:"webhook_url"`
+	Adapter           AdapterRef `json:"adapter"`
+	ConfigVersion     int        `json:"config_version"`
+	// VerifiedAt is when the connection passed its last check (GET .../verification); absent
+	// until every check has passed.
+	VerifiedAt *stamp.Time `json:"verified_at,omitempty"`
+	DisabledAt *stamp.Time `json:"disabled_at,omitempty"`
+	CreatedAt  stamp.Time  `json:"created_at"`
+	UpdatedAt  stamp.Time  `json:"updated_at"`
+	Livemode   bool        `json:"livemode"`
 }
 
 // AdapterRef identifies the adapter behind a connection.
@@ -105,7 +108,13 @@ func (s *Service) object(ctx context.Context, tx db.Tx, c *registry.Conn) (Objec
 	if err != nil {
 		return Object{}, err
 	}
-	return s.render(c, fields), nil
+	v, err := s.verification(ctx, tx, c)
+	if err != nil {
+		return Object{}, err
+	}
+	o := s.render(c, fields)
+	o.VerifiedAt = v.VerifiedAt
+	return o, nil
 }
 
 // fresh reloads a connection after a committed change and renders it.

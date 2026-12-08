@@ -133,6 +133,9 @@ type createRequest struct {
 	Maintenance       []routing.Window                       `json:"maintenance"`
 	RoutingOrder      *int                                   `json:"routing_order"`
 	AllowExperimental *bool                                  `json:"allow_experimental"`
+	// Status is active (default) or disabled_for_new_payments: test the connection first, then
+	// enable it for customers.
+	Status string `json:"status"`
 }
 
 func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
@@ -170,6 +173,12 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		// can never back a live connection.
 		return apierr.Invalid("provider", "the %s adapter cannot be used on live connections", a.Info.Code)
 	}
+	if req.Status == "" {
+		req.Status = "active"
+	}
+	if req.Status != "active" && req.Status != "disabled_for_new_payments" {
+		return apierr.Invalid("status", "status must be active or disabled_for_new_payments")
+	}
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
 	if req.DisplayName == "" {
 		req.DisplayName = a.Info.DisplayName
@@ -203,7 +212,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 
 	id := ids.New(ids.Connection)
 	tmp := &registry.Conn{ID: id, TenantID: sc.TenantID, Environment: env, AdapterCode: a.Info.Code, DisplayName: req.DisplayName,
-		Status: "active", Settings: req.Settings, ConfigVersion: 1, Adapter: a}
+		Status: req.Status, Settings: req.Settings, ConfigVersion: 1, Adapter: a}
 	conn := s.reg.SDKConn(tmp)
 	defer func() {
 		// SDKConn caches an HTTP client per connection id; drop it, the stored connection gets
@@ -252,13 +261,13 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 	}
 	var obj Object
 	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO provider_connections (id, tenant_id, environment, adapter_code, display_name, status,
+		if _, err := tx.Exec(ctx, `INSERT INTO provider_connections (id, tenant_id, environment, adapter_code, display_name,
 			enabled_methods, currencies, limits, fees, settings, maintenance, routing_order, allow_experimental, credential_fingerprint,
-			credentials_status, credentials_checked_at)
-			VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,$16)`,
+			credentials_status, credentials_checked_at, status, disabled_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),$15,$16,$17,CASE WHEN $17 <> 'active' THEN $18::timestamptz END)`,
 			id, sc.TenantID, sc.Environment, a.Info.Code, req.DisplayName, httpx.MustJSON(cfg.EnabledMethods), cfg.Currencies,
 			jsonOr(cfg.Limits, "{}"), jsonOr(cfg.Fees, "[]"), httpx.MustJSON(cfg.Settings), jsonOr(cfg.Maintenance, "[]"), order, allowExp,
-			fp, check.Status, checkedAt); err != nil {
+			fp, check.Status, checkedAt, req.Status, s.now()); err != nil {
 			return err
 		}
 		if err := s.vault.PutSecrets(ctx, tx, registry.SecretRef(tmp), secrets, 0); err != nil {
@@ -266,7 +275,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		}
 		if _, err := audit.Write(ctx, tx, auditEvent(r, "connection.created", id, map[string]any{
 			"provider": a.Info.Code, "fields": slices.Sorted(maps.Keys(req.Credentials)), "credentials_status": check.Status,
-			"enabled_methods": cfg.EnabledMethods, "currencies": cfg.Currencies})); err != nil {
+			"enabled_methods": cfg.EnabledMethods, "currencies": cfg.Currencies, "status": req.Status})); err != nil {
 			return err
 		}
 		c, err := s.loadTx(ctx, tx, sc, id)
@@ -486,6 +495,11 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 			httpx.MustJSON(cfg.Settings), jsonOr(cfg.Maintenance, "[]"), order, allowExp, sc.TenantID); err != nil {
 			return err
 		}
+		if string(httpx.MustJSON(cfg.Settings)) != string(httpx.MustJSON(c.Settings)) { // may name another provider account
+			if err := s.resetChecks(ctx, tx, sc, id); err != nil {
+				return err
+			}
+		}
 		if _, err := audit.Write(ctx, tx, auditEvent(r, "connection.updated", id, map[string]any{"changed": changed,
 			"config_version": next.ConfigVersion})); err != nil {
 			return err
@@ -663,6 +677,9 @@ func (s *Service) rotate(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(ctx, `UPDATE provider_connections SET credentials_status=$2, credentials_checked_at=$3,
 			credential_fingerprint = CASE WHEN $4 THEN NULLIF($5,'') ELSE credential_fingerprint END,
 			config_version=config_version+1 WHERE id=$1 AND tenant_id=$6`, id, check.Status, checked, fpChanged, fp, sc.TenantID); err != nil {
+			return err
+		}
+		if err := s.resetChecks(ctx, tx, sc, id); err != nil {
 			return err
 		}
 		details := map[string]any{"fields": slices.Sorted(maps.Keys(req.Credentials)), "overlap_hours": overlap,

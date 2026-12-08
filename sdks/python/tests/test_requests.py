@@ -240,6 +240,8 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.admin.routing_policies.rollback("rtp_1", version=3), "POST", "/v1/admin/routing_policies/rtp_1/rollback"),
         (lambda c: c.admin.routing_decisions.replay("rd_1"), "POST", "/v1/admin/routing/decisions/rd_1/replay"),
         (lambda c: c.admin.webhook_endpoints.rotate_secret("we_1", overlap_hours=24), "POST", "/v1/admin/webhook_endpoints/we_1/rotate_secret"),
+        (lambda c: c.admin.connections.verification("conn_1"), "GET", "/v1/admin/connections/conn_1/verification"),
+        (lambda c: c.admin.connections.test_payment("conn_1", amount=100, currency="INR"), "POST", "/v1/admin/connections/conn_1/test_payment"),
         (lambda c: c.admin.alerts.list(status="open"), "GET", "/v1/admin/alerts"),
         (lambda c: c.admin.alert_channels.create(type="email", name="Ops", email="ops@example.com"), "POST", "/v1/admin/alert_channels"),
         (lambda c: c.admin.alert_channels.update("alc_1", status="paused"), "PATCH", "/v1/admin/alert_channels/alc_1"),

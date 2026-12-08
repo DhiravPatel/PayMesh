@@ -719,6 +719,8 @@ export interface Connection {
   credential_fingerprint: string;
   webhook_url: string;
   adapter: { code: string; version: string; maturity: AdapterMaturity };
+  /** When the last step of the connection check passed; absent until all have. */
+  verified_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -734,6 +736,29 @@ export interface ConnectionCreateParams {
   fees?: ConnectionFee[];
   settings?: Record<string, unknown>;
   allow_experimental?: boolean;
+  /** `disabled_for_new_payments` keeps customers away until the connection is tested and enabled. */
+  status?: "active" | "disabled_for_new_payments";
+}
+
+export interface ConnectionVerification {
+  object: "connection_verification";
+  connection_id: string;
+  verified: boolean;
+  verified_at?: Timestamp;
+  checks: {
+    name: Loose<"credentials" | "payment" | "webhook" | "status_lookup" | "refund">;
+    status: Loose<"passed" | "pending" | "failed">;
+    passed_at?: Timestamp;
+    message?: string;
+    payment_id?: string;
+    refund_id?: string;
+  }[];
+  livemode: boolean;
+}
+
+export interface ConnectionTestPaymentParams {
+  amount: number;
+  currency: string;
 }
 
 export interface ConnectionUpdateParams {

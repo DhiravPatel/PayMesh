@@ -1785,7 +1785,8 @@ paymesh trigger payment.succeeded</code></pre>
         </li>
         <li>
           Validate the connection. PayMesh checks the credentials with the provider. The API call is
-          <code>POST /v1/admin/connections/{id}/validate</code>.
+          <code>POST /v1/admin/connections/{id}/validate</code>. Then choose <b>Make a test payment</b> on the connection’s
+          page, pay and refund it. Its <b>Connection check</b> shows what really works.
         </li>
         <li>
           Copy the connection’s <code>webhook_url</code> into the provider’s dashboard. It looks like
@@ -1796,7 +1797,8 @@ paymesh trigger payment.succeeded</code></pre>
           <code>GET /v1/admin/connections/{id}/capabilities</code>.
         </li>
         <li>Take a test payment through the provider’s test mode.</li>
-        <li>Repeat all of this in <b>LIVE MODE</b> with live credentials. A live connection is a separate connection.</li>
+        <li>Repeat all of this in <b>LIVE MODE</b> with live credentials. A live connection is a separate connection. It stays off
+          for customers until you enable it, so make a small real payment and refund it first.</li>
       </ol>
       <p>The same step with the API. Credential fields differ for each provider; <code>GET /v1/admin/adapters</code> lists them.</p>
       <pre><code>POST /v1/admin/connections
@@ -2072,6 +2074,7 @@ curl -X POST http://localhost:8080/v1/payments/pay_.../sync \
         <li>Each provider’s terms permit your use of an orchestrator that holds its credentials. <span class="tag">Legal review</span></li>
         <li>Live credentials are entered as live connections, and validation succeeds for each.</li>
         <li>The <code>webhook_url</code> of every live connection is set at its provider, and a provider test event arrives.</li>
+        <li>Every live connection has passed its connection check: a small real payment, its webhook, a status lookup and the refund.</li>
         <li>Fee schedules are entered for each connection, if you use <code>lowest_cost</code> routing or fee analytics.</li>
         <li>Every method you route in live has maturity <code>test_account_verified</code> or <code>production</code> on its connection.</li>
         <li>Mandate and recurring limits come from current provider and regulatory rules, not from examples. <span class="tag">Legal review</span></li>

@@ -15,7 +15,7 @@ export function Badge({ tone = 'neutral', children, title }: { tone?: Tone; chil
 const STATUS_TONES: Record<string, Tone> = {
   // success
   succeeded: 'success', active: 'success', completed: 'success', complete: 'success', matched: 'success',
-  closed: 'success', won: 'success', valid: 'success', production_verified: 'success', forced_closed: 'success',
+  passed: 'success', closed: 'success', won: 'success', valid: 'success', production_verified: 'success', forced_closed: 'success',
   // danger
   failed: 'danger', dead: 'danger', open: 'danger', forced_open: 'danger', lost: 'danger', revoked: 'danger',
   disabled: 'danger', invalid: 'danger', block: 'danger', deprecated: 'danger',

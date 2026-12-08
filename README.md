@@ -182,6 +182,7 @@ bin/paymesh sandbox start                   # sets up the database, prints the k
   [alerts](docs/guides/alerts.md) ·
   [routing rules](docs/guides/routing-rules.md) ·
   [failover behaviour](docs/guides/failover-behaviour.md) ·
+  [connection check](docs/guides/connection-check.md) ·
   [going live](docs/guides/going-live-checklist.md) ·
   [switching providers](docs/guides/switching-providers.md) ·
   [sandbox](docs/guides/sandbox.md) ·

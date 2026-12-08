@@ -617,8 +617,26 @@ export interface Connection {
   credential_fingerprint: string;
   webhook_url: string;
   adapter: { code: string; version: string; maturity: Maturity };
+  /** When the last step of the connection check passed; absent until all have. */
+  verified_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export interface ConnectionCheckStep {
+  name: Open<'credentials' | 'payment' | 'webhook' | 'status_lookup' | 'refund'>;
+  status: Open<'passed' | 'pending' | 'failed'>;
+  passed_at?: Timestamp;
+  message?: string;
+  payment_id?: Id;
+  refund_id?: Id;
+}
+
+export interface ConnectionVerification {
+  connection_id: Id;
+  verified: boolean;
+  verified_at?: Timestamp;
+  checks: ConnectionCheckStep[];
 }
 
 export interface CreateConnectionRequest {
@@ -632,6 +650,7 @@ export interface CreateConnectionRequest {
   fees: FeeScheduleRow[];
   settings: Record<string, unknown>;
   allow_experimental?: boolean;
+  status?: 'active' | 'disabled_for_new_payments';
 }
 
 export type BreakerState = Open<'closed' | 'half_open' | 'open' | 'forced_open' | 'forced_closed' | 'degraded'>;

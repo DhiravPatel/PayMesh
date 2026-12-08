@@ -6,6 +6,7 @@ import { Badge, MaturityBadge, StatusBadge } from '../../components/Badge';
 import { PageHeader } from '../../components/Misc';
 import { EmptyState, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
+import { CheckBadge } from './ConnectionCheck';
 import { humanize } from '../../lib/format';
 import { useConnections } from '../../lib/queries';
 import { useCan } from '../../lib/permissions';
@@ -82,6 +83,7 @@ export default function ConnectionsList() {
             { header: 'Provider', cell: (c) => c.provider },
             { header: 'Status', cell: (c) => <StatusBadge status={c.status} /> },
             { header: 'Health', cell: (c) => <HealthCell connection={c} /> },
+            { header: 'Check', cell: (c) => <CheckBadge connection={c} /> },
             { header: 'Adapter maturity', cell: (c) => <MaturityBadge maturity={c.adapter?.maturity} /> },
             { header: 'Methods', cell: (c) => c.enabled_methods.map(humanize).join(', '), priority: 'low' },
             { header: 'Currencies', cell: (c) => c.currencies.join(', '), priority: 'low' },

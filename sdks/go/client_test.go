@@ -625,6 +625,11 @@ func TestRoutesAndBodies(t *testing.T) {
 			_, e := c.Admin.AlertChannels.Update(ctx, "alc_1", &AlertChannelUpdateParams{Status: "paused"})
 			return e
 		}, "PATCH", "/v1/admin/alert_channels/alc_1", `{"status":"paused"}`},
+		{func() error { _, e := c.Admin.Connections.Verification(ctx, "conn_1"); return e }, "GET", "/v1/admin/connections/conn_1/verification", ``},
+		{func() error {
+			_, e := c.Admin.Connections.TestPayment(ctx, "conn_1", &ConnectionTestPaymentParams{Amount: 100, Currency: "INR"})
+			return e
+		}, "POST", "/v1/admin/connections/conn_1/test_payment", `{"amount":100,"currency":"INR"}`},
 		{func() error { _, e := c.Admin.AlertChannels.Test(ctx, "alc_1"); return e }, "POST", "/v1/admin/alert_channels/alc_1/test", `{}`},
 		{func() error {
 			_, e := c.Admin.Events.Redeliver(ctx, "evt_1", &EventRedeliverParams{EndpointID: "we_1"})

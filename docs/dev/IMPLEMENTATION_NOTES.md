@@ -1524,3 +1524,19 @@ Migration 0024.
   500 an hour per tenant, for creating and sending again together.
 - **A second checkout session for an order** closes the declined page of the first
   (`earlierCheckout`). The API refuses to reuse an `order_id` for payments made without checkout.
+
+### 10.21 Connection check
+
+Migration 0025.
+
+- **Proofs are recorded as they happen** (`internal/payments/checks.go`), after the payment's
+  transaction commits, so a failure cannot touch the payment. Searching for them later would read
+  all attempts of a busy connection. Each replica remembers what is stored per `config_version`, so
+  normal traffic costs no query.
+- **`setup_changed_at`** rejects proofs of attempts and refunds started before the credentials or
+  settings changed. The insert takes a share lock on the connection, so it cannot race a rotation.
+- **A test payment** is a checkout session with `connection_id`. Its payment carries
+  `routing_override.test`, which lets it use a `disabled_for_new_payments` connection. The API
+  refuses the field.
+- **Manual and reconciliation results prove nothing**, nor does a refund the provider made itself. A
+  refund that is `processing` counts: live refunds can take days to settle.

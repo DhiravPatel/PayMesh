@@ -65,6 +65,18 @@ final class ConnectionService extends AbstractService
         return $this->request('GET', self::path('/v1/admin/connections/%s/health', $id), null, $opts);
     }
 
+    /** GET /v1/admin/connections/{id}/verification: what the connection has proved with real traffic */
+    public function verification(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('GET', self::path('/v1/admin/connections/%s/verification', $id), null, $opts);
+    }
+
+    /** POST /v1/admin/connections/{id}/test_payment: ['amount' => 10000, 'currency' => 'INR']. Open the returned url and pay; live mode takes real money. */
+    public function testPayment(string $id, array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/admin/connections/%s/test_payment', $id), $params, $opts);
+    }
+
     /** GET /v1/admin/connections/{id}/capabilities */
     public function capabilities(string $id, array $opts = []): PayMeshObject
     {

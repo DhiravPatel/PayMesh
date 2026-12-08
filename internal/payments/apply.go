@@ -332,6 +332,7 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 	if err := e.recordObservation(ctx, tx, a, in, dec.Applied, dec.Reason); err != nil {
 		return out, err
 	}
+	e.proveAttempt(ctx, tx, p, a, in)
 	if !dec.Applied {
 		if handled, err := e.captureFailed(ctx, tx, p, a, in); handled || err != nil {
 			return out, err

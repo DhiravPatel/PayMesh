@@ -603,7 +603,10 @@ export PAYMESH_SECRET_KEY=sk_test_...
                 <li>
                   Use <strong>Simulate</strong> to see where a sample payment would go, then activate the policy.
                 </li>
-                <li>Take a payment through each provider’s test mode, the same way as in step 3.</li>
+                <li>
+                  On each connection’s page, choose <strong>Make a test payment</strong>, pay with the test card it shows and
+                  refund it. The <strong>Connection check</strong> shows what really works.
+                </li>
               </ol>
               <p class="note">
                 <strong>Your app does not change.</strong> It keeps calling the same PayMesh API. Moving payments from one
@@ -635,7 +638,8 @@ export PAYMESH_SECRET_KEY=sk_test_...
                 </li>
                 <li>
                   <strong>Add live connections.</strong> Enter each provider’s live credentials as a separate live connection
-                  and set its <code>webhook_url</code> at the provider.
+                  and set its <code>webhook_url</code> at the provider. Make a small test payment, refund it, then enable the
+                  connection.
                 </li>
                 <li>
                   <strong>Use live keys.</strong> Your server uses <code>sk_live_…</code> from a secret store. Browsers only

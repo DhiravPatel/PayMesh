@@ -94,7 +94,7 @@ func (s *Service) loadState(ctx context.Context, sc db.Scope, id string) (*sessi
 	}
 	st.eligible = []EligibleMethod{}
 	if st.cs.Status == StatusOpen && !st.cs.expiredAt(s.now()) && !st.linkClosed {
-		all, err := s.eligibleMethods(ctx, sc, eligQuery{Amount: st.cs.Amount, Currency: st.cs.Currency})
+		all, err := s.eligibleMethods(ctx, sc, eligQuery{Amount: st.cs.Amount, Currency: st.cs.Currency, ConnectionID: st.cs.ConnectionID})
 		if err != nil {
 			return nil, err
 		}
@@ -274,7 +274,11 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	if cs.PaymentLinkID != "" && len(meta) < 50 {
 		meta["payment_link_id"] = cs.PaymentLinkID
 	}
-	obj, err := s.engine.Create(ctx, sc, payments.CreateParams{Amount: cs.Amount, Currency: cs.Currency, OrderID: cs.OrderID,
+	var route *payments.RoutingOverride
+	if cs.ConnectionID != "" {
+		route = &payments.RoutingOverride{ConnectionID: cs.ConnectionID, Test: true}
+	}
+	obj, err := s.engine.Create(ctx, sc, payments.CreateParams{Routing: route, Amount: cs.Amount, Currency: cs.Currency, OrderID: cs.OrderID,
 		Method: pm, Customer: cust, Description: cs.Description, ReturnURL: cs.ReturnURL, Metadata: meta,
 		CheckoutSessionID: cs.ID, Channel: "web", IdempotencyKey: o.IdempotencyKey, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo})
 	if err != nil {

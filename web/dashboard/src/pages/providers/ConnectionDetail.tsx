@@ -16,6 +16,7 @@ import { formatBps, formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { describeError } from '../../api/errors';
+import { ConnectionCheck } from './ConnectionCheck';
 import { CredentialFields, missingCredentials } from './connectionForms';
 
 type OverrideState = 'forced_open' | 'forced_closed' | 'auto';
@@ -35,12 +36,13 @@ export default function ConnectionDetail() {
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const canManage = useCan('connections:manage');
 
-  const q = useQuery({ queryKey: ['connections', 'detail', id], queryFn: () => connections.get(id) });
+  const q = useQuery({ queryKey: ['connections', 'detail', id], queryFn: () => connections.get(id), refetchInterval: (x) => (x.state.data?.verified_at ? false : 15_000) });
   const health = useQuery({ queryKey: ['connections', 'health', id], queryFn: () => connections.health(id), enabled: q.isSuccess, refetchInterval: 15_000 });
   const caps = useQuery({ queryKey: ['connections', 'caps', id], queryFn: () => connections.capabilities(id), enabled: q.isSuccess && tab === 'capabilities' });
 
   const validate = useApiMutation({
     fn: (_: void, key) => connections.validate(id, key),
+    invalidate: [['connections', 'check', id]],
     onSuccess: (r) => setValidation(r),
   });
   const setEnabled = useApiMutation({
@@ -119,6 +121,8 @@ export default function ConnectionDetail() {
           <CopyButton value={c.webhook_url} label="Copy webhook URL" />
         </div>
       </Section>
+
+      <ConnectionCheck connection={c} />
 
       <Section title="Connection" id="conn-summary">
         <DescriptionList
@@ -267,9 +271,14 @@ export default function ConnectionDetail() {
               webhooks on this connection continue to be processed. Policies that list only this connection will have no eligible provider.
             </p>
           ) : (
-            <p>
-              <strong>{c.display_name}</strong> becomes eligible for routing again according to your active routing policy.
-            </p>
+            <>
+              <p>
+                Your active routing policy can send customer payments to <strong>{c.display_name}</strong>.
+              </p>
+              {c.environment === 'live' && !c.verified_at && (
+                <Callout tone="warning">It has not passed its connection check yet. Make a test payment first to be sure that it works.</Callout>
+              )}
+            </>
           )
         }
       />

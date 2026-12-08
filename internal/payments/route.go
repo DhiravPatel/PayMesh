@@ -139,6 +139,15 @@ func (e *Engine) routingContext(ctx context.Context, tx db.Tx, p *Payment, d *De
 	return rc, nil
 }
 
+// AllowTest lets a test payment use a connection that takes no new payments from customers yet.
+func AllowTest(conns []routing.ConnectionInfo, id string) {
+	for i := range conns {
+		if conns[i].ID == id && conns[i].Status == "disabled_for_new_payments" {
+			conns[i].Status = "active"
+		}
+	}
+}
+
 // snapshot builds the routing snapshot of the transaction's scope.
 func (e *Engine) snapshot(ctx context.Context, tx db.Tx, p *Payment, pol *routing.Policy) (routing.Snapshot, map[string]*registry.Conn, error) {
 	conns, err := e.Registry.ListScope(ctx, tx, p.Scope())
@@ -150,6 +159,9 @@ func (e *Engine) snapshot(ctx context.Context, tx db.Tx, p *Payment, pol *routin
 		byID[c.ID] = c
 	}
 	snap := routing.Snapshot{Connections: e.Registry.RoutingInfo(ctx, conns)}
+	if o := p.RoutingOverride; o != nil && o.Test {
+		AllowTest(snap.Connections, o.ConnectionID)
+	}
 	if e.Health != nil {
 		h, st := e.Health.RoutingSnapshot()
 		snap.Health, snap.Stats = map[string]map[sdk.MethodType]routing.HealthEntry{}, map[string]routing.SegmentStats{}
