@@ -48,7 +48,7 @@ func TestTenantIsolationTestPlan(t *testing.T) {
 	it := newITest(t)
 	it.addConn()
 	tenantA := it.s.TenantID
-	tenantB := testdb.SeedTenant(t, it.d, "ten_iso_b")
+	tenantB := testdb.SeedTenant(t, it.d, "ten_isob")
 	it.tenConn(db.Scope{TenantID: tenantB, Environment: "test"})
 	a := bearerH(it.key(tenantA, "test", "secret"))
 	b := bearerH(it.key(tenantB, "test", "secret"))

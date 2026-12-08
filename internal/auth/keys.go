@@ -17,6 +17,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/pepper"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Key kinds and their prefixes.
@@ -121,20 +122,20 @@ type NewKeySpec struct {
 
 // APIKey is the stored key (never the secret).
 type APIKey struct {
-	ID          string     `json:"id"`
-	Object      string     `json:"object"`
-	Name        string     `json:"name"`
-	Kind        string     `json:"kind"`
-	Environment string     `json:"environment"`
-	Livemode    bool       `json:"livemode"`
-	Display     string     `json:"display"`
-	Scopes      []string   `json:"scopes"`
-	IPAllowlist []string   `json:"ip_allowlist,omitempty"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
-	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
-	CreatedBy   string     `json:"created_by,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
+	ID          string      `json:"id"`
+	Object      string      `json:"object"`
+	Name        string      `json:"name"`
+	Kind        string      `json:"kind"`
+	Environment string      `json:"environment"`
+	Livemode    bool        `json:"livemode"`
+	Display     string      `json:"display"`
+	Scopes      []string    `json:"scopes"`
+	IPAllowlist []string    `json:"ip_allowlist,omitempty"`
+	ExpiresAt   *stamp.Time `json:"expires_at,omitempty"`
+	RevokedAt   *stamp.Time `json:"revoked_at,omitempty"`
+	LastUsedAt  *stamp.Time `json:"last_used_at,omitempty"`
+	CreatedBy   string      `json:"created_by,omitempty"`
+	CreatedAt   stamp.Time  `json:"created_at"`
 	// DailyRefundLimit: see NewKeySpec.
 	DailyRefundLimit *int64 `json:"daily_refund_limit"`
 	// RolledTo is the replacement key's id once the key was rolled.
@@ -187,7 +188,7 @@ func (k *Keys) Create(ctx context.Context, tx db.Tx, s NewKeySpec) (*APIKey, err
 		return nil, err
 	}
 	out := &APIKey{ID: id, Object: "api_key", Name: s.Name, Kind: s.Kind, Environment: s.Environment, Livemode: s.Environment == "live",
-		Display: display, Scopes: s.Scopes, ExpiresAt: s.ExpiresAt, CreatedBy: s.CreatedBy, CreatedAt: createdAt, Secret: raw,
+		Display: display, Scopes: s.Scopes, ExpiresAt: stamp.Ptr(s.ExpiresAt), CreatedBy: s.CreatedBy, CreatedAt: stamp.At(createdAt), Secret: raw,
 		DailyRefundLimit: s.DailyRefundLimit}
 	for _, p := range cidrs {
 		out.IPAllowlist = append(out.IPAllowlist, p.String())
@@ -404,7 +405,7 @@ func (k *Keys) Roll(ctx context.Context, tx db.Tx, tenantID, env, id string, ove
 		}
 	}
 	nk, err := k.Create(ctx, tx, NewKeySpec{TenantID: tenantID, Environment: old.Environment, Kind: old.Kind, Name: old.Name,
-		Scopes: old.Scopes, IPAllowlist: allow, ExpiresAt: old.ExpiresAt, CreatedBy: by, DailyRefundLimit: old.DailyRefundLimit})
+		Scopes: old.Scopes, IPAllowlist: allow, ExpiresAt: old.ExpiresAt.Std(), CreatedBy: by, DailyRefundLimit: old.DailyRefundLimit})
 	if err != nil {
 		return nil, err
 	}

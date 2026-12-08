@@ -22,7 +22,7 @@ export default function CustomersList() {
         <TextField label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <TextField label="Reference" value={reference} onChange={(e) => setReference(e.target.value)} />
       </div>
-      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No customers found" />}>
+      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No customers found">Your server creates customers with POST /v1/customers, or with the customer field of a payment.</EmptyState>}>
         <Table
           caption="Customers"
           captionHidden

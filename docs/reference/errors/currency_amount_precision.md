@@ -7,7 +7,7 @@
 | Retryable | no |
 | Source | Spec 04 §4.12 |
 
-Reserved code: the amount cannot be represented in the currency exponent the routed provider accepts.
+Reserved: no endpoint returns this code in the current version. It is kept for an amount that cannot be represented in the currency exponent the routed provider accepts; today such a provider refuses the attempt and the payment fails with a `failure_code`.
 
 ## Example response
 
@@ -26,7 +26,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "param": "amount",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#currency_amount_precision"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/currency_amount_precision"
   }
 }
 ```
@@ -38,7 +38,6 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 ## How to fix
 
 - Use an amount that is exactly representable at the provider's precision (for example a multiple of 10 minor units for a 3-decimal currency on a 2-decimal provider), or route the currency to a connection that supports its full exponent.
-- This code is reserved in v1; if you receive it, report it with the `request_id` so the adapter's money mapping can be reviewed.
 
 ## Related codes
 

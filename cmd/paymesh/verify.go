@@ -61,7 +61,7 @@ func cmdVerify(ctx context.Context, args []string) error {
 			fs := newFlags("verify invariants", "[-config file] [-check-timeout 30m]")
 			file := fs.String("config", "", "config file")
 			timeout := fs.Duration("check-timeout", defaultCheckTimeout, "time limit for each check (0: none)")
-			if err := parseFlags(fs, args); err != nil {
+			if err := parseOnlyFlags(fs, args); err != nil {
 				return err
 			}
 			c, err := loadConfig(*file, true)

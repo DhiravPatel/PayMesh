@@ -14,6 +14,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
@@ -47,6 +48,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	d := testdb.New(t)
+	contract.Events(t, d)
 	ctx := context.Background()
 	h := &harness{t: t, ctx: ctx, d: d}
 	h.s = db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_pay"), Environment: "test"}

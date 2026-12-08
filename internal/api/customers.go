@@ -150,6 +150,9 @@ func (s *Server) listCustomers(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	f := customers.ListFilter{Email: q.Get("email"), Phone: q.Get("phone"), Reference: q.Get("reference"),
 		Limit: pg.Limit, StartingAfter: pg.StartingAfter}
+	if f.CreatedGTE, f.CreatedLT, err = createdRange(r); err != nil {
+		return err
+	}
 	sc := httpx.Scope(r)
 	var list []*customers.Customer
 	var more bool
@@ -282,8 +285,7 @@ func (s *Server) listPaymentMethods(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return customerErr(err, id)
 	}
-	httpx.List(w, toks, false, "")
-	return nil
+	return httpx.ListShort(w, r, toks, func(t customers.Token) string { return t.ID })
 }
 
 func (s *Server) detachPaymentMethod(w http.ResponseWriter, r *http.Request) error {

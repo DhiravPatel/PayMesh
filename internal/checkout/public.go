@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
@@ -16,6 +15,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 )
 
@@ -41,7 +41,7 @@ type PublicSession struct {
 	MethodOrder     []string         `json:"method_order"`
 	ReturnURL       string           `json:"return_url,omitempty"`
 	UI              UI               `json:"ui"`
-	ExpiresAt       time.Time        `json:"expires_at"`
+	ExpiresAt       stamp.Time       `json:"expires_at"`
 	Livemode        bool             `json:"livemode"`
 	EligibleMethods []EligibleMethod `json:"eligible_methods"`
 	Payment         *PublicPayment   `json:"payment,omitempty"`
@@ -107,7 +107,7 @@ func (st *sessionState) public() *PublicSession {
 	cs := st.cs
 	ps := &PublicSession{ID: cs.ID, Object: "checkout_session_public", Status: cs.Status, Amount: cs.Amount, Currency: cs.Currency,
 		OrderID: cs.OrderID, AllowedMethods: cs.AllowedMethods, MethodOrder: cs.MethodOrder, ReturnURL: cs.ReturnURL, UI: cs.UI,
-		ExpiresAt: ms(cs.ExpiresAt), Livemode: cs.Environment == "live", EligibleMethods: st.eligible, Payment: publicPayment(st.payment)}
+		ExpiresAt: stamp.At(ms(cs.ExpiresAt)), Livemode: cs.Environment == "live", EligibleMethods: st.eligible, Payment: publicPayment(st.payment)}
 	if ps.UI.Mode == "" {
 		ps.UI.Mode = "hosted"
 	}
@@ -238,7 +238,7 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	}
 	obj, err := s.engine.Create(ctx, sc, payments.CreateParams{Amount: cs.Amount, Currency: cs.Currency, OrderID: cs.OrderID,
 		Method: pm, Customer: cust, Description: cs.Description, ReturnURL: cs.ReturnURL, Metadata: meta,
-		CheckoutSessionID: cs.ID, IdempotencyKey: o.IdempotencyKey, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo})
+		CheckoutSessionID: cs.ID, Channel: "web", IdempotencyKey: o.IdempotencyKey, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo})
 	if err != nil {
 		return err
 	}
@@ -470,7 +470,8 @@ func (s *Service) handlePay(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New("idempotency_key_required", "the Idempotency-Key header is required")
 	}
 	var body struct {
-		PaymentMethod json.RawMessage `json:"payment_method"`
+		PaymentMethod json.RawMessage  `json:"payment_method"`
+		BrowserInfo   *sdk.BrowserInfo `json:"browser_info"`
 	}
 	if err := httpx.DecodeLimit(w, r, &body, 16<<10); err != nil {
 		return err
@@ -479,7 +480,14 @@ func (s *Service) handlePay(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ps, err := s.Pay(r.Context(), sc, id, pm, payOptions(r, key))
+	o := payOptions(r, key)
+	if b := body.BrowserInfo; b != nil {
+		// The customer's browser sends this: take what the request headers do not say, never an
+		// address or country (risk rules trust those).
+		o.BrowserInfo.ScreenWidth, o.BrowserInfo.ScreenHeight, o.BrowserInfo.ColorDepth = b.ScreenWidth, b.ScreenHeight, b.ColorDepth
+		o.BrowserInfo.TimezoneMin, o.BrowserInfo.JavaScript = b.TimezoneMin, b.JavaScript
+	}
+	ps, err := s.Pay(r.Context(), sc, id, pm, o)
 	if err != nil {
 		return err
 	}

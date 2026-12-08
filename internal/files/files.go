@@ -16,6 +16,7 @@ import (
 
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/vault"
 )
 
@@ -90,23 +91,23 @@ type File struct {
 
 // Object is the API representation of a file.
 type Object struct {
-	ID          string     `json:"id"`
-	Object      string     `json:"object"`
-	Purpose     string     `json:"purpose"`
-	Filename    string     `json:"filename"`
-	Size        int64      `json:"size"`
-	ContentType string     `json:"content_type,omitempty"`
-	SHA256      string     `json:"sha256"`
-	Livemode    bool       `json:"livemode"`
-	CreatedAt   time.Time  `json:"created_at"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	ID          string      `json:"id"`
+	Object      string      `json:"object"`
+	Purpose     string      `json:"purpose"`
+	Filename    string      `json:"filename"`
+	Size        int64       `json:"size"`
+	ContentType string      `json:"content_type,omitempty"`
+	SHA256      string      `json:"sha256"`
+	Livemode    bool        `json:"livemode"`
+	CreatedAt   stamp.Time  `json:"created_at"`
+	ExpiresAt   *stamp.Time `json:"expires_at,omitempty"`
 }
 
 // Render returns the API object.
 func (f *File) Render() Object {
 	return Object{ID: f.ID, Object: "file", Purpose: APIPurpose(f.Purpose), Filename: f.Filename, Size: f.Size,
 		ContentType: f.ContentType, SHA256: hex.EncodeToString(f.SHA256), Livemode: f.Environment == "live",
-		CreatedAt: f.CreatedAt, ExpiresAt: f.ExpiresAt}
+		CreatedAt: stamp.At(f.CreatedAt), ExpiresAt: stamp.Ptr(f.ExpiresAt)}
 }
 
 // Service stores and reads files.

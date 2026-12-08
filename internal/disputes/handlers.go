@@ -20,6 +20,7 @@ import (
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 )
 
@@ -167,7 +168,10 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request) error {
 type evidenceRequest struct {
 	FileIDs  *[]string          `json:"file_ids"`
 	Evidence map[string]*string `json:"evidence"`
-	Submit   bool               `json:"submit"`
+	// Explanation is shorthand for the evidence text field "explanation".
+	Explanation *string `json:"explanation"`
+	// Submit sends the evidence to the provider, which cannot be undone; the default saves a draft.
+	Submit bool `json:"submit"`
 }
 
 func (s *Service) evidence(w http.ResponseWriter, r *http.Request) error {
@@ -181,6 +185,15 @@ func (s *Service) evidence(w http.ResponseWriter, r *http.Request) error {
 	var req evidenceRequest
 	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
+	}
+	if req.Explanation != nil {
+		if _, both := req.Evidence["explanation"]; both {
+			return apierr.Invalid("explanation", "send explanation or evidence.explanation, not both")
+		}
+		if req.Evidence == nil {
+			req.Evidence = map[string]*string{}
+		}
+		req.Evidence["explanation"] = req.Explanation
 	}
 	if err := checkEvidence(req); err != nil {
 		return err
@@ -245,7 +258,7 @@ func (s *Service) evidence(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		now := s.now()
-		next.EvidenceSubmittedAt = &now
+		next.EvidenceSubmittedAt = stamp.Ptr(&now)
 		ev.SubmittedBy = actor
 		if provider = s.evidenceProvider(ctx, conn); provider == nil {
 			// No evidence API: the merchant responds in the provider dashboard and PayMesh

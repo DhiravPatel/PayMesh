@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/mail"
 	"net/netip"
@@ -138,11 +139,19 @@ type Options struct {
 	// ReportDatabaseTLS keeps DatabaseTLSProblem for the caller to report instead of refusing to
 	// load when verified TLS is required (doctor, which then still runs its other checks).
 	ReportDatabaseTLS bool
+	// Defaults are values by name without the PAYMESH_ prefix, used when neither the
+	// environment nor the file sets them.
+	Defaults map[string]string
+	// Local fills in what a sandbox on a developer's machine needs when it is not set: the public
+	// base URL http://localhost:<port of PAYMESH_HTTP_ADDR>, and the master key file and data
+	// directory under ~/.paymesh (the same wherever the command is started).
+	Local bool
 }
 
 type loader struct {
 	env    func(string) string
 	file   map[string]string
+	preset map[string]string
 	source map[string]string
 	errs   []string
 }
@@ -160,6 +169,9 @@ func (l *loader) get(name, def string) string {
 		return v
 	}
 	l.source[name] = "default"
+	if v := l.preset[name]; v != "" {
+		return v
+	}
 	return def
 }
 
@@ -200,7 +212,8 @@ func Load(o Options) (*Config, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	l := &loader{env: getenv, file: map[string]string{}, source: map[string]string{}}
+	l := &loader{env: getenv, file: map[string]string{}, source: map[string]string{}, preset: map[string]string{}}
+	maps.Copy(l.preset, o.Defaults)
 	path := o.File
 	if path == "" {
 		path = getenv("PAYMESH_CONFIG_FILE")
@@ -242,6 +255,16 @@ func Load(o Options) (*Config, error) {
 		}
 	}
 
+	if o.Local {
+		if home := getenv("HOME"); filepath.IsAbs(home) {
+			l.preset["DATA_DIR"] = filepath.Join(home, ".paymesh")
+			l.preset["MASTER_KEY_FILE"] = filepath.Join(home, ".paymesh", "master.key")
+		}
+		if _, port, err := net.SplitHostPort(l.get("HTTP_ADDR", ":8080")); err == nil {
+			l.preset["PUBLIC_BASE_URL"] = "http://localhost:" + port
+		}
+	}
+
 	c := &Config{Source: l.source}
 	c.EnvironmentMode = l.get("ENVIRONMENT_MODE", "production")
 	if c.EnvironmentMode != "development" && c.EnvironmentMode != "production" {
@@ -270,9 +293,9 @@ func Load(o Options) (*Config, error) {
 
 	c.DatabaseURL = l.get("DATABASE_URL", "")
 	if c.DatabaseURL == "" {
-		l.fail("PAYMESH_DATABASE_URL is required")
+		l.fail("PAYMESH_DATABASE_URL is required (for example postgres://user:password@localhost:5432/paymesh)")
 	}
-	c.DatabaseMaxConns = int32(l.integer("DATABASE_MAX_CONNS", 20, 2, 1000))
+	c.DatabaseMaxConns = int32(l.integer("DATABASE_MAX_CONNS", 20, 4, 1000))
 	c.DatabaseTLSProblem = databaseTLSProblem(c.DatabaseURL, getenv)
 	c.DatabaseRequireVerifiedTLS = l.boolean("DATABASE_REQUIRE_VERIFIED_TLS", c.EnvironmentMode == "production")
 	c.DatabaseRequireRestrictedRole = l.boolean("DATABASE_REQUIRE_RESTRICTED_ROLE", c.EnvironmentMode == "production")
@@ -348,7 +371,7 @@ func Load(o Options) (*Config, error) {
 			}
 			c.SecretPepper = b
 		} else if c.EnvironmentMode == "production" {
-			l.fail("PAYMESH_SECRET_PEPPER is required in production (openssl rand -base64 32)")
+			l.fail("PAYMESH_SECRET_PEPPER is required in production (openssl rand -base64 32); on a development machine set PAYMESH_ENVIRONMENT_MODE=development instead")
 		}
 		if prev := l.get("SECRET_PEPPER_PREVIOUS", ""); prev != "" {
 			b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(prev))

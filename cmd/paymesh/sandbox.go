@@ -47,12 +47,23 @@ func sandboxClock(ctx context.Context, args []string, advance bool) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	rest := 0
 	if advance && dur == "" && fs.NArg() > 0 {
-		dur = fs.Arg(0)
+		dur, rest = fs.Arg(0), 1
+	}
+	if err := maxArgs(fs, rest); err != nil {
+		return err
 	}
 	if *tenant == "" || (advance && dur == "") {
 		fs.Usage()
 		return errUsage
+	}
+	var dd time.Duration
+	if advance {
+		var err error
+		if dd, err = time.ParseDuration(dur); err != nil {
+			return &exitError{code: 2, msg: fmt.Sprintf("sandbox clock: %q is not a duration; use hours, minutes and seconds such as 90s, 15m or 48h", dur)}
+		}
 	}
 	c, err := loadConfig(*file, true)
 	if err != nil {
@@ -63,6 +74,9 @@ func sandboxClock(ctx context.Context, args []string, advance bool) error {
 		return err
 	}
 	defer d.Close()
+	if err := tenantExists(ctx, d, *tenant); err != nil {
+		return err
+	}
 	sbx := all.NewSandbox(all.SandboxConfig{Pool: d.Pool})
 	if !advance {
 		now, off, err := sbx.Clock(ctx, *tenant)
@@ -71,10 +85,6 @@ func sandboxClock(ctx context.Context, args []string, advance bool) error {
 		}
 		stdout("sandbox time %s (offset %s)\n", now.Format(time.RFC3339), off)
 		return nil
-	}
-	dd, err := time.ParseDuration(dur)
-	if err != nil {
-		return fmt.Errorf("duration: %w", err)
 	}
 	// Simulated webhooks that become due are queued; the running worker delivers them through
 	// the normal inbound pipeline on its next sandbox tick.
@@ -88,6 +98,9 @@ func sandboxClock(ctx context.Context, args []string, advance bool) error {
 
 // ensureSandboxConnection creates (once) an active sandbox connection in the tenant's test
 // environment with a generated webhook secret, for `paymesh init` and `paymesh sandbox start`.
+// Its simulated provider has weak idempotency, like most real ones: a lost response (magic
+// amount 06) then leaves the payment processing with outcome_uncertain, which applications must
+// handle. With strong idempotency PayMesh simply resends and the case never shows.
 func ensureSandboxConnection(ctx context.Context, d *db.DB, v *vault.Vault, tenantID string) (string, error) {
 	s := db.Scope{TenantID: tenantID, Environment: "test"}
 	var id string
@@ -103,7 +116,8 @@ func ensureSandboxConnection(ctx context.Context, d *db.DB, v *vault.Vault, tena
 		id = ids.New(ids.Connection)
 		methods, _ := json.Marshal(map[string][]string{"upi": {"intent", "qr", "collect"}, "card": {}, "netbanking": {}, "wallet": {}})
 		if _, err := tx.Exec(ctx, `INSERT INTO provider_connections (id, tenant_id, environment, adapter_code, display_name, status,
-			enabled_methods, currencies, credentials_status) VALUES ($1,$2,'test','sandbox','Sandbox','active',$3,'{INR,USD}','valid')`,
+			enabled_methods, currencies, credentials_status, settings) VALUES ($1,$2,'test','sandbox','Sandbox','active',$3,'{INR,USD}','valid',
+			'{"sandbox_profile":{"idempotency":"weak"}}')`,
 			id, tenantID, methods); err != nil {
 			return err
 		}

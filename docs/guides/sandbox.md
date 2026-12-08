@@ -13,8 +13,13 @@ Guarantees:
   injectable clock that you advance explicitly.
 
 The sandbox is enabled by `PAYMESH_SANDBOX_ENABLED` (default `true` when
-`PAYMESH_ENVIRONMENT_MODE=development`, `false` otherwise). `paymesh sandbox start` runs API,
-worker and sandbox with seed data.
+`PAYMESH_ENVIRONMENT_MODE=development`, `false` otherwise).
+
+`paymesh sandbox start` runs everything on your machine. It needs only an empty PostgreSQL
+database in `PAYMESH_DATABASE_URL`; it applies the migrations, creates a tenant, owner, test keys
+and sandbox connection, prints them, and serves API, worker and dashboard. Later starts reuse
+what exists. The master key and uploaded files are kept in `~/.paymesh` unless you configure
+other places.
 
 ## What the simulated provider includes
 
@@ -29,7 +34,8 @@ worker and sandbox with seed data.
 - In test mode, PayMesh's hosted checkout page (`checkout_url`) links to the UPI approval page
   with **Open the sandbox simulator**, because there is no real UPI app to approve in. Redirect
   methods (cards, net banking) reach the provider checkout page through the page's usual
-  **Continue to ...** button. UPI collect and QR payments have no simulator link: use a magic VPA such as
+  **Continue to ...** button. UPI QR payments show the same simulator link under the code, and so
+  does the embedded checkout (checkout.js). UPI collect payments have none: use a magic VPA such as
   `success@sandbox`, or a scenario `customer` step.
 
 ## Magic values
@@ -79,9 +85,15 @@ Example: test a timeout after acceptance.
 ```bash
 curl -X POST http://localhost:8080/v1/payments -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
   -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
-  -d '{"amount":250006,"currency":"INR","order_id":"order_t06","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/r"}'
-# status: processing, outcome_uncertain: true; a few seconds later the inquiry resolves it to succeeded
+  -d '{"amount":250006,"currency":"INR","order_id":"order_'$(date +%s)'","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/r"}'
+# status: processing, outcome_uncertain: true; a status inquiry then finds it at the provider
 ```
+
+This depends on the provider's idempotency. The sandbox connection that `paymesh init` and
+`paymesh sandbox start` create has `idempotency: weak` ([profiles](#simulated-provider-profiles)),
+like most real providers. With `strong`, the default of sandbox connections you add yourself,
+PayMesh safely repeats the request at the same provider and gets the original answer, so the
+payment never becomes uncertain. Installations from before this setting have a `strong` connection.
 
 ## Moving the clock
 
@@ -111,7 +123,18 @@ delayed outcome right away, advance the clock and then call `POST /v1/payments/{
 ## Simulated provider profiles
 
 A sandbox connection can emulate a provider's semantics (status vocabulary and webhook shape, not
-branding) to test the core against weak provider behaviour:
+branding) to test the core against weak provider behaviour. The profile is the
+`sandbox_profile` key of the connection's `settings`. Set it when you add a sandbox connection, or
+later with a test secret key (this replaces the connection's `settings`):
+
+```bash
+curl -X PATCH http://localhost:8080/v1/admin/connections/conn_... \
+  -H "Authorization: Bearer $PAYMESH_SECRET_KEY" -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"settings":{"sandbox_profile":{"idempotency":"weak","visibility_delay":"30s"}}}'
+```
+
+All keys, as a scenario file writes them (in JSON the names and values are the same):
 
 ```yaml
 sandbox_profile:
@@ -206,7 +229,9 @@ Scenarios are YAML files (versioned in `test/scenarios/`) that drive the simulat
 and assert the result. Run one file or a whole directory against a development database:
 
 ```bash
-PAYMESH_ENVIRONMENT_MODE=development paymesh sandbox scenario run test/scenarios/
+export PAYMESH_DATABASE_URL=postgres://user:password@localhost:5432/paymesh   # migrated
+export PAYMESH_ENVIRONMENT_MODE=development
+paymesh sandbox scenario run test/scenarios/
 paymesh sandbox scenario run my-case.yaml --json      # machine-readable reports for CI
 ```
 

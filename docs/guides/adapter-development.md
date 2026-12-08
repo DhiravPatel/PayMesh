@@ -287,7 +287,7 @@ with integer arithmetic and string formatting only.
 3. Implement the `Provider` methods, starting from recorded fixtures and `testkit`'s fake provider
    server and fault transports.
 4. Implement the status and error mapping tables as data.
-5. Run `paymesh adapter test --suite offline` and `go test ./adapters/acmepay/...`.
+5. Run `paymesh adapter test --adapter acmepay --suite offline` and `go test ./adapters/acmepay/...`.
 6. Get a provider test account; run with `--live-test-account`; commit the recorded fixtures (the
    recorder scrubs secrets).
 7. Open a pull request with the conformance report. Maturity starts at `experimental`.

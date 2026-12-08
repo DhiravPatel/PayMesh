@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/paymesh/paymesh/internal/edition"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // MinGrace is the minimum grace period after expiry (REQ-ED-003).
@@ -219,12 +220,12 @@ func (p *Provider) Status() edition.Status {
 	}
 	issued, nb, exp, grace := pl.IssuedAt, pl.NotBefore, pl.ExpiresAt, pl.ExpiresAt.Add(l.Grace())
 	if !issued.IsZero() {
-		st.IssuedAt = &issued
+		st.IssuedAt = stamp.Ptr(&issued)
 	}
 	if !nb.IsZero() {
-		st.NotBefore = &nb
+		st.NotBefore = stamp.Ptr(&nb)
 	}
-	st.ExpiresAt, st.GraceUntil = &exp, &grace
+	st.ExpiresAt, st.GraceUntil = stamp.Ptr(&exp), stamp.Ptr(&grace)
 	if st.State == edition.StateInvalid && st.Problem == "" {
 		st.Problem = "the licence is not valid yet"
 	}

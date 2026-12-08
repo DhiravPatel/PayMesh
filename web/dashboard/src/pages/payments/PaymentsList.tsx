@@ -6,6 +6,7 @@ import { useCursorList } from '../../api/pagination';
 import type { Payment, PaymentListFilters } from '../../api/types';
 import { StatusBadge, UncertainBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
+import { FirstPayment } from '../../components/FirstPayment';
 import { CheckboxField, SelectField, TextField } from '../../components/Field';
 import { Money, PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
@@ -213,7 +214,7 @@ export default function PaymentsList() {
           isEmpty={list.items.length === 0}
           empty={
             <EmptyState title={activeCount ? 'No payments match these filters' : 'No payments yet'}>
-              {activeCount ? 'Try widening the filters.' : 'Payments you create through the API appear here.'}
+              {activeCount ? 'Try widening the filters.' : <FirstPayment />}
             </EmptyState>
           }
         >

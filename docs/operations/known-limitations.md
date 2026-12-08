@@ -27,6 +27,12 @@ updated with every release.
   system, so review third-party adapter code and restrict egress at the network.
 - **Adyen notifications must carry one item each.** A notification with more than one
   `NotificationRequestItem` is refused, because its dedupe key would not cover every item.
+- **Saving a payment method works in the sandbox only.** No real adapter declares `SaveMethod`, so
+  elsewhere a payment with `setup_future_usage` ends in `routing_no_eligible_provider`.
+- **Some payment fields do not reach providers.** `statement_descriptor` is sent to Adyen only.
+  Installments, EMI tenure and addresses are not sent to any provider.
+- **Card number rules never match real payments.** PayMesh does not see card numbers, so
+  `card.bin`, `card.fingerprint` and `velocity.*.card` match only in simulations.
 
 ## Operations
 
@@ -39,6 +45,11 @@ updated with every release.
   (the table is unlogged). The public page limits use the same store. The per-payment `sync`
   limit (once per 10 s) and the pacing of return-landing inquiries per payment are always per
   process.
+- **Some list filters read the whole history.** A filter without an index that matches almost
+  nothing (a currency or connection with few payments, for example) is slow with millions of
+  payments. Narrow it with `created[gte]`.
+- **A large default partition blocks new ones.** When `payments_default` exceeds 256 MB, monthly
+  partitions are no longer created automatically, because that locks and scans the table.
 - **Restores are single-process.** `paymesh backup restore` streams the decrypted archive into
   one `pg_restore` (no `-j`, which needs a seekable plaintext file). For large databases, use WAL
   archiving / point-in-time recovery as the primary restore path.
@@ -133,6 +144,8 @@ addition:
   the sandbox simulator for UPI intent payments only (redirect methods reach it through
   **Continue**). Complete collect and QR test payments with a magic VPA such as
   `success@sandbox`, or a scenario `customer` step.
+- **Older sandbox connections keep strong idempotency.** Only connections created by
+  `paymesh sandbox start` in this release or later have the weak idempotency of most providers.
 - **`emulate` covers five provider families.** `razorpay-like`, `cashfree-like`, `stripe-like`,
   `adyen-like` and `payu-like` (no `phonepe-like`). Mandates always use the sandbox vocabulary;
   dispute webhooks keep the sandbox shape except for stripe-like and adyen-like, and dispute
@@ -145,6 +158,9 @@ addition:
 
 ## SDKs
 
+- **The packages are not published yet.** Install the SDKs from a checkout of this repository.
+- **`doc_url` links in errors do not resolve yet.** Use the
+  [error reference](../reference/errors/) instead.
 - **PHP SDK timeouts need Guzzle 7 or a timeout-aware client.** The 10 s read and 30 s write
   timeouts (and the per-request override) apply when the HTTP client is Guzzle 7 (used by default
   when installed, or a Guzzle client you pass) or implements
@@ -157,7 +173,8 @@ addition:
   Java 11) were not run. Java code is compiled with `--release 11`; PHP 8.1 compatibility was
   reviewed by hand.
 - Helm chart, Docker Compose stack and goreleaser configuration (not executed end to end).
-- Published load-test numbers (12 §12.6), including the k6 webhook-storm script, and an external
-  penetration test: release-evidence items supplied outside the repository.
+- The k6 scripts were not run. The same profiles were run with `tools/loadtest` on one machine
+  ([performance](performance.md)); there are no results for separate servers.
+- An external penetration test: a release-evidence item supplied outside the repository.
 - TST-OPS-001 (`scripts/first-payment.sh`: Docker Compose up to a first sandbox payment in
   under 10 minutes) needs Docker. It runs in the nightly workflow, not in the local evidence run.

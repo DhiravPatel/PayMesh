@@ -21,6 +21,7 @@ import (
 	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/policies"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Decision is a stored routing decision as served by the API: the stored record
@@ -34,7 +35,10 @@ type Decision struct {
 // from the stored one.
 type ReplayResult struct {
 	payments.DecisionRecord
-	Replay ReplayInfo `json:"replay"`
+	DecisionID string `json:"decision_id"`
+	// Reproduced repeats Replay.Identical.
+	Reproduced bool       `json:"reproduced"`
+	Replay     ReplayInfo `json:"replay"`
 }
 
 // ReplayInfo describes a replay.
@@ -280,7 +284,7 @@ func replay(stored *storedDecision, pol *routing.Policy, override bool) ReplayRe
 		d.ConditionResults = nil
 	}
 	out := ReplayResult{DecisionRecord: payments.DecisionRecord{ID: stored.rec.ID, Object: "routing_decision",
-		PaymentID: stored.rec.PaymentID, Decision: d, Risk: stored.rec.Risk, EvaluatedAt: time.Now().UTC(),
+		PaymentID: stored.rec.PaymentID, Decision: d, Risk: stored.rec.Risk, EvaluatedAt: stamp.At(time.Now().UTC()),
 		EvaluationMS: float64(time.Since(start).Microseconds()) / 1000, Livemode: stored.rec.Livemode}}
 	if len(d.Candidates) > 0 {
 		// The engine may have skipped a half-open candidate that had no admission slot; that
@@ -289,6 +293,7 @@ func replay(stored *storedDecision, pol *routing.Policy, override bool) ReplayRe
 	}
 	out.Replay = ReplayInfo{DecisionID: stored.rec.ID, DocumentOverride: override, Differences: diffDecisions(stored.rec.Decision, d)}
 	out.Replay.Identical = len(out.Replay.Differences) == 0
+	out.DecisionID, out.Reproduced = stored.rec.ID, out.Replay.Identical
 	return out
 }
 

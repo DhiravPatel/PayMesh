@@ -154,8 +154,11 @@
           ]
         },
         "arn": {
-          "type": "string",
-          "description": "Acquirer Reference Number (cards), when the provider exposes it."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Acquirer reference number; `null` until the provider reports it."
         },
         "utr": {
           "type": "string"
@@ -206,7 +209,20 @@
           "description": "`true` for objects in the live environment, `false` in test."
         },
         "simulated": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "`true` for refunds through the sandbox provider."
+        },
+        "failure_message": {
+          "type": "string"
+        },
+        "reversed": {
+          "type": "boolean",
+          "description": "The provider took a succeeded refund back."
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
         }
       }
     },

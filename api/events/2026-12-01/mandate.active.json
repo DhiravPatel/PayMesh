@@ -87,9 +87,6 @@
         "id",
         "object",
         "customer_id",
-        "connection_id",
-        "provider",
-        "method",
         "status",
         "amount_rule",
         "max_amount",
@@ -144,7 +141,9 @@
             "weekly",
             "daily",
             "yearly",
-            "as_presented"
+            "as_presented",
+            "quarterly",
+            "half_yearly"
           ]
         },
         "start_at": {
@@ -171,6 +170,24 @@
         "livemode": {
           "type": "boolean",
           "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "setup_payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$"
+        },
+        "failure_code": {
+          "type": "string"
+        },
+        "failure_message": {
+          "type": "string"
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
         }
       }
     },
@@ -187,6 +204,18 @@
         "failed"
       ],
       "description": "Mandate state (03 §3.12)."
+    },
+    "Metadata": {
+      "type": "object",
+      "description": "Merchant key/value data. ≤ 50 keys, string values ≤ 500 characters, ≤ 8 KiB total. Values that look like card numbers (Luhn-valid 13–19 digits) are rejected (REQ-PCI-001).",
+      "maxProperties": 50,
+      "propertyNames": {
+        "maxLength": 40
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      }
     },
     "NextAction": {
       "type": "object",
@@ -375,6 +404,14 @@
             },
             "provider_hosted": {
               "type": "boolean"
+            },
+            "flow": {
+              "type": "string",
+              "description": "Card flow asked for: `hosted`, `sdk`, `token` or `s2s_tokenized`."
+            },
+            "installments": {
+              "type": "integer",
+              "minimum": 1
             }
           }
         },
@@ -390,6 +427,9 @@
           "type": "object",
           "properties": {
             "provider": {
+              "type": "string"
+            },
+            "flow": {
               "type": "string"
             }
           }
@@ -432,9 +472,13 @@
             }
           }
         },
+        "payer_vpa_masked": {
+          "type": "string",
+          "description": "The payer's masked VPA (UPI)."
+        },
         "details": {
           "type": "object",
-          "description": "Provider-reported, masked method details (never full PAN or full VPA).",
+          "description": "Provider-reported, masked method details (never a full card number or VPA). Fields the provider does not report are absent. Bank references (`rrn`, `utr`, `arn`) are on the attempt and the refund.",
           "properties": {
             "card": {
               "type": "object",
@@ -445,12 +489,6 @@
                 "last4": {
                   "type": "string",
                   "pattern": "^[0-9]{4}$"
-                },
-                "exp_month": {
-                  "type": "integer"
-                },
-                "exp_year": {
-                  "type": "integer"
                 },
                 "issuer_country": {
                   "type": "string"
@@ -477,12 +515,6 @@
                 },
                 "payer_bank": {
                   "type": "string"
-                },
-                "rrn": {
-                  "type": "string"
-                },
-                "utr": {
-                  "type": "string"
                 }
               }
             },
@@ -491,19 +523,52 @@
               "properties": {
                 "bank_code": {
                   "type": "string"
-                },
-                "bank_name": {
-                  "type": "string"
                 }
               }
             },
             "wallet": {
-              "type": "object",
-              "properties": {
-                "provider": {
-                  "type": "string"
-                }
-              }
+              "type": "string",
+              "description": "Wallet the customer paid with."
+            },
+            "payer_vpa_masked": {
+              "type": "string",
+              "description": "Same as `upi.payer_vpa_masked`."
+            },
+            "upi_app": {
+              "type": "string",
+              "description": "Same as `upi.upi_app`."
+            },
+            "payer_bank": {
+              "type": "string",
+              "description": "Same as `upi.payer_bank`."
+            },
+            "card_brand": {
+              "type": "string",
+              "description": "Same as `card.brand`."
+            },
+            "card_last4": {
+              "type": "string",
+              "description": "Same as `card.last4`."
+            },
+            "card_network": {
+              "type": "string",
+              "description": "Card network as the provider names it."
+            },
+            "card_issuer_country": {
+              "type": "string",
+              "description": "Same as `card.issuer_country`."
+            },
+            "card_type": {
+              "type": "string",
+              "description": "The provider's own card type; `card.funding` is the normalized value."
+            },
+            "card_fingerprint": {
+              "type": "string",
+              "description": "Provider-supplied fingerprint of the card, where the provider has one."
+            },
+            "bank_code": {
+              "type": "string",
+              "description": "Same as `netbanking.bank_code`."
             }
           }
         }

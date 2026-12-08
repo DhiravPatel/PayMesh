@@ -11,7 +11,7 @@ bank). Regulatory rules for UPI change often; every limit is configuration, not 
 |---|---|---|---|
 | Intent | `{"type":"upi","upi":{"flow":"intent"}}` | `upi_intent` | Mobile web and apps (recommended default) |
 | QR | `{"type":"upi","upi":{"flow":"qr"}}` | `upi_qr` | Desktop and POS |
-| Collect | `{"type":"upi","upi":{"flow":"collect","vpa":"name@bank"}}` | `upi_collect_pending` | Only where the routed connection declares `upi.collect` and the tenant enables it (off by default) |
+| Collect | `{"type":"upi","upi":{"flow":"collect","vpa":"name@bank"}}` | `upi_collect_pending` | Only where the routed connection supports and enables `upi.collect` |
 | AutoPay | `POST /v1/mandates` with `method.type = upi` | mandate `next_action` | Recurring debits |
 
 The shorthand `"payment_method": "upi"` is also accepted.
@@ -68,7 +68,9 @@ collect is subject to separate restrictions and may be limited by providers.
 **[Unverified current P2M status] [Legal review]**
 
 PayMesh therefore accepts `flow: "collect"` only when the routed connection declares the
-`upi.collect` capability and the tenant has enabled it. Otherwise the request fails with
+`upi.collect` capability and lists `collect` in its enabled methods. Hosted and embedded checkout
+offer it only when the account also sets `upi_collect_enabled` (off by default). Otherwise the
+request fails with
 [`capability_not_supported`](../reference/errors/capability_not_supported.md) or
 [`routing_no_eligible_provider`](../reference/errors/routing_no_eligible_provider.md). Prefer
 intent and QR.

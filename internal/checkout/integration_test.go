@@ -19,6 +19,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -56,6 +57,7 @@ const testBase = "http://localhost:8080"
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	d := testdb.New(t)
+	contract.Events(t, d)
 	ctx := context.Background()
 	h := &harness{t: t, ctx: ctx, d: d}
 	h.s = db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_chk"), Environment: "test"}
@@ -229,7 +231,7 @@ func (h *harness) do(method, target string, body io.Reader, hdr map[string]strin
 		r.Header.Set(k, v)
 	}
 	w := httptest.NewRecorder()
-	h.mux.ServeHTTP(w, r)
+	contract.Handler(h.t, h.mux).ServeHTTP(w, r)
 	return w
 }
 

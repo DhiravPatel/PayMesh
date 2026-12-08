@@ -203,9 +203,8 @@ probes:
     timeoutSeconds: 3
     failureThreshold: 3
 
-# -- Writable data directory (PAYMESH_DATA_DIR=/var/lib/paymesh): uploads and export files.
-# Without persistence an emptyDir is used (files are lost on restart). With several replicas use a
-# ReadWriteMany volume or object storage support in the core.
+# -- Writable data directory (PAYMESH_DATA_DIR=/var/lib/paymesh). Uploads and exports are stored in
+# PostgreSQL, so nothing in it must survive a restart and the default emptyDir is enough.
 persistence:
   enabled: false
   existingClaim: ""

@@ -629,7 +629,7 @@ func (h *ret) details(pay string) func() string {
 		if err := db.KeepUpdatedAt(h.ctx, tx); err != nil {
 			return err
 		}
-		_, err = tx.Exec(h.ctx, `UPDATE payments SET details_enc=$2 WHERE id=$1`, pay, enc)
+		_, err = tx.Exec(h.ctx, `UPDATE payments SET details_enc=$2 WHERE id=$1 AND tenant_id=$3`, pay, enc, h.sc.TenantID)
 		return err
 	}); err != nil {
 		h.t.Fatal(err)
@@ -639,7 +639,7 @@ func (h *ret) details(pay string) func() string {
 		var out []byte
 		if err := h.d.Tenant(h.ctx, h.sc, func(tx db.Tx) error {
 			var enc []byte
-			if err := tx.QueryRow(h.ctx, `SELECT details_enc FROM payments WHERE id=$1`, pay).Scan(&enc); err != nil {
+			if err := tx.QueryRow(h.ctx, `SELECT details_enc FROM payments WHERE id=$1 AND tenant_id=$2`, pay, h.sc.TenantID).Scan(&enc); err != nil {
 				return err
 			}
 			var err error

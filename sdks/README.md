@@ -15,6 +15,33 @@ HTTP API (spec 04). Anything an SDK does can also be done with plain HTTP (spec 
 | Java | `io.paymesh:paymesh-java` | 11+ | 11 | [`java/`](./java) | Also usable from Kotlin |
 | React Native / Flutter / Android / iOS | | | Later | | Wrap checkout + UPI intent handling |
 
+## Install
+
+The packages are not published to npm, PyPI, Packagist, Maven Central or the Go module proxy yet.
+Do not install packages with these names from a public registry: they would not come from this
+project. Install from a checkout of this repository instead, replacing `/path/to/paymesh` with
+its location.
+
+```bash
+# Node: build the package once, then add it to your project
+(cd /path/to/paymesh/sdks/node && npm install && npm run build)
+npm install /path/to/paymesh/sdks/node
+
+# Python, in your virtual environment
+pip install /path/to/paymesh/sdks/python
+
+# Go, in your module
+go mod edit -require=github.com/paymesh/paymesh-go@v0.0.0 \
+  -replace=github.com/paymesh/paymesh-go=/path/to/paymesh/sdks/go
+
+# PHP, in your Composer project
+composer config repositories.paymesh path /path/to/paymesh/sdks/php
+composer require paymesh/paymesh-php:@dev
+
+# Java: install into the local Maven repository, then depend on io.paymesh:paymesh-java
+mvn -f /path/to/paymesh/sdks/java/pom.xml install
+```
+
 ## Behaviour shared by every server SDK (spec 13.1)
 
 | Topic | Behaviour |
@@ -37,7 +64,7 @@ HTTP API (spec 04). Anything an SDK does can also be done with plain HTTP (spec 
 | Create payment | `paymesh.payments.create({...})` | `client.Payments.Create(ctx, &paymesh.PaymentCreateParams{...})` | `client.payments.create(amount=..., ...)` |
 | Checkout session | `paymesh.checkout.sessions.create` | `client.Checkout.Sessions.Create` | `client.checkout.sessions.create` |
 | Mandate debit | `paymesh.mandates.createExecution` | `client.Mandates.CreateExecution` | `client.mandates.create_execution` |
-| Dispute evidence | `paymesh.disputes.submitEvidence` | `client.Disputes.SubmitEvidence` | `client.disputes.submit_evidence` |
+| Dispute evidence (send `submit: true` to submit it to the provider; otherwise it is saved as a draft) | `paymesh.disputes.submitEvidence` | `client.Disputes.SubmitEvidence` | `client.disputes.submit_evidence` |
 | Admin | `paymesh.admin.connections.list()` | `client.Admin.Connections.List` | `client.admin.connections.list()` |
 | Webhook | `paymesh.webhooks.constructEvent` | `webhook.ConstructEvent` | `paymesh.Webhook.construct_event` |
 

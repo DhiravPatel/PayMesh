@@ -59,7 +59,7 @@ The **Source** column says where the name comes from:
 | `PAYMESH_HTTP_ADDR` | `:8080` | 15.3 | Listen address for the HTTP server (API, dashboard, checkout, `/hooks`, `/health/*`, `/metrics`). TLS is terminated by a reverse proxy (Caddy, nginx, ingress). With the systemd units, do not set it in `/etc/paymesh/paymesh.env`: each unit sets its own address (api `127.0.0.1:8080`, worker `127.0.0.1:8081`), and a value in the `EnvironmentFile=` overrides both, so the worker would try to take the api's port. |
 | `PAYMESH_CONFIG_FILE` | empty | **Notes** | Path of the YAML configuration file. Empty means `./paymesh.yaml`, then `/etc/paymesh/paymesh.yaml`, whichever exists first (neither is required). A file named here must exist. The `-config` flag of the CLI commands takes precedence. Environment only. |
 | `PAYMESH_PUBLIC_BASE_URL` | required | 15.3 | External URL of this installation, for example `https://pay.example.com`. Used to build provider webhook URLs (`<base>/hooks/<provider>/<connection_id>`), `checkout_url`, payment link URLs and return URLs. Changing it changes the webhook URLs you configured at providers. |
-| `PAYMESH_DATA_DIR` | `/var/lib/paymesh` | **Notes** | Writable directory for uploaded files (`POST /v1/admin/files`, reconciliation reports), generated export files (`/v1/admin/exports`) and files written by `paymesh init`. Must be persistent if `api` and `worker` share uploaded files; on Kubernetes use a ReadWriteMany volume for multi-replica installs. The container image's root filesystem is read-only; this directory and `/tmp` are the only writable paths. |
+| `PAYMESH_DATA_DIR` | `/var/lib/paymesh` | **Notes** | Writable directory. It only holds the messages of the `file` e-mail transport (development). Uploaded files, reconciliation reports and exports are stored encrypted in PostgreSQL, so `api` and `worker` need no shared volume and there is nothing here to back up. The container image's root filesystem is read-only; this directory and `/tmp` are the only writable paths. |
 | `PAYMESH_LOG_LEVEL` | `info` | 15.3 | `debug`, `info`, `warn`, `error`. Logs are structured JSON (`log/slog`) and always redacted. |
 | `PAYMESH_TELEMETRY` | `off` | 15.3 | `on` or `off`. Reserved for opt-in anonymous product telemetry (REQ-ED-004). This release sends no telemetry, whatever the value. |
 | `PAYMESH_LICENSE_FILE` | empty | 15.3 | Path to an Enterprise licence file (offline-verifiable Ed25519 signature). Empty means Community features only. An expired licence never stops payment processing (REQ-ED-003). |
@@ -70,7 +70,7 @@ The **Source** column says where the name comes from:
 |---|---|---|---|
 | `PAYMESH_DATABASE_URL` | required | 15.3 | PostgreSQL 15+ DSN, for example `postgres://paymesh_app:secret@db:5432/paymesh?sslmode=verify-full&sslrootcert=/etc/paymesh/db-ca.pem`. PostgreSQL is the only component required for correctness (REQ-ARC-001). Connect as a role that is not a superuser, has no `BYPASSRLS` and, ideally, does not own the tables, and run `paymesh migrate up` as the owner instead ([database roles](../operations/database-roles.md)): row-level security and the append-only audit triggers do not bind a superuser. For a database that is not on loopback or a Unix socket use `sslmode=verify-full` (or `verify-ca`) with `sslrootcert`: `require` encrypts but does not verify the server, so anyone on the network path can impersonate it. `production` refuses such a connection (`PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS`). |
 | `PAYMESH_DATABASE_REQUIRE_RESTRICTED_ROLE` | `true` in `production`, `false` in `development` | **Notes** | Refuse to serve when the database role is a superuser or has `BYPASSRLS`: row-level security (tenant isolation) and the append-only audit triggers would not apply to it ([database roles](../operations/database-roles.md)). `false` only logs it. |
-| `PAYMESH_DATABASE_MAX_CONNS` | `20` | 15.3 | Main connection pool size **per process**. Each process also keeps a fixed lookup pool of up to 4 connections (connection and tenant cache misses), so a process uses at most this value + 4. Total connections = sum over all api and worker replicas (plus the migration job); size PostgreSQL `max_connections` or PgBouncer accordingly. |
+| `PAYMESH_DATABASE_MAX_CONNS` | `20` | 15.3 | Main connection pool size **per process** (at least 4; up to 3 connections wait for notifications). Each process also keeps a fixed lookup pool of up to 4 connections (connection and tenant cache misses), so a process uses at most this value + 4. In `all` mode, background jobs use at most half of the pool. Total connections = sum over all api and worker replicas (plus the migration job); size PostgreSQL `max_connections` or PgBouncer accordingly. |
 | `PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS` | `true` in `production`, `false` in `development` | **Notes** | Refuse to start when `PAYMESH_DATABASE_URL` reaches a database that is not on loopback or a Unix socket without verifying its certificate (`sslmode` below `verify-ca`): someone on the network path could impersonate the database and read the password and every query (OWASP ASVS V9.2.1, V9.2.3). Set `false` only for a private network you trust, such as the Compose network or a service mesh with mutual TLS; `paymesh doctor` then warns instead of failing. `migrate` and the other database-only commands never refuse. See [TLS to PostgreSQL](../operations/database-roles.md#tls-to-postgresql). |
 | `PAYMESH_TEST_DATABASE_URL` | — | **Notes** | Tests only (`make test-integration`). Never read by `paymesh serve`. Point it at a disposable database: tests create and drop schemas. |
 
@@ -134,8 +134,10 @@ written for spec 15.3 still start; when one is set, `paymesh serve` logs that it
 | `PAYMESH_IDEMPOTENCY_RETENTION` | `720h` | 15.3 | How long idempotency records are kept. Minimum `168h` (7 days); startup fails below that. |
 | `PAYMESH_INBOUND_PAYLOAD_RETENTION` | `720h` | 15.3 | How long encrypted inbound provider webhook bodies are kept. |
 
-Other retention defaults (payments 10 years, audit 7 years, events 30 days, request logs 7 days,
-see spec 15 §15.8) are tenant/operator settings, not environment variables.
+The other periods of spec 15 §15.8 are fixed in this release (events 30 days, request logs 7 days,
+reconciliation data 2 years, analytics 25 months); the hashed counters of velocity risk rules are
+kept 48 hours. Payments and the audit log are never deleted.
+Customer personal data follows the account setting `customer_retention_days`.
 
 ### Sandbox
 
@@ -169,7 +171,7 @@ The limits apply per process with `memory` and to the whole installation with `p
 | Variable | Why it exists |
 |---|---|
 | `PAYMESH_ENVIRONMENT_MODE` | 15.3 says sandbox defaults to "true in development" without naming the setting that defines development. |
-| `PAYMESH_DATA_DIR` | Uploaded reconciliation files and exports need a storage location; 15.3 does not define one. |
+| `PAYMESH_DATA_DIR` | Place for files PayMesh writes outside the database; 15.3 does not define one. |
 | `PAYMESH_SECRET_PEPPER` | REQ-AUTH-001 requires an HMAC verifier "with server pepper"; 15.3 has no variable for it. |
 | `PAYMESH_SECRET_PEPPER_PREVIOUS` | OWASP ASVS V1.6.1 and V1.6.3: the pepper can be replaced without invalidating API keys and passwords; 15.3 has no variable for it. |
 | `PAYMESH_SESSION_SECURE_COOKIE` | Implementation notes §2.1: Secure cookie "when served over HTTPS". |
@@ -179,7 +181,7 @@ The limits apply per process with `memory` and to the whole installation with `p
 | `PAYMESH_WEBAUTHN_RP_ID` | OWASP ASVS V2.2.4 (phishing-resistant second factor); 15.3 has no variable for it. |
 | `PAYMESH_MASTER_KEY` | 15.3 lists the `env` KEK provider but no variable name. |
 | `PAYMESH_VAULT_TOKEN` | 15.3 lists `vault_transit` but no authentication setting. |
-| `PAYMESH_API_KEY`, `PAYMESH_API_BASE` | CLI only: the commands that call the API (`listen`, `trigger`, `connection`, `routing`, `payments`). |
+| `PAYMESH_API_KEY` (or `PAYMESH_SECRET_KEY`), `PAYMESH_API_BASE` | CLI only: the commands that call the API (`listen`, `trigger`, `connection`, `routing`, `payments`). |
 | `PAYMESH_INIT_ADMIN_PASSWORD` | CLI only: owner password for `paymesh init` in automated installs (otherwise generated and printed once). |
 | `PAYMESH_OTEL_TRACES_SAMPLER_ARG` | 15.1.3 asks for traces but 15.3 has no sampling setting; the name follows the OpenTelemetry `OTEL_TRACES_SAMPLER_ARG` convention (the sampler itself is always parent-based ratio). |
 | `PAYMESH_RATE_LIMIT_STORE` | 04 §4.1.5 limits are per tenant, which several API replicas can only enforce together through shared state; 15.3 names only Redis (`PAYMESH_REDIS_URL`, not used in this release) for rate-limit counters. |

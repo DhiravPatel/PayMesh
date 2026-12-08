@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/paymesh/paymesh/internal/apierr"
@@ -483,6 +484,5 @@ func (s *Service) policyVersions(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return policyErr(err, id)
 	}
-	httpx.List(w, vs, false, "")
-	return nil
+	return httpx.ListShort(w, r, vs, func(v policies.Version) string { return strconv.Itoa(v.Version) })
 }

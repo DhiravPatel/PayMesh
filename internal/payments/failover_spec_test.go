@@ -37,6 +37,7 @@ const (
 	fovAcceptDrop     = "accept_then_drop"      // provider processed it, response lost (reach maybe)
 	fov503            = "http_503_not_processed"
 	fovInquiryError   = "inquiry_error" // status inquiry transport error (no information)
+	fovCredentials    = "credentials_refused"
 )
 
 type fovProvider struct {
@@ -48,6 +49,7 @@ type fovProvider struct {
 	scenario map[string]string   // connID → forced sandbox scenario for creates
 	queue    map[string][]string // connID.op → one-shot faults
 	always   map[string]string   // connID.op → persistent fault
+	onCreate func()              // runs before every create call
 }
 
 func newFOVProvider(s *all.Sandbox) *fovProvider {
@@ -103,6 +105,9 @@ func fovFaultBefore(fault string) error {
 	case fov503:
 		return &sdk.AdapterError{Class: sdk.ErrProviderUnavailable, ReachedProvider: sdk.ReachYes, NotProcessed: true, ProviderHTTPStatus: 503,
 			Err: errors.New("test: 503 not processed")}
+	case fovCredentials:
+		return &sdk.AdapterError{Class: sdk.ErrAuthentication, ReachedProvider: sdk.ReachYes, NotProcessed: true, ProviderHTTPStatus: 401,
+			Err: errors.New("test: 401")}
 	case fovInquiryError:
 		return &sdk.AdapterError{Class: sdk.ErrTimeout, ReachedProvider: sdk.ReachMaybe, Err: errors.New("test: inquiry timed out")}
 	}
@@ -111,6 +116,9 @@ func fovFaultBefore(fault string) error {
 
 func (f *fovProvider) CreatePayment(ctx context.Context, conn sdk.Connection, req sdk.CreatePaymentRequest) (sdk.PaymentObservation, error) {
 	fault := f.take(conn.ID, "create")
+	if f.onCreate != nil {
+		f.onCreate()
+	}
 	f.mu.Lock()
 	f.keys[conn.ID] = append(f.keys[conn.ID], req.IdempotencyKey)
 	if sc := f.scenario[conn.ID]; sc != "" {

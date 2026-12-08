@@ -13,6 +13,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/files"
 	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Resolutions (08 §8.10).
@@ -156,21 +157,21 @@ func (r *Run) window() (time.Time, time.Time) {
 
 // RunObject is the API representation (notes §6 reconciliation_run).
 type RunObject struct {
-	ID             string     `json:"id"`
-	Object         string     `json:"object"`
-	ConnectionID   string     `json:"connection_id"`
-	Source         string     `json:"source"`
-	FileID         string     `json:"file_id,omitempty"`
-	PeriodStart    time.Time  `json:"period_start"`
-	PeriodEnd      time.Time  `json:"period_end"`
-	Status         string     `json:"status"`
-	Origin         string     `json:"origin"`
-	Summary        *Summary   `json:"summary,omitempty"`
-	FailureMessage string     `json:"failure_message,omitempty"`
-	Livemode       bool       `json:"livemode"`
-	CreatedAt      time.Time  `json:"created_at"`
-	StartedAt      *time.Time `json:"started_at,omitempty"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+	ID             string      `json:"id"`
+	Object         string      `json:"object"`
+	ConnectionID   string      `json:"connection_id"`
+	Source         string      `json:"source"`
+	FileID         string      `json:"file_id,omitempty"`
+	PeriodStart    stamp.Time  `json:"period_start"`
+	PeriodEnd      stamp.Time  `json:"period_end"`
+	Status         string      `json:"status"`
+	Origin         string      `json:"origin"`
+	Summary        *Summary    `json:"summary,omitempty"`
+	FailureMessage string      `json:"failure_message,omitempty"`
+	Livemode       bool        `json:"livemode"`
+	CreatedAt      stamp.Time  `json:"created_at"`
+	StartedAt      *stamp.Time `json:"started_at,omitempty"`
+	CompletedAt    *stamp.Time `json:"completed_at,omitempty"`
 }
 
 // APIRunStatus maps a stored run status to the API enum.
@@ -184,9 +185,9 @@ func APIRunStatus(s string) string {
 // Render returns the API object.
 func (r *Run) Render() RunObject {
 	return RunObject{ID: r.ID, Object: "reconciliation_run", ConnectionID: r.ConnectionID, Source: r.Source, FileID: r.FileID,
-		PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd, Status: APIRunStatus(r.Status), Origin: r.Origin, Summary: r.Summary,
-		FailureMessage: r.Error, Livemode: r.Environment == "live", CreatedAt: r.CreatedAt, StartedAt: r.StartedAt,
-		CompletedAt: r.CompletedAt}
+		PeriodStart: stamp.At(r.PeriodStart), PeriodEnd: stamp.At(r.PeriodEnd), Status: APIRunStatus(r.Status), Origin: r.Origin, Summary: r.Summary,
+		FailureMessage: r.Error, Livemode: r.Environment == "live", CreatedAt: stamp.At(r.CreatedAt), StartedAt: stamp.Ptr(r.StartedAt),
+		CompletedAt: stamp.Ptr(r.CompletedAt)}
 }
 
 // Item is a reconciliation item.
@@ -223,10 +224,10 @@ type ItemObject struct {
 	AmountDifference  *int64         `json:"amount_difference,omitempty"`
 	Resolution        string         `json:"resolution,omitempty"`
 	ResolvedBy        string         `json:"resolved_by,omitempty"`
-	ResolvedAt        *time.Time     `json:"resolved_at,omitempty"`
+	ResolvedAt        *stamp.Time    `json:"resolved_at,omitempty"`
 	Note              string         `json:"note,omitempty"`
 	Livemode          bool           `json:"livemode"`
-	CreatedAt         time.Time      `json:"created_at"`
+	CreatedAt         stamp.Time     `json:"created_at"`
 }
 
 // Render returns the API object.
@@ -237,8 +238,8 @@ func (it *Item) Render() ItemObject {
 	}
 	return ItemObject{ID: it.ID, Object: "reconciliation_item", RunID: it.RunID, Outcome: it.Outcome, Status: it.Status,
 		PayMeshObjectType: it.ObjectType, PayMeshObjectID: it.ObjectID, Details: d, AmountDifference: it.AmountDifference,
-		Resolution: it.Resolution, ResolvedBy: it.ResolvedBy, ResolvedAt: it.ResolvedAt, Note: it.Note,
-		Livemode: it.Environment == "live", CreatedAt: it.CreatedAt}
+		Resolution: it.Resolution, ResolvedBy: it.ResolvedBy, ResolvedAt: stamp.Ptr(it.ResolvedAt), Note: it.Note,
+		Livemode: it.Environment == "live", CreatedAt: stamp.At(it.CreatedAt)}
 }
 
 // ErrNotFound is returned for unknown runs and items.

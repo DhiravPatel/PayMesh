@@ -135,6 +135,27 @@
         },
         "note": {
           "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "resolved",
+            "none"
+          ]
+        },
+        "amount_difference": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
         }
       }
     }

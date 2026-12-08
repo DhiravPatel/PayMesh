@@ -22,6 +22,7 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 const chainLock int64 = 0x617564697400 // "audit"
@@ -63,7 +64,7 @@ type Record struct {
 	IP          string         `json:"ip,omitempty"`
 	RequestID   string         `json:"request_id,omitempty"`
 	Hash        string         `json:"hash"`
-	CreatedAt   time.Time      `json:"created_at"`
+	CreatedAt   stamp.Time     `json:"created_at"`
 }
 
 // canonical renders the hashed fields deterministically.

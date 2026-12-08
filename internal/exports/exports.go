@@ -18,6 +18,7 @@ import (
 	"github.com/paymesh/paymesh/internal/files"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/jobs"
+	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/vault"
 )
 
@@ -96,22 +97,22 @@ type Export struct {
 
 // Object is the API representation (notes §6 export).
 type Object struct {
-	ID             string     `json:"id"`
-	Object         string     `json:"object"`
-	Objects        []string   `json:"objects"`
-	Format         string     `json:"format"`
-	From           time.Time  `json:"from"`
-	To             time.Time  `json:"to"`
-	Filters        *Filters   `json:"filters,omitempty"`
-	Status         string     `json:"status"`
-	PIIIncluded    bool       `json:"pii_included"`
-	RowCount       *int64     `json:"row_count,omitempty"`
-	FileID         string     `json:"file_id,omitempty"`
-	FailureMessage string     `json:"failure_message,omitempty"`
-	Livemode       bool       `json:"livemode"`
-	CreatedAt      time.Time  `json:"created_at"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
-	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	ID             string      `json:"id"`
+	Object         string      `json:"object"`
+	Objects        []string    `json:"objects"`
+	Format         string      `json:"format"`
+	From           stamp.Time  `json:"from"`
+	To             stamp.Time  `json:"to"`
+	Filters        *Filters    `json:"filters,omitempty"`
+	Status         string      `json:"status"`
+	PIIIncluded    bool        `json:"pii_included"`
+	RowCount       *int64      `json:"row_count,omitempty"`
+	FileID         string      `json:"file_id,omitempty"`
+	FailureMessage string      `json:"failure_message,omitempty"`
+	Livemode       bool        `json:"livemode"`
+	CreatedAt      stamp.Time  `json:"created_at"`
+	CompletedAt    *stamp.Time `json:"completed_at,omitempty"`
+	ExpiresAt      *stamp.Time `json:"expires_at,omitempty"`
 }
 
 // APIStatus maps a stored status to the API enum.
@@ -127,9 +128,9 @@ func APIStatus(s string) string {
 
 // Render returns the API object.
 func (e *Export) Render() Object {
-	o := Object{ID: e.ID, Object: "export", Objects: e.Objects, Format: e.Format, From: e.From, To: e.To, Status: APIStatus(e.Status),
+	o := Object{ID: e.ID, Object: "export", Objects: e.Objects, Format: e.Format, From: stamp.At(e.From), To: stamp.At(e.To), Status: APIStatus(e.Status),
 		PIIIncluded: e.IncludePII, RowCount: e.RowCount, FileID: e.FileID, FailureMessage: e.Error, Livemode: e.Environment == "live",
-		CreatedAt: e.CreatedAt, CompletedAt: e.CompletedAt, ExpiresAt: e.ExpiresAt}
+		CreatedAt: stamp.At(e.CreatedAt), CompletedAt: stamp.Ptr(e.CompletedAt), ExpiresAt: stamp.Ptr(e.ExpiresAt)}
 	if !e.Filters.empty() {
 		f := e.Filters
 		o.Filters = &f

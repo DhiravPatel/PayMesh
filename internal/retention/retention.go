@@ -13,10 +13,19 @@ import (
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/notify"
+	"github.com/paymesh/paymesh/internal/risk"
 )
 
-// JobPurge is the hourly retention sweep.
-const JobPurge = "retention.purge"
+// JobPurge is the hourly retention sweep; JobPartitions keeps monthly partitions of payments
+// ready ahead of time (16 §16.1).
+const (
+	JobPurge      = "retention.purge"
+	JobPartitions = "maintenance.partitions"
+)
+
+// partitionMonths is how many months ahead partitions exist: a worker may be down or failing for
+// that long before payments land in the default partition.
+const partitionMonths = 3
 
 // Config holds the retention periods (15 §15.8 defaults). They are operator settings that
 // apply to every tenant. A zero duration disables the corresponding purge.
@@ -32,6 +41,12 @@ type Config struct {
 	// MinuteRollups: minute rollups, which only serve short-range charts (minute series are
 	// limited to 48 h windows).
 	MinuteRollups time.Duration
+	// RoutingCounters: daily per-connection counters, which only serve the current day's caps.
+	RoutingCounters time.Duration
+	// VelocityEvents: the counters behind velocity risk rules, keyed by hashes of a customer's
+	// phone, e-mail, IP address and the like. It must not be shorter than
+	// risk.MaxVelocityWindow.
+	VelocityEvents time.Duration
 	// SandboxWebhooks: simulated provider webhooks of the test environment.
 	SandboxWebhooks time.Duration
 	// SandboxObjects: simulated provider-side objects of the test environment that have no
@@ -61,6 +76,8 @@ func Defaults() Config {
 		Reconciliation:   730 * 24 * time.Hour,
 		Rollups:          762 * 24 * time.Hour, // 25 months of 30.5 days
 		MinuteRollups:    7 * 24 * time.Hour,
+		RoutingCounters:  7 * 24 * time.Hour,
+		VelocityEvents:   48 * time.Hour,
 		SandboxWebhooks:  30 * 24 * time.Hour,
 		SandboxObjects:   90 * 24 * time.Hour,
 		CheckoutSessions: 30 * 24 * time.Hour,
@@ -94,13 +111,21 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// Register installs the hourly sweep.
+// Register installs the hourly sweep and the partition job.
 func (s *Service) Register(r *jobs.Runner) {
 	r.Handle(JobPurge, 2*time.Minute, func(ctx context.Context, _ *jobs.Job) error {
 		_, err := s.Purge(ctx)
 		return err
 	})
 	r.Every(jobs.Cron{Kind: JobPurge, Interval: time.Hour})
+	r.Handle(JobPartitions, time.Minute, func(ctx context.Context, _ *jobs.Job) error {
+		n, err := s.DB.EnsurePartitions(ctx, partitionMonths)
+		if err == nil && n > 0 {
+			s.Log.Info("payment partitions created", "count", n)
+		}
+		return err
+	})
+	r.Every(jobs.Cron{Kind: JobPartitions, Interval: 12 * time.Hour})
 }
 
 // Report counts the rows removed per task.
@@ -162,6 +187,13 @@ func (s *Service) tasks() []task {
 	add(c.Rollups, task{name: "analytics_rollups", step: s.deleteOlder(
 		`DELETE FROM analytics_rollups WHERE ctid = ANY(ARRAY(SELECT ctid FROM analytics_rollups
 			WHERE granularity IN ('hour','day') AND bucket < $1 LIMIT $2))`, c.Rollups)})
+	for _, t := range []string{"routing_counter_shards", "routing_counters"} {
+		add(c.RoutingCounters, task{name: t, step: s.deleteOlder(
+			`DELETE FROM `+t+` WHERE ctid = ANY(ARRAY(SELECT ctid FROM `+t+` WHERE day < $1::timestamptz::date LIMIT $2))`, c.RoutingCounters)})
+	}
+	add(c.VelocityEvents, task{name: "velocity_events", step: s.deleteOlder(
+		`DELETE FROM velocity_events WHERE ctid = ANY(ARRAY(SELECT ctid FROM velocity_events WHERE at < $1 ORDER BY at LIMIT $2))`,
+		max(c.VelocityEvents, risk.MaxVelocityWindow()))})
 	// Sessions an unpaid payment-link visit or abandoned checkout left behind (C-5): only ones
 	// that never had a payment (none linked, none referencing them).
 	add(c.CheckoutSessions, task{name: "checkout_sessions", step: s.deleteOlder(

@@ -64,7 +64,11 @@ func newLogger(level string) *slog.Logger {
 func openDB(ctx context.Context, c *config.Config, app string) (*db.DB, error) {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	d, err := db.Open(cctx, db.Options{URL: c.DatabaseURL, MaxConns: c.DatabaseMaxConns, ApplicationName: app})
+	o := db.Options{URL: c.DatabaseURL, MaxConns: c.DatabaseMaxConns, ApplicationName: app}
+	if c.Mode == "all" {
+		o.BackgroundConns = max(c.DatabaseMaxConns/2, 1) // jobs must not starve the API of the same process
+	}
+	d, err := db.Open(cctx, o)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}

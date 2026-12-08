@@ -66,7 +66,7 @@ func insertOp(ctx context.Context, tx db.Tx, s db.Scope, kind, target, paymentID
 	if idem != "" && idem != sdk.IdempotencyNone {
 		op.IdempotencyKey = sdk.IdempotencyKeyFor(op.ID, keyMaxLen)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, environment, kind, target_id, payment_id, connection_id,
+	err := db.Later(ctx, tx, `INSERT INTO operations (id, tenant_id, environment, kind, target_id, payment_id, connection_id,
 		provider_idempotency_key, request_hash, payload_enc, status) VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''),$9,$10,'pending')`,
 		op.ID, s.TenantID, s.Environment, kind, target, paymentID, connID, op.IdempotencyKey, hash, payloadEnc)
 	return op, err
@@ -106,9 +106,8 @@ func loadOp(ctx context.Context, tx db.Tx, s db.Scope, id string) (*Operation, e
 func markSent(ctx context.Context, tx db.Tx, op *Operation, now time.Time) error {
 	op.Status, op.Attempts, op.Reached = opSent, op.Attempts+1, sdk.ReachMaybe
 	op.SentAt = &now
-	_, err := tx.Exec(ctx, `UPDATE operations SET status='sent', attempts=attempts+1, reached='maybe', sent_at=$2 WHERE id=$1 AND tenant_id=$3`,
+	return db.Later(ctx, tx, `UPDATE operations SET status='sent', attempts=attempts+1, reached='maybe', sent_at=$2 WHERE id=$1 AND tenant_id=$3`,
 		op.ID, now, op.TenantID)
-	return err
 }
 
 // finishOp records an operation outcome.
@@ -129,9 +128,8 @@ func finishOp(ctx context.Context, tx db.Tx, op *Operation, status string, reach
 	if reach == "" {
 		reach = sdk.ReachMaybe
 	}
-	_, err := tx.Exec(ctx, `UPDATE operations SET status=$2, reached=$3, last_error=NULLIF($4,''), result=coalesce($5, result), completed_at=$6
+	return db.Later(ctx, tx, `UPDATE operations SET status=$2, reached=$3, last_error=NULLIF($4,''), result=coalesce($5, result), completed_at=$6
 		WHERE id=$1 AND tenant_id=$7`, op.ID, status, string(reach), truncate(lastErr, 1000), res, completed, op.TenantID)
-	return err
 }
 
 func truncate(s string, n int) string {

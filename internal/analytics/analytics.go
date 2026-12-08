@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // BreakerState is an open circuit breaker shown on the overview.
 type BreakerState struct {
-	ConnectionID string    `json:"connection_id"`
-	Method       string    `json:"method"`
-	Since        time.Time `json:"since"`
+	ConnectionID string     `json:"connection_id"`
+	Method       string     `json:"method"`
+	Since        stamp.Time `json:"since"`
 }
 
 // Service serves analytics and maintains rollups.

@@ -2,6 +2,7 @@ package adaptersdk
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
@@ -302,6 +303,9 @@ type BrowserInfo struct {
 	ScreenHeight int    `json:"screen_height,omitempty"`
 	ColorDepth   int    `json:"screen_color_depth,omitempty"`
 	TimezoneMin  int    `json:"timezone_offset_minutes,omitempty"`
+	JavaScript   *bool  `json:"javascript_enabled,omitempty"`
+	// IPCountry is the ISO 3166 country the merchant resolved IP to, for risk rules.
+	IPCountry string `json:"ip_country,omitempty"`
 }
 
 // MandateSetup asks the provider to set up a mandate with the first payment.
@@ -330,9 +334,17 @@ type CreatePaymentRequest struct {
 	ExpiresAt         time.Time
 	BrowserInfo       *BrowserInfo
 	MandateSetup      *MandateSetup
-	SavedMethodToken  string            // provider token for this connection, if any
-	Metadata          map[string]string // only keys the tenant allowlisted for forwarding
-	Deadline          time.Time
+	SavedMethodToken  string // provider token for this connection, if any
+	// SetupFutureUsage ("on_session" or "off_session") asks the provider to tokenize the method.
+	// The core routes such payments only to connections that declare Payment.SaveMethod; those
+	// return the token as PaymentObservation.SavedMethodToken once the payment is authorized or
+	// succeeded, in the create response or in a status inquiry.
+	SetupFutureUsage string
+	// StatementDescriptor (at most 22 characters) is the text the merchant wants on the
+	// customer's bank statement. Adapters drop it when the provider cannot take it.
+	StatementDescriptor string
+	Metadata            map[string]string // only keys the tenant allowlisted for forwarding
+	Deadline            time.Time
 	// RequestThreeDS asks the provider to authenticate the cardholder with 3-D Secure for this
 	// attempt (frictionless or challenge, as the issuer decides). Contract 2.1. The core sets it
 	// only on a card attempt (method card, or EMI on a card) that re-attempts a payment on the
@@ -406,6 +418,42 @@ type UPICollectAction struct {
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 }
 
+// The expiry of a next action renders as the API renders every timestamp (RFC 3339, UTC,
+// milliseconds) and is left out when the provider gave none.
+func actionExpiry(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02T15:04:05.000Z07:00")
+}
+
+// MarshalJSON implements json.Marshaler.
+func (a UPIQRAction) MarshalJSON() ([]byte, error) {
+	type plain UPIQRAction
+	return json.Marshal(struct {
+		plain
+		ExpiresAt string `json:"expires_at,omitempty"`
+	}{plain(a), actionExpiry(a.ExpiresAt)})
+}
+
+// MarshalJSON implements json.Marshaler.
+func (a UPICollectAction) MarshalJSON() ([]byte, error) {
+	type plain UPICollectAction
+	return json.Marshal(struct {
+		plain
+		ExpiresAt string `json:"expires_at,omitempty"`
+	}{plain(a), actionExpiry(a.ExpiresAt)})
+}
+
+// MarshalJSON implements json.Marshaler.
+func (a BankTransferAction) MarshalJSON() ([]byte, error) {
+	type plain BankTransferAction
+	return json.Marshal(struct {
+		plain
+		ExpiresAt string `json:"expires_at,omitempty"`
+	}{plain(a), actionExpiry(a.ExpiresAt)})
+}
+
 // SDKHandoffAction hands off to a provider client SDK.
 type SDKHandoffAction struct {
 	Provider      string         `json:"provider"`
@@ -458,6 +506,7 @@ type TokenDisplay struct {
 	ExpMonth      int    `json:"exp_month,omitempty"`
 	ExpYear       int    `json:"exp_year,omitempty"`
 	IssuerCountry string `json:"issuer_country,omitempty"`
+	Type          string `json:"type,omitempty"` // credit | debit | prepaid
 }
 
 // PaymentObservation is a normalized provider observation of one attempt.

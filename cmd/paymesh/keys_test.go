@@ -95,4 +95,7 @@ func TestKeysRotateDEKAndReindexLookupsCLI(t *testing.T) {
 	if code, out := runPaymesh(t, "keys reindex-lookups", env); code == 0 {
 		t.Fatalf("reindex-lookups without --tenant/--all succeeded: %s", out)
 	}
+	if code, out := runPaymesh(t, "keys rotate-dek --tenant ten_nope", env); code != 1 || !strings.Contains(out, `no tenant "ten_nope"`) {
+		t.Fatalf("unknown tenant: exit %d: %s", code, out)
+	}
 }

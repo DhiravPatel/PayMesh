@@ -31,7 +31,7 @@ export default function RefundsList() {
         />
         <TextField label="Payment ID" placeholder="pay_…" value={paymentId} onChange={(e) => setPaymentId(e.target.value)} />
       </div>
-      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No refunds found" />}>
+      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No refunds found">Open a succeeded payment and choose Refund, or use POST /v1/refunds.</EmptyState>}>
         <Table
           caption="Refunds"
           captionHidden

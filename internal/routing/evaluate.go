@@ -13,6 +13,8 @@ import (
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
+
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Context is the payment context routed (06 §6.3.1 fields). It must not contain secrets.
@@ -194,8 +196,8 @@ type AmountLimit struct {
 
 // Window is a merchant-defined maintenance window.
 type Window struct {
-	Start time.Time `json:"start"`
-	End   time.Time `json:"end"`
+	Start stamp.Time `json:"start"`
+	End   stamp.Time `json:"end"`
 }
 
 // Health states (06 §6.7).
@@ -236,6 +238,8 @@ type Snapshot struct {
 	Counters    map[string]Counter                        `json:"counters,omitempty"`
 	// StickyConnection is the connection of the customer's last successful payment within TTL.
 	StickyConnection string `json:"sticky_connection,omitempty"`
+	// StickyAt is when that payment succeeded (absent in records of older versions).
+	StickyAt time.Time `json:"sticky_at,omitzero"`
 	// Enterprise features enabled (hybrid, adaptive).
 	Enterprise bool `json:"enterprise,omitempty"`
 }
@@ -252,9 +256,9 @@ type CandidateOut struct {
 
 // Exclusion is an excluded connection with reason code (06 §6.4).
 type Exclusion struct {
-	ConnectionID string     `json:"connection_id"`
-	Reason       string     `json:"reason"`
-	Since        *time.Time `json:"since,omitempty"`
+	ConnectionID string      `json:"connection_id"`
+	Reason       string      `json:"reason"`
+	Since        *stamp.Time `json:"since,omitempty"`
 }
 
 // Decision is the routing decision record (06 §6.11), without storage IDs.
@@ -295,7 +299,7 @@ const (
 
 // Eligible applies the hard eligibility filter (06 §6.4) to one connection. It returns "" if
 // eligible, else the exclusion reason. sameConnectionRetry allows rule 11 to pass.
-func Eligible(c ConnectionInfo, ctx Context, caps map[string]Cap, counters map[string]Counter, sameConnectionRetry bool) string {
+func Eligible(c ConnectionInfo, ctx Context, strat *Strategy, counters map[string]Counter, sameConnectionRetry bool) string {
 	if c.Environment != ctx.Environment {
 		return ReasonEnvironmentMismatch
 	}
@@ -354,14 +358,14 @@ func Eligible(c ConnectionInfo, ctx Context, caps map[string]Cap, counters map[s
 	if !sameConnectionRetry && slices.Contains(ctx.PreviouslyFailed, c.ID) {
 		return ReasonPreviouslyFailed
 	}
-	if cp, ok := caps[c.ID]; ok {
+	if cp := strat.CapFor(c.ID); cp != (Cap{}) {
 		cnt := counters[c.ID]
 		if (cp.DailyCount > 0 && cnt.Count >= cp.DailyCount) || (cp.DailyAmount > 0 && cnt.Amount+ctx.Amount > cp.DailyAmount) {
 			return ReasonCapReached
 		}
 	}
 	for _, w := range c.Maintenance {
-		if !ctx.Now.Before(w.Start) && ctx.Now.Before(w.End) {
+		if !ctx.Now.Before(w.Start.Time) && ctx.Now.Before(w.End.Time) {
 			return ReasonMaintenanceWindow
 		}
 	}
@@ -441,7 +445,7 @@ func Evaluate(ctx Context, pol *Policy, policyID string, policyVersion int, snap
 			}
 			continue
 		}
-		if reason := Eligible(c, ctx, strat.Caps, snap.Counters, sameConn); reason != "" {
+		if reason := Eligible(c, ctx, strat, snap.Counters, sameConn); reason != "" {
 			d.Excluded = append(d.Excluded, Exclusion{ConnectionID: c.ID, Reason: reason})
 			continue
 		}
@@ -456,7 +460,7 @@ func Evaluate(ctx Context, pol *Policy, policyID string, policyVersion int, snap
 			since := h.Since
 			ex := Exclusion{ConnectionID: c.ID, Reason: ReasonBreakerOpen}
 			if !since.IsZero() {
-				ex.Since = &since
+				ex.Since = stamp.Ptr(&since)
 			}
 			d.Excluded = append(d.Excluded, ex)
 			continue
@@ -591,7 +595,8 @@ func Evaluate(ctx Context, pol *Policy, policyID string, policyVersion int, snap
 	sort.SliceStable(ids, func(i, j int) bool { return !demoted[ids[i]] && demoted[ids[j]] })
 
 	// [6] Stickiness: keep the customer on their last successful connection.
-	if pol != nil && pol.Defaults.StickyBy != "" && snap.StickyConnection != "" && ctx.ForcedConnectionID == "" {
+	sticky, ttl := pol.sticky(strat)
+	if sticky && (snap.StickyAt.IsZero() || snap.StickyAt.After(ctx.Now.Add(-ttl))) && snap.StickyConnection != "" && ctx.ForcedConnectionID == "" {
 		if i := slices.Index(ids, snap.StickyConnection); i > 0 && !demoted[ids[i]] {
 			id := ids[i]
 			ids = append([]string{id}, slices.Delete(ids, i, i+1)...)

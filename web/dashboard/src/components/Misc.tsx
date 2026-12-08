@@ -145,7 +145,7 @@ export function SecretOnceDialog({
     >
       <p>{description}</p>
       <p className="callout callout--warning">
-        This secret is shown <strong>only once</strong>. PayMesh stores only a verifier and cannot show it again.
+        This secret is shown <strong>only once</strong>. PayMesh cannot show it again.
       </p>
       <div className="secret-box">
         <code className="mono" data-testid="secret-value">

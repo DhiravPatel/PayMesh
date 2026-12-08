@@ -21,6 +21,7 @@ import (
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Payment link states (IMPLEMENTATION_NOTES §8).
@@ -130,24 +131,25 @@ type LinkObject struct {
 	Active         bool              `json:"active"`
 	MaxUses        *int              `json:"max_uses"`
 	Uses           int               `json:"uses"`
+	UseCount       int               `json:"use_count"` // same as uses
 	CustomerNotify *NotifyInput      `json:"customer_notify"`
-	ExpiresAt      *time.Time        `json:"expires_at"`
+	ExpiresAt      *stamp.Time       `json:"expires_at"`
 	AllowedMethods []string          `json:"allowed_methods,omitempty"`
 	ReturnURL      string            `json:"return_url,omitempty"`
 	Metadata       map[string]string `json:"metadata"`
 	Livemode       bool              `json:"livemode"`
-	CreatedAt      time.Time         `json:"created_at"`
+	CreatedAt      stamp.Time        `json:"created_at"`
 }
 
 func (s *Service) renderLink(l *link) LinkObject {
 	st := l.effectiveStatus(s.now())
 	o := LinkObject{ID: l.ID, Object: "payment_link", URL: s.baseURL + "/pay/" + l.Token, Amount: l.Amount, Currency: l.Currency,
-		Description: l.Description, Status: st, Active: st == LinkActive, MaxUses: l.MaxUses, Uses: l.Uses,
+		Description: l.Description, Status: st, Active: st == LinkActive, MaxUses: l.MaxUses, Uses: l.Uses, UseCount: l.Uses,
 		CustomerNotify: l.NotifyMasked, AllowedMethods: l.AllowedMethods, ReturnURL: l.ReturnURL, Metadata: l.Metadata,
-		Livemode: l.Environment == "live", CreatedAt: ms(l.CreatedAt)}
+		Livemode: l.Environment == "live", CreatedAt: stamp.At(ms(l.CreatedAt))}
 	if l.ExpiresAt != nil {
 		t := ms(*l.ExpiresAt)
-		o.ExpiresAt = &t
+		o.ExpiresAt = stamp.Ptr(&t)
 	}
 	return o
 }

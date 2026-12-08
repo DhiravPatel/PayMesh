@@ -111,7 +111,7 @@
 <p>Approve the payment of {{$.Amount}} in your UPI app with your UPI PIN.</p>
 {{if .IntentURL}}<p><a class="pm-btn pm-btn-block" href="{{.IntentURL}}">Open UPI app</a></p>{{end}}
 {{if .AppLinks}}<ul class="pm-apps" aria-label="Open a specific UPI app">{{range .AppLinks}}<li><a class="pm-btn pm-btn-secondary" href="{{.URL}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
-{{if .Simulator}}<div class="pm-sim" role="note"><p><strong>Test mode:</strong> there is no real UPI app to approve in. Open the sandbox simulator to approve or decline this payment as the customer would.</p><p><a class="pm-btn pm-btn-secondary pm-btn-block" href="{{.Simulator}}">Open the sandbox simulator</a></p></div>{{end}}
+{{template "simulator" .}}
 {{if .QR}}<div class="pm-qr-box"><p>On a computer? Scan this code with any UPI app on your phone instead.</p>{{template "qr" .QR}}</div>{{end}}
 {{else if eq .Type "upi_qr"}}
 <ol class="pm-steps">
@@ -119,6 +119,7 @@
 <li>Scan the QR code below.</li>
 <li>Check the amount ({{$.Amount}}) and approve with your UPI PIN.</li>
 </ol>
+{{template "simulator" .}}
 {{if .QR}}{{template "qr" .QR}}{{else if .Payload}}<p>The QR code could not be displayed. Pay with this UPI link instead:</p><p class="pm-code">{{.Payload}}</p>{{end}}
 {{if .IntentURL}}<p><a class="pm-btn pm-btn-secondary" href="{{.IntentURL}}">Pay with a UPI app on this device</a></p>{{end}}
 {{else if eq .Type "upi_collect_pending"}}
@@ -147,6 +148,8 @@
 {{end}}
 {{template "statuscheck" .}}
 {{end}}
+
+{{define "simulator"}}{{if .Simulator}}<div class="pm-sim" role="note"><p><strong>Test mode:</strong> there is no real UPI app to approve in. Open the sandbox simulator to approve or decline this payment as the customer would.</p><p><a class="pm-btn pm-btn-secondary pm-btn-block" href="{{.Simulator}}">Open the sandbox simulator</a></p></div>{{end}}{{end}}
 
 {{define "qr"}}<figure class="pm-qr"><svg class="pm-qr-svg" viewBox="0 0 {{.Size}} {{.Size}}" width="240" height="240" role="img" aria-label="{{.Label}}" focusable="false" shape-rendering="crispEdges"><rect width="{{.Size}}" height="{{.Size}}" fill="#ffffff"/><path d="{{.Path}}" fill="#000000"/></svg><figcaption class="pm-help">{{.Caption}}</figcaption></figure>{{end}}
 

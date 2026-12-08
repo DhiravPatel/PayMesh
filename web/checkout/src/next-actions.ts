@@ -34,6 +34,8 @@ export interface ActionContext {
   submitOtp(otp: string): Promise<void>;
   /** Request OTP resend (await_otp). */
   resendOtp(): Promise<void>;
+  /** PayMesh base URL, in test mode only: links UPI payments of the sandbox to its simulator. */
+  simulatorBase?: string;
 }
 
 export const NEXT_ACTION_TYPES = [
@@ -96,6 +98,21 @@ function timer(ctx: ActionContext, expiresAt: string | undefined, onExpire?: () 
   return el;
 }
 
+/**
+ * Test mode: no real UPI app can approve a sandbox payment, so link to the simulator page. The
+ * sandbox names its payment in the UPI payload (tr). It opens in a new tab and this page polls on.
+ */
+function simulator(section: HTMLElement, upiUrl: string | undefined, ctx: ActionContext): void {
+  const m = /[?&]tr=(sbx_pay_[0-9a-f]{8,64})(?:&|$)/.exec(upiUrl || "");
+  const base = safeUrl(ctx.simulatorBase, HTTP_SCHEMES);
+  if (!m || !base) return;
+  const href = base.replace(/\/+$/, "") + "/sandbox/upi/" + m[1];
+  section.appendChild(h("p", { class: "pm-help" }, ctx.t("simulatorHelp")));
+  section.appendChild(
+    h("div", { class: "pm-actions" }, h("a", { class: "pm-btn pm-btn-secondary", href, target: "_blank", rel: "noopener" }, ctx.t("openSimulator"))),
+  );
+}
+
 function qrBlock(payload: string, ctx: ActionContext): HTMLElement {
   const wrap = h("div", { class: "pm-qr-wrap" });
   try {
@@ -156,6 +173,7 @@ function upiIntent(section: HTMLElement, f: Record<string, unknown>, ctx: Action
     }
   }
   if (actions.firstChild) section.appendChild(actions);
+  simulator(section, intentUrl || undefined, ctx);
   const tm = timer(ctx, str(f.expires_at));
   if (tm) section.appendChild(tm);
 }
@@ -171,6 +189,7 @@ function upiQr(section: HTMLElement, f: Record<string, unknown>, ctx: ActionCont
     const img = safeUrl(f.qr_image_url, ["https"]);
     if (img) section.appendChild(h("img", { class: "pm-qr", src: img, alt: t("qrLabel") }));
   }
+  simulator(section, payload, ctx);
   const tm = timer(ctx, str(f.expires_at));
   if (tm) section.appendChild(tm);
 }

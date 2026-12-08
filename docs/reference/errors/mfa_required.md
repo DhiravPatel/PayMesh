@@ -29,7 +29,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
     "details": { "mfa_methods": ["totp", "recovery_code"] },
-    "doc_url": "https://docs.paymesh.example/errors#mfa_required"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/mfa_required"
   }
 }
 ```

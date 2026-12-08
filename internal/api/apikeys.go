@@ -109,8 +109,8 @@ func renderKey(k *auth.APIKey, now time.Time) apiKeyOut {
 	}
 	out := apiKeyOut{ID: k.ID, Object: "api_key", Name: k.Name, Kind: k.Kind, Environment: k.Environment,
 		Livemode: k.Environment == "live", Status: status, Scopes: k.Scopes, IPAllowlist: k.IPAllowlist, Prefix: prefix,
-		Display: k.Display, Secret: k.Secret, ExpiresAt: tptr(k.ExpiresAt), LastUsedAt: tptr(k.LastUsedAt),
-		RevokedAt: tptr(k.RevokedAt), CreatedBy: k.CreatedBy, CreatedAt: Time(k.CreatedAt), DailyRefundLimit: k.DailyRefundLimit}
+		Display: k.Display, Secret: k.Secret, ExpiresAt: tptr(k.ExpiresAt.Std()), LastUsedAt: tptr(k.LastUsedAt.Std()),
+		RevokedAt: tptr(k.RevokedAt.Std()), CreatedBy: k.CreatedBy, CreatedAt: Time(k.CreatedAt.Time), DailyRefundLimit: k.DailyRefundLimit}
 	if out.Scopes == nil {
 		out.Scopes = []string{}
 	}

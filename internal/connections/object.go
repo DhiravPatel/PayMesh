@@ -9,6 +9,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Object is the provider_connection API object (IMPLEMENTATION_NOTES §6). It never contains
@@ -31,15 +32,15 @@ type Object struct {
 	AllowExperimental     bool                                   `json:"allow_experimental"`
 	CredentialFingerprint string                                 `json:"credential_fingerprint"`
 	// CredentialFields lists the configured credential names (never values).
-	CredentialFields  []string   `json:"credential_fields"`
-	CredentialsStatus string     `json:"credentials_status"`
-	WebhookURL        string     `json:"webhook_url"`
-	Adapter           AdapterRef `json:"adapter"`
-	ConfigVersion     int        `json:"config_version"`
-	DisabledAt        *time.Time `json:"disabled_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
-	Livemode          bool       `json:"livemode"`
+	CredentialFields  []string    `json:"credential_fields"`
+	CredentialsStatus string      `json:"credentials_status"`
+	WebhookURL        string      `json:"webhook_url"`
+	Adapter           AdapterRef  `json:"adapter"`
+	ConfigVersion     int         `json:"config_version"`
+	DisabledAt        *stamp.Time `json:"disabled_at,omitempty"`
+	CreatedAt         stamp.Time  `json:"created_at"`
+	UpdatedAt         stamp.Time  `json:"updated_at"`
+	Livemode          bool        `json:"livemode"`
 }
 
 // AdapterRef identifies the adapter behind a connection.
@@ -56,7 +57,7 @@ func (s *Service) render(c *registry.Conn, fields []string) Object {
 		Limits: c.Limits, Fees: c.Fees, Settings: c.Settings, Maintenance: c.Maintenance, RoutingOrder: c.RoutingOrder,
 		AllowExperimental: c.AllowExperimental, CredentialFingerprint: c.CredentialFingerprint, CredentialFields: fields,
 		CredentialsStatus: c.CredentialsStatus, WebhookURL: s.reg.NotifyURL(c), Adapter: AdapterRef{Code: c.AdapterCode},
-		ConfigVersion: c.ConfigVersion, DisabledAt: utc(c.DisabledAt), CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
+		ConfigVersion: c.ConfigVersion, DisabledAt: stamp.Ptr(utc(c.DisabledAt)), CreatedAt: stamp.At(c.CreatedAt.UTC()), UpdatedAt: stamp.At(c.UpdatedAt.UTC()),
 		Livemode: c.Environment == sdk.EnvLive}
 	for m, flows := range c.EnabledMethods {
 		o.EnabledMethods = append(o.EnabledMethods, string(m))

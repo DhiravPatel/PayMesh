@@ -157,6 +157,9 @@ services:
       - paymesh-data:/var/lib/paymesh
     ports:
       - "${PAYMESH_BIND:-127.0.0.1}:${PAYMESH_PORT:-8080}:8080"
+    # `paymesh listen` in this container reaches your app on the host (Docker Desktop has the name already).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy

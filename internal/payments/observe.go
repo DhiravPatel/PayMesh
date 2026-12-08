@@ -263,14 +263,22 @@ func (e *Engine) observePayment(ctx context.Context, conn *registry.Conn, o sdk.
 	})
 }
 
+// AttemptsByReference selects the id and tenant_id of the attempts of connection $1 that match the
+// attempt id $2, our reference $3, the provider's payment id $4 or its order id $5; empty
+// parameters match nothing. It looks each one up in its own index. The sub-select hides the
+// connection from the planner, which takes a connection that is newer than its statistics for an
+// empty one, and would then read all of the connection's attempts for every provider event.
+const AttemptsByReference = `SELECT id, tenant_id FROM payment_attempts WHERE id=$2 AND connection_id=(SELECT $1::text)
+	UNION SELECT id, tenant_id FROM payment_attempts WHERE connection_id=(SELECT $1::text) AND provider_reference=$3 AND $3 <> ''
+	UNION SELECT id, tenant_id FROM payment_attempts WHERE connection_id=(SELECT $1::text) AND provider_payment_id=$4 AND $4 <> ''
+	UNION SELECT id, tenant_id FROM payment_attempts WHERE connection_id=(SELECT $1::text) AND provider_order_id=$5 AND $5 <> ''`
+
 // matchAttempts finds the attempts a provider reference set identifies on one connection.
 func matchAttempts(ctx context.Context, tx db.Tx, s db.Scope, connID string, ref sdk.PaymentRef) ([]string, error) {
 	if ref.AttemptID == "" && ref.ProviderReference == "" && ref.ProviderPaymentID == "" && ref.ProviderOrderID == "" {
 		return nil, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT DISTINCT id FROM payment_attempts WHERE connection_id=$1 AND (
-		($2 <> '' AND id=$2) OR ($3 <> '' AND provider_reference=$3) OR ($4 <> '' AND provider_payment_id=$4) OR
-		($5 <> '' AND provider_order_id=$5)) AND tenant_id=$6 LIMIT 5`, connID, ref.AttemptID, ref.ProviderReference, ref.ProviderPaymentID,
+	rows, err := tx.Query(ctx, `SELECT id FROM (`+AttemptsByReference+`) a WHERE tenant_id=$6 LIMIT 5`, connID, ref.AttemptID, ref.ProviderReference, ref.ProviderPaymentID,
 		ref.ProviderOrderID, s.TenantID)
 	if err != nil {
 		return nil, err
@@ -306,8 +314,11 @@ func (e *Engine) observeRefund(ctx context.Context, conn *registry.Conn, o sdk.O
 	var refundID string
 	var attempts []string
 	err := e.DB.TenantRead(ctx, s, func(tx db.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT id FROM refunds WHERE connection_id=$1 AND (($2 <> '' AND id=$2) OR
-			($3 <> '' AND provider_reference=$3) OR ($4 <> '' AND provider_refund_id=$4)) AND tenant_id=$5 ORDER BY created_at LIMIT 1`,
+		err := tx.QueryRow(ctx, `SELECT id FROM ( -- as AttemptsByReference
+				SELECT id, tenant_id, created_at FROM refunds WHERE id=$2 AND connection_id=(SELECT $1::text)
+				UNION ALL SELECT id, tenant_id, created_at FROM refunds WHERE connection_id=(SELECT $1::text) AND provider_reference=$3 AND $3 <> ''
+				UNION ALL SELECT id, tenant_id, created_at FROM refunds WHERE connection_id=(SELECT $1::text) AND provider_refund_id=$4 AND $4 <> ''
+			) r WHERE tenant_id=$5 ORDER BY created_at LIMIT 1`,
 			conn.ID, ref.RefundID, ref.ProviderReference, ref.ProviderRefundID, s.TenantID).Scan(&refundID)
 		if err != nil && !errors.Is(db.NotFound(err), db.ErrNotFound) {
 			return err
@@ -447,7 +458,11 @@ func (e *Engine) Return(ctx context.Context, attemptID string) (string, error) {
 		hint = "requires_customer_action"
 	}
 	hosted := e.BaseURL + "/checkout/pay/" + p.ID + "?token=" + url.QueryEscape(e.PageToken(p.ID))
-	if p.ReturnURL == "" || p.CheckoutSessionID != "" {
+	target := p.ReturnURL
+	if p.cancelledByCustomer() && p.CancelURL != "" {
+		target = p.CancelURL
+	}
+	if target == "" || p.CheckoutSessionID != "" {
 		// Hosted page (or checkout session): it shows the status and continues the flow.
 		return hosted, nil
 	}
@@ -458,8 +473,11 @@ func (e *Engine) Return(ctx context.Context, attemptID string) (string, error) {
 		e.Log.Warn("cannot check the return domain; showing the hosted page", "payment_id", p.ID, "error", err)
 		return hosted, nil
 	}
-	u, err := url.Parse(p.ReturnURL)
-	if err != nil || CheckReturnDomain(t, p.ReturnURL, s.Environment) != nil {
+	if target == p.CancelURL && p.ReturnURL != "" && CheckReturnDomain(t, target, s.Environment) != nil {
+		target = p.ReturnURL
+	}
+	u, err := url.Parse(target)
+	if err != nil || CheckReturnDomain(t, target, s.Environment) != nil {
 		return hosted, nil
 	}
 	q := u.Query()
@@ -706,7 +724,8 @@ func (e *Engine) ExpirePayment(ctx context.Context, s db.Scope, id string) error
 }
 
 func setNextExpiry(ctx context.Context, tx db.Tx, p *Payment, next *time.Time) error {
-	_, err := tx.Exec(ctx, `UPDATE payments SET next_expiry_check_at=$2 WHERE id=$1 AND tenant_id=$3`, p.ID, next, p.TenantID)
+	_, err := tx.Exec(ctx, `UPDATE payments SET next_expiry_check_at=$2 WHERE id=$1 AND tenant_id=$3 AND created_at BETWEEN $4 AND $5`,
+		p.ID, next, p.TenantID, p.CreatedAt.Add(-time.Second), p.CreatedAt.Add(time.Second))
 	return err
 }
 

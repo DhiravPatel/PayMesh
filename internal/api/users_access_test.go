@@ -131,7 +131,7 @@ func TestTestKeysCannotManageUsersOrTenant(t *testing.T) {
 // another tenant's user without that user's consent (D-2).
 func TestInviteExistingAccountRevealsNothingAndWaitsForConsent(t *testing.T) {
 	it := newITest(t)
-	tenantB := testdb.SeedTenant(t, it.d, "ten_inv_other")
+	tenantB := testdb.SeedTenant(t, it.d, "ten_invother")
 	const cfoPW = "correct-horse-battery-1"
 	var cfoID string
 	if err := it.d.System(it.ctx, func(tx db.Tx) error {

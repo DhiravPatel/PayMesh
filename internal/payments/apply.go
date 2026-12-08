@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
@@ -94,10 +95,9 @@ func (e *Engine) recordObservation(ctx context.Context, tx db.Tx, a *Attempt, in
 	if state == "" {
 		state = in.Obs.State
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO attempt_observations (tenant_id, environment, attempt_id, source, state, applied, reason,
+	return db.Later(ctx, tx, `INSERT INTO attempt_observations (tenant_id, environment, attempt_id, source, state, applied, reason,
 		provider_status_raw, failure_code, observed_at) VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9,''),$10)`,
 		a.TenantID, a.Environment, a.ID, string(in.Source), string(state), applied, reason, truncate(in.Obs.ProviderStatusRaw, 200), fc, obsAt)
-	return err
 }
 
 // mergeObservation copies provider facts onto the attempt (never erasing known values).
@@ -151,6 +151,34 @@ func mergeObservation(a *Attempt, o sdk.PaymentObservation) {
 		a.NextAction = o.NextAction
 		a.ReachedCustomer = true
 	}
+}
+
+// wantsToken reports whether the attempt paid a payment that asked to save its method
+// (setup_future_usage) and none was saved yet. A payment made with a saved method already has
+// its token.
+func wantsToken(p *Payment, a *Attempt) bool {
+	return p.SetupFutureUsage != "" && p.CustomerID != "" && p.TokenID == "" && !a.DuplicateCapture &&
+		(a.Status == sdk.AttemptSucceeded || a.Status == sdk.AttemptAuthorized)
+}
+
+// saveMethod stores the token a provider returned for setup_future_usage as a saved method of
+// the customer (04 §4.6), once per payment, and links the payment to it. The caller saves p. A
+// customer that is erased, or being erased right now, gets none.
+func (e *Engine) saveMethod(ctx context.Context, tx db.Tx, p *Payment, a *Attempt, o sdk.PaymentObservation) (bool, error) {
+	if o.SavedMethodToken == nil || o.SavedMethodToken.Token == "" || !wantsToken(p, a) {
+		return false, nil
+	}
+	var live bool
+	err := tx.QueryRow(ctx, `SELECT anonymised_at IS NULL FROM customers WHERE id=$1 AND tenant_id=$2 AND environment=$3 FOR KEY SHARE SKIP LOCKED`,
+		p.CustomerID, p.TenantID, p.Environment).Scan(&live)
+	if errors.Is(db.NotFound(err), db.ErrNotFound) || (err == nil && !live) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p.TokenID, err = e.Customers.SaveToken(ctx, tx, p.Scope(), p.CustomerID, a.ConnectionID, p.MethodType(), o.SavedMethodToken)
+	return err == nil, err
 }
 
 // keepProviderIDs clears from o the provider identifiers the attempt already has, so that
@@ -307,6 +335,11 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 			if err := saveAttempt(ctx, tx, a); err != nil {
 				return out, err
 			}
+			if saved, err := e.saveMethod(ctx, tx, p, a, in.Obs); err != nil {
+				return out, err
+			} else if saved {
+				return out, savePayment(ctx, tx, p)
+			}
 			if a.Status == sdk.AttemptRequiresAction && a.ID == p.CurrentAttemptID && in.Obs.NextAction != nil && before == nil &&
 				p.Status == sm.PaymentRequiresCustomerAction {
 				c := newChange(p)
@@ -398,6 +431,14 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 	}
 	if err := settleModifications(ctx, tx, a, now); err != nil {
 		return out, err
+	}
+	if saved, err := e.saveMethod(ctx, tx, p, a, in.Obs); err != nil {
+		return out, err
+	} else if !saved && in.Source == sdk.SourceWebhook && wantsToken(p, a) {
+		// Webhooks carry no token: fetch it with a status inquiry.
+		if err := enqueueInquiry(ctx, tx, a); err != nil {
+			return out, err
+		}
 	}
 
 	c := newChange(p)

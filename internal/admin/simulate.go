@@ -18,6 +18,7 @@ import (
 	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/policies"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/tenant"
 )
 
@@ -136,11 +137,11 @@ type SimulatedDecision struct {
 	Object    string `json:"object"`
 	Simulated bool   `json:"simulated"`
 	routing.Decision
-	Selected     string    `json:"selected_connection_id,omitempty"`
-	EvaluatedAt  time.Time `json:"evaluated_at"`
-	EvaluationMS float64   `json:"evaluation_ms"`
-	Explanation  []string  `json:"explanation"`
-	Livemode     bool      `json:"livemode"`
+	Selected     string     `json:"selected_connection_id,omitempty"`
+	EvaluatedAt  stamp.Time `json:"evaluated_at"`
+	EvaluationMS float64    `json:"evaluation_ms"`
+	Explanation  []string   `json:"explanation"`
+	Livemode     bool       `json:"livemode"`
 }
 
 // simulateRouting evaluates routing for a sample payment exactly as payment creation would,
@@ -184,7 +185,7 @@ func (s *Service) simulateRouting(w http.ResponseWriter, r *http.Request) error 
 		// Personal-field results stay out of the response like they stay out of stored
 		// decisions (REQ-RTE-003): the caller supplied the values and knows them.
 		out.ConditionResults = nil
-		out.EvaluatedAt, out.EvaluationMS = s.now(), float64(time.Since(start).Microseconds())/1000
+		out.EvaluatedAt, out.EvaluationMS = stamp.At(s.now()), float64(time.Since(start).Microseconds())/1000
 		return nil
 	})
 	if err != nil {
@@ -244,7 +245,7 @@ func (s *Service) snapshot(ctx context.Context, tx db.Tx, sc db.Scope, rc routin
 	for _, c := range conns {
 		known[c.ID] = true
 	}
-	snap := routing.Snapshot{Connections: s.reg.RoutingInfo(ctx, conns), Counters: map[string]routing.Counter{},
+	snap := routing.Snapshot{Connections: s.reg.RoutingInfo(ctx, conns),
 		Enterprise: s.isEnterprise()}
 	if s.mon != nil {
 		h, st := s.mon.RoutingSnapshot()
@@ -260,28 +261,13 @@ func (s *Service) snapshot(ctx context.Context, tx db.Tx, sc db.Scope, rc routin
 			}
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT connection_id, count, amount FROM routing_counters WHERE tenant_id=$1 AND environment=$2 AND day=$3`,
-		sc.TenantID, sc.Environment, rc.Now.Format("2006-01-02"))
-	if err != nil {
+	if snap.Counters, err = payments.RoutingCounters(ctx, tx, sc, rc.Now); err != nil {
 		return snap, err
 	}
-	for rows.Next() {
-		var id string
-		var c routing.Counter
-		if err := rows.Scan(&id, &c.Count, &c.Amount); err != nil {
-			rows.Close()
-			return snap, err
-		}
-		snap.Counters[id] = c
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return snap, err
-	}
-	if pol != nil && pol.Defaults.StickyBy == "customer.id" && rc.CustomerID != "" {
-		err := tx.QueryRow(ctx, `SELECT connection_id FROM sticky_routes WHERE tenant_id=$1 AND environment=$2 AND customer_id=$3
+	if ttl := pol.MaxStickyTTL(); ttl > 0 && rc.CustomerID != "" {
+		err := tx.QueryRow(ctx, `SELECT connection_id, updated_at FROM sticky_routes WHERE tenant_id=$1 AND environment=$2 AND customer_id=$3
 			AND method_type=$4 AND updated_at > $5`, sc.TenantID, sc.Environment, rc.CustomerID, string(rc.MethodType),
-			rc.Now.Add(-pol.StickyTTL())).Scan(&snap.StickyConnection)
+			rc.Now.Add(-ttl)).Scan(&snap.StickyConnection, &snap.StickyAt)
 		if err != nil && !errors.Is(db.NotFound(err), db.ErrNotFound) {
 			return snap, err
 		}

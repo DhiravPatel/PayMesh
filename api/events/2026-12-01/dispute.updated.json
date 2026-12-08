@@ -168,6 +168,48 @@
         "livemode": {
           "type": "boolean",
           "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "evidence_submitted_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "closed_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "file_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "evidence": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "handled_externally": {
+              "type": "boolean",
+              "description": "The provider has no evidence API: send the evidence in the provider's dashboard."
+            },
+            "submitted_by": {
+              "type": "string"
+            },
+            "accepted_by": {
+              "type": "string"
+            },
+            "submission_pending_since": {
+              "type": "string",
+              "format": "date-time",
+              "description": "The provider has not confirmed the submission yet."
+            }
+          }
         }
       }
     },

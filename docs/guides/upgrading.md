@@ -29,9 +29,10 @@
 ## Migrations that build indexes
 
 A migration that builds an index blocks writes to that table until it finishes: well under a second
-on small tables, possibly minutes with tens of millions of payments. Migration 0018 builds indexes
-on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens` and
-`reconciliation_items`. On a large installation, either upgrade in a quiet period or build them
+on small tables, possibly minutes with tens of millions of payments. Migration 0021 builds indexes
+on `webhook_deliveries`, `payment_attempts` and `routing_decisions` (about 15 seconds with a million
+payments), migration 0018 on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens`
+and `reconciliation_items`. On a large installation, either upgrade in a quiet period or build them
 beforehand, as the table owner, with `psql` (not inside a transaction). Payments continue meanwhile:
 
 ```sql
@@ -43,14 +44,23 @@ CREATE INDEX CONCURRENTLY payment_method_tokens_customer ON payment_method_token
 CREATE INDEX CONCURRENTLY reconciliation_items_open_object ON reconciliation_items (tenant_id, environment, paymesh_object_id)
   WHERE status = 'open' AND paymesh_object_id IS NOT NULL;
 
--- payments is partitioned: build each partition's index first.
+-- Migration 0021.
+CREATE INDEX CONCURRENTLY webhook_deliveries_endpoint_due ON webhook_deliveries (endpoint_id, next_attempt_at, id)
+  WHERE status IN ('pending', 'failed');
+CREATE INDEX CONCURRENTLY webhook_deliveries_open ON webhook_deliveries (tenant_id, environment, status) WHERE status <> 'succeeded';
+CREATE INDEX CONCURRENTLY payment_attempts_utr ON payment_attempts (tenant_id, utr) WHERE utr IS NOT NULL;
+CREATE INDEX CONCURRENTLY payment_attempts_rrn ON payment_attempts (tenant_id, rrn) WHERE rrn IS NOT NULL;
+CREATE INDEX CONCURRENTLY payment_attempts_arn ON payment_attempts (tenant_id, arn) WHERE arn IS NOT NULL;
+CREATE INDEX CONCURRENTLY routing_decisions_list ON routing_decisions (tenant_id, environment, created_at DESC, id DESC);
+
+-- Migration 0018 again: payments is partitioned, so build each partition's index first.
 SELECT format('CREATE INDEX CONCURRENTLY %I ON %s (tenant_id, environment, token_id) WHERE token_id IS NOT NULL',
   inhrelid::regclass || '_token', inhrelid::regclass) FROM pg_inherits WHERE inhparent = 'payments'::regclass \gexec
 SELECT format('CREATE INDEX CONCURRENTLY %I ON %s (tenant_id, environment, created_at, id) WHERE customer_id IS NULL AND guest_erased_at IS NULL',
   inhrelid::regclass || '_guest', inhrelid::regclass) FROM pg_inherits WHERE inhparent = 'payments'::regclass \gexec
 ```
 
-The migration then skips the first four and adopts the partition indexes, which takes moments. If a
+The migrations then skip these and adopt the partition indexes, which takes moments. If a
 `CONCURRENTLY` build fails, drop the invalid index it leaves before you repeat it.
 
 ## Upgrade procedure

@@ -295,7 +295,7 @@ export interface PaymentMethod {
   bnpl?: { provider?: string };
   bank_transfer?: { kind?: string };
   /** Provider-reported, masked method details. */
-  details?: Record<string, unknown>;
+  details?: { card?: { brand?: string; last4?: string }; [key: string]: unknown };
 }
 
 export interface NextAction {
@@ -1067,8 +1067,6 @@ export interface RequestLog {
   actor?: string;
   duration_ms?: number;
   ip?: string;
-  request_body?: unknown;
-  response_body?: unknown;
   created_at: Timestamp;
 }
 

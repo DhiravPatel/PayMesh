@@ -18,6 +18,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/idempotency"
@@ -158,6 +159,7 @@ const idemRetention = 30 * 24 * time.Hour
 func newPlanEnv(t *testing.T) *planEnv {
 	t.Helper()
 	d := testdb.New(t)
+	contract.Events(t, d)
 	ctx := context.Background()
 	pe := &planEnv{itest: &itest{t: t, ctx: ctx, d: d}, logs: &lockedBuffer{}}
 	it := pe.itest

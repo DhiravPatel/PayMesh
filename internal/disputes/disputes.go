@@ -18,6 +18,7 @@ import (
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 )
 
@@ -94,25 +95,25 @@ func (s *Service) now() time.Time {
 
 // Dispute is the dispute API object (IMPLEMENTATION_NOTES §6).
 type Dispute struct {
-	ID                  string     `json:"id"`
-	Object              string     `json:"object"`
-	PaymentID           string     `json:"payment_id"`
-	AttemptID           string     `json:"attempt_id"`
-	ConnectionID        string     `json:"connection_id"`
-	Provider            string     `json:"provider"`
-	ProviderDisputeID   string     `json:"provider_dispute_id"`
-	Amount              int64      `json:"amount"`
-	Currency            string     `json:"currency"`
-	Reason              string     `json:"reason"`
-	NetworkReasonCode   string     `json:"network_reason_code,omitempty"`
-	Status              string     `json:"status"`
-	EvidenceDueBy       *time.Time `json:"evidence_due_by,omitempty"`
-	EvidenceSubmittedAt *time.Time `json:"evidence_submitted_at,omitempty"`
-	Evidence            *Evidence  `json:"evidence,omitempty"`
-	ClosedAt            *time.Time `json:"closed_at,omitempty"`
-	Livemode            bool       `json:"livemode"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	ID                  string      `json:"id"`
+	Object              string      `json:"object"`
+	PaymentID           string      `json:"payment_id"`
+	AttemptID           string      `json:"attempt_id"`
+	ConnectionID        string      `json:"connection_id"`
+	Provider            string      `json:"provider"`
+	ProviderDisputeID   string      `json:"provider_dispute_id"`
+	Amount              int64       `json:"amount"`
+	Currency            string      `json:"currency"`
+	Reason              string      `json:"reason"`
+	NetworkReasonCode   string      `json:"network_reason_code,omitempty"`
+	Status              string      `json:"status"`
+	EvidenceDueBy       *stamp.Time `json:"evidence_due_by,omitempty"`
+	EvidenceSubmittedAt *stamp.Time `json:"evidence_submitted_at,omitempty"`
+	Evidence            *Evidence   `json:"evidence,omitempty"`
+	ClosedAt            *stamp.Time `json:"closed_at,omitempty"`
+	Livemode            bool        `json:"livemode"`
+	CreatedAt           stamp.Time  `json:"created_at"`
+	UpdatedAt           stamp.Time  `json:"updated_at"`
 
 	version     int
 	environment string
@@ -178,13 +179,13 @@ func scan(row pgx.Row) (*Dispute, error) {
 			return nil, fmt.Errorf("dispute %s evidence: %w", d.ID, err)
 		}
 	}
-	for _, t := range []**time.Time{&d.EvidenceDueBy, &d.EvidenceSubmittedAt, &d.ClosedAt} {
+	for _, t := range []**stamp.Time{&d.EvidenceDueBy, &d.EvidenceSubmittedAt, &d.ClosedAt} {
 		if *t != nil {
-			u := (*t).UTC()
+			u := stamp.At((*t).UTC())
 			*t = &u
 		}
 	}
-	d.CreatedAt, d.UpdatedAt = d.CreatedAt.UTC(), d.UpdatedAt.UTC()
+	d.CreatedAt, d.UpdatedAt = stamp.At(d.CreatedAt.UTC()), stamp.At(d.UpdatedAt.UTC())
 	return d, nil
 }
 
@@ -264,9 +265,13 @@ func matchAttempt(ctx context.Context, tx db.Tx, sc db.Scope, connID string, ref
 	if ref.AttemptID == "" && ref.ProviderReference == "" && ref.ProviderPaymentID == "" && ref.ProviderOrderID == "" {
 		return nil, ErrUnmatched
 	}
-	rows, err := tx.Query(ctx, `SELECT id, payment_id, status, currency, amount, amount_captured FROM payment_attempts WHERE connection_id=$1 AND (
-		($2 <> '' AND id=$2) OR ($3 <> '' AND provider_reference=$3) OR ($4 <> '' AND provider_payment_id=$4) OR
-		($5 <> '' AND provider_order_id=$5)) AND tenant_id=$6 AND environment=$7 ORDER BY id LIMIT 5`,
+	// One lookup per index: see payments.AttemptsByReference.
+	rows, err := tx.Query(ctx, `SELECT id, payment_id, status, currency, amount, amount_captured FROM payment_attempts WHERE id IN (
+			SELECT id FROM payment_attempts WHERE id=$2 AND connection_id=(SELECT $1::text)
+			UNION SELECT id FROM payment_attempts WHERE connection_id=(SELECT $1::text) AND provider_reference=$3 AND $3 <> ''
+			UNION SELECT id FROM payment_attempts WHERE connection_id=(SELECT $1::text) AND provider_payment_id=$4 AND $4 <> ''
+			UNION SELECT id FROM payment_attempts WHERE connection_id=(SELECT $1::text) AND provider_order_id=$5 AND $5 <> '')
+		AND tenant_id=$6 AND environment=$7 ORDER BY id LIMIT 5`,
 		connID, ref.AttemptID, ref.ProviderReference, ref.ProviderPaymentID, ref.ProviderOrderID, sc.TenantID, sc.Environment)
 	if err != nil {
 		return nil, err
@@ -378,9 +383,9 @@ func (s *Service) update(ctx context.Context, tx db.Tx, conn *registry.Conn, d *
 		if obs.Amount.Amount > 0 && obs.Amount.Amount != d.Amount {
 			prev["amount"], next.Amount = d.Amount, obs.Amount.Amount
 		}
-		if !obs.EvidenceDueBy.IsZero() && (d.EvidenceDueBy == nil || !obs.EvidenceDueBy.Equal(*d.EvidenceDueBy)) {
+		if !obs.EvidenceDueBy.IsZero() && (d.EvidenceDueBy == nil || !obs.EvidenceDueBy.Equal(d.EvidenceDueBy.Time)) {
 			t := obs.EvidenceDueBy.UTC()
-			prev["evidence_due_by"], next.EvidenceDueBy = d.EvidenceDueBy, &t
+			prev["evidence_due_by"], next.EvidenceDueBy = d.EvidenceDueBy, stamp.Ptr(&t)
 		}
 		if obs.NetworkReasonCode != "" && obs.NetworkReasonCode != d.NetworkReasonCode {
 			prev["network_reason_code"], next.NetworkReasonCode = d.NetworkReasonCode, obs.NetworkReasonCode
@@ -401,7 +406,7 @@ func (s *Service) save(ctx context.Context, tx db.Tx, conn *registry.Conn, old, 
 	now := s.now()
 	closing := !sm.DisputeClosed(sdk.DisputeStatus(old.Status)) && sm.DisputeClosed(sdk.DisputeStatus(next.Status))
 	if closing {
-		next.ClosedAt = &now
+		next.ClosedAt = stamp.Ptr(&now)
 	}
 	var ev []byte
 	if next.Evidence != nil {
@@ -415,7 +420,7 @@ func (s *Service) save(ctx context.Context, tx db.Tx, conn *registry.Conn, old, 
 	if err != nil {
 		return err
 	}
-	next.UpdatedAt = next.UpdatedAt.UTC()
+	next.UpdatedAt = stamp.At(next.UpdatedAt.UTC())
 	typ := EventUpdated
 	if closing {
 		typ = EventClosed
@@ -467,12 +472,12 @@ func (s *Service) schedule(ctx context.Context, tx db.Tx, conn *registry.Conn, d
 			immediate = days
 			continue
 		}
-		if err := s.enqueueReminder(ctx, tx, sc, d.ID, days, due, at); err != nil {
+		if err := s.enqueueReminder(ctx, tx, sc, d.ID, days, due.Time, at); err != nil {
 			return err
 		}
 	}
 	if immediate > 0 {
-		return s.enqueueReminder(ctx, tx, sc, d.ID, immediate, due, now)
+		return s.enqueueReminder(ctx, tx, sc, d.ID, immediate, due.Time, now)
 	}
 	return nil
 }

@@ -131,12 +131,12 @@
         },
         "url": {
           "type": "string",
-          "description": "Hosted checkout page.",
+          "description": "Hosted checkout page. In the create response it carries `client_secret` in its query; elsewhere, and in idempotent replays of the create, it does not.",
           "format": "uri"
         },
         "client_secret": {
           "type": "string",
-          "description": "Returned only in the create response. Give it to the browser; scoped to this session.",
+          "description": "Returned only in the create response, never in an idempotent replay of it (PayMesh keeps only a hash). Give it to the browser; scoped to this session. A server that lost the response creates a new session.",
           "pattern": "^cs_[0-9A-Za-z]+_secret_[0-9A-Za-z]+$"
         },
         "payment_id": {
@@ -145,7 +145,7 @@
         },
         "return_url": {
           "type": "string",
-          "format": "uri"
+          "description": "An https URL. Empty for a session that a payment link without a `return_url` opened."
         },
         "ui": {
           "$ref": "#/$defs/CheckoutUi"
@@ -166,6 +166,18 @@
         "livemode": {
           "type": "boolean",
           "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "payment_link_id": {
+          "type": "string",
+          "pattern": "^plink_[0-9A-Za-z]+$"
+        },
+        "description": {
+          "type": "string"
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
         }
       }
     },

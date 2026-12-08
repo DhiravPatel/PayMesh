@@ -17,6 +17,7 @@ import (
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/testdb"
@@ -267,7 +268,7 @@ func TestUploadHandler(t *testing.T) {
 		req.Header.Set("Content-Type", ct)
 		req = req.WithContext(httpx.WithPrincipal(req.Context(), p))
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
+		contract.Handler(t, mux).ServeHTTP(rec, req)
 		var m map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &m)
 		return rec, m

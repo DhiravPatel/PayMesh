@@ -267,6 +267,8 @@ describe('Payments explorer', () => {
     mockFetch({ ...base, 'GET /v1/payments': { body: EMPTY_LIST } });
     renderApp('/payments');
     expect(await screen.findByText('No payments yet')).toBeInTheDocument();
+    // It says how to make one, with an order ID that is new on every run.
+    expect(screen.getByText(/curl -X POST .*\/v1\/payments/)).toHaveTextContent(`"order_id":"order_'$(date +%s)'"`);
   });
 });
 

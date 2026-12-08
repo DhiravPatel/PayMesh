@@ -119,7 +119,7 @@ func (s *Service) checkURL(ctx context.Context, raw, environment string) (string
 	}
 	if err := s.guard.checkResolvable(ctx, u); err != nil {
 		if errors.Is(err, ErrBlockedAddress) {
-			return "", apierr.Param("webhook_endpoint_invalid", "url", "url resolves to a private or reserved address")
+			return "", apierr.Param("webhook_endpoint_invalid", "url", "url resolves to a private or reserved address (for an app on your own machine use 'paymesh listen', or set PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true on the server)")
 		}
 		return "", apierr.Param("webhook_endpoint_invalid", "url", "url host could not be resolved")
 	}

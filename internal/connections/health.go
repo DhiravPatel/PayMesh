@@ -3,7 +3,7 @@ package connections
 import (
 	"context"
 	"net/http"
-	"time"
+	"unicode/utf8"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
@@ -14,6 +14,7 @@ import (
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // HealthObject is the connection health shape (IMPLEMENTATION_NOTES §6). It reflects this
@@ -29,10 +30,10 @@ type HealthMethod struct {
 	Method    sdk.MethodType `json:"method"`
 	State     string         `json:"state"`
 	Override  string         `json:"override,omitempty"`
-	OpenedAt  *time.Time     `json:"opened_at,omitempty"`
-	OpenUntil *time.Time     `json:"open_until,omitempty"`
+	OpenedAt  *stamp.Time    `json:"opened_at,omitempty"`
+	OpenUntil *stamp.Time    `json:"open_until,omitempty"`
 	Window    HealthWindow   `json:"window"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	UpdatedAt stamp.Time     `json:"updated_at"`
 }
 
 // HealthWindow holds the rolling-window statistics.
@@ -50,25 +51,25 @@ func (s *Service) healthOf(c *registry.Conn) HealthObject {
 	seen := map[sdk.MethodType]bool{}
 	for _, st := range s.mon.For(c.ID) {
 		seen[st.Method] = true
-		hm := HealthMethod{Method: st.Method, State: st.State, Override: st.Override, OpenUntil: utc(st.OpenUntil),
+		hm := HealthMethod{Method: st.Method, State: st.State, Override: st.Override, OpenUntil: stamp.Ptr(utc(st.OpenUntil)),
 			Window:    HealthWindow{Requests: st.WindowRequests, ProviderFailures: st.WindowFailures, P95Ms: st.LatencyP95Ms},
-			UpdatedAt: st.Since.UTC()}
+			UpdatedAt: stamp.At(st.Since.UTC())}
 		if st.WindowRequests > 0 {
 			hm.Window.FailureRatio = float64(st.WindowFailures) / float64(st.WindowRequests)
 		}
-		if n := len(st.Transitions); n > 0 && st.Transitions[n-1].At.After(hm.UpdatedAt) {
-			hm.UpdatedAt = st.Transitions[n-1].At.UTC()
+		if n := len(st.Transitions); n > 0 && st.Transitions[n-1].At.After(hm.UpdatedAt.Time) {
+			hm.UpdatedAt = stamp.At(st.Transitions[n-1].At.UTC())
 		}
 		switch st.State {
 		case routing.HealthOpen, routing.HealthHalfOpen, routing.HealthForcedOpen:
 			t := st.Since.UTC()
-			hm.OpenedAt = &t
+			hm.OpenedAt = stamp.Ptr(&t)
 		}
 		out.Methods = append(out.Methods, hm)
 	}
 	for _, m := range sortedKeys(c.EnabledMethods) {
 		if !seen[m] {
-			out.Methods = append(out.Methods, HealthMethod{Method: m, State: routing.HealthClosed, UpdatedAt: c.UpdatedAt.UTC()})
+			out.Methods = append(out.Methods, HealthMethod{Method: m, State: routing.HealthClosed, UpdatedAt: stamp.At(c.UpdatedAt.UTC())})
 		}
 	}
 	return out
@@ -95,7 +96,8 @@ func (s *Service) health(w http.ResponseWriter, r *http.Request) error {
 
 type overrideRequest struct {
 	Method string `json:"method"`
-	State  string `json:"state"` // forced_open | forced_closed | auto
+	State  string `json:"state"`  // forced_open | forced_closed | auto
+	Reason string `json:"reason"` // kept in the audit log
 }
 
 // overrideHealth forces a breaker open or closed, or returns it to automatic operation (06
@@ -128,6 +130,9 @@ func (s *Service) overrideHealth(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return apierr.Invalid("state", "state must be forced_open, forced_closed or auto")
 	}
+	if utf8.RuneCountInString(req.Reason) > 500 {
+		return apierr.Invalid("reason", "reason is limited to 500 characters")
+	}
 	ctx, sc := r.Context(), httpx.Scope(r)
 	c, err := s.load(ctx, sc, id)
 	if err != nil {
@@ -153,8 +158,11 @@ func (s *Service) overrideHealth(w http.ResponseWriter, r *http.Request) error {
 		if to == "" {
 			to = "auto"
 		}
-		_, err := audit.Write(ctx, tx, auditEvent(r, "connection.health_overridden", id, map[string]any{
-			"method": string(method), "from": from, "to": to}))
+		details := map[string]any{"method": string(method), "from": from, "to": to}
+		if req.Reason != "" {
+			details["reason"] = req.Reason
+		}
+		_, err := audit.Write(ctx, tx, auditEvent(r, "connection.health_overridden", id, details))
 		return err
 	})
 	if err != nil {

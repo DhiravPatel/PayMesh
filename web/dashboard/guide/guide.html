@@ -1132,7 +1132,7 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'<
           </tr>
           <tr>
             <td><code>PAYMESH_DATA_DIR</code></td>
-            <td>A persistent folder that is backed up. It holds uploaded reconciliation files and exports. Default <code>/var/lib/paymesh</code>.</td>
+            <td>A folder PayMesh can write to. Uploaded files and exports are stored in the database, so it needs no backup. Default <code>/var/lib/paymesh</code>.</td>
           </tr>
           <tr>
             <td><code>PAYMESH_DATABASE_MAX_CONNS</code></td>
@@ -1392,16 +1392,16 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; \
   -d '{
     "amount": 250000,
     "currency": "INR",
-    "order_id": "order_12345",
+    "order_id": "order_'$(date +%s)'",
     "payment_method": { "type": "upi", "upi": { "flow": "intent" } },
     "return_url": "https://merchant.example/payment-result"
   }'</code></pre>
       <p>
         The answer is <code>201 Created</code> with a payment object. Its <code>id</code> starts with <code>pay_</code>, its
         <code>status</code> is <code>requires_customer_action</code>, and <code>checkout_url</code> is the page where the customer
-        pays. The same call with the Node.js SDK:
+        pays. Use a new <code>order_id</code> for every payment; the command takes one from the clock. The same call with the Node.js SDK:
       </p>
-      <pre><code><span class="c">// npm install @paymesh/node</span>
+      <pre><code><span class="c">// Install it from the repository: see sdks/README.md</span>
 import PayMesh from "@paymesh/node";
 
 const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY, {
@@ -1411,7 +1411,7 @@ const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY, {
 const payment = await paymesh.payments.create({
   amount: 250000,
   currency: "INR",
-  order_id: "order_12345",
+  order_id: `order_${Date.now()}`, <span class="c">// your own ID, new for every payment</span>
   payment_method: { type: "upi", upi: { flow: "intent" } },
   return_url: "https://merchant.example/payment-result",
 });
@@ -1754,13 +1754,13 @@ PayMesh-Signature: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e1
       </p>
 
       <h2>On a developer machine</h2>
-      <pre><code>export PAYMESH_API_KEY=sk_test_...
+      <pre><code>export PAYMESH_SECRET_KEY=sk_test_...
 
 <span class="c"># Prints a signing secret that starts with whsec_. Give it to your application.</span>
 paymesh listen --forward-to http://localhost:3000/webhooks/paymesh
 
 <span class="c"># In a second terminal, send a test event. A new terminal needs the key again.</span>
-export PAYMESH_API_KEY=sk_test_...
+export PAYMESH_SECRET_KEY=sk_test_...
 paymesh trigger payment.succeeded</code></pre>
       <p>
         <code>paymesh listen</code> opens an outbound connection to PayMesh and passes each event to the local address, signed in
@@ -2027,7 +2027,7 @@ paymesh trigger payment.succeeded</code></pre>
       <pre><code>curl -X POST http://localhost:8080/v1/payments \
   -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
   -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
-  -d '{"amount":250006,"currency":"INR","order_id":"order_t06",
+  -d '{"amount":250006,"currency":"INR","order_id":"order_'$(date +%s)'",
        "payment_method":{"type":"upi","upi":{"flow":"intent"}},
        "return_url":"https://merchant.example/r"}'
 <span class="c"># status: processing, outcome_uncertain: true. A few seconds later the status becomes succeeded.</span></code></pre>
@@ -2248,10 +2248,6 @@ curl -X POST http://localhost:8080/v1/payments/pay_.../sync \
           <tr>
             <td><code>PAYMESH_SECRET_PEPPER</code></td>
             <td>The same secret store as the master key.</td>
-          </tr>
-          <tr>
-            <td><code>PAYMESH_DATA_DIR</code></td>
-            <td>A file backup or object-storage replication.</td>
           </tr>
           <tr>
             <td>Configuration</td>
@@ -2475,7 +2471,7 @@ sudo systemctl restart paymesh-api paymesh-worker</code></pre>
         </tbody>
       </table>
       <p>
-        Commands that call the API read the key from <code>PAYMESH_API_KEY</code> and the server address from
+        Commands that call the API read the key from <code>PAYMESH_SECRET_KEY</code> (or <code>PAYMESH_API_KEY</code>) and the server address from
         <code>PAYMESH_API_BASE</code> (default <code>http://localhost:8080</code>). Run any command with <code>-h</code> to see its flags.
       </p>
 

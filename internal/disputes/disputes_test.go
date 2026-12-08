@@ -15,6 +15,7 @@ import (
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
@@ -112,6 +113,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	d := testdb.New(t)
+	contract.Events(t, d)
 	h := &harness{t: t, ctx: context.Background(), d: d, now: time.Now().UTC().Truncate(time.Second),
 		s: db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_dsp"), Environment: "test"}, files: memFiles{}}
 	key, _ := vault.GenerateKey()
@@ -206,7 +208,7 @@ func (h *harness) do(method, path string, body any) (int, map[string]any) {
 	req = req.WithContext(httpx.WithPrincipal(req.Context(), &auth.Principal{Kind: auth.KindAPIKey, KeyKind: "secret", KeyID: "key_1",
 		TenantID: h.s.TenantID, Environment: "test"}))
 	rec := httptest.NewRecorder()
-	h.mux.ServeHTTP(rec, req)
+	contract.Handler(h.t, h.mux).ServeHTTP(rec, req)
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
@@ -333,7 +335,10 @@ func TestEvidenceSubmitAndAccept(t *testing.T) {
 		t.Fatalf("PAN accepted: %d %v", code, out)
 	}
 	// Draft, then submit.
-	code, d := h.do("POST", "/v1/disputes/"+id+"/evidence", map[string]any{"evidence": map[string]any{"product_description": "Shoes"}, "file_ids": []string{fileID}})
+	code, d := h.do("POST", "/v1/disputes/"+id+"/evidence", map[string]any{"evidence": map[string]any{"product_description": "Shoes"}, "explanation": "Delivered on 2 December.", "file_ids": []string{fileID}})
+	if code == 200 && d["evidence"].(map[string]any)["evidence"].(map[string]any)["explanation"] != "Delivered on 2 December." {
+		t.Fatalf("explanation is lost: %v", d["evidence"])
+	}
 	if code != 200 || d["evidence_submitted_at"] != nil || d["evidence"].(map[string]any)["evidence"].(map[string]any)["product_description"] != "Shoes" {
 		t.Fatalf("draft: %d %v", code, d)
 	}

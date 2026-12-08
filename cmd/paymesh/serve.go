@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/admin"
@@ -77,39 +79,47 @@ func cmdServe(ctx context.Context, args []string) error {
 	return serve(ctx, c)
 }
 
+// sandboxDefaults are the settings of a local sandbox. They apply only where neither the
+// environment nor the configuration file says something else.
+var sandboxDefaults = map[string]string{
+	"ENVIRONMENT_MODE":               "development",
+	"SANDBOX_ENABLED":                "true",
+	"WEBHOOK_ALLOW_PRIVATE_NETWORKS": "true",
+	"MODE":                           "all",
+}
+
 // cmdSandboxStart runs everything locally with the sandbox and seed data (13 §13.5): it
-// initialises the installation if needed (first tenant, owner, test keys, sandbox connection),
-// then serves api + worker in development mode.
+// initialises the installation if needed (master key, tenant, owner, test keys, sandbox
+// connection), then serves api + worker in development mode. Only PAYMESH_DATABASE_URL is
+// needed: the master key and data live in ~/.paymesh unless configured.
 func cmdSandboxStart(ctx context.Context, args []string) error {
-	fs := newFlags("sandbox start", "[--admin-email you@example.com] [-config file]")
+	fs := newFlags("sandbox start", "[--admin-email you@example.com] [-config file]\n"+
+		"Needs PAYMESH_DATABASE_URL, an empty PostgreSQL database. The master key and files are kept in ~/.paymesh.")
 	file := fs.String("config", "", "config file")
-	email := fs.String("admin-email", "admin@localhost", "owner email of the seeded tenant (used only on first start)")
-	if err := parseFlags(fs, args); err != nil {
+	email := fs.String("admin-email", "admin@localhost", "owner email of the first tenant (created when it does not exist)")
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
-	for k, v := range map[string]string{"PAYMESH_ENVIRONMENT_MODE": "development", "PAYMESH_SANDBOX_ENABLED": "true",
-		"PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS": "true", "PAYMESH_MODE": "all"} {
-		if os.Getenv(k) == "" {
-			_ = os.Setenv(k, v)
-		}
+	c, err := loadConfigWith(config.Options{File: *file, Local: true, Defaults: sandboxDefaults})
+	if err != nil {
+		return err
 	}
-	if os.Getenv("PAYMESH_ENVIRONMENT_MODE") != "development" {
-		return &exitError{code: 2, msg: "sandbox start is for local development (PAYMESH_ENVIRONMENT_MODE=development)"}
+	if !c.Development() {
+		return &exitError{code: 2, msg: "sandbox start is for local development, but this configuration says environment_mode " +
+			c.EnvironmentMode + "; set PAYMESH_ENVIRONMENT_MODE=development, or use 'paymesh serve' for a server"}
 	}
-	initArgs := []string{"--admin-email", *email}
-	if *file != "" {
-		initArgs = append(initArgs, "-config", *file)
-	}
-	// init is idempotent: on later starts it reuses the tenant and creates nothing new.
-	// The generated password does not have to be changed: this is a local sandbox.
-	if err := runInit(ctx, initArgs, false); err != nil {
+	c.Mode = "all"
+	// On later starts the tenant, the owner and the keys are reused. The generated password
+	// does not have to be changed: this is a local sandbox.
+	if err := runInit(ctx, c, initOptions{tenantName: "Default", country: "IN", currency: "INR", adminEmail: *email, sandboxConnection: true}); err != nil {
 		return fmt.Errorf("sandbox start: %w", err)
 	}
-	serveArgs := []string{"all"}
-	if *file != "" {
-		serveArgs = append(serveArgs, "-config", *file)
+	if c.KEKProvider == "file" && os.Getenv("PAYMESH_MASTER_KEY_FILE") == "" {
+		stdout("Other commands on this database (doctor, backup, keys) need:\n"+
+			"  export PAYMESH_ENVIRONMENT_MODE=development PAYMESH_PUBLIC_BASE_URL=%s PAYMESH_MASTER_KEY_FILE=%s\n", c.BaseURL(), c.MasterKeyFile)
 	}
-	return cmdServe(ctx, serveArgs)
+	stdout("Press Ctrl+C to stop.\n\n")
+	return serve(ctx, c)
 }
 
 // deriveKey derives a purpose-specific key from the secret pepper, so every replica computes
@@ -248,6 +258,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	}
 	s.eng.SessionHook = s.checkout.Hook()
 	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Log: log})
+	s.eng.Credentials = s.conns.CredentialsSeen
 	s.admin = admin.New(admin.Config{DB: d, Registry: s.reg, Health: s.mon, Facts: facts, Enterprise: enterprise, Log: log})
 	s.recon = recon.New(d, s.reg, s.files, s.eng, log)
 	s.analytic = analytics.New(d, log)
@@ -273,6 +284,10 @@ func checkMigrations(ctx context.Context, c *config.Config, d *db.DB, log *slog.
 	if c.Development() {
 		applied, err := d.Migrate(ctx, migrations.FS, func(f string, a ...any) { log.Info(fmt.Sprintf(f, a...)) })
 		if err != nil {
+			var pe *pgconn.PgError
+			if errors.As(err, &pe) && pe.Code == "42501" { // insufficient_privilege: the restricted application role
+				return fmt.Errorf("migrations: %w; run 'paymesh migrate up' with PAYMESH_DATABASE_URL set to the role that owns the tables", err)
+			}
 			return fmt.Errorf("migrations: %w", err)
 		}
 		if len(applied) > 0 {
@@ -478,9 +493,14 @@ func serve(ctx context.Context, c *config.Config) error {
 		go func() { defer bg.Done(); fn() }()
 	}
 	goBG(func() { s.reg.Listen(runCtx) })
-	hsync := &healthsync.Syncer{DB: s.d, Monitor: s.mon, Replica: replicaID(), Log: log}
+	hsync := &healthsync.Syncer{DB: s.d, Monitor: s.mon, Replica: replicaID(), Log: log, Changed: s.conns.HealthChanged}
 	goBG(func() { hsync.Run(runCtx) })
 	s.mon.ExportMetrics(metrics.Default)
+	metrics.ExportProcess(metrics.Default)
+	metrics.Default.NewGaugeFunc(metrics.DBPoolMax, "Size of the process's database pool (PAYMESH_DATABASE_MAX_CONNS).",
+		func() float64 { return float64(s.d.Pool.Stat().MaxConns()) })
+	metrics.Default.NewCounterFunc(metrics.DBPoolWaitSecondsTotal, "Time spent waiting for a database connection, in seconds, added up over all callers.",
+		func() float64 { return s.d.Pool.Stat().AcquireDuration().Seconds() })
 
 	var handler http.Handler
 	var srv *api.Server

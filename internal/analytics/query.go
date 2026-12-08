@@ -10,6 +10,7 @@ import (
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // RecordsLabel reminds readers that analytics are PayMesh records, not settlement (14 §14.3.2).
@@ -55,8 +56,8 @@ type SummaryRow struct {
 // Summary is the provider comparison summary.
 type Summary struct {
 	Object      string       `json:"object"`
-	From        time.Time    `json:"from"`
-	To          time.Time    `json:"to"`
+	From        stamp.Time   `json:"from"`
+	To          stamp.Time   `json:"to"`
 	Granularity string       `json:"granularity"`
 	GroupBy     []string     `json:"group_by"`
 	Rows        []SummaryRow `json:"rows"`
@@ -107,7 +108,7 @@ func (s *Service) Summary(ctx context.Context, sc db.Scope, p SummaryParams) (*S
 	where := `r.tenant_id=$1 AND r.environment=$2 AND r.granularity=$3 AND r.kind='attempt' AND r.bucket >= $4 AND r.bucket < $5
 		AND ($6 = '' OR r.connection_id=$6) AND ($7 = '' OR r.method=$7) AND ($8 = '' OR r.currency=$8)`
 	args := []any{sc.TenantID, sc.Environment, gran, from, to, p.ConnectionID, p.Method, p.Currency}
-	out := &Summary{Object: "analytics_summary", From: from, To: to, Granularity: gran, GroupBy: groupByList(grouped), Rows: []SummaryRow{},
+	out := &Summary{Object: "analytics_summary", From: stamp.At(from), To: stamp.At(to), Granularity: gran, GroupBy: groupByList(grouped), Rows: []SummaryRow{},
 		Label: RecordsLabel}
 	rows := map[string]*SummaryRow{}
 	hists := map[string][]int64{}
@@ -247,21 +248,21 @@ type TimeseriesParams struct {
 
 // Point is one bucket: value and the sample size behind it.
 type Point struct {
-	T     time.Time `json:"t"`
-	Value float64   `json:"value"`
-	N     int64     `json:"n"`
+	T     stamp.Time `json:"t"`
+	Value float64    `json:"value"`
+	N     int64      `json:"n"`
 }
 
 // Timeseries is a metric over time (notes §6).
 type Timeseries struct {
-	Object   string    `json:"object"`
-	Metric   string    `json:"metric"`
-	Interval string    `json:"interval"`
-	From     time.Time `json:"from"`
-	To       time.Time `json:"to"`
-	Currency string    `json:"currency,omitempty"`
-	Points   []Point   `json:"points"`
-	Label    string    `json:"label"`
+	Object   string     `json:"object"`
+	Metric   string     `json:"metric"`
+	Interval string     `json:"interval"`
+	From     stamp.Time `json:"from"`
+	To       stamp.Time `json:"to"`
+	Currency string     `json:"currency,omitempty"`
+	Points   []Point    `json:"points"`
+	Label    string     `json:"label"`
 }
 
 func step(t time.Time, interval string) time.Time {
@@ -307,7 +308,7 @@ func (s *Service) Timeseries(ctx context.Context, sc db.Scope, p TimeseriesParam
 	if to.Sub(from) > maxRange {
 		return nil, apierr.Invalid("from", "the %s interval covers at most %s", p.Interval, maxRange)
 	}
-	out := &Timeseries{Object: "analytics_timeseries", Metric: p.Metric, Interval: p.Interval, From: from, To: to, Points: []Point{}, Label: RecordsLabel}
+	out := &Timeseries{Object: "analytics_timeseries", Metric: p.Metric, Interval: p.Interval, From: stamp.At(from), To: stamp.At(to), Points: []Point{}, Label: RecordsLabel}
 	buckets := map[time.Time]*bucketAgg{}
 	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
 		cur := p.Currency
@@ -394,7 +395,7 @@ func (s *Service) Timeseries(ctx context.Context, sc db.Scope, p TimeseriesParam
 	}
 	for t := from; t.Before(to); t = step(t, p.Interval) {
 		b := buckets[t]
-		pt := Point{T: t}
+		pt := Point{T: stamp.At(t)}
 		if b != nil {
 			pt.Value, pt.N = metricValue(p.Metric, b)
 		}

@@ -185,10 +185,10 @@ def test_query_encoding() -> None:
 
 def test_keyword_param_from_underscore() -> None:
     client, server, _ = make_client([json_response(200, {"to": "x", "rows": []})])
-    summary = client.admin.analytics.summary(from_="2026-11-01", to="2026-12-01", group_by="connection,method")
+    summary = client.admin.analytics.summary(from_="2026-11-01T00:00:00Z", to="2026-12-01T00:00:00Z", group_by="connection,method")
     q = server.requests[0].url.params
-    assert q["from"] == "2026-11-01"
-    assert q["to"] == "2026-12-01"
+    assert q["from"] == "2026-11-01T00:00:00Z"
+    assert q["to"] == "2026-12-01T00:00:00Z"
     assert str(server.requests[0].url.path) == "/v1/admin/analytics/summary"
     assert isinstance(summary, paymesh.AnalyticsSummary)
 

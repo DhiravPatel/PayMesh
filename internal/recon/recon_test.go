@@ -14,6 +14,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/files"
 	"github.com/paymesh/paymesh/internal/ids"
@@ -75,6 +76,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	d := testdb.New(t)
+	contract.Events(t, d)
 	key, err := vault.GenerateKey()
 	if err != nil {
 		t.Fatal(err)

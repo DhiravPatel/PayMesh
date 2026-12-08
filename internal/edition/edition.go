@@ -12,7 +12,9 @@
 package edition
 
 import (
-	"time"
+	"encoding/json"
+
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Enterprise features (01 §1.6). The string values appear in licence files.
@@ -50,18 +52,27 @@ const (
 
 // Status is the licence view returned by GET /v1/admin/license and `paymesh license show`.
 type Status struct {
-	Object      string     `json:"object"`
-	Edition     string     `json:"edition"` // community | enterprise
-	State       string     `json:"state"`
-	LicenceID   string     `json:"license_id,omitempty"`
-	Licensee    string     `json:"licensee,omitempty"`
-	Features    []string   `json:"features"`
-	IssuedAt    *time.Time `json:"issued_at,omitempty"`
-	NotBefore   *time.Time `json:"not_before,omitempty"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	GraceUntil  *time.Time `json:"grace_until,omitempty"`
-	Problem     string     `json:"problem,omitempty"`
-	BuildTagged bool       `json:"enterprise_build"`
+	Object      string      `json:"object"`
+	Edition     string      `json:"edition"` // community | enterprise
+	State       string      `json:"state"`
+	LicenceID   string      `json:"license_id,omitempty"`
+	Licensee    string      `json:"licensee,omitempty"`
+	Features    []string    `json:"features"`
+	IssuedAt    *stamp.Time `json:"issued_at,omitempty"`
+	NotBefore   *stamp.Time `json:"not_before,omitempty"`
+	ExpiresAt   *stamp.Time `json:"expires_at,omitempty"`
+	GraceUntil  *stamp.Time `json:"grace_until,omitempty"`
+	Problem     string      `json:"problem,omitempty"`
+	BuildTagged bool        `json:"enterprise_build"`
+}
+
+// MarshalJSON repeats state as status, the name in the API contract.
+func (s Status) MarshalJSON() ([]byte, error) {
+	type plain Status
+	return json.Marshal(struct {
+		plain
+		Status string `json:"status"`
+	}{plain(s), s.State})
 }
 
 // Provider answers feature questions. Implementations must be safe for concurrent use and

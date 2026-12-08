@@ -15,6 +15,7 @@ import (
 
 	"github.com/paymesh/paymesh/adapters/all"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -30,12 +31,14 @@ type harness struct {
 	reg *registry.Registry
 	mon *health.Monitor
 	mux *http.ServeMux
+	svc *Service
 	s   db.Scope
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	d := testdb.New(t)
+	contract.Events(t, d)
 	h := &harness{t: t, d: d, s: db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_conn"), Environment: "test"}}
 	testdb.SeedTenant(t, d, "ten_other")
 	key, err := vault.GenerateKey()
@@ -55,7 +58,8 @@ func newHarness(t *testing.T) *harness {
 	}
 	h.mon = health.New(health.Config{}, nil)
 	h.mux = http.NewServeMux()
-	New(Config{DB: d, Vault: h.v, Registry: h.reg, Health: h.mon, Log: log}).Routes(h.mux)
+	h.svc = New(Config{DB: d, Vault: h.v, Registry: h.reg, Health: h.mon, Log: log})
+	h.svc.Routes(h.mux)
 	return h
 }
 
@@ -76,7 +80,7 @@ func (h *harness) do(p *auth.Principal, method, path string, body any) (int, map
 	req := httptest.NewRequest(method, path, rd)
 	req = req.WithContext(httpx.WithPrincipal(req.Context(), p))
 	rec := httptest.NewRecorder()
-	h.mux.ServeHTTP(rec, req)
+	contract.Handler(h.t, h.mux).ServeHTTP(rec, req)
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	if secretRe.MatchString(rec.Body.String()) {

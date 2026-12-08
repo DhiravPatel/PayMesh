@@ -26,7 +26,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "param": "payment_method.type",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#payment_method_not_enabled"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/payment_method_not_enabled"
   }
 }
 ```

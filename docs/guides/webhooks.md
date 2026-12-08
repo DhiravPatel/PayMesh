@@ -34,6 +34,9 @@ The response contains `secret` (`whsec_...`) **once**. Store it like a password.
   IPv6), pins the resolved IP to defeat DNS rebinding, and never follows redirects
   ([`webhook_endpoint_invalid`](../reference/errors/webhook_endpoint_invalid.md)). Self-hosted
   operators can allow private ranges with `PAYMESH_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`.
+- The hostname must exist when you register it, so `merchant.example` above is refused: use your
+  own. For an app on your own machine, `paymesh listen` needs no endpoint
+  ([local development](#local-development)).
 - `events` accepts wildcards such as `payment.*`.
 - Events are rendered in the endpoint's `api_version`.
 
@@ -230,9 +233,6 @@ public ResponseEntity<Void> handle(@RequestBody byte[] rawBody,
     return ResponseEntity.ok().build();
 }
 ```
-
-SDK class names for PHP and Java follow the SDK matrix (13 §13.2); those SDKs are planned for a
-later phase, so check the SDK's README for the exact exception class.
 
 ## Verification without an SDK
 

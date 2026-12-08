@@ -140,6 +140,22 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/api_keys/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/api_keys",
       "allowed": {
         "live": [
@@ -1148,6 +1164,20 @@
     },
     {
       "method": "DELETE",
+      "path": "/v1/admin/users/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin"
+        ],
+        "test": [
+          "owner",
+          "admin"
+        ]
+      }
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/users/{id}",
       "allowed": {
         "live": [

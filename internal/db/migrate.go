@@ -149,10 +149,12 @@ func (d *DB) Migrate(ctx context.Context, fsys fs.FS, logf func(format string, a
 	return applied, nil
 }
 
-// EnsurePartitions creates monthly partitions ahead for partitioned tables (maintenance job).
-func (d *DB) EnsurePartitions(ctx context.Context, monthsAhead int) error {
-	return d.System(ctx, func(tx Tx) error {
-		_, err := tx.Exec(ctx, `SELECT pm_ensure_partitions('payments', $1)`, monthsAhead)
-		return err
+// EnsurePartitions creates the missing monthly partitions of payments, from this month to
+// monthsAhead months ahead, and returns how many it created. The application role may call it
+// (migration 0019).
+func (d *DB) EnsurePartitions(ctx context.Context, monthsAhead int) (created int, err error) {
+	err = d.System(ctx, func(tx Tx) error {
+		return tx.QueryRow(ctx, `SELECT pm_create_payment_partitions($1)`, monthsAhead).Scan(&created)
 	})
+	return created, err
 }

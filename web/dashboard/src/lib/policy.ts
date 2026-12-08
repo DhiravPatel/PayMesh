@@ -286,6 +286,20 @@ export function serializePolicy(doc: PolicyDocument): string {
   return JSON.stringify(doc, null, 2);
 }
 
+/**
+ * Whether two documents mean the same. The server stores the draft with its keys in another order
+ * and without an empty description, so the serialized texts differ after every save.
+ */
+export function samePolicy(a: PolicyDocument, b: PolicyDocument): boolean {
+  return canonical({ ...a, description: a.description || undefined }) === canonical({ ...b, description: b.description || undefined });
+}
+
+function canonical(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    x !== null && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : 1))) : x,
+  );
+}
+
 /** Plain-language rendering of a condition, used in rule summaries. */
 export function describeCondition(c: Condition | undefined): string {
   if (!c) return 'always';

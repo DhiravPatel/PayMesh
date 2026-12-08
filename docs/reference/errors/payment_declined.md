@@ -25,7 +25,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "message": "Your card was declined.",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#payment_declined",
+    "doc_url": "https://docs.paymesh.dev/reference/errors/payment_declined",
     "details": { "payment_id": "pay_01JDA6S4W5Y7Q8Z9X0V1B2N3M4", "failure_code": "card_declined" }
   }
 }

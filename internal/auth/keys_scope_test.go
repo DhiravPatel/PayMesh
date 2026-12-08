@@ -100,7 +100,7 @@ func TestRollOnceNeverExtendsOldKey(t *testing.T) {
 		if at.RevokedAt == nil || at.RolledTo != next.ID {
 			t.Fatalf("old key after roll: revoked_at %v rolled_to %q", at.RevokedAt, at.RolledTo)
 		}
-		return *at.RevokedAt
+		return at.RevokedAt.Time
 	}
 	first := expiry()
 	// Rolling the same key again (with a longer overlap) is refused and changes nothing.

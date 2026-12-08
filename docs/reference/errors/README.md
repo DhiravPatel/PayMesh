@@ -1,6 +1,6 @@
 # Error codes
 
-Every PayMesh error has a stable `code`, and every code has a page here. API responses link to it in `error.doc_url` (`https://docs.paymesh.example/errors#<code>`).
+Every PayMesh error has a stable `code`, and every code has a page here. API responses link to it in `error.doc_url` (`https://docs.paymesh.dev/reference/errors/<code>`).
 
 ## Error format
 
@@ -15,7 +15,7 @@ All HTTP errors use one envelope (spec 04 §4.2):
     "param": "amount",
     "request_id": "req_01JD...",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#amount_invalid",
+    "doc_url": "https://docs.paymesh.dev/reference/errors/amount_invalid",
     "provider": null
   }
 }
@@ -41,7 +41,7 @@ implementation itself; the others are defined in spec 04 §4.12.
 | [`unknown_field`](unknown_field.md) | 400 | `invalid_request_error` | no | The request contains a field the endpoint does not accept |
 | [`amount_invalid`](amount_invalid.md) | 400 | `invalid_request_error` | no | `amount` is not a positive integer in minor units within the allowed range |
 | [`currency_invalid`](currency_invalid.md) | 400 | `invalid_request_error` | no | `currency` is not an ISO 4217 alpha-3 code in upper case, or the currency is not enabled for the tenant |
-| [`currency_amount_precision`](currency_amount_precision.md) | 400 | `invalid_request_error` | no | Reserved code: the amount cannot be represented in the currency exponent the routed provider accepts |
+| [`currency_amount_precision`](currency_amount_precision.md) | 400 | `invalid_request_error` | no | Reserved, never returned by this version: the amount cannot be represented in the currency exponent the routed provider accepts |
 | [`order_id_duplicate`](order_id_duplicate.md) | 409 | `invalid_request_error` | no | `order_id` has already been used for another payment in this tenant and environment, and order-ID uniqueness is on (tenant setting `order_id_unique`, default on) |
 | [`idempotency_key_required`](idempotency_key_required.md) | 400 | `invalid_request_error` | no | A mutating `POST` was sent without the `Idempotency-Key` header (REQ-IDM-001) |
 | [`idempotency_key_reused`](idempotency_key_reused.md) | 422 | `invalid_request_error` | no | The `Idempotency-Key` was already used with a different request (different canonical hash of method, path and body) |
@@ -58,13 +58,13 @@ implementation itself; the others are defined in spec 04 §4.12.
 | [`payment_method_not_enabled`](payment_method_not_enabled.md) | 422 | `invalid_request_error` | no | The payment method (or flow) is not enabled on any connection of this tenant and environment |
 | [`routing_no_eligible_provider`](routing_no_eligible_provider.md) | 422 | `invalid_request_error` | no | After the hard eligibility filter, risk and health filters, no connection can take this payment |
 | [`risk_blocked`](risk_blocked.md) | 402 | `payment_error` | no | A tenant risk rule blocked the payment before routing |
-| [`mandate_not_active`](mandate_not_active.md) | 409 | `invalid_request_error` | no | The mandate is not `active`, so it cannot be executed (or the requested lifecycle action is not possible) |
+| [`mandate_not_active`](mandate_not_active.md) | 409 | `invalid_request_error` | no | The mandate is not `active`, so it cannot be executed. Pausing, resuming or revoking from the wrong state answers `state_transition_invalid` |
 | [`mandate_amount_exceeds_limit`](mandate_amount_exceeds_limit.md) | 422 | `invalid_request_error` | no | The execution amount is above the mandate's `max_amount` (or differs from a `fixed` amount) or above the connection's configured authentication-free limit |
 | [`connection_disabled`](connection_disabled.md) | 409 | `invalid_request_error` | no | The provider connection is `disabled` (or `disabled_for_new_payments` and the request would start a new payment on it) |
 | [`credentials_invalid`](credentials_invalid.md) | 422 | `invalid_request_error` | no | The provider rejected the credentials during `ValidateCredentials` (on connection create, `validate` or `rotate_credentials`) |
 | [`webhook_endpoint_invalid`](webhook_endpoint_invalid.md) | 422 | `invalid_request_error` | no | The webhook endpoint URL was rejected: not HTTPS (in live), resolves to a private/loopback/link-local/CGNAT/metadata address, or a test delivery failed |
 | [`provider_timeout`](provider_timeout.md) | 504 | `provider_error` | yes | A synchronous admin call to the provider (for example credential validation) timed out |
-| [`internal_error`](internal_error.md) | 500 | `api_error` | maybe | An unexpected error inside PayMesh |
+| [`internal_error`](internal_error.md) | 500 | `api_error` | yes | An unexpected error inside PayMesh |
 | [`service_unavailable`](service_unavailable.md) | 503 | `api_error` | yes | PayMesh is in maintenance, overloaded, or not ready (for example database unreachable) |
 | [`reauthentication_required`](reauthentication_required.md) (impl. notes) | 403 | `permission_error` | no | A sensitive dashboard action requires a (re)authentication within the last 10 minutes (09 §9.4) |
 | [`mfa_required`](mfa_required.md) (impl. notes) | 401 | `authentication_error` | no | The account has a second factor and none was sent (sign-in, re-authentication, invitation acceptance, password reset) |

@@ -100,7 +100,7 @@ func (e *Engine) prepare(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Pay
 		CaptureMethod: p.CaptureMethod, Customer: d.Customer, Description: p.Description,
 		ReturnURL: e.BaseURL + "/checkout/return/" + a.ID, NotifyURL: e.Registry.NotifyURL(conn), ExpiresAt: p.ExpiresAt,
 		BrowserInfo: d.BrowserInfo, Deadline: now.Add(pr.deadline), Scenario: p.Metadata["paymesh_sandbox_scenario"],
-		RequestThreeDS: a.ThreeDSRequested}
+		RequestThreeDS: a.ThreeDSRequested, SetupFutureUsage: p.SetupFutureUsage, StatementDescriptor: p.StatementDescriptor}
 	if req.Customer != nil && p.CustomerID != "" {
 		cu := *req.Customer
 		cu.ID = p.CustomerID
@@ -297,6 +297,7 @@ func (e *Engine) sendOnce(ctx context.Context, s db.Scope, attemptID string) (st
 		if res.Err != nil || res.State == sdk.AttemptFailed || res.State == sdk.AttemptSucceeded || res.State == sdk.AttemptAuthorized {
 			e.recordHealth(a, res, latency)
 		}
+		e.noteCredentials(ctx, s, pr.conn, callErr)
 		if out.RetryAfter > 0 {
 			retries++
 			select {
@@ -317,6 +318,19 @@ func (e *Engine) sendOnce(ctx context.Context, s db.Scope, attemptID string) (st
 			continue
 		}
 		return out.NewAttempt, nil
+	}
+}
+
+// noteCredentials passes on what a provider call said about the connection's credentials. Calls
+// that change nothing (the normal case) cost no query. It is outside the payment's transaction:
+// a failure here must not touch the payment.
+func (e *Engine) noteCredentials(ctx context.Context, s db.Scope, c *registry.Conn, callErr error) {
+	refused := callErr != nil && sdk.AsAdapterError(callErr).Class == sdk.ErrAuthentication
+	if e.Credentials == nil || (refused && c.CredentialsStatus == "invalid") || (!refused && (callErr != nil || c.CredentialsStatus != "invalid")) {
+		return
+	}
+	if err := e.Credentials(context.WithoutCancel(ctx), s, c.ID, !refused); err != nil {
+		e.Log.Warn("recording the credentials status failed", "connection_id", c.ID, "error", err)
 	}
 }
 

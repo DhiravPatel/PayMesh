@@ -49,7 +49,7 @@ KillSignal=SIGTERM
 TimeoutStopSec=35s
 LimitNOFILE=65536
 
-# State: /var/lib/paymesh (uploads, exports), created and owned by the service user.
+# State: /var/lib/paymesh, created and owned by the service user.
 StateDirectory=paymesh
 StateDirectoryMode=0750
 UMask=0077

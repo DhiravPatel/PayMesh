@@ -24,7 +24,7 @@ func cmdHealthcheck(ctx context.Context, args []string) error {
 	fs := newFlags("healthcheck", "[--addr host:port] [--path /health/live]")
 	addr := fs.String("addr", "", "listen address (default: PAYMESH_HTTP_ADDR or :8080)")
 	path := fs.String("path", "/health/live", "path to probe (/health/ready checks dependencies)")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	a := *addr
@@ -64,7 +64,7 @@ func cmdHealthcheck(ctx context.Context, args []string) error {
 func cmdDoctor(ctx context.Context, args []string) error {
 	fs := newFlags("doctor", "[-config file]")
 	file := fs.String("config", "", "config file")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	failed := 0
@@ -112,7 +112,8 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	defer d.Close()
 	check("database reachable", nil)
 	// A-3: row-level security and the audit triggers only bind a NOSUPERUSER NOBYPASSRLS role.
-	check("database role is subject to row-level security", databaseRoleProblem(ctx, d.Pool))
+	// Like the server, which refuses such a role only in production.
+	check("database role is subject to row-level security", databaseRoleProblem(ctx, d.Pool), c.Development())
 	check("database role does not own the PayMesh tables", databaseOwnerProblem(ctx, d.Pool), true)
 	_, pending, err := d.MigrationStatus(ctx, migrations.FS)
 	if err == nil && len(pending) > 0 {
@@ -174,10 +175,24 @@ func cmdKeys(ctx context.Context, args []string) error {
 	})
 }
 
+// tenantExists turns a mistyped tenant id into a clear error.
+func tenantExists(ctx context.Context, d *db.DB, id string) error {
+	var ok bool
+	if err := d.System(ctx, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1)`, id).Scan(&ok)
+	}); err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("no tenant %q in this database ('paymesh init' prints the tenant id, and the dashboard shows it under Settings)", id)
+	}
+	return nil
+}
+
 // keyTenants returns the tenant ids a keys command works on (--tenant or --all).
 func keyTenants(ctx context.Context, d *db.DB, tenant string, all bool) ([]string, error) {
 	if !all {
-		return []string{tenant}, nil
+		return []string{tenant}, tenantExists(ctx, d, tenant)
 	}
 	var tenants []string
 	err := d.System(ctx, func(tx db.Tx) error {
@@ -207,7 +222,7 @@ func keysRotateDEK(ctx context.Context, args []string) error {
 	tenant := fs.String("tenant", "", "tenant id")
 	allT := fs.Bool("all", false, "rotate every tenant's data key")
 	reencrypt := fs.Bool("reencrypt", true, "re-encrypt fields and secrets with the new key, then destroy retired keys")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	if (*tenant == "") == !*allT {
@@ -268,7 +283,7 @@ func keysReindexLookups(ctx context.Context, args []string) error {
 	tenant := fs.String("tenant", "", "tenant id")
 	allT := fs.Bool("all", false, "re-index every tenant")
 	rotate := fs.Bool("rotate", false, "replace the lookup key and recompute every lookup hash")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	if (*tenant == "") == !*allT {
@@ -315,7 +330,7 @@ func keysRewrap(ctx context.Context, args []string) error {
 	fs := newFlags("keys rewrap", "--old-master-key-file <path>")
 	file := fs.String("config", "", "config file")
 	oldFile := fs.String("old-master-key-file", "", "previous master key file (file KEK provider)")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	if *oldFile == "" {

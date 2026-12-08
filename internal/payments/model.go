@@ -8,13 +8,17 @@
 package payments
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 )
 
@@ -53,6 +57,9 @@ type Details struct {
 	Mandate     *MandateParams   `json:"mandate,omitempty"`
 	// DebitAt is the scheduled debit time of a mandate execution.
 	DebitAt time.Time `json:"debit_at,omitempty"`
+	// ExpiresIn is the lifetime in seconds the merchant asked for (0: the method's default). It
+	// keeps confirm and review approval from stretching it.
+	ExpiresIn int `json:"expires_in,omitempty"`
 }
 
 // RoutingOverride is the request's routing object.
@@ -117,6 +124,13 @@ type Payment struct {
 
 // Scope returns the payment's tenant scope.
 func (p *Payment) Scope() db.Scope { return db.Scope{TenantID: p.TenantID, Environment: p.Environment} }
+
+// cancelledByCustomer reports a payment that ended because the customer (or the merchant)
+// called it off: the customer then goes to cancel_url instead of return_url.
+func (p *Payment) cancelledByCustomer() bool {
+	return p.Status == sm.PaymentCancelled ||
+		p.Status == sm.PaymentFailed && sdk.FailureCode(p.FailureCode).Category() == sdk.CatCustomerAbandoned
+}
 
 // MethodType returns the payment method type ("" when not chosen yet).
 func (p *Payment) MethodType() sdk.MethodType {
@@ -189,10 +203,16 @@ var ErrNotFound = errors.New("payment not found")
 // loadPayment reads a payment; forUpdate locks the row.
 func loadPayment(ctx context.Context, tx db.Tx, s db.Scope, id string, forUpdate bool) (*Payment, error) {
 	q := `SELECT ` + paymentCols + paymentFrom + ` WHERE p.id = $1 AND p.tenant_id = $2 AND p.environment = $3`
+	lock := ""
 	if forUpdate {
-		q += ` FOR UPDATE OF p`
+		lock = ` FOR UPDATE OF p`
 	}
-	p, err := scanPayment(tx.QueryRow(ctx, q, id, s.TenantID, s.Environment))
+	from, to := ids.CreatedAround(id)
+	p, err := scanPayment(tx.QueryRow(ctx, q+` AND p.created_at BETWEEN $4 AND $5`+lock, id, s.TenantID, s.Environment, from, to))
+	if errors.Is(db.NotFound(err), db.ErrNotFound) {
+		// Not in the month its id names: look everywhere before saying it does not exist.
+		p, err = scanPayment(tx.QueryRow(ctx, q+lock, id, s.TenantID, s.Environment))
+	}
 	if errors.Is(db.NotFound(err), db.ErrNotFound) {
 		return nil, ErrNotFound
 	}
@@ -237,12 +257,12 @@ func savePayment(ctx context.Context, tx db.Tx, p *Payment) error {
 		routing_override=$20, attempt_count=$21, next_action=$22, failure_code=NULLIF($23,''), failure_message=NULLIF($24,''),
 		cancellation_reason=NULLIF($25,''), risk=$26, return_url=NULLIF($27,''), details_enc=$28, expires_at=$29, metadata=$30,
 		expired_unconfirmed=$31, mandate_role=NULLIF($32,''), version=version+1
-		WHERE id=$1 AND version=$2 AND tenant_id=$33`,
+		WHERE id=$1 AND version=$2 AND tenant_id=$33 AND created_at BETWEEN $34 AND $35`,
 		p.ID, p.Version, p.AmountCapturable, p.AmountCaptured, p.AmountRefunded, p.AmountRefundPending, string(p.Status),
 		p.OutcomeUncertain, p.LateSuccess, p.DuplicateDetected, string(p.MethodType()), method, p.CustomerID, p.MandateID,
 		p.TokenID, p.CheckoutSessionID, p.CurrentAttemptID, p.SelectedConnectionID, p.RoutingPolicyID, ro, p.AttemptCount, na,
 		p.FailureCode, p.FailureMessage, p.CancellationReason, risk, p.ReturnURL, p.DetailsEnc, p.ExpiresAt, jsonb(meta),
-		p.ExpiredWithoutConfirmation, p.MandateRole, p.TenantID)
+		p.ExpiredWithoutConfirmation, p.MandateRole, p.TenantID, p.CreatedAt.Add(-time.Second), p.CreatedAt.Add(time.Second))
 	if err != nil {
 		return err
 	}
@@ -384,7 +404,7 @@ func saveAttempt(ctx context.Context, tx db.Tx, a *Attempt) error {
 	if a.MethodDetails != nil && *a.MethodDetails != (sdk.MethodDetails{}) {
 		details = jsonb(a.MethodDetails)
 	}
-	_, err := tx.Exec(ctx, `UPDATE payment_attempts SET provider_payment_id=NULLIF($2,''), provider_order_id=NULLIF($3,''), status=$4,
+	return db.Later(ctx, tx, `UPDATE payment_attempts SET provider_payment_id=NULLIF($2,''), provider_order_id=NULLIF($3,''), status=$4,
 		reached_provider=$5, reached_customer=$6, customer_acted=$7, failure_category=NULLIF($8,''), failure_code=NULLIF($9,''),
 		failure_code_provider=NULLIF($10,''), failure_message=NULLIF($11,''), failover_reason=NULLIF($12,''), duplicate_capture=$13,
 		late_success=$14, amount_authorized=$15, amount_captured=$16, capture_before=$17, provider_fee=$18, provider_tax=$19,
@@ -399,7 +419,6 @@ func saveAttempt(ctx context.Context, tx db.Tx, a *Attempt) error {
 		details, na, a.ProviderStatusRaw, a.RRN, a.UTR, a.ARN, a.LatencyMS, a.StatusCheckCount, a.NextStatusCheckAt,
 		a.LastObservationAt, a.LastObservationSeq, a.RequestSentAt, a.CompletedAt, a.NotFoundCount, a.FirstNotFoundAt,
 		a.ManualReview, a.TenantID)
-	return err
 }
 
 // uncertain reports attempt states that block failover and terminal payment failure.
@@ -411,32 +430,32 @@ func uncertain(s sdk.AttemptState) bool {
 
 // AttemptObject is the attempt representation.
 type AttemptObject struct {
-	ID                string     `json:"id"`
-	Object            string     `json:"object"`
-	Sequence          int        `json:"sequence"`
-	Provider          string     `json:"provider"`
-	ConnectionID      string     `json:"connection_id"`
-	Status            string     `json:"status"`
-	ReachedProvider   string     `json:"reached_provider"`
-	ReachedCustomer   bool       `json:"reached_customer"`
-	FailureCode       string     `json:"failure_code,omitempty"`
-	FailureCategory   string     `json:"failure_category,omitempty"`
-	FailureMessage    string     `json:"failure_message,omitempty"`
-	FailoverReason    string     `json:"failover_reason,omitempty"`
-	ThreeDSRequested  bool       `json:"three_ds_requested,omitempty"`
-	ReattemptReason   string     `json:"reattempt_reason,omitempty"`
-	ProviderPaymentID string     `json:"provider_payment_id,omitempty"`
-	ProviderOrderID   string     `json:"provider_order_id,omitempty"`
-	ProviderReference string     `json:"provider_reference"`
-	RRN               string     `json:"rrn,omitempty"`
-	UTR               string     `json:"utr,omitempty"`
-	ARN               string     `json:"arn,omitempty"`
-	DuplicateCapture  bool       `json:"duplicate_capture,omitempty"`
-	LateSuccess       bool       `json:"late_success,omitempty"`
-	RoutingDecisionID string     `json:"routing_decision_id"`
-	CreatedAt         time.Time  `json:"created_at"`
-	RequestSentAt     *time.Time `json:"request_sent_at,omitempty"`
-	CompletedAt       *time.Time `json:"completed_at,omitempty"`
+	ID                string      `json:"id"`
+	Object            string      `json:"object"`
+	Sequence          int         `json:"sequence"`
+	Provider          string      `json:"provider"`
+	ConnectionID      string      `json:"connection_id"`
+	Status            string      `json:"status"`
+	ReachedProvider   string      `json:"reached_provider"`
+	ReachedCustomer   bool        `json:"reached_customer"`
+	FailureCode       string      `json:"failure_code,omitempty"`
+	FailureCategory   string      `json:"failure_category,omitempty"`
+	FailureMessage    string      `json:"failure_message,omitempty"`
+	FailoverReason    string      `json:"failover_reason,omitempty"`
+	ThreeDSRequested  bool        `json:"three_ds_requested,omitempty"`
+	ReattemptReason   string      `json:"reattempt_reason,omitempty"`
+	ProviderPaymentID string      `json:"provider_payment_id,omitempty"`
+	ProviderOrderID   string      `json:"provider_order_id,omitempty"`
+	ProviderReference string      `json:"provider_reference"`
+	RRN               string      `json:"rrn,omitempty"`
+	UTR               string      `json:"utr,omitempty"`
+	ARN               string      `json:"arn,omitempty"`
+	DuplicateCapture  bool        `json:"duplicate_capture,omitempty"`
+	LateSuccess       bool        `json:"late_success,omitempty"`
+	RoutingDecisionID string      `json:"routing_decision_id"`
+	CreatedAt         stamp.Time  `json:"created_at"`
+	RequestSentAt     *stamp.Time `json:"request_sent_at,omitempty"`
+	CompletedAt       *stamp.Time `json:"completed_at,omitempty"`
 }
 
 // Object renders an attempt.
@@ -448,15 +467,92 @@ func (a *Attempt) Object() AttemptObject {
 		ReattemptReason: a.ReattemptReason, ProviderPaymentID: a.ProviderPaymentID,
 		ProviderOrderID: a.ProviderOrderID, ProviderReference: a.ProviderReference, RRN: a.RRN, UTR: a.UTR, ARN: a.ARN,
 		DuplicateCapture: a.DuplicateCapture, LateSuccess: a.LateSuccess, RoutingDecisionID: a.RoutingDecisionID,
-		CreatedAt: a.CreatedAt, RequestSentAt: a.RequestSentAt, CompletedAt: a.CompletedAt}
+		CreatedAt: stamp.At(a.CreatedAt), RequestSentAt: stamp.Ptr(a.RequestSentAt), CompletedAt: stamp.Ptr(a.CompletedAt)}
 }
 
 // MethodObject is payment_method in responses: the request object with the VPA masked and
 // provider-reported masked details.
 type MethodObject struct {
 	sdk.PaymentMethod
-	PayerVPAMasked string             `json:"payer_vpa_masked,omitempty"`
-	Details        *sdk.MethodDetails `json:"details,omitempty"`
+	// UPI replaces the request's upi object, which can hold the full VPA.
+	UPI            *UPIObject     `json:"upi,omitempty"`
+	PayerVPAMasked string         `json:"payer_vpa_masked,omitempty"`
+	Details        *DetailsObject `json:"details,omitempty"`
+}
+
+// UPIObject is payment_method.upi in responses.
+type UPIObject struct {
+	Flow           string `json:"flow"`
+	PayerVPAMasked string `json:"payer_vpa_masked,omitempty"`
+}
+
+// DetailsObject is payment_method.details: the contract's card, upi and netbanking objects, and
+// the same values in the flat fields of earlier responses.
+type DetailsObject struct {
+	sdk.MethodDetails
+	Card       *CardDetails       `json:"card,omitempty"`
+	UPI        *UPIDetails        `json:"upi,omitempty"`
+	Netbanking *NetbankingDetails `json:"netbanking,omitempty"`
+}
+
+// CardDetails is payment_method.details.card.
+type CardDetails struct {
+	Brand         string `json:"brand,omitempty"`
+	Last4         string `json:"last4,omitempty"`
+	IssuerCountry string `json:"issuer_country,omitempty"`
+	Funding       string `json:"funding,omitempty"`
+}
+
+// UPIDetails is payment_method.details.upi.
+type UPIDetails struct {
+	PayerVPAMasked string `json:"payer_vpa_masked,omitempty"`
+	UPIApp         string `json:"upi_app,omitempty"`
+	PayerBank      string `json:"payer_bank,omitempty"`
+}
+
+// NetbankingDetails is payment_method.details.netbanking.
+type NetbankingDetails struct {
+	BankCode string `json:"bank_code,omitempty"`
+}
+
+// funding reduces a provider's card type ("CREDIT", "debit_card") to the contract's values.
+func funding(cardType string) string {
+	t := strings.ToLower(cardType)
+	for _, f := range []string{"prepaid", "credit", "debit"} {
+		if strings.Contains(t, f) {
+			return f
+		}
+	}
+	if t != "" {
+		return "unknown"
+	}
+	return ""
+}
+
+// methodObject renders the payment method with masked details (nil when unknown).
+func methodObject(m sdk.PaymentMethod, vpaMasked string, d *sdk.MethodDetails) *MethodObject {
+	o := &MethodObject{PaymentMethod: m, PayerVPAMasked: vpaMasked}
+	if d != nil {
+		if d.PayerVPAMasked != "" {
+			o.PayerVPAMasked = d.PayerVPAMasked
+		}
+		do := &DetailsObject{MethodDetails: *d}
+		if c := (CardDetails{Brand: cmp.Or(d.CardBrand, d.CardNetwork), Last4: d.CardLast4, IssuerCountry: d.CardIssuerCountry,
+			Funding: funding(d.CardType)}); c != (CardDetails{}) {
+			do.Card = &c
+		}
+		if u := (UPIDetails{PayerVPAMasked: d.PayerVPAMasked, UPIApp: d.UPIApp, PayerBank: d.PayerBank}); u != (UPIDetails{}) {
+			do.UPI = &u
+		}
+		if d.BankCode != "" {
+			do.Netbanking = &NetbankingDetails{BankCode: d.BankCode}
+		}
+		o.Details = do
+	}
+	if m.UPI != nil {
+		o.UPI = &UPIObject{Flow: m.UPI.Flow, PayerVPAMasked: o.PayerVPAMasked}
+	}
+	return o
 }
 
 // Object is the payment representation (canonical, version-neutral).
@@ -491,9 +587,9 @@ type Object struct {
 	DuplicateDetected   bool              `json:"duplicate_detected,omitempty"`
 	ExpiredUnconfirmed  bool              `json:"expired_without_confirmation,omitempty"`
 	Risk                json.RawMessage   `json:"risk,omitempty"`
-	ExpiresAt           time.Time         `json:"expires_at"`
-	CreatedAt           time.Time         `json:"created_at"`
-	UpdatedAt           time.Time         `json:"updated_at"`
+	ExpiresAt           stamp.Time        `json:"expires_at"`
+	CreatedAt           stamp.Time        `json:"created_at"`
+	UpdatedAt           stamp.Time        `json:"updated_at"`
 	Livemode            bool              `json:"livemode"`
 	Simulated           bool              `json:"simulated,omitempty"`
 	Metadata            map[string]string `json:"metadata"`

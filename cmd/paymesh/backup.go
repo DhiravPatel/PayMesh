@@ -118,7 +118,7 @@ func backupCreate(ctx context.Context, args []string) error {
 	file := fs.String("config", "", "config file")
 	output := fs.String("output", "", "backup file (default paymesh-<UTC timestamp>.dump in the current directory); always encrypted under the configured KEK")
 	pgDump := fs.String("pg-dump", "", "path to pg_dump (default: from PATH)")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	c, err := loadConfig(*file, false)
@@ -173,7 +173,7 @@ func backupCreate(ctx context.Context, args []string) error {
 	stdout("manifest:       %s\n", manifestPath(out))
 	stdout("encrypted:      %s %s, per-backup key wrapped by KEK %s\n", backupFormat, backupcrypt.Algorithm, k.ID())
 	stdout("Restoring it needs that master key (%s) and PAYMESH_SECRET_PEPPER, which are NOT in the backup: keep both in a separate secret store, and keep a retired master key for as long as backups encrypted under it are retained.\n", k.ID())
-	stdout("Run 'paymesh backup verify --scratch-database-url ...': a backup is valid only once a restore has been verified.\n")
+	stdout("Run 'paymesh backup verify %s --scratch-database-url <empty database>': a backup is valid only once a restore has been verified.\n", out)
 	return audited(ctx, d, "backup.created", map[string]any{"file": filepath.Base(out), "sha256": m.SHA256,
 		"schema_version": m.SchemaVersion, "format": backupFormat, "kek_id": k.ID()})
 }
@@ -382,9 +382,12 @@ func (b *backupFile) encrypted() bool { return b.hdr != nil }
 // openBackup reads the manifest and the archive header. The format is decided by the file, not
 // by the manifest.
 func openBackup(path string) (*backupFile, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("backup file: %w", err)
+	}
 	raw, err := os.ReadFile(manifestPath(path))
 	if err != nil {
-		return nil, fmt.Errorf("manifest: %w (expected next to the dump)", err)
+		return nil, fmt.Errorf("manifest: %w (it is written next to the backup file; keep the two together)", err)
 	}
 	var m backupManifest
 	if err := json.Unmarshal(raw, &m); err != nil {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/paymesh/paymesh/internal/config"
 	"github.com/paymesh/paymesh/internal/scenario"
 )
 
@@ -48,13 +49,20 @@ func sandboxScenarioRun(ctx context.Context, args []string) error {
 	if len(files) == 0 {
 		return errors.New("no scenario files found")
 	}
-	c, err := loadConfig(*file, false)
+	// Local: a checkout with only a database configured works. The mode has no default here, so
+	// a server's database is never filled with scenario tenants by accident.
+	c, err := loadConfigWith(config.Options{File: *file, Local: true})
 	if err != nil {
 		return err
 	}
 	if !c.Development() {
 		// Every run creates a tenant named "Scenario: <name>" with sandbox connections.
 		return &exitError{code: 2, msg: "scenarios create test tenants; run them against a development database (PAYMESH_ENVIRONMENT_MODE=development)"}
+	}
+	if c.KEKProvider == "file" {
+		if err := ensureMasterKey(c.MasterKeyFile); err != nil {
+			return err
+		}
 	}
 	d, err := openDB(ctx, c, "paymesh-scenario")
 	if err != nil {

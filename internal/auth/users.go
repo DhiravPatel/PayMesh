@@ -26,6 +26,7 @@ import (
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/pepper"
+	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/webauthn"
 )
 
@@ -182,15 +183,15 @@ func VerifyTOTP(secret, code string, now time.Time, lastStep int64) (int64, bool
 
 // User is a dashboard user.
 type User struct {
-	ID          string     `json:"id"`
-	Object      string     `json:"object"`
-	Email       string     `json:"email"`
-	Name        string     `json:"name,omitempty"`
-	Role        string     `json:"role,omitempty"`
-	Status      string     `json:"status"`
-	MFAEnabled  bool       `json:"mfa_enabled"`
-	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
+	ID          string      `json:"id"`
+	Object      string      `json:"object"`
+	Email       string      `json:"email"`
+	Name        string      `json:"name,omitempty"`
+	Role        string      `json:"role,omitempty"`
+	Status      string      `json:"status"`
+	MFAEnabled  bool        `json:"mfa_enabled"`
+	LastLoginAt *stamp.Time `json:"last_login_at,omitempty"`
+	CreatedAt   stamp.Time  `json:"created_at"`
 }
 
 // Session is an authenticated dashboard session.
@@ -392,7 +393,7 @@ func CreateUser(ctx context.Context, tx db.Tx, email, name, password, tenantID, 
 			return nil, err
 		}
 	}
-	return &User{ID: id, Object: "user", Email: email, Name: name, Role: role, Status: status, CreatedAt: created}, nil
+	return &User{ID: id, Object: "user", Email: email, Name: name, Role: role, Status: status, CreatedAt: stamp.At(created)}, nil
 }
 
 // SignIn is a sign-in attempt.
@@ -520,7 +521,7 @@ func (u *Users) SignIn(ctx context.Context, in SignIn) (*LoginResult, error) {
 				return err
 			}
 		}
-		out.User = &User{ID: id, Object: "user", Email: email, Status: status, MFAEnabled: mfaEnabled, CreatedAt: created}
+		out.User = &User{ID: id, Object: "user", Email: email, Status: status, MFAEnabled: mfaEnabled, CreatedAt: stamp.At(created)}
 		if name != nil {
 			out.User.Name = *name
 		}

@@ -68,6 +68,8 @@ export function ensureFixtures(profileName, primaryProfile, secondaryProfile) {
           strategy: { type: 'priority', connections: [primary, secondary] },
         },
       ],
+      // Activation requires every method of the tenant's connections to be covered.
+      fallback: { type: 'priority', connections: 'all_eligible' },
     }),
   );
   if (!pol || !pol.id) throw new Error('could not create routing policy');

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/risk"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 	"github.com/paymesh/paymesh/internal/tenant"
 	"github.com/paymesh/paymesh/internal/tracing"
@@ -34,7 +36,7 @@ type DecisionRecord struct {
 	routing.Decision
 	Risk         *RiskSummary `json:"risk,omitempty"`
 	Selected     string       `json:"selected_connection_id,omitempty"`
-	EvaluatedAt  time.Time    `json:"evaluated_at"`
+	EvaluatedAt  stamp.Time   `json:"evaluated_at"`
 	EvaluationMS float64      `json:"evaluation_ms"`
 	Livemode     bool         `json:"livemode"`
 }
@@ -62,7 +64,32 @@ func (e *Engine) riskInput(p *Payment, d *Details, rc routing.Context) risk.Inpu
 	if d.Billing != nil {
 		in.Billing = d.Billing.Country
 	}
+	if b := d.BrowserInfo; b != nil {
+		// A server-to-server request comes from the merchant's server: the customer is where
+		// browser_info says (04 §4.3.1).
+		if ip, err := netip.ParseAddr(b.IP); err == nil {
+			in.IP = ip.Unmap().String()
+		}
+		if in.IPCountry == "" {
+			in.IPCountry = b.IPCountry
+		}
+	}
 	return in
+}
+
+// customerSegment is the "segment" metadata value of the payment's customer (06 §6.3.1), read
+// only when a condition asks for it.
+func customerSegment(ctx context.Context, tx db.Tx, p *Payment) (string, error) {
+	if p.CustomerID == "" {
+		return "", nil
+	}
+	var seg string
+	err := tx.QueryRow(ctx, `SELECT coalesce(metadata->>'segment','') FROM customers WHERE id=$1 AND tenant_id=$2 AND environment=$3`,
+		p.CustomerID, p.TenantID, p.Environment).Scan(&seg)
+	if errors.Is(db.NotFound(err), db.ErrNotFound) {
+		return "", nil
+	}
+	return seg, err
 }
 
 // routingContext builds the routing context of a payment.
@@ -96,7 +123,7 @@ func (e *Engine) routingContext(ctx context.Context, tx db.Tx, p *Payment, d *De
 			if tok.Display.Brand != "" {
 				rc.CardNetwork = strings.ToLower(tok.Display.Brand)
 			}
-			rc.CardCountry = tok.Display.IssuerCountry
+			rc.CardCountry, rc.CardType = tok.Display.IssuerCountry, tok.Display.Type
 		}
 	}
 	if p.MandateRole == "execution" && p.MandateID != "" {
@@ -122,7 +149,7 @@ func (e *Engine) snapshot(ctx context.Context, tx db.Tx, p *Payment, pol *routin
 	for _, c := range conns {
 		byID[c.ID] = c
 	}
-	snap := routing.Snapshot{Connections: e.Registry.RoutingInfo(ctx, conns), Counters: map[string]routing.Counter{}}
+	snap := routing.Snapshot{Connections: e.Registry.RoutingInfo(ctx, conns)}
 	if e.Health != nil {
 		h, st := e.Health.RoutingSnapshot()
 		snap.Health, snap.Stats = map[string]map[sdk.MethodType]routing.HealthEntry{}, map[string]routing.SegmentStats{}
@@ -137,30 +164,18 @@ func (e *Engine) snapshot(ctx context.Context, tx db.Tx, p *Payment, pol *routin
 			}
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT connection_id, count, amount FROM routing_counters WHERE tenant_id=$1 AND environment=$2 AND day=$3`,
-		p.TenantID, p.Environment, e.now().Format("2006-01-02"))
-	if err != nil {
+	if snap.Counters, err = RoutingCounters(ctx, tx, p.Scope(), e.now()); err != nil {
 		return snap, nil, err
 	}
-	for rows.Next() {
-		var id string
-		var c routing.Counter
-		if err := rows.Scan(&id, &c.Count, &c.Amount); err != nil {
-			rows.Close()
-			return snap, nil, err
-		}
-		snap.Counters[id] = c
-	}
-	rows.Close()
-	if pol != nil && pol.Defaults.StickyBy == "customer.id" && p.CustomerID != "" {
-		_ = tx.QueryRow(ctx, `SELECT connection_id FROM sticky_routes WHERE tenant_id=$1 AND environment=$2 AND customer_id=$3 AND method_type=$4
-			AND updated_at > $5`, p.TenantID, p.Environment, p.CustomerID, string(p.MethodType()), e.now().Add(-pol.StickyTTL())).
-			Scan(&snap.StickyConnection)
+	if ttl := pol.MaxStickyTTL(); ttl > 0 && p.CustomerID != "" {
+		_ = tx.QueryRow(ctx, `SELECT connection_id, updated_at FROM sticky_routes WHERE tenant_id=$1 AND environment=$2 AND customer_id=$3 AND method_type=$4
+			AND updated_at > $5`, p.TenantID, p.Environment, p.CustomerID, string(p.MethodType()), e.now().Add(-ttl)).
+			Scan(&snap.StickyConnection, &snap.StickyAt)
 	}
 	if e.Enterprise != nil {
 		snap.Enterprise = e.Enterprise()
 	}
-	return snap, byID, rows.Err()
+	return snap, byID, nil
 }
 
 // noEligible is returned (after the payment is marked failed) when routing finds nothing.
@@ -201,13 +216,18 @@ func (e *Engine) route(ctx context.Context, tx db.Tx, p *Payment, d *Details, t 
 	if loaded != nil {
 		pol, polID, polVer = loaded.Policy, loaded.ID, loaded.Version
 	}
+	if pol.UsesField("customer.segment") {
+		if rc.CustomerSegment, err = customerSegment(ctx, tx, p); err != nil {
+			return nil, err
+		}
+	}
 	snap, conns, err := e.snapshot(ctx, tx, p, pol)
 	if err != nil {
 		return nil, err
 	}
 	dec := routing.Evaluate(rc, pol, polID, polVer, snap, nil)
 	rec := DecisionRecord{ID: ids.New(ids.RoutingDecision), Object: "routing_decision", PaymentID: p.ID, Decision: dec,
-		EvaluatedAt: e.now(), EvaluationMS: float64(time.Since(start).Microseconds()) / 1000, Livemode: p.Environment == "live"}
+		EvaluatedAt: stamp.At(e.now()), EvaluationMS: float64(time.Since(start).Microseconds()) / 1000, Livemode: p.Environment == "live"}
 	if rd != nil {
 		rec.Risk = &RiskSummary{Outcome: rd.Outcome, RulesEvaluated: rd.RulesEvaluated, FailedOpen: rd.FailedOpen}
 	}
@@ -248,9 +268,8 @@ func storeDecision(ctx context.Context, tx db.Tx, p *Payment, rec DecisionRecord
 	if rec.PolicyID != "" {
 		polID, polVer = rec.PolicyID, rec.PolicyVersion
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO routing_decisions (id, tenant_id, environment, payment_id, policy_id, policy_version, inputs, result, evaluation_ms)
+	return db.Later(ctx, tx, `INSERT INTO routing_decisions (id, tenant_id, environment, payment_id, policy_id, policy_version, inputs, result, evaluation_ms)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, rec.ID, p.TenantID, p.Environment, p.ID, polID, polVer, inputs, result, rec.EvaluationMS)
-	return err
 }
 
 // ProviderReference derives the provider merchant reference from the attempt ID
@@ -294,11 +313,6 @@ func (e *Engine) newAttempt(ctx context.Context, tx db.Tx, p *Payment, d *Detail
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO routing_counters (tenant_id, environment, connection_id, day, count, amount) VALUES ($1,$2,$3,$4,1,$5)
-		ON CONFLICT (connection_id, day) DO UPDATE SET count = routing_counters.count + 1, amount = routing_counters.amount + EXCLUDED.amount`,
-		p.TenantID, p.Environment, conn.ID, e.now().Format("2006-01-02"), p.Amount); err != nil {
-		return nil, err
-	}
 	if e.Facts != nil {
 		if err := e.Facts.RecordAttempt(ctx, tx, e.riskInput(p, d, rc)); err != nil {
 			return nil, err
@@ -309,6 +323,10 @@ func (e *Engine) newAttempt(ctx context.Context, tx db.Tx, p *Payment, d *Detail
 			p.MandateID, conn.ID, p.TenantID); err != nil {
 			return nil, err
 		}
+	}
+	// Last, because the row stays locked until the commit.
+	if err := countAttempt(ctx, tx, p.Scope(), conn.ID, e.now(), p.Amount); err != nil {
+		return nil, err
 	}
 	return a, nil
 }
@@ -336,7 +354,7 @@ func (e *Engine) insertAttempt(ctx context.Context, tx db.Tx, p *Payment, conn *
 		a.Flow = p.Method.Flow()
 	}
 	a.ProviderReference = ProviderReference(a.ID, caps.Payment)
-	if _, err := tx.Exec(ctx, `INSERT INTO payment_attempts (id, payment_id, tenant_id, environment, sequence, connection_id, adapter_code,
+	if err := db.Later(ctx, tx, `INSERT INTO payment_attempts (id, payment_id, tenant_id, environment, sequence, connection_id, adapter_code,
 		adapter_version, routing_decision_id, provider_reference, amount, currency, method_type, flow, status, reached_provider, failover_reason,
 		three_ds_requested, reattempt_reason, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULLIF($13,''),NULLIF($14,''),'initialized','no',NULLIF($15,''),$16,NULLIF($17,''),$18)`,
@@ -387,7 +405,12 @@ func (e *Engine) confirm(ctx context.Context, s db.Scope, id string, t *tenant.T
 		if rc, err = e.routingContext(ctx, tx, p, d, t); err != nil {
 			return err
 		}
-		rs, _, err = risk.LoadRuleSet(ctx, tx, s)
+		if rs, _, err = risk.LoadRuleSet(ctx, tx, s); err != nil || rs == nil {
+			return err
+		}
+		if slices.ContainsFunc(rs.Rules, func(r risk.Rule) bool { return r.When.UsesField("customer.segment") }) {
+			rc.CustomerSegment, err = customerSegment(ctx, tx, p)
+		}
 		return err
 	})
 	if err != nil {
@@ -467,7 +490,11 @@ func (e *Engine) routeAndSend(ctx context.Context, s db.Scope, id string, t *ten
 			}
 		}
 		if approved {
-			p.ExpiresAt = maxTime(p.ExpiresAt, e.now().Add(t.Settings.DefaultExpiry(p.MethodType())))
+			if d.ExpiresIn > 0 {
+				p.ExpiresAt = e.now().Add(time.Duration(d.ExpiresIn) * time.Second) // the review replaced it
+			} else {
+				p.ExpiresAt = maxTime(p.ExpiresAt, e.now().Add(t.Settings.DefaultExpiry(p.MethodType())))
+			}
 			if err := c.move(sm.PaymentProcessing, sm.PaymentGuard{}); err != nil { // P5
 				return err
 			}
@@ -547,20 +574,13 @@ func (e *Engine) alternate(ctx context.Context, tx db.Tx, p *Payment, atts []*At
 	for _, ci := range snap.Connections {
 		infos[ci.ID] = ci
 	}
-	var caps map[string]routing.Cap
-	if pol != nil {
-		for _, r := range pol.Rules {
-			if r.ID == rec.MatchedRule {
-				caps = r.Strategy.Caps
-			}
-		}
-	}
+	strat := pol.StrategyOf(rec.MatchedRule)
 	for _, c := range rec.Candidates {
 		ci, ok := infos[c.ConnectionID]
 		if !ok || (!sameConn && slices.Contains(rc.PreviouslyFailed, c.ConnectionID)) || slices.Contains(inFlight, c.ConnectionID) {
 			continue
 		}
-		if Eligible := routing.Eligible(ci, rc, caps, snap.Counters, sameConn); Eligible != "" {
+		if routing.Eligible(ci, rc, strat, snap.Counters, sameConn) != "" {
 			continue
 		}
 		if h, ok := snap.Health[c.ConnectionID][rc.MethodType]; ok && (h.State == routing.HealthOpen || h.State == routing.HealthForcedOpen) {

@@ -143,6 +143,55 @@
             "net_settled": {
               "type": "integer",
               "format": "int64"
+            },
+            "records": {
+              "type": "integer"
+            },
+            "auto_resolved": {
+              "type": "integer"
+            },
+            "open": {
+              "type": "integer",
+              "description": "Discrepancies left to resolve."
+            },
+            "pending_report": {
+              "type": "integer",
+              "description": "Waiting for a later provider report."
+            },
+            "import": {
+              "type": "object",
+              "description": "For `file` runs: how the file was read.",
+              "properties": {
+                "file_id": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "rows": {
+                  "type": "integer"
+                },
+                "accepted": {
+                  "type": "integer"
+                },
+                "rejected": {
+                  "type": "integer"
+                },
+                "errors": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "integer"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -152,6 +201,22 @@
           "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
         },
         "completed_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "origin": {
+          "type": "string",
+          "description": "Started by the daily schedule or on request."
+        },
+        "failure_message": {
+          "type": "string"
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "started_at": {
           "type": "string",
           "format": "date-time",
           "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."

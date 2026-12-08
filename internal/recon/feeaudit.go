@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // FeeLabel accompanies every fee audit: estimates come from configuration, not the provider.
@@ -27,8 +28,8 @@ type FeeAuditRow struct {
 // the top drifting segments.
 type FeeAudit struct {
 	Object       string        `json:"object"`
-	From         time.Time     `json:"from"`
-	To           time.Time     `json:"to"`
+	From         stamp.Time    `json:"from"`
+	To           stamp.Time    `json:"to"`
 	ConnectionID string        `json:"connection_id,omitempty"`
 	Rows         []FeeAuditRow `json:"rows"`
 	Label        string        `json:"label"`
@@ -37,7 +38,7 @@ type FeeAudit struct {
 // FeeAudit reports actual versus estimated fees of matched transactions that occurred in
 // [from, to). Each transaction counts once (its latest classification across runs).
 func (s *Service) FeeAudit(ctx context.Context, sc db.Scope, connectionID string, from, to time.Time) (*FeeAudit, error) {
-	out := &FeeAudit{Object: "fee_audit", From: from, To: to, ConnectionID: connectionID, Rows: []FeeAuditRow{}, Label: FeeLabel}
+	out := &FeeAudit{Object: "fee_audit", From: stamp.At(from), To: stamp.At(to), ConnectionID: connectionID, Rows: []FeeAuditRow{}, Label: FeeLabel}
 	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
 		rows, err := tx.Query(ctx, `WITH latest AS (
 				SELECT DISTINCT ON (i.subject) r.connection_id, i.details

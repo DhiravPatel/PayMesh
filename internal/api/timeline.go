@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -64,21 +66,21 @@ func (s *Server) paymentTimeline(w http.ResponseWriter, r *http.Request) error {
 			at: at, seq: len(entries)})
 	}
 
-	add(pay.CreatedAt, "event", "", fmt.Sprintf("Payment created (%d %s, order %s)", pay.Amount, pay.Currency, pay.OrderID),
+	add(pay.CreatedAt.Time, "event", "", fmt.Sprintf("Payment created (%d %s, order %s)", pay.Amount, pay.Currency, pay.OrderID),
 		map[string]any{"status": "created"})
 	for _, a := range pay.Attempts {
 		if a.FailoverReason != "" {
-			add(a.CreatedAt, "failover", a.ID, fmt.Sprintf("Failover to %s: %s", a.Provider, humanize(a.FailoverReason)),
+			add(a.CreatedAt.Time, "failover", a.ID, fmt.Sprintf("Failover to %s: %s", a.Provider, humanize(a.FailoverReason)),
 				map[string]any{"reason": a.FailoverReason, "connection_id": a.ConnectionID})
 		}
 		if a.ReattemptReason != "" { // 3DS re-attempt on the same connection: not a failover (06 §6.9.5)
-			add(a.CreatedAt, "attempt", a.ID, fmt.Sprintf("Re-attempt on %s with 3-D Secure: %s (not a failover)", a.Provider, humanize(a.ReattemptReason)),
+			add(a.CreatedAt.Time, "attempt", a.ID, fmt.Sprintf("Re-attempt on %s with 3-D Secure: %s (not a failover)", a.Provider, humanize(a.ReattemptReason)),
 				map[string]any{"reason": a.ReattemptReason, "connection_id": a.ConnectionID, "three_ds_requested": a.ThreeDSRequested})
 		}
-		add(a.CreatedAt, "attempt", a.ID, fmt.Sprintf("Attempt %d %s created (ref %s)", a.Sequence, a.Provider, a.ProviderReference),
+		add(a.CreatedAt.Time, "attempt", a.ID, fmt.Sprintf("Attempt %d %s created (ref %s)", a.Sequence, a.Provider, a.ProviderReference),
 			map[string]any{"connection_id": a.ConnectionID, "provider": a.Provider, "sequence": a.Sequence})
 		if a.RequestSentAt != nil {
-			add(*a.RequestSentAt, "attempt", a.ID, fmt.Sprintf("Attempt %d %s request sent", a.Sequence, a.Provider),
+			add(a.RequestSentAt.Time, "attempt", a.ID, fmt.Sprintf("Attempt %d %s request sent", a.Sequence, a.Provider),
 				map[string]any{"reached_provider": a.ReachedProvider})
 		}
 		if a.CompletedAt != nil {
@@ -93,12 +95,12 @@ func (s *Server) paymentTimeline(w http.ResponseWriter, r *http.Request) error {
 			if a.ProviderPaymentID != "" {
 				d["provider_payment_id"] = a.ProviderPaymentID
 			}
-			add(*a.CompletedAt, "attempt", a.ID, msg, d)
+			add(a.CompletedAt.Time, "attempt", a.ID, msg, d)
 		}
 	}
 	for _, rf := range pay.Refunds {
 		msg := fmt.Sprintf("Refund %s of %d %s: %s", rf.ID, rf.Amount, rf.Currency, rf.Status)
-		add(rf.CreatedAt, "refund", "", msg, map[string]any{"refund_id": rf.ID, "status": rf.Status, "origin": rf.Origin})
+		add(rf.CreatedAt.Time, "refund", "", msg, map[string]any{"refund_id": rf.ID, "status": rf.Status, "origin": rf.Origin})
 	}
 
 	err = s.cfg.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
@@ -173,9 +175,12 @@ func (s *Server) paymentTimeline(w http.ResponseWriter, r *http.Request) error {
 		}
 
 		// Events of the payment and its refunds, and their outbound deliveries.
+		objects := []string{id}
+		for _, rf := range pay.Refunds {
+			objects = append(objects, rf.ID)
+		}
 		rows, err = tx.Query(ctx, `SELECT id, type, object_type, object_id, created_at FROM outbox_events
-			WHERE tenant_id = $3 AND (object_id = $1 OR object_id IN (SELECT r.id FROM refunds r WHERE r.payment_id = $1 AND r.tenant_id = $3))
-			ORDER BY created_at, id LIMIT $2`, id, timelineLimit, sc.TenantID)
+			WHERE tenant_id = $3 AND object_id = ANY($1) ORDER BY created_at, id LIMIT $2`, pgx.QueryExecModeCacheDescribe, objects, timelineLimit, sc.TenantID)
 		if err != nil {
 			return err
 		}

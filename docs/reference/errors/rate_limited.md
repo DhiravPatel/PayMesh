@@ -25,7 +25,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "message": "too many requests; retry after 1 second",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": true,
-    "doc_url": "https://docs.paymesh.example/errors#rate_limited"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/rate_limited"
   }
 }
 ```

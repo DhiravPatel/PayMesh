@@ -9,18 +9,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Version is one activated version.
 type Version struct {
 	Version        int             `json:"version"`
 	CreatedBy      string          `json:"created_by"`
-	CreatedAt      time.Time       `json:"created_at"`
+	CreatedAt      stamp.Time      `json:"created_at"`
 	DocumentSHA256 string          `json:"document_sha256"`
 	Document       json.RawMessage `json:"document,omitempty"`
 }
@@ -36,8 +36,8 @@ type Record struct {
 	Draft         json.RawMessage `json:"draft"`
 	Versions      []Version       `json:"versions"`
 	Livemode      bool            `json:"livemode"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
+	CreatedAt     stamp.Time      `json:"created_at"`
+	UpdatedAt     stamp.Time      `json:"updated_at"`
 }
 
 // Loaded is a parsed active policy version used for routing.

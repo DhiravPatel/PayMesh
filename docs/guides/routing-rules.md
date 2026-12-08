@@ -73,7 +73,8 @@ Every stage records included and excluded connections with a reason code in the 
 }
 ```
 
-Connection IDs in a real policy are full IDs (`conn_01JD...`). Rules are evaluated in order; the
+This document is the body of `POST /v1/admin/routing_policies`. Connection IDs in a real policy are
+full IDs (`conn_01JD...`). Rules are evaluated in order; the
 first matching rule wins. "Cashfree unavailable → Razorpay" is simply the priority list plus the
 health filter: when Cashfree's breaker is open, Razorpay becomes first.
 
@@ -92,7 +93,7 @@ attempt inside an open checkout session after the customer saw a `next_action`) 
 | `card.network` | enum | Token metadata or BIN lookup |
 | `card.issuer_country` | ISO 3166 alpha-2 | BIN metadata |
 | `card.type` | `credit` / `debit` / `prepaid` | BIN metadata |
-| `card.bin` | string (6–8 digits) | Token metadata, never a full PAN |
+| `card.bin` | string (6–8 digits) | Simulation only: PayMesh does not see card numbers, so it never matches a real payment |
 | `netbanking.bank_code` | string (IFSC prefix, e.g. `HDFC`) | Request |
 | `wallet.provider` | string | Request |
 | `customer.id`, `customer.segment` | string | Customer object / metadata |
@@ -175,7 +176,7 @@ Use these sparingly; they bypass the benefits of central configuration.
 | Inspect decisions | `GET /v1/admin/routing/decisions?payment_id=pay_...`, `GET /v1/admin/routing/decisions/{id}` | |
 | Replay | `POST /v1/admin/routing/decisions/{id}/replay` | `paymesh routing replay rtd_...` |
 
-The CLI commands call these endpoints with `PAYMESH_API_KEY`. `validate` and `activate` take
+The CLI commands call these endpoints with `PAYMESH_SECRET_KEY` (or `PAYMESH_API_KEY`). `validate` and `activate` take
 the ID of a policy you created through the API or the dashboard; `simulate` takes the request
 body as a JSON file (`-` reads standard input). The CLI does not read YAML.
 
@@ -201,7 +202,6 @@ Simulation runs the real evaluation without persisting anything and returns the 
     { "connection_id": "conn_payu", "reason": "breaker_open", "since": "2026-11-29T06:58:00Z" },
     { "connection_id": "conn_stripe", "reason": "method_not_supported" }
   ],
-  "risk": { "outcome": "allow", "rules_evaluated": 3 },
   "random_draw": null,
   "evaluation_ms": 0.4
 }

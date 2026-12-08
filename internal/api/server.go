@@ -411,6 +411,15 @@ func (s *Server) ensurePreflight(path string) {
 // instead of the ServeMux's plain-text responses.
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	h, pattern := s.mux.Handler(r)
+	// Turned away before anything happened: queueing behind a database that cannot keep up would
+	// only let every request time out, including those already running. Health checks, provider
+	// webhooks and the customer's payment pages are always served.
+	if strings.HasPrefix(r.URL.Path, "/v1/") && s.cfg.DB != nil && s.cfg.DB.Overloaded() {
+		e := apierr.New("service_unavailable", "the server is overloaded; nothing was done, retry the request")
+		e.RetryAfter = 1
+		httpx.Error(w, r, e)
+		return
+	}
 	if pattern != "" {
 		s.mux.ServeHTTP(w, r)
 		return

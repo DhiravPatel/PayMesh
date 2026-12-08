@@ -1,5 +1,10 @@
 # Saved payment methods
 
+> **Sandbox only in this release.** No real provider's adapter declares the `SaveMethod`
+> capability yet, so outside the sandbox a payment with `setup_future_usage` ends in
+> `routing_no_eligible_provider`. For recurring debits use
+> [mandates](accepting-upi.md#upi-autopay-mandates).
+
 PayMesh stores **references** to provider-issued tokens (`pmt_...`), never card numbers. A saved
 method belongs to a customer and, in the Community Edition, to the provider connection that
 issued it.
@@ -51,12 +56,16 @@ GET /v1/customers/cus_01JD.../payment_methods
   "data": [
     {
       "id": "pmt_01JD...",
-      "object": "payment_method_token",
+      "object": "payment_method",
+      "customer_id": "cus_01JD...",
       "type": "card",
-      "card": { "brand": "visa", "last4": "4242", "exp_month": 12, "exp_year": 2029, "issuer_country": "IN" },
+      "card": { "brand": "visa", "last4": "4242", "issuer_country": "IN", "type": "credit" },
       "connection_id": "conn_01JD...",
       "provider_token_kind": "provider_token",
-      "portable": false
+      "portable": false,
+      "status": "active",
+      "livemode": false,
+      "created_at": "2026-11-29T07:00:00.000Z"
     }
   ],
   "has_more": false,

@@ -18,6 +18,7 @@ import (
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 	"github.com/paymesh/paymesh/internal/tracing"
 )
@@ -158,9 +159,10 @@ type RefundObject struct {
 	RRN              string            `json:"rrn,omitempty"`
 	Metadata         map[string]string `json:"metadata"`
 	Livemode         bool              `json:"livemode"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
-	CompletedAt      *time.Time        `json:"completed_at,omitempty"`
+	Simulated        bool              `json:"simulated,omitempty"`
+	CreatedAt        stamp.Time        `json:"created_at"`
+	UpdatedAt        stamp.Time        `json:"updated_at"`
+	CompletedAt      *stamp.Time       `json:"completed_at,omitempty"`
 }
 
 // Object renders a refund.
@@ -169,7 +171,8 @@ func (r *Refund) Object() RefundObject {
 		Status: string(r.Status), Provider: r.Provider, ConnectionID: r.ConnectionID, ProviderRefundID: r.ProviderRefundID,
 		SpeedRequested: r.SpeedRequested, SpeedProcessed: r.SpeedProcessed, Reason: r.Reason, RefundReference: r.RefundReference,
 		FailureCode: r.FailureCode, FailureMessage: r.FailureMessage, Origin: r.Origin, Reversed: r.Reversed, UTR: r.UTR, RRN: r.RRN,
-		Metadata: r.Metadata, Livemode: r.Environment == "live", CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, CompletedAt: r.CompletedAt}
+		Metadata: r.Metadata, Livemode: r.Environment == "live", Simulated: r.Provider == "sandbox",
+		CreatedAt: stamp.At(r.CreatedAt), UpdatedAt: stamp.At(r.UpdatedAt), CompletedAt: stamp.Ptr(r.CompletedAt)}
 	if r.ARN != "" {
 		arn := r.ARN
 		o.ARN = &arn
@@ -315,7 +318,8 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 	var already int64
 	var activeCount int
 	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount) FILTER (WHERE status NOT IN ('failed','cancelled')),0),
-		count(*) FILTER (WHERE status NOT IN ('failed','cancelled')) FROM refunds WHERE attempt_id=$1 AND tenant_id=$2`, att.ID, att.TenantID).
+		count(*) FILTER (WHERE status NOT IN ('failed','cancelled')) FROM refunds WHERE payment_id=$3 AND attempt_id=$1 AND tenant_id=$2`,
+		att.ID, att.TenantID, att.PaymentID).
 		Scan(&already, &activeCount); err != nil {
 		return nil, err
 	}

@@ -503,6 +503,9 @@ func (s *Service) saveRecords(ctx context.Context, run *Run, recs []*Record, cp 
 		return err
 	}
 	return s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		if err := s.emitSettlements(ctx, tx, run, recs); err != nil {
+			return err
+		}
 		for i := 0; i < len(recs); i += 1000 {
 			b := &pgx.Batch{}
 			for _, r := range recs[i:min(i+1000, len(recs))] {

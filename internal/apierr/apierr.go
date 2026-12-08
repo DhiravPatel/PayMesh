@@ -41,18 +41,15 @@ var Catalogue = map[string]Spec{
 	"authentication_failed":            {401, TypeAuthentication, false},
 	"mfa_required":                     {401, TypeAuthentication, false},
 	"reauthentication_required":        {403, TypePermission, false},
-	"csrf_invalid":                     {403, TypePermission, false},
 	"password_change_required":         {403, TypePermission, false},
 	"mfa_enrollment_required":          {403, TypePermission, false},
 	"permission_denied":                {403, TypePermission, false},
 	"resource_missing":                 {404, TypeInvalidRequest, false},
 	"method_not_allowed":               {405, TypeInvalidRequest, false},
-	"request_too_large":                {413, TypeInvalidRequest, false},
 	"payload_too_large":                {413, TypeInvalidRequest, false},
 	"authentication_required":          {401, TypeAuthentication, false},
 	"csrf_token_invalid":               {403, TypePermission, false},
 	"request_cancelled":                {400, TypeInvalidRequest, true},
-	"not_found":                        {404, TypeInvalidRequest, false},
 	"unsupported_media_type":           {415, TypeInvalidRequest, false},
 	"rate_limited":                     {429, TypeRateLimit, true},
 	"state_transition_invalid":         {409, TypeInvalidRequest, false},
@@ -76,7 +73,6 @@ var Catalogue = map[string]Spec{
 	"provider_rejected":                {422, TypeProvider, false},
 	"internal_error":                   {500, TypeAPI, true},
 	"service_unavailable":              {503, TypeAPI, true},
-	"feature_not_licensed":             {403, TypePermission, false},
 }
 
 // ProviderInfo is the error.provider object (present only when the error originated at a

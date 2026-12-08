@@ -66,8 +66,8 @@ func noteDenial(r *http.Request, reason string) {
 
 // accessDenied counts a 403 and, when an authenticated user or API key lacked the permission,
 // logs it with the actor and records it in the audit log (ASVS V7.2.2). The other 403 codes
-// (reauthentication_required, csrf_token_invalid, the password and MFA gates,
-// feature_not_licensed) are part of normal use and only counted. It must stay cheap: the response
+// (reauthentication_required, csrf_token_invalid, the password and MFA
+// gates) are part of normal use and only counted. It must stay cheap: the response
 // may not have been sent yet.
 func (s *Server) accessDenied(log *slog.Logger, st *reqState, code string) {
 	label := code

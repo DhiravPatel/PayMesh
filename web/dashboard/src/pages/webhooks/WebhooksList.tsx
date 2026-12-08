@@ -91,7 +91,7 @@ export default function WebhooksList() {
           )
         }
       />
-      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No webhook endpoints">Add an endpoint to receive payment events.</EmptyState>}>
+      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No webhook endpoints">Add an endpoint to receive payment events. For an app on your own machine, run <code className="mono">paymesh listen --forward-to http://localhost:3000/webhooks</code> instead.</EmptyState>}>
         <Table
           caption="Webhook endpoints"
           captionHidden

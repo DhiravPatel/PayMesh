@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -24,6 +25,7 @@ type sessionRequest struct {
 	AdditionalData        map[string]string `json:"additionalData,omitempty"`
 	Metadata              map[string]string `json:"metadata,omitempty"`
 	AuthenticationData    *authData         `json:"authenticationData,omitempty"`
+	ShopperStatement      string            `json:"shopperStatement,omitempty"`
 }
 
 // authData is the Checkout API authenticationData object (only the field we set).
@@ -45,6 +47,19 @@ type paymentRequest struct {
 	PaymentMethod   map[string]string `json:"paymentMethod"`
 	AdditionalData  map[string]string `json:"additionalData,omitempty"`
 	Metadata        map[string]string `json:"metadata,omitempty"`
+	// ShopperStatement: at most 22 characters on the customer's bank statement.
+	ShopperStatement string `json:"shopperStatement,omitempty"`
+}
+
+var shopperStatementRe = regexp.MustCompile(`^[A-Za-z0-9.,'_?+*/ -]{1,22}$`)
+
+// shopperStatement returns the descriptor if Adyen accepts its characters, "" otherwise (the
+// account's own statement then applies: a descriptor must not fail the payment).
+func shopperStatement(s string) string {
+	if !shopperStatementRe.MatchString(s) {
+		return ""
+	}
+	return s
 }
 
 type sessionResponse struct {
@@ -111,7 +126,8 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 	}
 	meta := metadata(req.ProviderReference, req.CaptureMethod, req.Metadata)
 	session := sessionRequest{MerchantAccount: ma, Amount: amt, Reference: req.ProviderReference,
-		ReturnURL: req.ReturnURL, Channel: "Web", AdditionalData: additional, Metadata: meta}
+		ReturnURL: req.ReturnURL, Channel: "Web", AdditionalData: additional, Metadata: meta,
+		ShopperStatement: shopperStatement(req.StatementDescriptor)}
 
 	flow := req.Method.Flow()
 	switch req.Method.Type {
@@ -155,7 +171,8 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		}
 		pr := paymentRequest{MerchantAccount: ma, Amount: amt, Reference: req.ProviderReference,
 			ReturnURL: req.ReturnURL, CountryCode: spec.country, Channel: "Web",
-			PaymentMethod: map[string]string{"type": spec.adyenType}, AdditionalData: additional, Metadata: meta}
+			PaymentMethod: map[string]string{"type": spec.adyenType}, AdditionalData: additional, Metadata: meta,
+			ShopperStatement: shopperStatement(req.StatementDescriptor)}
 		return a.createPayment(ctx, conn, pr, idem, req.CaptureMethod, req.Amount)
 	}
 	return sdk.PaymentObservation{}, unsupported("method %q", req.Method.Type)

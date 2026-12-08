@@ -16,13 +16,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/paymesh/paymesh/internal/webhooks"
 )
 
-// apiClient talks to a PayMesh instance with an API key (PAYMESH_API_KEY). The CLI commands that
+// apiClient talks to a PayMesh instance with a secret API key. The CLI commands that
 // change state go through the public API so they get the same validation, idempotency and
 // audit trail as any other client.
 type apiClient struct {
@@ -39,8 +42,8 @@ func apiFlags(fs *flag.FlagSet) (base, key *string) {
 	if defBase == "" {
 		defBase = "http://localhost:8080"
 	}
-	base = fs.String("api-base", defBase, "PayMesh base URL (PAYMESH_API_BASE)")
-	key = fs.String("api-key", "", "secret API key (default PAYMESH_API_KEY)")
+	base = fs.String("api-base", defBase, "PayMesh base URL (PAYMESH_API_BASE or PAYMESH_PUBLIC_BASE_URL)")
+	key = fs.String("api-key", "", "secret API key (default PAYMESH_API_KEY, then PAYMESH_SECRET_KEY)")
 	return
 }
 
@@ -49,13 +52,58 @@ func newAPIClient(base, key string) (*apiClient, error) {
 		key = os.Getenv("PAYMESH_API_KEY")
 	}
 	if key == "" {
-		return nil, errors.New("an API key is required: set PAYMESH_API_KEY or pass --api-key")
+		key = os.Getenv("PAYMESH_SECRET_KEY") // the name the quickstart and the SDK samples use
 	}
-	u, err := url.Parse(base)
-	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("invalid --api-base %q", base)
+	if key == "" {
+		return nil, errors.New("a secret API key is required: set PAYMESH_SECRET_KEY (or PAYMESH_API_KEY), or pass --api-key")
+	}
+	if !isHTTPURL(base) {
+		return nil, fmt.Errorf("invalid --api-base %q: give a URL such as http://localhost:8080", base)
 	}
 	return &apiClient{base: strings.TrimRight(base, "/"), key: key, http: &http.Client{Timeout: 60 * time.Second}}, nil
+}
+
+func isHTTPURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
+}
+
+// apiError is a non-2xx answer of the API.
+type apiError struct {
+	status int
+	msg    string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+// permanent reports whether sending the same request again cannot help.
+func (e *apiError) permanent() bool {
+	return e.status/100 == 4 && e.status != http.StatusTooManyRequests && e.status != http.StatusRequestTimeout
+}
+
+func newAPIError(status int, body []byte) *apiError {
+	var e struct {
+		Error struct {
+			Code, Message, Param string
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &e) != nil || e.Error.Code == "" {
+		return &apiError{status, fmt.Sprintf("HTTP %d (is --api-base a PayMesh server?)", status)}
+	}
+	msg := e.Error.Code + ": " + e.Error.Message
+	if e.Error.Param != "" {
+		msg += " (" + e.Error.Param + ")"
+	}
+	return &apiError{status, msg}
+}
+
+// unreachable explains a request that got no answer.
+func (c *apiClient) unreachable(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("cannot reach PayMesh at %s: %w (set --api-base or PAYMESH_API_BASE if it runs elsewhere)", c.base, err)
 }
 
 func newIdempotencyKey() string {
@@ -95,7 +143,7 @@ func (c *apiClient) do(ctx context.Context, method, path string, body any, heade
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, c.unreachable(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -103,19 +151,7 @@ func (c *apiClient) do(ctx context.Context, method, path string, body any, heade
 		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
-		var e struct {
-			Error struct {
-				Code, Message, Param string
-			} `json:"error"`
-		}
-		if json.Unmarshal(b, &e) == nil && e.Error.Code != "" {
-			msg := e.Error.Code + ": " + e.Error.Message
-			if e.Error.Param != "" {
-				msg += " (" + e.Error.Param + ")"
-			}
-			return nil, errors.New(msg)
-		}
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, newAPIError(resp.StatusCode, b)
 	}
 	return b, nil
 }
@@ -149,17 +185,20 @@ func readJSONArg(path string) (json.RawMessage, error) {
 	return b, nil
 }
 
-// apiCommand builds a verb that runs fn with a client and positional args.
-func apiCommand(name, synopsis string, minArgs int, fn func(ctx context.Context, c *apiClient, args []string) error) func(context.Context, []string) error {
+// apiCommand builds a verb that runs fn with a client and exactly nArgs positional arguments.
+func apiCommand(name, synopsis string, nArgs int, fn func(ctx context.Context, c *apiClient, args []string) error) func(context.Context, []string) error {
 	return func(ctx context.Context, args []string) error {
 		fs := newFlags(name, synopsis)
 		base, key := apiFlags(fs)
 		if err := parseFlags(fs, args); err != nil {
 			return err
 		}
-		if fs.NArg() < minArgs {
+		if fs.NArg() < nArgs {
 			fs.Usage()
 			return errUsage
+		}
+		if err := maxArgs(fs, nArgs); err != nil {
+			return err
 		}
 		c, err := newAPIClient(*base, *key)
 		if err != nil {
@@ -200,6 +239,13 @@ func cmdConnection(ctx context.Context, args []string) error {
 			body, err := readJSONArg(a[1])
 			if err != nil {
 				return err
+			}
+			// The file may be the credentials alone or the request body {"credentials": {...}}.
+			var m map[string]json.RawMessage
+			if json.Unmarshal(body, &m) == nil && m["credentials"] == nil {
+				if body, err = json.Marshal(map[string]any{"credentials": body}); err != nil {
+					return err
+				}
 			}
 			b, err := c.do(ctx, http.MethodPost, "/v1/admin/connections/"+url.PathEscape(a[0])+"/rotate_credentials", body, nil)
 			if err != nil {
@@ -288,23 +334,26 @@ var triggers = map[string]struct {
 // cmdTrigger emits a real event by creating a sandbox payment with a scenario that produces it,
 // so the event flows through the outbox and webhook delivery like production events.
 func cmdTrigger(ctx context.Context, args []string) error {
-	fs := newFlags("trigger", "<event-type>")
-	base, key := apiFlags(fs)
-	var event string
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		event, args = args[0], args[1:]
+	names := make([]string, 0, len(triggers))
+	for k := range triggers {
+		names = append(names, k)
 	}
+	sort.Strings(names)
+	fs := newFlags("trigger", "<event-type> [flags]\nEvent types: "+strings.Join(names, ", "))
+	base, key := apiFlags(fs)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	if err := maxArgs(fs, 1); err != nil {
+		return err
+	}
+	event := fs.Arg(0)
 	t, ok := triggers[event]
 	if !ok {
-		names := make([]string, 0, len(triggers))
-		for k := range triggers {
-			names = append(names, k)
+		if event != "" {
+			fmt.Fprintf(fs.Output(), "cannot trigger %q\n", event)
 		}
-		sort.Strings(names)
-		fmt.Fprintf(os.Stderr, "Usage: paymesh trigger <event-type>; supported: %s\n", strings.Join(names, ", "))
+		fs.Usage()
 		return errUsage
 	}
 	c, err := newAPIClient(*base, *key)
@@ -352,12 +401,19 @@ func cmdListen(ctx context.Context, args []string) error {
 	forward := fs.String("forward-to", "", "local URL receiving the events (required)")
 	events := fs.String("events", "", "comma-separated event types or wildcards (default: all)")
 	secret := fs.String("secret", "", "signing secret for forwarded events (default: generated and printed)")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	if *forward == "" {
 		fs.Usage()
 		return errUsage
+	}
+	if !isHTTPURL(*forward) {
+		return &exitError{code: 2, msg: fmt.Sprintf("listen: --forward-to %q must be a URL such as http://localhost:3000/webhooks", *forward)}
+	}
+	q, err := eventFilter(*events)
+	if err != nil {
+		return err
 	}
 	c, err := newAPIClient(*base, *key)
 	if err != nil {
@@ -370,19 +426,23 @@ func cmdListen(ctx context.Context, args []string) error {
 		sec = "whsec_cli_" + hex.EncodeToString(b)
 	}
 	fmt.Fprintf(os.Stderr, "Forwarding events to %s\nSigning secret for this session: %s\n", *forward, sec)
-	q := url.Values{}
-	if *events != "" {
-		q.Set("types", *events)
-	}
 	backoff := time.Second
 	var lastID string
 	for {
-		err := c.stream(ctx, q, lastID, func(id string, data []byte) {
+		connected := func() {
+			backoff = time.Second
+			fmt.Fprintf(os.Stderr, "Connected to %s, waiting for events (Ctrl+C stops)\n", c.base)
+		}
+		err := c.stream(ctx, q, lastID, connected, func(id string, data []byte) {
 			lastID = id
 			forwardEvent(ctx, *forward, sec, id, data)
 		})
 		if ctx.Err() != nil {
 			return nil
+		}
+		var ae *apiError
+		if errors.As(err, &ae) && ae.permanent() {
+			return err // a wrong key or URL does not get better by retrying
 		}
 		fmt.Fprintf(os.Stderr, "stream interrupted (%v); reconnecting in %s\n", err, backoff)
 		select {
@@ -394,8 +454,26 @@ func cmdListen(ctx context.Context, args []string) error {
 	}
 }
 
-// stream reads GET /v1/events/stream until it ends, calling fn for each event.
-func (c *apiClient) stream(ctx context.Context, q url.Values, lastID string, fn func(id string, data []byte)) error {
+// eventFilter turns --events into the query of the event stream. A type that does not exist is
+// refused: the stream would stay silent without a hint.
+func eventFilter(events string) (url.Values, error) {
+	q := url.Values{}
+	for p := range strings.SplitSeq(events, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if !slices.ContainsFunc(webhooks.EventTypes, func(t string) bool { return webhooks.MatchEvent([]string{p}, t) }) {
+			return nil, &exitError{code: 2, msg: fmt.Sprintf("listen: no event type matches %q (docs/guides/webhooks.md lists them; use quotes around *)", p)}
+		}
+		q.Add("types[]", p)
+	}
+	return q, nil
+}
+
+// stream reads GET /v1/events/stream until it ends, calling open once connected and fn for each
+// event.
+func (c *apiClient) stream(ctx context.Context, q url.Values, lastID string, open func(), fn func(id string, data []byte)) error {
 	u := c.base + "/v1/events/stream"
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -411,12 +489,14 @@ func (c *apiClient) stream(ctx context.Context, q url.Values, lastID string, fn 
 	}
 	resp, err := (&http.Client{}).Do(req) // no timeout: the stream is long-lived
 	if err != nil {
-		return err
+		return c.unreachable(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return newAPIError(resp.StatusCode, b)
 	}
+	open()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	var id string

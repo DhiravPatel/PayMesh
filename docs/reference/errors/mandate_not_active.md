@@ -7,7 +7,7 @@
 | Retryable | no |
 | Source | Spec 04 §4.12 |
 
-The mandate is not `active`, so it cannot be executed (or the requested lifecycle action is not possible).
+The mandate is not `active`, so it cannot be executed. Pausing, resuming or revoking a mandate from the wrong state answers `state_transition_invalid` instead.
 
 ## Example response
 
@@ -22,17 +22,17 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
   "error": {
     "type": "invalid_request_error",
     "code": "mandate_not_active",
-    "message": "mandate mdt_01JD... is not active (status paused)",
-    "param": "mandate_id",
+    "message": "mandate mdt_01JD... is paused; only active mandates can be debited",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#mandate_not_active"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/mandate_not_active"
   }
 }
 ```
 
 ## Common causes
 
+- The mandate is past its `end_at`.
 - Mandate is `created`, `requires_customer_action`, `pending_confirmation` (eNACH confirmation can take days), `paused`, `revoked`, `expired` or `failed`.
 
 ## How to fix

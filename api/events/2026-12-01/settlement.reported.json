@@ -72,7 +72,7 @@
     },
     "Settlement": {
       "type": "object",
-      "description": "Provider settlement ingested by reconciliation (08 §8.6). Shape not fixed by the implementation notes; fields follow the normalized `recon_record`.",
+      "description": "A provider payout read by reconciliation (08 §8.6), in `settlement.reported`. The event is sent when the payout is first seen and again when its status changes. `gross`, `refunds` and `chargebacks` add up its transactions and are present when the provider lists them.",
       "required": [
         "id",
         "object",
@@ -141,16 +141,6 @@
           "format": "date-time",
           "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
         },
-        "period_start": {
-          "type": "string",
-          "format": "date-time",
-          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
-        },
-        "period_end": {
-          "type": "string",
-          "format": "date-time",
-          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
-        },
         "created_at": {
           "type": "string",
           "format": "date-time",
@@ -159,6 +149,10 @@
         "livemode": {
           "type": "boolean",
           "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "status": {
+          "type": "string",
+          "description": "The provider's status of the payout, such as `processed` or `paid`."
         }
       }
     }

@@ -25,7 +25,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "message": "request body exceeds 262144 bytes",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#payload_too_large"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/payload_too_large"
   }
 }
 ```

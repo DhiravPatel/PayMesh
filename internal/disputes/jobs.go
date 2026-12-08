@@ -12,6 +12,7 @@ import (
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 )
 
@@ -151,7 +152,7 @@ func (s *Service) Remind(ctx context.Context, sc db.Scope, id string, days int, 
 			Scan(&d.version, &d.UpdatedAt); err != nil {
 			return err
 		}
-		d.UpdatedAt = d.UpdatedAt.UTC()
+		d.UpdatedAt = stamp.At(d.UpdatedAt.UTC())
 		_, err = outbox.Emit(ctx, tx, sc, outbox.Event{Type: EventEvidenceDueSoon, ObjectType: "dispute", ObjectID: id,
 			Sequence: int64(d.version), Object: d.eventObject(), Extra: map[string]any{"days_remaining": days}})
 		return err

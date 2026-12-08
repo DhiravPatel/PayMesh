@@ -35,3 +35,16 @@ func TestRandomAlphabet(t *testing.T) {
 		}
 	}
 }
+
+func TestCreatedAround(t *testing.T) {
+	at := time.Date(2026, 11, 30, 23, 59, 59, 0, time.UTC)
+	from, to := CreatedAround(Payment + ULIDAt(at))
+	if !from.Before(at) || !to.After(at) || to.Sub(from) > 72*time.Hour {
+		t.Fatalf("%s to %s around %s", from, to, at)
+	}
+	for _, id := range []string{"", "pay_x", Payment + "7ZZZZZZZZZZZZZZZZZZZZZZZZZ"} {
+		if from, to := CreatedAround(id); from.Year() > 1970 || to.Year() < 9999 {
+			t.Errorf("%q: %s to %s, want every time", id, from, to)
+		}
+	}
+}

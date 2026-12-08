@@ -133,13 +133,22 @@ docker compose exec paymesh paymesh init --tenant-name "Demo Store" --admin-emai
 export PAYMESH_SECRET_KEY=sk_test_...
 curl -X POST http://localhost:8080/v1/payments -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
   -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
-  -d '{"amount":250000,"currency":"INR","order_id":"order_12345","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/payment-result"}'
+  -d '{"amount":250000,"currency":"INR","order_id":"order_'$(date +%s)'","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/payment-result"}'
 ```
 
 Open the `checkout_url` from the response, click **Open the sandbox simulator**, then **Approve**;
-a few seconds later `GET /v1/payments/{id}` shows `succeeded`. From the repository root, `make compose-up` does
+a few seconds later `GET /v1/payments/{id}` shows `succeeded`. Each payment needs its own
+`order_id`; the example takes one from the clock. From the repository root, `make compose-up` does
 the key generation and `docker compose up -d` for you. The full walkthrough, including SDK
 examples and local webhook forwarding, is in [docs/quickstart.md](docs/quickstart.md).
+
+Without Docker you need Go 1.26, Node 20.19 or later and an empty PostgreSQL database:
+
+```bash
+make web build                              # dashboard, checkout.js and bin/paymesh
+export PAYMESH_DATABASE_URL=postgres://user:password@localhost:5432/paymesh
+bin/paymesh sandbox start                   # sets up the database, prints the keys and serves :8080
+```
 
 ## Repository layout
 
@@ -183,7 +192,8 @@ examples and local webhook forwarding, is in [docs/quickstart.md](docs/quickstar
   [error codes](docs/reference/errors/README.md) ·
   [metrics](docs/reference/metrics.md)
 - Operations: [runbooks](docs/operations/runbooks/README.md) ·
-  [backup and restore](docs/operations/backup-restore.md) · [SLOs](docs/operations/slo.md)
+  [backup and restore](docs/operations/backup-restore.md) · [SLOs](docs/operations/slo.md) ·
+  [performance](docs/operations/performance.md)
 - Security: [threat model](docs/security/threat-model.md) · [security policy](SECURITY.md)
 - [Architecture decision records](docs/adr/)
 - Deployment: [Docker Compose](deploy/compose/README.md) · [Helm chart](deploy/helm/paymesh) ·

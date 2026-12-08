@@ -29,7 +29,7 @@ export default function DisputesList() {
           options={STATUSES.map((s) => ({ value: s, label: humanize(s) }))}
         />
       </div>
-      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No disputes" />}>
+      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No disputes">Disputes appear when a provider reports one. In the sandbox, open one from a succeeded payment’s simulator page.</EmptyState>}>
         <Table
           caption="Disputes"
           captionHidden

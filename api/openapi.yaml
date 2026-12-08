@@ -345,6 +345,25 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: q
+        in: query
+        required: false
+        description: Exact match on the payment id, order id, attempt id, provider payment, order or reference id, UTR, RRN or ARN.
+        schema:
+          type: string
+          maxLength: 200
+      - name: mandate_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^mdt_'
+      - name: ending_before
+        in: query
+        required: false
+        description: Cursor for the page before this object.
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -1273,6 +1292,71 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/checkout/sessions/{id}/otp:
+    post:
+      operationId: submitCheckoutOtp
+      summary: Submit or resend a one-time password
+      tags:
+      - Checkout sessions
+      description: Reserved for `next_action.await_otp`. No adapter of this release takes one-time passwords, so a valid request answers 422 `capability_not_supported`.
+      security:
+      - clientSecret: []
+      - clientSecretQuery: []
+      - publishableKey: []
+        clientSecret: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^cs_
+        description: Checkout session ID.
+      - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutOtpRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutSessionPublic'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/refunds:
     post:
       operationId: createRefund
@@ -1347,6 +1431,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -1611,6 +1697,7 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - $ref: '#/components/parameters/Expand'
       requestBody:
         required: false
         content:
@@ -1675,6 +1762,19 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - $ref: '#/components/parameters/Expand'
+      - name: email
+        in: query
+        required: false
+        description: Exact match.
+        schema:
+          type: string
+      - name: phone
+        in: query
+        required: false
+        description: Exact match.
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -1782,6 +1882,7 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - $ref: '#/components/parameters/Expand'
       requestBody:
         required: true
         content:
@@ -1933,6 +2034,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+      description: Newest first. Without `limit` the whole list is returned.
   /v1/customers/{id}/payment_methods/{pmt_id}:
     delete:
       operationId: deleteCustomerPaymentMethod
@@ -2326,6 +2428,18 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: connection_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^conn_[0-9A-Za-z]+$'
+      - name: ending_before
+        in: query
+        required: false
+        description: Cursor for the page before this object.
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -2696,6 +2810,14 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: connection_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^conn_[0-9A-Za-z]+$'
+      - $ref: '#/components/parameters/CreatedGte'
+      - $ref: '#/components/parameters/CreatedLt'
       responses:
         '200':
           description: OK
@@ -2845,6 +2967,10 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
   /v1/disputes/{id}/accept:
     post:
       operationId: acceptDispute
@@ -2906,6 +3032,10 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
   /v1/events:
     get:
       operationId: listEvents
@@ -2933,6 +3063,20 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: object_id
+        in: query
+        required: false
+        description: Only events about this object.
+        schema:
+          type: string
+      - name: 'types[]'
+        in: query
+        required: false
+        description: Same as `type`, repeatable.
+        schema:
+          type: array
+          items:
+            type: string
       responses:
         '200':
           description: OK
@@ -3355,6 +3499,16 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: provider
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -3966,7 +4120,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PolicyDocument'
+              $ref: '#/components/schemas/RoutingPolicyInput'
             example:
               name: default-india
               description: UPI to Cashfree, domestic cards to Razorpay, international cards to Stripe
@@ -4201,7 +4355,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PolicyDocument'
+              $ref: '#/components/schemas/RoutingPolicyInput'
       responses:
         '200':
           description: OK
@@ -4260,6 +4414,12 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyDocumentOverride'
       responses:
         '200':
           description: OK
@@ -4323,6 +4483,12 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyDocumentOverride'
       responses:
         '200':
           description: OK
@@ -4481,6 +4647,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+      description: Newest first. Without `limit` the whole list is returned.
   /v1/admin/routing/simulate:
     post:
       operationId: simulateRouting
@@ -4525,13 +4692,17 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RoutingDecision'
+                $ref: '#/components/schemas/SimulatedRoutingDecision'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -4611,6 +4782,7 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - $ref: '#/components/parameters/Expand'
       responses:
         '200':
           description: OK
@@ -4695,6 +4867,12 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyDocumentOverride'
       responses:
         '200':
           description: OK
@@ -4909,6 +5087,12 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: value
+        in: query
+        required: false
+        description: Only the entry that matches this value.
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -5149,6 +5333,15 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - active
+          - paused
+          - disabled
       responses:
         '200':
           description: OK
@@ -5335,7 +5528,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeletedObject'
+                $ref: '#/components/schemas/WebhookEndpoint'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -5643,6 +5836,7 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - $ref: '#/components/parameters/Expand'
       responses:
         '200':
           description: OK
@@ -5882,6 +6076,16 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - queued
+          - running
+          - completed
+          - failed
       responses:
         '200':
           description: OK
@@ -6006,6 +6210,11 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -6219,7 +6428,7 @@ paths:
         schema:
           type: string
           default: connection,method
-        description: 'Comma-separated: connection, method, currency, network.'
+        description: 'Comma-separated: connection, method, currency. Rows are always per currency.'
       - $ref: '#/components/parameters/ConnectionIdQuery'
       - name: method
         in: query
@@ -6331,6 +6540,11 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -6444,6 +6658,11 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: environment
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Environment'
       responses:
         '200':
           description: OK
@@ -6545,6 +6764,60 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
   /v1/admin/api_keys/{id}:
+    get:
+      operationId: getApiKey
+      summary: Retrieve an API key
+      tags:
+      - Administration
+      x-paymesh-scopes: []
+      x-paymesh-dashboard-roles:
+      - owner
+      - admin
+      - developer
+      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
     delete:
       operationId: revokeApiKey
       summary: Revoke an API key
@@ -6719,6 +6992,60 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
   /v1/admin/users/{id}:
+    get:
+      operationId: getUser
+      summary: Retrieve a user
+      tags:
+      - Administration
+      x-paymesh-scopes: []
+      x-paymesh-dashboard-roles:
+      - owner
+      - admin
+      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^usr_
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
     patch:
       operationId: updateUser
       summary: Change a user's role, status or refund limit
@@ -6782,6 +7109,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -6842,6 +7171,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -6944,6 +7275,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -7097,6 +7430,11 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: object_id
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -7455,6 +7793,36 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      - name: method
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: object_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: api_key_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: user_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: error_code
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: idempotency_key
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         '200':
           description: OK
@@ -7523,6 +7891,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -7577,6 +7947,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -7665,6 +8037,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
   /v1/auth/logout:
@@ -9974,6 +10348,8 @@ webhooks:
                   properties:
                     object:
                       $ref: '#/components/schemas/Connection'
+                    health:
+                      $ref: '#/components/schemas/HealthChange'
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
@@ -10275,7 +10651,7 @@ components:
       required: false
       style: form
       explode: true
-      description: Include related objects inline (max depth 2).
+      description: 'Include related objects inline (max depth 2). Payments: `attempts`, `refunds`. Customers: `customer_pii` (unmasked personal data; needs `customers:read_pii`, and the read is audited). Webhook deliveries: `attempts`. Routing decisions: `inputs`. Other values are ignored.'
       schema:
         type: array
         items:
@@ -10785,6 +11161,7 @@ components:
       - processing_error
       - unknown
       - risk_blocked
+      - routing_no_eligible_provider
       description: Normalized payment failure code (04 §4.12). `risk_blocked` is set when the PayMesh risk engine blocks a
         payment (TST-PAY-025). Unmapped provider codes map to `unknown`.
     FailureCategory:
@@ -10812,29 +11189,41 @@ components:
     Scope:
       type: string
       enum:
-      - payments:read
-      - payments:write
-      - refunds:read
-      - refunds:write
-      - customers:read
-      - customers:write
-      - customers:read_pii
-      - mandates:read
-      - mandates:write
-      - disputes:read
-      - disputes:write
-      - connections:read
-      - connections:write
-      - routing:read
-      - routing:write
-      - webhooks:read
-      - webhooks:write
-      - reconciliation:read
-      - reconciliation:write
-      - analytics:read
-      - events:read
-      - audit:read
-      - platform:act_as
+      - 'payments:read'
+      - 'payments:write'
+      - 'refunds:read'
+      - 'refunds:write'
+      - 'customers:read'
+      - 'customers:write'
+      - 'customers:read_pii'
+      - 'mandates:read'
+      - 'mandates:write'
+      - 'disputes:read'
+      - 'disputes:write'
+      - 'connections:read'
+      - 'connections:write'
+      - 'routing:read'
+      - 'routing:write'
+      - 'webhooks:read'
+      - 'webhooks:write'
+      - 'reconciliation:read'
+      - 'reconciliation:write'
+      - 'analytics:read'
+      - 'events:read'
+      - 'audit:read'
+      - 'platform:act_as'
+      - 'payment_links:read'
+      - 'payment_links:write'
+      - 'checkout:write'
+      - 'api_keys:write'
+      - 'users:write'
+      - 'tenant:write'
+      - 'tenant:dangerous'
+      - 'risk:read'
+      - 'risk:write'
+      - 'exports:write'
+      - 'request_logs:read'
+      - 'sandbox:write'
       description: API key scope (04 §4.1.2).
     Environment:
       type: string
@@ -10908,7 +11297,7 @@ components:
       properties:
         ip:
           type: string
-          format: ip
+          description: 'The customer''s IP address. Risk rules use it instead of the address the API call came from.'
         user_agent:
           type: string
           maxLength: 1024
@@ -10928,6 +11317,10 @@ components:
           type: integer
         javascript_enabled:
           type: boolean
+        ip_country:
+          type: string
+          description: ISO 3166-1 alpha-2 country you resolved `ip` to. Feeds the `customer.ip_country` and geo-mismatch risk conditions; PayMesh does no IP lookup itself.
+          pattern: '^[A-Za-z]{2}$'
       additionalProperties: false
     ErrorType:
       type: string
@@ -11034,12 +11427,11 @@ components:
               description: Same value as the `PayMesh-Request-Id` response header.
               pattern: ^req_
             retryable:
-              type:
-              - boolean
-              - string
-              description: '`true`, `false`, or `"maybe"` for `internal_error`.'
+              type: boolean
+              description: '`true` when the same request, with the same Idempotency-Key, can succeed later.'
             doc_url:
               type: string
+              description: 'Page of the error code: `https://docs.paymesh.dev/reference/errors/{code}`.'
               format: uri
             provider:
               oneOf:
@@ -11073,6 +11465,54 @@ components:
                   type: object
                   description: 'For `mfa_required` with security keys: the options of `navigator.credentials.get`
                     (PublicKeyCredentialRequestOptionsJSON). The challenge works once, within five minutes.'
+                issues:
+                  type: array
+                  description: 'For `invalid_request`, `credentials_invalid` and `routing_policy_invalid`: every problem found.'
+                  items:
+                    type: object
+                    required:
+                    - code
+                    - message
+                    properties:
+                      path:
+                        type: string
+                        description: Field the issue is about; absent when it concerns the whole document.
+                      code:
+                        type: string
+                      message:
+                        type: string
+                current_version:
+                  type: integer
+                  description: 'For a risk rules update that lost a race: the version stored now.'
+                payment_id:
+                  type: string
+                  description: 'The payment concerned: the existing one for `order_id_duplicate`, the declined one for `payment_declined`.'
+                  pattern: '^pay_[0-9A-Za-z]+$'
+                failure_code:
+                  type: string
+                  description: 'For `payment_declined` and `risk_blocked` with `decline_as_error`: the failure code of the payment.'
+                routing_decision_id:
+                  type: string
+                  description: 'For `routing_no_eligible_provider`: the stored decision.'
+                  pattern: '^rtd_[0-9A-Za-z]+$'
+                refundable:
+                  type: integer
+                  description: 'For `refund_amount_exceeds_refundable`: what can still be refunded, in minor units.'
+                  format: int64
+                refund_limit:
+                  type: integer
+                  description: 'For a refused refund: the 24-hour limit of the caller, in minor units.'
+                  format: int64
+                refunded_in_window:
+                  type: integer
+                  description: What the caller already refunded in the window.
+                  format: int64
+                window_hours:
+                  type: integer
+                  description: Length of the window of `refund_limit`.
+                currency:
+                  type: string
+                  description: Currency of the amounts above.
     PaymentMethodInput:
       description: Payment method (04 §4.3.2). Either a shorthand string such as `"upi"` or a typed object.
       oneOf:
@@ -11108,7 +11548,7 @@ components:
               vpa:
                 type: string
                 description: Payer VPA, collect flow only. Stored encrypted only if `store_payer_vpa` is on.
-                pattern: ^[A-Za-z0-9.\-_]{2,256}@[A-Za-z0-9]{2,64}$
+                pattern: ^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,64}$
             additionalProperties: false
           card:
             type: object
@@ -11133,9 +11573,20 @@ components:
                 - integer
                 - 'null'
                 minimum: 1
+                maximum: 60
+                description: Kept on the payment. No adapter of this release sends it to the provider; the customer picks
+                  a plan on the provider's page.
               provider_hosted:
                 type: boolean
                 description: Use the provider-hosted card page (no card data reaches PayMesh).
+              flow:
+                type: string
+                enum:
+                - hosted
+                - sdk
+                - token
+                - s2s_tokenized
+                description: Card flow to use; by default any the connection supports.
             additionalProperties: false
           netbanking:
             type: object
@@ -11143,7 +11594,7 @@ components:
               bank_code:
                 type: string
                 description: 'Normalized bank code: IFSC bank prefix, e.g. `HDFC`.'
-                pattern: ^[A-Z]{4}$
+                pattern: ^[A-Z0-9_]{2,20}$
             additionalProperties: false
           wallet:
             type: object
@@ -11151,6 +11602,13 @@ components:
               provider:
                 type: string
                 description: e.g. paytm, phonepe, amazonpay, mobikwik, apple_pay, google_pay, paypal.
+              flow:
+                type: string
+                enum:
+                - redirect
+                - sdk
+                - intent
+                description: Wallet flow to use; by default any the connection supports.
             additionalProperties: false
           emi:
             type: object
@@ -11163,9 +11621,11 @@ components:
               tenure_months:
                 type: integer
                 minimum: 1
+                description: Kept on the payment. No adapter of this release sends it to the provider; the customer picks
+                  a plan on the provider's page.
               bank_code:
                 type: string
-                pattern: ^[A-Z]{4}$
+                pattern: ^[A-Z0-9_]{2,20}$
             additionalProperties: false
           bnpl:
             type: object
@@ -11222,6 +11682,12 @@ components:
               type: string
             provider_hosted:
               type: boolean
+            flow:
+              type: string
+              description: 'Card flow asked for: `hosted`, `sdk`, `token` or `s2s_tokenized`.'
+            installments:
+              type: integer
+              minimum: 1
         netbanking:
           type: object
           properties:
@@ -11231,6 +11697,8 @@ components:
           type: object
           properties:
             provider:
+              type: string
+            flow:
               type: string
         emi:
           type: object
@@ -11256,9 +11724,12 @@ components:
           properties:
             type:
               type: string
+        payer_vpa_masked:
+          type: string
+          description: 'The payer''s masked VPA (UPI).'
         details:
           type: object
-          description: Provider-reported, masked method details (never full PAN or full VPA).
+          description: Provider-reported, masked method details (never a full card number or VPA). Fields the provider does not report are absent. Bank references (`rrn`, `utr`, `arn`) are on the attempt and the refund.
           properties:
             card:
               type: object
@@ -11267,11 +11738,7 @@ components:
                   type: string
                 last4:
                   type: string
-                  pattern: ^[0-9]{4}$
-                exp_month:
-                  type: integer
-                exp_year:
-                  type: integer
+                  pattern: '^[0-9]{4}$'
                 issuer_country:
                   type: string
                 funding:
@@ -11290,22 +11757,44 @@ components:
                   type: string
                 payer_bank:
                   type: string
-                rrn:
-                  type: string
-                utr:
-                  type: string
             netbanking:
               type: object
               properties:
                 bank_code:
                   type: string
-                bank_name:
-                  type: string
             wallet:
-              type: object
-              properties:
-                provider:
-                  type: string
+              type: string
+              description: Wallet the customer paid with.
+            payer_vpa_masked:
+              type: string
+              description: Same as `upi.payer_vpa_masked`.
+            upi_app:
+              type: string
+              description: Same as `upi.upi_app`.
+            payer_bank:
+              type: string
+              description: Same as `upi.payer_bank`.
+            card_brand:
+              type: string
+              description: Same as `card.brand`.
+            card_last4:
+              type: string
+              description: Same as `card.last4`.
+            card_network:
+              type: string
+              description: Card network as the provider names it.
+            card_issuer_country:
+              type: string
+              description: Same as `card.issuer_country`.
+            card_type:
+              type: string
+              description: 'The provider''s own card type; `card.funding` is the normalized value.'
+            card_fingerprint:
+              type: string
+              description: Provider-supplied fingerprint of the card, where the provider has one.
+            bank_code:
+              type: string
+              description: Same as `netbanking.bank_code`.
     NextAction:
       type: object
       description: What the client must do next (03 §3.8). Never contains secrets.
@@ -11494,6 +11983,17 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        failure_message:
+          type: string
+        duplicate_capture:
+          type: boolean
+          description: This attempt also took the money after another one had succeeded.
+        late_success:
+          type: boolean
+          description: The provider confirmed this attempt after the payment was final.
+        routing_decision_id:
+          type: string
+          description: Decision that chose the connection; empty when there was none.
     Payment:
       type: object
       description: A merchant's logical intent to collect an amount for an order (04 §4.3.1 + implementation notes §6).
@@ -11633,6 +12133,44 @@ components:
           items:
             $ref: '#/components/schemas/Refund'
           description: Present with `expand[]=refunds`.
+        cancellation_reason:
+          type: string
+          description: Reason sent with the cancel request, or set by PayMesh.
+        duplicate_detected:
+          type: boolean
+          description: A second attempt also took the money. See `auto_refund_duplicates`.
+        risk:
+          type: object
+          description: Outcome of the risk rules for this payment.
+          properties:
+            outcome:
+              type: string
+              enum:
+              - allow
+              - review
+              - block
+            score:
+              type: integer
+            rule_id:
+              type: string
+            reason:
+              type: string
+            matched_rules:
+              type: array
+              items:
+                type: string
+            rules_evaluated:
+              type: integer
+            provider_used:
+              type: boolean
+            failed_open:
+              type: boolean
+            failed_closed:
+              type: boolean
+            error:
+              type: string
+            duration_ms:
+              type: number
     CustomerInput:
       description: Existing customer `{id}` or inline details.
       oneOf:
@@ -11702,6 +12240,8 @@ components:
           - daily
           - yearly
           - as_presented
+          - quarterly
+          - half_yearly
         start_at:
           type: string
           format: date-time
@@ -11742,11 +12282,11 @@ components:
           maxLength: 255
         return_url:
           type: string
-          description: HTTPS. Required when the flow can redirect. Must be on one of the account's `return_url_domains` when that list is set.
+          description: 'HTTPS (`http` is accepted for loopback hosts in test). Required when the flow can redirect. Must be on one of the account''s `return_url_domains` when that list is set.'
           format: uri
-          pattern: ^https://
         cancel_url:
           type: string
+          description: Where the customer goes after leaving the provider page with the payment cancelled or abandoned, instead of `return_url`. Same rules as `return_url`.
           format: uri
         confirm:
           type: boolean
@@ -11756,27 +12296,42 @@ components:
           $ref: '#/components/schemas/RoutingOverride'
         expires_in:
           type: integer
+          description: Seconds the customer has to pay, from creation, or from approval after a review. Defaults per method (UPI 15 min, others 30 min; see the `expiry_seconds` setting).
           minimum: 60
           maximum: 86400
-          description: Seconds; defaults per method (UPI 15 min, redirect methods 30 min).
         statement_descriptor:
           type: string
+          description: 'Text for the customer''s statement. Only Adyen connections send it on (`shopperStatement`, unsupported characters removed); other providers use the text configured in their dashboard.'
           maxLength: 22
         billing_address:
-          $ref: '#/components/schemas/Address'
+          allOf:
+          - $ref: '#/components/schemas/Address'
+          description: Stored encrypted and erased with the customer. Its country feeds the `billing_country` risk conditions. Not sent to providers.
         shipping_address:
-          $ref: '#/components/schemas/Address'
+          allOf:
+          - $ref: '#/components/schemas/Address'
+          description: Stored encrypted and erased with the customer. Not sent to providers.
         browser_info:
           $ref: '#/components/schemas/BrowserInfo'
         mandate:
           $ref: '#/components/schemas/MandateSetupInput'
         setup_future_usage:
           type: string
+          description: 'Save the method for later payments of this customer; needs `customer`. Routing only considers connections whose adapter can save methods. In this release that is the sandbox alone: every other connection is excluded with `capability_missing`.'
           enum:
           - on_session
           - off_session
         metadata:
           $ref: '#/components/schemas/Metadata'
+        channel:
+          type: string
+          description: Where the customer is paying, for the `channel` routing and risk conditions. Hosted checkout sets `web`; mandate executions are `recurring`.
+          enum:
+          - web
+          - app
+          - pos
+          - api
+          default: api
       additionalProperties: false
     PaymentConfirmRequest:
       type: object
@@ -11796,6 +12351,10 @@ components:
         amount:
           $ref: '#/components/schemas/Amount'
           description: Defaults to the full authorized amount; partial only with capability `capture.partial`.
+        final:
+          type: boolean
+          description: '`true` (default) releases the rest of the authorization; `false` keeps it for another capture where the provider supports multiple captures.'
+          default: true
       additionalProperties: false
     PaymentCancelRequest:
       type: object
@@ -11867,8 +12426,10 @@ components:
           - normal
           - instant
         arn:
-          type: string
-          description: Acquirer Reference Number (cards), when the provider exposes it.
+          type:
+          - string
+          - 'null'
+          description: Acquirer reference number; `null` until the provider reports it.
         utr:
           type: string
         rrn:
@@ -11907,6 +12468,16 @@ components:
           description: '`true` for objects in the live environment, `false` in test.'
         simulated:
           type: boolean
+          description: '`true` for refunds through the sandbox provider.'
+        failure_message:
+          type: string
+        reversed:
+          type: boolean
+          description: The provider took a succeeded refund back.
+        completed_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     RefundCreateRequest:
       type: object
       required:
@@ -12048,7 +12619,7 @@ components:
           pattern: ^pay_[0-9A-Za-z]+$
         return_url:
           type: string
-          format: uri
+          description: An https URL. Empty for a session that a payment link without a `return_url` opened.
         ui:
           $ref: '#/components/schemas/CheckoutUi'
         metadata:
@@ -12064,6 +12635,15 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        payment_link_id:
+          type: string
+          pattern: '^plink_[0-9A-Za-z]+$'
+        description:
+          type: string
+        completed_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     CheckoutSessionCreateRequest:
       type: object
       required:
@@ -12153,6 +12733,11 @@ components:
               available:
                 type: boolean
                 description: '`false` when the bank''s breaker is open: shown as temporarily unavailable.'
+        providers:
+          type: array
+          description: Wallets or pay-later providers the customer can pick.
+          items:
+            type: string
     CheckoutSessionPublic:
       type: object
       description: Browser-safe view of a checkout session. Never includes metadata or customer data.
@@ -12235,7 +12820,9 @@ components:
         payment_method:
           $ref: '#/components/schemas/PaymentMethodInput'
         browser_info:
-          $ref: '#/components/schemas/BrowserInfo'
+          description: Only the screen, time zone and JavaScript fields are used. The address and the rest come from the request itself.
+          allOf:
+          - $ref: '#/components/schemas/BrowserInfo'
       additionalProperties: false
     Customer:
       type: object
@@ -12275,6 +12862,10 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        updated_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     CustomerCreateRequest:
       type: object
       properties:
@@ -12326,7 +12917,7 @@ components:
           pattern: ^pmt_[0-9A-Za-z]+$
         object:
           type: string
-          const: payment_method_token
+          const: payment_method
         type:
           $ref: '#/components/schemas/PaymentMethodType'
         customer_id:
@@ -12346,11 +12937,9 @@ components:
               type: integer
             issuer_country:
               type: string
-        upi:
-          type: object
-          properties:
-            vpa_masked:
+            type:
               type: string
+              description: '`credit`, `debit` or `prepaid`, where the provider reports it.'
         connection_id:
           type: string
           pattern: ^conn_[0-9A-Za-z]+$
@@ -12369,6 +12958,10 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        status:
+          type: string
+          enum:
+          - active
     DeletedObject:
       type: object
       required:
@@ -12412,11 +13005,14 @@ components:
         description:
           type: string
         expires_at:
-          type: string
+          type:
+          - string
+          - 'null'
           format: date-time
-          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
         max_uses:
-          type: integer
+          type:
+          - integer
+          - 'null'
           minimum: 1
         use_count:
           type: integer
@@ -12428,7 +13024,10 @@ components:
           - inactive
           - expired
         customer_notify:
-          $ref: '#/components/schemas/CustomerNotify'
+          oneOf:
+          - $ref: '#/components/schemas/CustomerNotify'
+          - type: 'null'
+          description: Masked copy.
         created_at:
           type: string
           format: date-time
@@ -12436,6 +13035,21 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        uses:
+          type: integer
+          description: Same as `use_count`.
+          minimum: 0
+        active:
+          type: boolean
+          description: '`true` while the link accepts payments.'
+        allowed_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentMethodType'
+        return_url:
+          type: string
+        metadata:
+          $ref: '#/components/schemas/Metadata'
     CustomerNotify:
       type: object
       description: Contact details for the link. A live link is e-mailed to `email` when the server sends e-mail (at most
@@ -12487,9 +13101,6 @@ components:
       - id
       - object
       - customer_id
-      - connection_id
-      - provider
-      - method
       - status
       - amount_rule
       - max_amount
@@ -12533,6 +13144,8 @@ components:
           - daily
           - yearly
           - as_presented
+          - quarterly
+          - half_yearly
         start_at:
           type: string
           format: date-time
@@ -12552,6 +13165,19 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        setup_payment_id:
+          type: string
+          pattern: '^pay_[0-9A-Za-z]+$'
+        failure_code:
+          type: string
+        failure_message:
+          type: string
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        updated_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     MandateCreateRequest:
       type: object
       required:
@@ -12584,6 +13210,8 @@ components:
           - daily
           - yearly
           - as_presented
+          - quarterly
+          - half_yearly
         start_at:
           type: string
           format: date-time
@@ -12608,6 +13236,8 @@ components:
           type: string
           pattern: ^conn_[0-9A-Za-z]+$
           description: 'Optional: force the connection the mandate is bound to.'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
       additionalProperties: false
     MandateExecutionCreateRequest:
       type: object
@@ -12625,6 +13255,11 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+        description:
+          type: string
+          maxLength: 255
+        metadata:
+          $ref: '#/components/schemas/Metadata'
       additionalProperties: false
     Dispute:
       type: object
@@ -12697,6 +13332,36 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        evidence_submitted_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        closed_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        evidence:
+          type: object
+          properties:
+            file_ids:
+              type: array
+              items:
+                type: string
+            evidence:
+              type: object
+              additionalProperties:
+                type: string
+            handled_externally:
+              type: boolean
+              description: 'The provider has no evidence API: send the evidence in the provider''s dashboard.'
+            submitted_by:
+              type: string
+            accepted_by:
+              type: string
+            submission_pending_since:
+              type: string
+              format: date-time
+              description: The provider has not confirmed the submission yet.
     DisputeEvidenceRequest:
       type: object
       properties:
@@ -12709,13 +13374,22 @@ components:
           maxItems: 20
         explanation:
           type: string
+          description: Shorthand for `evidence.explanation`.
           maxLength: 20000
         submit:
           type: boolean
-          description: '`true` submits to the provider (where an evidence API exists); `false` saves a draft.'
-          default: true
+          description: '`true` submits everything saved so far to the provider (where an evidence API exists). This cannot be undone, so the default only saves a draft.'
+          default: false
+        evidence:
+          type: object
+          description: Text fields by snake_case name, such as `product_description`. Merged with the saved draft; `null` removes a field.
+          additionalProperties:
+            type:
+            - string
+            - 'null'
+            maxLength: 20000
+          maxProperties: 50
       additionalProperties: false
-      minProperties: 1
     Event:
       type: object
       description: Unified event envelope (07 §7.2.1). At-least-once, not strictly ordered across objects.
@@ -12777,8 +13451,7 @@ components:
           description: Increases per object; ignore events older than the last processed.
     Settlement:
       type: object
-      description: Provider settlement ingested by reconciliation (08 §8.6). Shape not fixed by the implementation notes;
-        fields follow the normalized `recon_record`.
+      description: 'A provider payout read by reconciliation (08 §8.6), in `settlement.reported`. The event is sent when the payout is first seen and again when its status changes. `gross`, `refunds` and `chargebacks` add up its transactions and are present when the provider lists them.'
       required:
       - id
       - object
@@ -12831,14 +13504,6 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
-        period_start:
-          type: string
-          format: date-time
-          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
-        period_end:
-          type: string
-          format: date-time
-          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
         created_at:
           type: string
           format: date-time
@@ -12846,6 +13511,9 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        status:
+          type: string
+          description: 'The provider''s status of the payout, such as `processed` or `paid`.'
     Adapter:
       type: object
       required:
@@ -12858,6 +13526,9 @@ components:
       - currencies
       - live_allowed
       properties:
+        object:
+          type: string
+          const: adapter
         code:
           type: string
           examples:
@@ -12894,6 +13565,9 @@ components:
                 type: boolean
               optional:
                 type: boolean
+              webhook:
+                type: boolean
+                description: Verifies inbound webhooks; not used for API calls.
         settings_schema:
           type: object
           description: JSON Schema for connection `settings`.
@@ -12909,6 +13583,9 @@ components:
                 items:
                   type: string
               verified:
+                type: boolean
+                description: '`true` when the method was tested against the provider (its maturity is above `experimental`).'
+              maturity:
                 type: string
                 enum:
                 - planned
@@ -12923,6 +13600,12 @@ components:
         live_allowed:
           type: boolean
           description: '`false` for the sandbox adapter (REQ-SBX-002).'
+        provider_api_version:
+          type: string
+        docs_reviewed_at:
+          type: string
+          description: Date the adapter was last compared with the provider documentation.
+          format: date
     FeeRule:
       type: object
       description: Merchant-entered fee schedule row. estimated_fee = floor(amount × percent_bps / 10000) + fixed.
@@ -13037,8 +13720,8 @@ components:
           type: boolean
         credential_fingerprint:
           type: string
-          description: First 8 hex characters of SHA-256 of the public key ID.
-          pattern: ^[0-9a-f]{8}$
+          description: First 8 hex digits of the SHA-256 of the identifying credential, to tell keys apart; empty for adapters without one.
+          pattern: '^([0-9a-f]{8})?$'
         webhook_url:
           type: string
           description: 'URL to configure at the provider: `<public base>/hooks/<provider>/<connection_id>`.'
@@ -13067,21 +13750,64 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        enabled_flows:
+          type: object
+          description: Enabled flows by method type.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        maintenance:
+          type: array
+          description: Planned windows in which routing skips the connection.
+          items:
+            type: object
+            required:
+            - start
+            - end
+            properties:
+              start:
+                type: string
+                format: date-time
+                description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+              end:
+                type: string
+                format: date-time
+                description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+            additionalProperties: false
+        routing_order:
+          type: integer
+          description: Position under `all_eligible`, lowest first.
+        credential_fields:
+          type: array
+          description: Names of the stored credentials.
+          items:
+            type: string
+        credentials_status:
+          type: string
+          description: '`invalid` after the provider refused the credentials.'
+        config_version:
+          type: integer
+          description: Increases with every change.
+        disabled_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     ConnectionCreateRequest:
       type: object
       required:
       - provider
-      - display_name
-      - environment
-      - credentials
       properties:
         provider:
           type: string
         display_name:
           type: string
+          description: 'Defaults to the adapter''s name.'
           maxLength: 100
         environment:
-          $ref: '#/components/schemas/Environment'
+          allOf:
+          - $ref: '#/components/schemas/Environment'
+          description: Defaults to the environment of the key or session, and must equal it.
         credentials:
           type: object
           writeOnly: true
@@ -13090,16 +13816,23 @@ components:
             type: string
             maxLength: 4096
         enabled_methods:
-          type: array
-          items:
-            $ref: '#/components/schemas/PaymentMethodType'
-          uniqueItems: true
+          description: Method types, or an object with the flows to enable per type (an empty list enables all of them).
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/PaymentMethodType'
+          - type: object
+            additionalProperties:
+              type:
+              - array
+              - 'null'
+              items:
+                type: string
         currencies:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{3}$
-          uniqueItems: true
+            pattern: '^[A-Za-z]{3}$'
         limits:
           $ref: '#/components/schemas/ConnectionLimits'
         fees:
@@ -13112,6 +13845,27 @@ components:
         allow_experimental:
           type: boolean
           default: false
+        maintenance:
+          type: array
+          description: Planned windows in which routing skips the connection.
+          items:
+            type: object
+            required:
+            - start
+            - end
+            properties:
+              start:
+                type: string
+                format: date-time
+              end:
+                type: string
+                format: date-time
+            additionalProperties: false
+        routing_order:
+          type: integer
+          description: Position under `all_eligible`, lowest first.
+          minimum: 0
+          maximum: 10000
       additionalProperties: false
     ConnectionUpdateRequest:
       type: object
@@ -13120,16 +13874,23 @@ components:
           type: string
           maxLength: 100
         enabled_methods:
-          type: array
-          items:
-            $ref: '#/components/schemas/PaymentMethodType'
-          uniqueItems: true
+          description: Method types, or an object with the flows to enable per type (an empty list enables all of them).
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/PaymentMethodType'
+          - type: object
+            additionalProperties:
+              type:
+              - array
+              - 'null'
+              items:
+                type: string
         currencies:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{3}$
-          uniqueItems: true
+            pattern: '^[A-Za-z]{3}$'
         limits:
           $ref: '#/components/schemas/ConnectionLimits'
         fees:
@@ -13140,6 +13901,27 @@ components:
           type: object
         allow_experimental:
           type: boolean
+        maintenance:
+          type: array
+          description: Planned windows in which routing skips the connection.
+          items:
+            type: object
+            required:
+            - start
+            - end
+            properties:
+              start:
+                type: string
+                format: date-time
+              end:
+                type: string
+                format: date-time
+            additionalProperties: false
+        routing_order:
+          type: integer
+          description: Position under `all_eligible`, lowest first.
+          minimum: 0
+          maximum: 10000
       additionalProperties: false
       minProperties: 1
     ConnectionRotateCredentialsRequest:
@@ -13179,23 +13961,41 @@ components:
       - connection_id
       - valid
       - validated_at
+      - issues
       properties:
         connection_id:
           type: string
           pattern: ^conn_[0-9A-Za-z]+$
         valid:
           type: boolean
-          const: true
+          description: '`false` when `issues` is not empty.'
         validated_at:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        issues:
+          type: array
+          items:
+            type: object
+            required:
+            - code
+            - message
+            properties:
+              path:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
     ConnectionHealth:
       type: object
       required:
       - connection_id
       - methods
       properties:
+        object:
+          type: string
+          const: connection_health
         connection_id:
           type: string
           pattern: ^conn_[0-9A-Za-z]+$
@@ -13245,6 +14045,15 @@ components:
                 type: string
                 format: date-time
                 description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+              override:
+                type: string
+                enum:
+                - forced_open
+                - forced_closed
+              open_until:
+                type: string
+                format: date-time
+                description: When an open breaker next lets a trial payment through.
     HealthOverrideRequest:
       type: object
       required:
@@ -13261,152 +14070,197 @@ components:
           - auto
         reason:
           type: string
+          description: Kept in the audit log.
           maxLength: 500
       additionalProperties: false
-    ConnectionCapabilities:
+    AdapterCapabilities:
       type: object
-      required:
-      - connection_id
-      - capabilities
+      description: Adapter capability model (05 §5.3.3) as JSON (`adapters/sdk` json tags).
       properties:
-        connection_id:
-          type: string
-          pattern: ^conn_[0-9A-Za-z]+$
-        adapter:
+        methods:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+              flows:
+                type: array
+                items:
+                  type: string
+              networks:
+                type: array
+                items:
+                  type: string
+              banks:
+                type: array
+                items:
+                  type: string
+              wallets:
+                type: array
+                items:
+                  type: string
+              verified:
+                type: string
+        currencies:
+          type: array
+          items:
+            type: string
+        countries:
+          type: array
+          items:
+            type: string
+        payment:
           type: object
           properties:
-            code:
-              type: string
-            version:
-              type: string
-            contract:
-              type: string
-        capabilities:
-          type: object
-          description: Adapter capability model (05 §5.3.3) as JSON (`adapters/sdk` json tags).
-          properties:
-            methods:
-              type: array
-              items:
-                type: object
-                properties:
-                  type:
-                    type: string
-                  flows:
-                    type: array
-                    items:
-                      type: string
-                  networks:
-                    type: array
-                    items:
-                      type: string
-                  banks:
-                    type: array
-                    items:
-                      type: string
-                  wallets:
-                    type: array
-                    items:
-                      type: string
-                  verified:
-                    type: string
-            currencies:
-              type: array
-              items:
-                type: string
-            countries:
-              type: array
-              items:
-                type: string
-            payment:
-              type: object
-              properties:
-                manual_capture:
-                  type: boolean
-                partial_capture:
-                  type: boolean
-                multiple_capture:
-                  type: boolean
-                void:
-                  type: boolean
-                cancel_pending:
-                  type: boolean
-                three_ds:
-                  type: boolean
-                  description: The adapter honours PayMesh's 3-D Secure request (adapter contract 2.1), used to re-attempt
-                    an authentication_required soft decline on the same connection. `false` does not mean the provider
-                    skips 3-D Secure; providers that authenticate every card on their own hosted page (most India
-                    gateways, RBI AFA) declare `false` because there is nothing to request.
-                save_method:
-                  type: boolean
-            refund:
-              type: object
-              properties:
-                supported:
-                  type: boolean
-                partial:
-                  type: boolean
-                multiple:
-                  type: boolean
-                instant:
-                  type: boolean
-                status_inquiry:
-                  type: boolean
-                on_disputed:
-                  type: boolean
-            webhooks:
-              type: object
-            idempotency:
-              type: object
-              properties:
-                create_payment:
-                  type: string
-                  enum:
-                  - none
-                  - weak
-                  - strong
-                create_refund:
-                  type: string
-                  enum:
-                  - none
-                  - weak
-                  - strong
-            status:
-              type: object
-              properties:
-                by_provider_reference:
-                  type: boolean
-                by_provider_id:
-                  type: boolean
-                visibility_delay:
-                  type: integer
-                  format: int64
-                  description: Go time.Duration in nanoseconds.
-                consistent_read:
-                  type: boolean
-            mandates:
-              type: object
-            settlement:
-              type: object
-            disputes:
-              type: object
-            limits:
-              type: array
-              items:
-                type: object
-                properties:
-                  method:
-                    type: string
-                  currency:
-                    type: string
-                  min:
-                    type: integer
-                    format: int64
-                  max:
-                    type: integer
-                    format: int64
-            sandbox:
+            manual_capture:
               type: boolean
+            partial_capture:
+              type: boolean
+            multiple_capture:
+              type: boolean
+            void:
+              type: boolean
+            cancel_pending:
+              type: boolean
+            three_ds:
+              type: boolean
+              description: The adapter honours PayMesh's 3-D Secure request (adapter contract 2.1), used to re-attempt
+                an authentication_required soft decline on the same connection. `false` does not mean the provider
+                skips 3-D Secure; providers that authenticate every card on their own hosted page (most India
+                gateways, RBI AFA) declare `false` because there is nothing to request.
+            save_method:
+              type: boolean
+            provider_reference_max_len:
+              type: integer
+            provider_reference_charset:
+              type: string
+        refund:
+          type: object
+          properties:
+            supported:
+              type: boolean
+            partial:
+              type: boolean
+            multiple:
+              type: boolean
+            instant:
+              type: boolean
+            status_inquiry:
+              type: boolean
+            on_disputed:
+              type: boolean
+            window_days:
+              type: integer
+              description: '0: unknown.'
+        webhooks:
+          type: object
+        idempotency:
+          type: object
+          properties:
+            create_payment:
+              type: string
+              enum:
+              - none
+              - weak
+              - strong
+            create_refund:
+              type: string
+              enum:
+              - none
+              - weak
+              - strong
+            capture:
+              type: string
+              enum:
+              - none
+              - weak
+              - strong
+            void:
+              type: string
+              enum:
+              - none
+              - weak
+              - strong
+            mandate:
+              type: string
+              enum:
+              - none
+              - weak
+              - strong
+            key_header:
+              type: string
+            key_max_len:
+              type: integer
+            key_validity:
+              type: integer
+              description: Nanoseconds.
+              format: int64
+        status:
+          type: object
+          properties:
+            by_provider_reference:
+              type: boolean
+            by_provider_id:
+              type: boolean
+            visibility_delay:
+              type: integer
+              description: Nanoseconds.
+              format: int64
+            consistent_read:
+              type: boolean
+            refund_status:
+              type: boolean
+        mandates:
+          type: object
+        settlement:
+          type: object
+        disputes:
+          type: object
+        limits:
+          type: array
+          items:
+            type: object
+            properties:
+              method:
+                type: string
+              currency:
+                type: string
+              min:
+                type: integer
+                format: int64
+              max:
+                type: integer
+                format: int64
+        sandbox:
+          type: boolean
+    ConnectionCapabilities:
+      description: 'The adapter''s declared capabilities. `capabilities` is the documented shape; its fields are repeated at the top level.'
+      allOf:
+      - $ref: '#/components/schemas/AdapterCapabilities'
+      - type: object
+        required:
+        - connection_id
+        - capabilities
+        properties:
+          object:
+            type: string
+            const: connection_capabilities
+          connection_id:
+            type: string
+            pattern: '^conn_[0-9A-Za-z]+$'
+          adapter:
+            type: object
+            properties:
+              code:
+                type: string
+              version:
+                type: string
+              contract:
+                type: string
+                description: Adapter contract version.
+          capabilities:
+            $ref: '#/components/schemas/AdapterCapabilities'
     Condition:
       description: Rule condition (06 §6.3.1). Combinators `all`/`any`/`not`, max nesting depth 4.
       oneOf:
@@ -13447,6 +14301,8 @@ components:
             description: e.g. amount, currency, payment_method.type, payment_method.flow, card.network, card.issuer_country,
               card.type, card.bin, netbanking.bank_code, wallet.provider, customer.id, customer.segment, metadata.<key>, time.hour_local,
               time.weekday, is_recurring, is_mandate_execution, channel; risk rules add velocity.* and upi.vpa.
+              PayMesh never sees card numbers, so card.bin, card.fingerprint and velocity.*.card match nothing in real payments
+              (only in simulations that supply them).
           op:
             type: string
             enum:
@@ -13503,8 +14359,10 @@ components:
             properties:
               at:
                 type: string
-                format: date-time
-                description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+                description: RFC 3339 time, or a date (midnight UTC), from which the weights apply.
+                examples:
+                - '2026-12-24'
+                - '2026-12-24T18:30:00Z'
               weights:
                 type: object
                 additionalProperties:
@@ -13512,7 +14370,53 @@ components:
                   minimum: 0
             additionalProperties: false
         cap:
+          description: 'Daily limits (tenant time zone): one object for every connection of the strategy, or an object of them by connection id. A connection at its cap is skipped.'
+          anyOf:
+          - type: object
+            properties:
+              daily_amount:
+                type: integer
+                format: int64
+                minimum: 1
+              daily_count:
+                type: integer
+                minimum: 1
+            additionalProperties: false
+          - type: object
+            additionalProperties:
+              type: object
+              properties:
+                daily_amount:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                daily_count:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+        sticky_by:
+          type: string
+          description: 'Keep a customer on the connection that last worked: a field such as `customer.id`. Overrides `defaults.sticky_by`.'
+          examples:
+          - customer.id
+        sticky_ttl:
+          type: string
+          description: How long a customer stays on that connection, as a duration. Overrides `defaults.sticky_ttl`.
+          examples:
+          - '720h'
+        hybrid_weights:
           type: object
+          properties:
+            success:
+              type: number
+            cost:
+              type: number
+            latency:
+              type: number
+          additionalProperties: false
+        caps:
+          type: object
+          description: Same as the per-connection form of `cap`.
           additionalProperties:
             type: object
             properties:
@@ -13524,31 +14428,10 @@ components:
                 type: integer
                 minimum: 1
             additionalProperties: false
-        sticky_by:
-          type: string
-          examples:
-          - customer.id
-        sticky_ttl:
-          type: string
-          examples:
-          - 720h
-        hybrid_weights:
-          type: object
-          properties:
-            success:
-              type: number
-            cost:
-              type: number
-            latency:
-              type: number
-          additionalProperties: false
       additionalProperties: false
     PolicyDocument:
       type: object
       description: Routing policy document (06 §6.3).
-      required:
-      - name
-      - rules
       properties:
         name:
           type: string
@@ -13587,6 +14470,17 @@ components:
                   type: boolean
                   default: false
               additionalProperties: false
+            sticky_by:
+              type: string
+            sticky_ttl:
+              type: string
+              examples:
+              - '720h'
+            half_open_share:
+              type: number
+              minimum: 0
+              maximum: 0.5
+              description: Share of payments a recovering connection gets (default 0.05).
           additionalProperties: false
         rules:
           type: array
@@ -13594,7 +14488,6 @@ components:
             type: object
             required:
             - id
-            - when
             - strategy
             properties:
               id:
@@ -13667,6 +14560,13 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        updated_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        is_default:
+          type: boolean
+          description: Used when a payment names no policy.
     RoutingPolicyRollbackRequest:
       type: object
       required:
@@ -13726,6 +14626,8 @@ components:
           - cap_reached
           - maintenance_window
           - breaker_open
+          - not_in_strategy
+          - not_forced_by_request
         since:
           type: string
           format: date-time
@@ -13735,7 +14637,6 @@ components:
       description: Routing decision record (06 §6.11). Contains no personal data. Simulation responses have no `id`/`payment_id`
         and are not persisted.
       required:
-      - id
       - object
       - strategy
       - candidates
@@ -13745,6 +14646,7 @@ components:
         id:
           type: string
           pattern: ^rtd_[0-9A-Za-z]+$
+          description: Absent on simulations, which are not stored.
         object:
           type: string
           const: routing_decision
@@ -13789,6 +14691,11 @@ components:
                 type: integer
                 format: int64
                 minimum: 0
+              provider:
+                type: string
+              score:
+                type: number
+                description: Score under `hybrid` and `best_success_rate`.
         excluded:
           type: array
           items:
@@ -13804,6 +14711,8 @@ components:
               - block
             rules_evaluated:
               type: integer
+            failed_open:
+              type: boolean
         random_draw:
           type:
           - number
@@ -13815,6 +14724,26 @@ components:
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
         evaluation_ms:
           type: number
+        max_attempts:
+          type: integer
+        notes:
+          type: array
+          items:
+            type: string
+        condition_results:
+          type: object
+          description: Result of each condition that was evaluated, by path.
+          additionalProperties:
+            type: boolean
+        selected_connection_id:
+          type: string
+          description: First candidate.
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        inputs:
+          type: object
+          description: 'With `expand[]=inputs`: everything the decision was computed from. The shape can change.'
     RoutingSimulateRequest:
       type: object
       required:
@@ -13830,11 +14759,26 @@ components:
             amount:
               $ref: '#/components/schemas/Amount'
             currency:
-              $ref: '#/components/schemas/Currency'
+              type: string
+              pattern: '^[A-Za-z]{3}$'
             payment_method:
               $ref: '#/components/schemas/PaymentMethodInput'
             customer:
-              $ref: '#/components/schemas/CustomerInput'
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                email:
+                  type: string
+                phone:
+                  type: string
+                reference:
+                  type: string
+                segment:
+                  type: string
+              additionalProperties: false
             metadata:
               $ref: '#/components/schemas/Metadata'
             channel:
@@ -13844,6 +14788,37 @@ components:
               - app
               - pos
               - api
+            capture_method:
+              type: string
+              enum:
+              - automatic
+              - manual
+            setup_future_usage:
+              type: string
+              enum:
+              - on_session
+              - off_session
+            card:
+              type: object
+              description: What a provider would report about the card.
+              properties:
+                bin:
+                  type: string
+                network:
+                  type: string
+                issuer_country:
+                  type: string
+                type:
+                  type: string
+                fingerprint:
+                  type: string
+              additionalProperties: false
+            ip:
+              type: string
+            ip_country:
+              type: string
+            billing_country:
+              type: string
           additionalProperties: false
         policy_id:
           type: string
@@ -13852,31 +14827,53 @@ components:
           $ref: '#/components/schemas/PolicyDocument'
       additionalProperties: false
     RoutingReplayResult:
-      type: object
-      description: 'REQ-RTE-001: replay MUST reproduce the stored decision.'
-      required:
-      - decision_id
-      - reproduced
-      properties:
-        decision_id:
-          type: string
-          pattern: ^rtd_[0-9A-Za-z]+$
-        reproduced:
-          type: boolean
-        original:
-          $ref: '#/components/schemas/RoutingDecision'
-        replayed:
-          $ref: '#/components/schemas/RoutingDecision'
-        differences:
-          type: array
-          items:
+      description: 'REQ-RTE-001: replay MUST reproduce the stored decision. The recorded decision with the result of running it again.'
+      allOf:
+      - $ref: '#/components/schemas/RoutingDecision'
+      - type: object
+        required:
+        - decision_id
+        - reproduced
+        - replay
+        properties:
+          decision_id:
             type: string
+            pattern: '^rtd_[0-9A-Za-z]+$'
+          reproduced:
+            type: boolean
+            description: Same as `replay.identical`.
+          replay:
+            type: object
+            required:
+            - decision_id
+            - identical
+            - differences
+            properties:
+              decision_id:
+                type: string
+              identical:
+                type: boolean
+              document_override:
+                type: boolean
+                description: A `document` was sent, so differences are expected.
+              differences:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - field
+                  properties:
+                    field:
+                      type: string
+                    recorded:
+                      description: JSON value.
+                    replayed:
+                      description: JSON value.
     RiskRules:
       type: object
       description: Risk rules document (06 §6.10).
       required:
       - rules
-      - fail_mode
       properties:
         rules:
           type: array
@@ -13901,18 +14898,43 @@ components:
               reason:
                 type: string
                 maxLength: 100
+              enabled:
+                type: boolean
+                default: true
+              score:
+                type: integer
+                description: Added to the payment score when the rule matches.
             additionalProperties: false
           maxItems: 200
         fail_mode:
           type: string
+          description: What happens when the rules cannot be evaluated in time. Defaults to the `risk_fail_mode` setting.
           enum:
           - open
           - closed
-          description: Behaviour when the risk engine times out (50 ms default).
         updated_at:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+          readOnly: true
+        timeout_ms:
+          type: integer
+          description: Time the evaluation may take (default 50).
+        expose_rule_id:
+          type: boolean
+          description: Name the rule in `details.rule_id` of `risk_blocked` errors.
+        object:
+          type: string
+          const: risk_rule_set
+          readOnly: true
+        version:
+          type: integer
+          description: Send the version you edited to be refused with 409 when somebody saved in between; leave it out to overwrite.
+        updated_by:
+          type: string
+          readOnly: true
+        livemode:
+          type: boolean
           readOnly: true
       additionalProperties: false
     RiskSimulateRequest:
@@ -13930,11 +14952,26 @@ components:
             amount:
               $ref: '#/components/schemas/Amount'
             currency:
-              $ref: '#/components/schemas/Currency'
+              type: string
+              pattern: '^[A-Za-z]{3}$'
             payment_method:
               $ref: '#/components/schemas/PaymentMethodInput'
             customer:
-              $ref: '#/components/schemas/CustomerInput'
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                email:
+                  type: string
+                phone:
+                  type: string
+                reference:
+                  type: string
+                segment:
+                  type: string
+              additionalProperties: false
             metadata:
               $ref: '#/components/schemas/Metadata'
             channel:
@@ -13944,9 +14981,43 @@ components:
               - app
               - pos
               - api
+            capture_method:
+              type: string
+              enum:
+              - automatic
+              - manual
+            setup_future_usage:
+              type: string
+              enum:
+              - on_session
+              - off_session
+            card:
+              type: object
+              description: What a provider would report about the card.
+              properties:
+                bin:
+                  type: string
+                network:
+                  type: string
+                issuer_country:
+                  type: string
+                type:
+                  type: string
+                fingerprint:
+                  type: string
+              additionalProperties: false
+            ip:
+              type: string
+            ip_country:
+              type: string
+            billing_country:
+              type: string
           additionalProperties: false
         rules:
           $ref: '#/components/schemas/RiskRules'
+        external:
+          type: boolean
+          description: Also ask the configured external risk provider.
       additionalProperties: false
     RiskAssessment:
       type: object
@@ -13970,6 +15041,38 @@ components:
             type: string
         evaluation_ms:
           type: number
+        object:
+          type: string
+          const: risk_simulation
+        simulated:
+          type: boolean
+        score:
+          type: integer
+        rule_id:
+          type: string
+          description: Rule that decided the outcome.
+        reason:
+          type: string
+        rules_evaluated:
+          type: integer
+        provider_used:
+          type: boolean
+          description: The external risk provider answered.
+        failed_open:
+          type: boolean
+        failed_closed:
+          type: boolean
+        error:
+          type: string
+        duration_ms:
+          type: number
+          description: Same as `evaluation_ms`.
+        rule_set_version:
+          type: integer
+          description: '0 for rules sent in the request.'
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
     BlocklistEntry:
       type: object
       required:
@@ -14042,6 +15145,23 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        kind:
+          type: string
+          description: Required for a list with a custom name.
+          enum:
+          - vpa
+          - email
+          - email_domain
+          - phone
+          - ip
+          - card_bin
+          - customer_id
+          - country
+          - card_fingerprint
+        description:
+          type: string
+          description: Same as `note`.
+          maxLength: 500
       additionalProperties: false
     WebhookEndpoint:
       type: object
@@ -14143,6 +15263,10 @@ components:
         description:
           type: string
           maxLength: 255
+        max_concurrency:
+          type: integer
+          description: Deliveries in flight at once.
+          minimum: 1
       additionalProperties: false
     WebhookEndpointUpdateRequest:
       type: object
@@ -14165,6 +15289,10 @@ components:
         description:
           type: string
           maxLength: 255
+        max_concurrency:
+          type: integer
+          description: Deliveries in flight at once.
+          minimum: 1
       additionalProperties: false
       minProperties: 1
     OverlapRequest:
@@ -14175,6 +15303,11 @@ components:
           minimum: 0
           maximum: 168
           default: 24
+        expires_in_hours:
+          type: integer
+          description: Same as `overlap_hours`.
+          minimum: 0
+          maximum: 168
       additionalProperties: false
     WebhookTestRequest:
       type: object
@@ -14240,6 +15373,38 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        last_duration_ms:
+          type: integer
+        last_attempt_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        attempts:
+          type: array
+          description: 'With `expand[]=attempts`, and on test and redelivery responses.'
+          items:
+            type: object
+            properties:
+              attempt:
+                type: integer
+              status_code:
+                type: integer
+              error:
+                type: string
+              response_excerpt:
+                type: string
+              duration_ms:
+                type: integer
+              manual:
+                type: boolean
+                description: Sent by a test or redelivery.
+              created_at:
+                type: string
+                format: date-time
+                description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     RedeliverRequest:
       type: object
       required:
@@ -14289,6 +15454,10 @@ components:
         livemode:
           type: boolean
           description: '`true` for objects in the live environment, `false` in test.'
+        expires_at:
+          type: string
+          format: date-time
+          description: When the file is deleted.
     FileUploadRequest:
       type: object
       required:
@@ -14368,6 +15537,39 @@ components:
             net_settled:
               type: integer
               format: int64
+            records:
+              type: integer
+            auto_resolved:
+              type: integer
+            open:
+              type: integer
+              description: Discrepancies left to resolve.
+            pending_report:
+              type: integer
+              description: Waiting for a later provider report.
+            import:
+              type: object
+              description: 'For `file` runs: how the file was read.'
+              properties:
+                file_id:
+                  type: string
+                sha256:
+                  type: string
+                rows:
+                  type: integer
+                accepted:
+                  type: integer
+                rejected:
+                  type: integer
+                errors:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      line:
+                        type: integer
+                      message:
+                        type: string
         created_at:
           type: string
           format: date-time
@@ -14376,6 +15578,18 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        origin:
+          type: string
+          description: Started by the daily schedule or on request.
+        failure_message:
+          type: string
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        started_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     ReconciliationRunCreateRequest:
       type: object
       required:
@@ -14464,6 +15678,22 @@ components:
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
         note:
           type: string
+        status:
+          type: string
+          enum:
+          - open
+          - resolved
+          - none
+        amount_difference:
+          type: integer
+          format: int64
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        created_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     ReconciliationResolveRequest:
       type: object
       required:
@@ -14525,10 +15755,17 @@ components:
               drift:
                 type: integer
                 format: int64
+              provider:
+                type: string
         label:
           type: string
           examples:
           - Estimated fees come from your configured fee schedules.
+        object:
+          type: string
+        connection_id:
+          type: string
+          pattern: '^conn_[0-9A-Za-z]+$'
     AnalyticsOverview:
       type: object
       required:
@@ -14549,6 +15786,12 @@ components:
               format: int64
             success_rate:
               type: number
+            currency:
+              type: string
+              description: Currency of `amount_succeeded`.
+            since:
+              type: string
+              description: 'Start of the tenant''s day.'
         by_method:
           type: array
           items:
@@ -14650,6 +15893,32 @@ components:
               estimated_fees:
                 type: integer
                 format: int64
+              currency:
+                type: string
+              declined:
+                type: integer
+              provider_errors:
+                type: integer
+              failovers:
+                type: integer
+              unknown:
+                type: integer
+                description: Attempts whose outcome is not known yet.
+        object:
+          type: string
+        granularity:
+          type: string
+          enum:
+          - minute
+          - hour
+          - day
+        group_by:
+          type: array
+          items:
+            type: string
+        label:
+          type: string
+          description: How to read the numbers.
     Timeseries:
       type: object
       required:
@@ -14682,6 +15951,20 @@ components:
                 type: number
               n:
                 type: integer
+        object:
+          type: string
+        currency:
+          type: string
+        label:
+          type: string
+        to:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        from:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     ApiKey:
       type: object
       required:
@@ -14713,7 +15996,11 @@ components:
         scopes:
           type: array
           items:
-            $ref: '#/components/schemas/Scope'
+            anyOf:
+            - $ref: '#/components/schemas/Scope'
+            - type: string
+              description: 'Every scope of a resource, such as `payments:*`.'
+              pattern: '^[a-z_]+:\*$'
         ip_allowlist:
           type: array
           items:
@@ -14750,6 +16037,22 @@ components:
           format: int64
           description: Most the key may refund over any rolling 24 hours, per currency, in minor units (09 §9.3); null
             when the key has no limit. Set at creation; a roll keeps it.
+        display:
+          type: string
+          description: 'Masked key, such as `sk_test_aaS5…Q9EH`.'
+        status:
+          type: string
+          enum:
+          - active
+          - expiring
+          - expired
+          - revoked
+        created_by:
+          type: string
+          description: User or API key that created it.
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
     ApiKeyCreateRequest:
       type: object
       required:
@@ -14771,10 +16074,13 @@ components:
           $ref: '#/components/schemas/Environment'
         scopes:
           type: array
+          description: Required for `restricted` keys; `secret` keys have every scope and `publishable` keys none.
           items:
-            $ref: '#/components/schemas/Scope'
-          description: Required for restricted keys.
-          uniqueItems: true
+            anyOf:
+            - $ref: '#/components/schemas/Scope'
+            - type: string
+              description: 'Every scope of a resource, such as `payments:*`.'
+              pattern: '^[a-z_]+:\*$'
         ip_allowlist:
           type: array
           items:
@@ -14803,6 +16109,16 @@ components:
           maximum: 168
           default: 0
           description: How long the old key keeps working (0–7 days, REQ-AUTH-003). Use 0 for a leaked key.
+        overlap_hours:
+          type: integer
+          description: Same as `expires_in_hours`.
+          minimum: 0
+          maximum: 168
+        old_key_expires_in_hours:
+          type: integer
+          description: Same as `expires_in_hours`.
+          minimum: 0
+          maximum: 168
       additionalProperties: false
     User:
       type: object
@@ -14851,6 +16167,18 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        name:
+          type: string
+        last_login_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        invite_url:
+          type: string
+          description: 'Only on creation: the link that accepts the invitation.'
+        invite_emailed:
+          type: boolean
+          description: 'Only on creation: the link was also e-mailed.'
     UserCreateRequest:
       type: object
       required:
@@ -14862,6 +16190,9 @@ components:
           format: email
         role:
           $ref: '#/components/schemas/Role'
+        name:
+          type: string
+          maxLength: 200
       additionalProperties: false
     UserUpdateRequest:
       type: object
@@ -14884,32 +16215,40 @@ components:
       minProperties: 1
     TenantSettings:
       type: object
-      description: Tenant settings referenced across the specification.
+      description: Account settings, the same in test and live. An update changes only the keys sent; `null` restores the default. Unknown keys are refused.
       properties:
         order_id_unique:
           type: boolean
+          description: Refuse a second payment with the same `order_id`.
           default: true
         decline_as_error:
           type: boolean
+          description: 'Answer 402 when a payment created with `confirm: true` is declined.'
           default: false
         expose_provider_codes:
           type: boolean
+          description: 'Show raw provider codes in errors. Default: on in test, off in live.'
         auto_refund_duplicates:
           type: boolean
+          description: Refund the second of two successful attempts of one payment automatically. Owner only.
           default: false
         risk_fail_mode:
           type: string
+          description: 'What happens when risk rules cannot be evaluated in time and do not say so themselves: let the payment through (`open`, default) or block it (`closed`).'
           enum:
           - open
           - closed
         store_payer_vpa:
           type: boolean
+          description: Keep the full VPA (encrypted) after a payment is final; otherwise only the masked form stays.
           default: false
         upi_collect_enabled:
           type: boolean
+          description: Offer the UPI collect flow on hosted checkout.
           default: false
         refund_approval_threshold:
           type: integer
+          description: A live refund made in the dashboard above this amount (minor units) needs a fresh re-authentication. It does not ask a second person. 0 switches it off.
           format: int64
           minimum: 0
         require_mfa:
@@ -14937,7 +16276,50 @@ components:
             hours after a change. Amounts, statuses and provider references stay. Kept are customers and payments with
             something open (an active mandate, a payment or refund in progress, an open dispute or reconciliation
             discrepancy, a duplicate charge not refunded). Owner only.
-      additionalProperties: true
+        expiry_seconds:
+          type: object
+          description: Default payment lifetime by payment method type. A payment can override it with `expires_in`.
+          additionalProperties:
+            type: integer
+            minimum: 60
+            maximum: 2592000
+        expiry_grace_seconds:
+          type: object
+          description: How long to wait after expiry, by payment method type, when the provider has no status inquiry.
+          additionalProperties:
+            type: integer
+            minimum: 0
+            maximum: 604800
+        review_window_hours:
+          type: integer
+          description: How long a payment may stay in `requires_review` before it is cancelled. 0 means 24.
+          minimum: 0
+          maximum: 720
+        metadata_forward_keys:
+          type: array
+          description: 'Payment metadata keys sent on to providers. Default: none.'
+          items:
+            type: string
+        auto_void_on_expiry:
+          type: boolean
+          description: Void an authorization that was not captured in time.
+          default: false
+        allowed_currencies:
+          type: array
+          description: Currencies accepted for payments, checkout sessions and links. Empty accepts all.
+          items:
+            $ref: '#/components/schemas/Currency'
+        reconciliation_local_time:
+          type: string
+          description: 'When daily reconciliation runs, `HH:MM` in the account''s time zone.'
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          default: '06:00'
+        request_log_bodies:
+          type: boolean
+          description: 'Has no effect and cannot be switched on: request logs never store bodies.'
+          deprecated: true
+          default: false
+      additionalProperties: false
     Tenant:
       type: object
       required:
@@ -15061,6 +16443,18 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        id:
+          type: string
+        object:
+          type: string
+          const: audit_event
+        environment:
+          $ref: '#/components/schemas/Environment'
+        request_id:
+          type: string
+        hash:
+          type: string
+          description: 'The event''s link in the hash chain.'
     AuditVerifyResult:
       type: object
       required:
@@ -15073,9 +16467,13 @@ components:
         rows_checked:
           type: integer
         first_seq:
-          type: integer
+          type:
+          - integer
+          - 'null'
         last_seq:
-          type: integer
+          type:
+          - integer
+          - 'null'
         broken_at_seq:
           type: integer
         checked_at:
@@ -15109,15 +16507,33 @@ components:
               before_seq:
                 type: integer
                 minimum: 1
+        checked:
+          type: integer
+          description: Same as `rows_checked`.
+        first_invalid_seq:
+          type:
+          - integer
+          - 'null'
+          description: Same as `broken_at_seq`; `null` when the chain is intact.
+        message:
+          type: string
+        scope:
+          type: string
+          const: global_chain
     AuditVerifyRequest:
       type: object
+      description: The whole chain is always verified.
       properties:
         from_seq:
           type: integer
+          description: Accepted but has no effect.
           minimum: 1
+          deprecated: true
         to_seq:
           type: integer
+          description: Accepted but has no effect.
           minimum: 1
+          deprecated: true
       additionalProperties: false
     Export:
       type: object
@@ -15182,6 +16598,30 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        pii_included:
+          type: boolean
+          description: 'Personal data is unmasked: the caller had `customers:read_pii`.'
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        expires_at:
+          type: string
+          format: date-time
+          description: When the file is deleted.
+        filters:
+          type: object
+          description: Limit the rows.
+          properties:
+            connection_id:
+              type: string
+              pattern: '^conn_[0-9A-Za-z]+$'
+            status:
+              type: string
+            currency:
+              type: string
+          additionalProperties: false
+        failure_message:
+          type: string
     ExportCreateRequest:
       type: object
       required:
@@ -15210,17 +16650,33 @@ components:
           - csv
           - jsonl
         from:
-          type: string
-          format: date-time
-          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+          description: RFC 3339 time or unix seconds.
+          oneOf:
+          - type: string
+            format: date-time
+          - type: integer
         to:
-          type: string
-          format: date-time
-          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+          description: RFC 3339 time or unix seconds.
+          oneOf:
+          - type: string
+            format: date-time
+          - type: integer
+        filters:
+          type: object
+          description: Limit the rows.
+          properties:
+            connection_id:
+              type: string
+              pattern: '^conn_[0-9A-Za-z]+$'
+            status:
+              type: string
+            currency:
+              type: string
+          additionalProperties: false
       additionalProperties: false
     RequestLog:
       type: object
-      description: API request log entry (retained 7 days, bodies redacted).
+      description: API request log entry, kept 7 days. Request and response bodies are never stored.
       required:
       - id
       - request_id
@@ -15250,16 +16706,36 @@ components:
           type: string
         idempotent_replayed:
           type: boolean
+          description: Never returned.
+          deprecated: true
         ip:
           type: string
         request_body_redacted:
           type: object
+          description: 'Never returned: bodies are not stored.'
+          deprecated: true
         response_body_redacted:
           type: object
+          description: 'Never returned: bodies are not stored.'
+          deprecated: true
         created_at:
           type: string
           format: date-time
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        environment:
+          $ref: '#/components/schemas/Environment'
+        api_key_id:
+          type: string
+        user_id:
+          type: string
+        actor:
+          type: string
+          description: E-mail address of the user, or the prefix of the API key.
+        error_code:
+          type: string
+        object_id:
+          type: string
+          description: Object the request created or addressed.
     SandboxClock:
       type: object
       required:
@@ -15273,6 +16749,9 @@ components:
         offset_seconds:
           type: integer
           minimum: 0
+        advanced_by_seconds:
+          type: integer
+          description: Only on the response of an advance.
     SandboxClockAdvanceRequest:
       type: object
       required:
@@ -15302,6 +16781,7 @@ components:
           - valid
           - grace
           - expired
+          - invalid
         licensee:
           type: string
         features:
@@ -15320,6 +16800,24 @@ components:
           type: string
           format: date-time
           description: Enterprise features degrade to read-only after this; payment processing never stops (REQ-ED-003).
+        state:
+          type: string
+          description: Same as `status`.
+        object:
+          type: string
+          const: license
+        license_id:
+          type: string
+        not_before:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        problem:
+          type: string
+          description: Why the licence is not used.
+        enterprise_build:
+          type: boolean
+          description: The server was built with the Enterprise features.
     Timeline:
       type: object
       description: Payment timeline (14 §14.2).
@@ -15388,6 +16886,8 @@ components:
               description: The account has a second factor (authenticator app or security key).
             totp_enabled:
               type: boolean
+            name:
+              type: string
         memberships:
           type: array
           items:
@@ -15422,6 +16922,21 @@ components:
           - 'off'
           - admins
           - all
+        tenant_id:
+          type: string
+          description: Account this session is showing.
+        environment:
+          $ref: '#/components/schemas/Environment'
+        role:
+          $ref: '#/components/schemas/Role'
+        expires_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
+        reauthenticated_at:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
     DashboardSession:
       type: object
       description: One of the caller's own active dashboard sessions.
@@ -15772,25 +17287,23 @@ components:
             expected:
               type: string
         jobs_pending:
-          type: object
-          additionalProperties:
-            type: integer
+          type: integer
+          description: Jobs that are due.
         outbox_lag_seconds:
-          type: number
+          type: integer
+          description: Age of the oldest undelivered event.
         breakers_open:
-          type: array
-          items:
-            type: object
-            properties:
-              connection_id:
-                type: string
-                pattern: ^conn_[0-9A-Za-z]+$
-              method:
-                type: string
-              since:
-                type: string
-                format: date-time
-                description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+          type: integer
+          description: Connection and method pairs whose breaker is open.
+        jobs_dead:
+          type: integer
+          description: Jobs that failed for good.
+        webhooks:
+          type: object
+          description: Counters of inbound and outbound webhooks.
+          additionalProperties: true
+        license:
+          $ref: '#/components/schemas/License'
     PaymentList:
       type: object
       description: Cursor-paginated list of Payment objects.
@@ -16389,3 +17902,75 @@ components:
           - string
           - 'null'
           description: Pass as `starting_after` to fetch the next page.
+    RoutingPolicyInput:
+      description: The policy document itself, or an object with the document under `draft`. Fields left out of the second form keep their value.
+      anyOf:
+      - $ref: '#/components/schemas/PolicyDocument'
+      - type: object
+        properties:
+          name:
+            type: string
+            minLength: 1
+            maxLength: 100
+          description:
+            type: string
+            maxLength: 500
+          draft:
+            $ref: '#/components/schemas/PolicyDocument'
+        additionalProperties: false
+    PolicyDocumentOverride:
+      type: object
+      description: Use this document instead of the stored one.
+      properties:
+        document:
+          $ref: '#/components/schemas/PolicyDocument'
+      additionalProperties: false
+    SimulatedRoutingDecision:
+      allOf:
+      - $ref: '#/components/schemas/RoutingDecision'
+      - type: object
+        properties:
+          simulated:
+            type: boolean
+          explanation:
+            type: array
+            description: The decision in words.
+            items:
+              type: string
+    CheckoutOtpRequest:
+      type: object
+      properties:
+        otp:
+          type: string
+          pattern: '^[0-9]{4,8}$'
+        resend:
+          type: boolean
+          description: Send `true` without `otp` to ask for a new one.
+      additionalProperties: false
+    HealthChange:
+      type: object
+      description: Breaker change in `connection.health_changed`. Operator overrides are not announced.
+      required:
+      - method
+      - state
+      - previous_state
+      - since
+      properties:
+        method:
+          $ref: '#/components/schemas/PaymentMethodType'
+        state:
+          type: string
+          enum:
+          - open
+          - degraded
+          - closed
+        previous_state:
+          type: string
+          enum:
+          - open
+          - degraded
+          - closed
+        since:
+          type: string
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'

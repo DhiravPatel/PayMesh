@@ -9,7 +9,7 @@ import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialog';
 import { SelectField, TextField } from '../../components/Field';
-import { Callout, DescriptionList, JsonViewer, Mono, PageHeader, Section } from '../../components/Misc';
+import { Callout, DescriptionList, Mono, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
@@ -96,15 +96,6 @@ function LogsTab() {
             { header: 'Status', cell: (l) => <Badge tone={l.status >= 500 ? 'danger' : l.status >= 400 ? 'warning' : 'success'}>{l.status}</Badge> },
             { header: 'Duration', align: 'right', cell: (l) => formatMs(l.duration_ms), priority: 'low' },
             { header: 'Request ID', cell: (l) => <Mono>{l.request_id}</Mono>, priority: 'low' },
-            {
-              header: 'Bodies',
-              cell: (l) => (
-                <>
-                  {l.request_body !== undefined && <JsonViewer value={l.request_body} label="Request (redacted)" collapsed />}
-                  {l.response_body !== undefined && <JsonViewer value={l.response_body} label="Response (redacted)" collapsed />}
-                </>
-              ),
-            },
           ]}
         />
         <Pagination page={list.page} hasPrev={list.hasPrev} hasNext={list.hasNext} onPrev={list.prev} onNext={list.next} isFetching={list.isFetching} />
@@ -115,13 +106,18 @@ function LogsTab() {
 
 const DURATION_RE = /^\d+(s|m|h|d)$/;
 
+/** The API's durations have no days. */
+function daysToHours(d: string): string {
+  return d.endsWith('d') ? `${Number(d.slice(0, -1)) * 24}h` : d;
+}
+
 function SandboxTab() {
   const { environment } = useSession();
   const clock = useQuery({ queryKey: ['sandbox', 'clock'], queryFn: sandbox.clock, enabled: environment === 'test' });
   const [duration, setDuration] = useState('10m');
   const [confirm, setConfirm] = useState(false);
   const advance = useApiMutation({
-    fn: (d: string, key) => sandbox.advance(d, key),
+    fn: (d: string, key) => sandbox.advance(daysToHours(d), key),
     invalidate: [['sandbox'], ['payments']],
     silentError: true,
     successMessage: 'Sandbox clock advanced.',

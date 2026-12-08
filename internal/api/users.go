@@ -285,7 +285,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	u := &userOut{ID: inv.PublicID, Object: "user", Email: inv.Email, Name: inv.Name, Role: inv.Role, Status: "invited",
-		CreatedAt: Time(inv.CreatedAt), InviteURL: link, InviteEmailed: mail.Enabled()}
+		CreatedAt: Time(inv.CreatedAt), InviteURL: link, InviteEmailed: mail.Sends()}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.Created(w, u)
 	return nil

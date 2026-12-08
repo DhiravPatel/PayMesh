@@ -12,6 +12,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/pepper"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // PGFacts stores velocity counters and lists in PostgreSQL (06 §6.10). Velocity keys are
@@ -168,7 +169,7 @@ func (p *PGFacts) RecordAttempt(ctx context.Context, tx db.Tx, in Input) error {
 			continue
 		}
 		// New events are keyed under the current pepper only.
-		if _, err := tx.Exec(ctx, `INSERT INTO velocity_events (tenant_id, environment, dimension, key_hash, amount, currency, at)
+		if err := db.Later(ctx, tx, `INSERT INTO velocity_events (tenant_id, environment, dimension, key_hash, amount, currency, at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7)`, in.TenantID, string(in.Environment), dim, KeyHash(p.Pepper, dim, v),
 			in.Routing.Amount, in.Routing.Currency, p.now()); err != nil {
 			return err
@@ -177,23 +178,12 @@ func (p *PGFacts) RecordAttempt(ctx context.Context, tx db.Tx, in Input) error {
 	return nil
 }
 
-// PurgeVelocity deletes events older than the longest window (retention job).
-func PurgeVelocity(ctx context.Context, d *db.DB, before time.Time) (int64, error) {
-	var n int64
-	err := d.System(ctx, func(tx db.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM velocity_events WHERE at < $1`, before)
-		n = tag.RowsAffected()
-		return err
-	})
-	return n, err
-}
-
 // StoredRuleSet is a versioned rule set.
 type StoredRuleSet struct {
 	Version   int             `json:"version"`
 	Document  json.RawMessage `json:"document"`
 	UpdatedBy string          `json:"updated_by,omitempty"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	UpdatedAt stamp.Time      `json:"updated_at"`
 }
 
 // LoadRuleSet returns the latest rule set of the transaction's scope (nil when none).

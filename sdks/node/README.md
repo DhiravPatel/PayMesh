@@ -14,7 +14,9 @@ with a checkout session `client_secret` on the frontend.
 ## Install
 
 ```bash
-npm install @paymesh/node
+# not on npm yet: build it from a checkout of this repository
+(cd /path/to/paymesh/sdks/node && npm install && npm run build)
+npm install /path/to/paymesh/sdks/node
 ```
 
 ## Quick start (≈ 10 minutes)
@@ -39,7 +41,7 @@ const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY!, {
 const payment = await paymesh.payments.create({
   amount: 250000, // ₹2,500.00 in paise (integer minor units)
   currency: "INR",
-  order_id: "order_12345",
+  order_id: `order_${Date.now()}`, // your own id, new for every payment
   payment_method: { type: "upi", upi: { flow: "intent" } },
   customer: { name: "Customer", email: "customer@example.com" },
   return_url: "https://merchant.example/payment-result",
@@ -78,7 +80,7 @@ Prefer a checkout session if you want PayMesh to render method selection too:
 const session = await paymesh.checkout.sessions.create({
   amount: 250000,
   currency: "INR",
-  order_id: "order_12345",
+  order_id: `order_${Date.now()}`,
   allowed_methods: ["upi", "card", "netbanking", "wallet"],
   return_url: "https://merchant.example/payment-result",
 });

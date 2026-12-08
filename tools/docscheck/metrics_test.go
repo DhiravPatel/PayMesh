@@ -40,7 +40,7 @@ func declaredMetrics(t *testing.T, root string) (labels map[string][]string, mis
 		t.Fatalf("only %d metric names found", len(consts))
 	}
 	// Arguments before the labels: name, help and, for some, buckets or a function.
-	kinds := map[string]int{"NewCounter": 2, "NewCounterVec": 2, "NewGauge": 2, "NewGaugeVec": 2, "NewGaugeFunc": 3, "NewGaugeSetFunc": 3,
+	kinds := map[string]int{"NewCounter": 2, "NewCounterVec": 2, "NewGauge": 2, "NewGaugeVec": 2, "NewGaugeFunc": 3, "NewCounterFunc": 3, "NewGaugeSetFunc": 3,
 		"NewHistogram": 3, "NewHistogramVec": 3}
 	labels = map[string][]string{}
 	for _, dir := range []string{"internal", "cmd", "ee"} {
@@ -248,7 +248,7 @@ func TestMetricsAreRegistered(t *testing.T) {
 		code, _, _ := strings.Cut(block, "```")
 		check("docs/reference/metrics.md", code)
 	}
-	rows := regexp.MustCompile("(?m)^\\| `(paymesh_[a-z0-9_]+)` \\| \\w+ \\| ([^|]*) \\|").FindAllStringSubmatch(reference, -1)
+	rows := regexp.MustCompile("(?m)^\\| `((?:paymesh|go|process)_[a-z0-9_]+)` \\| \\w+ \\| ([^|]*) \\|").FindAllStringSubmatch(reference, -1)
 	documented := map[string]bool{}
 	for _, r := range rows {
 		documented[r[1]] = true

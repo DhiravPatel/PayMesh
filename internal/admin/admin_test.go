@@ -15,6 +15,7 @@ import (
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -23,6 +24,7 @@ import (
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/risk"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/testdb"
 	"github.com/paymesh/paymesh/internal/vault"
 )
@@ -121,7 +123,7 @@ func (h *harness) do(p *auth.Principal, method, path string, body any) (int, map
 	req := httptest.NewRequest(method, path, rd)
 	req = req.WithContext(httpx.WithPrincipal(req.Context(), p))
 	rec := httptest.NewRecorder()
-	h.mux.ServeHTTP(rec, req)
+	contract.Handler(h.t, h.mux).ServeHTTP(rec, req)
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
@@ -325,7 +327,7 @@ func TestSimulateAndReplay(t *testing.T) {
 	// Replay reproduces the decision from stored inputs (customer id was never stored).
 	code, out = h.do(k, "POST", "/v1/admin/routing/decisions/"+decID+"/replay", map[string]any{})
 	rp, _ := out["replay"].(map[string]any)
-	if code != 200 || rp["identical"] != true || len(rp["differences"].([]any)) != 0 || out["matched_rule"] != "vip" {
+	if code != 200 || out["decision_id"] != decID || out["reproduced"] != true || rp["identical"] != true || len(rp["differences"].([]any)) != 0 || out["matched_rule"] != "vip" {
 		t.Fatalf("replay: %d %v", code, out)
 	}
 	// What-if replay against another document shows the difference.
@@ -364,7 +366,7 @@ func (h *harness) storeDecision(paymentID, policyID string, version int, custome
 		d := routing.Evaluate(rc, pol, id, ver, snap, nil)
 		decID = ids.New(ids.RoutingDecision)
 		rec := payments.DecisionRecord{ID: decID, Object: "routing_decision", PaymentID: paymentID, Decision: d, Selected: d.Candidates[0].ConnectionID,
-			EvaluatedAt: h.nowVal, Livemode: false}
+			EvaluatedAt: stamp.At(h.nowVal), Livemode: false}
 		_, err = tx.Exec(h.ctx, `INSERT INTO routing_decisions (id, tenant_id, environment, payment_id, policy_id, policy_version, inputs, result, evaluation_ms)
 			VALUES ($1,$2,'test',$3,$4,$5,$6,$7,0.1)`, decID, h.s.TenantID, paymentID, id, ver,
 			httpx.MustJSON(payments.DecisionInputs{Context: rc, Snapshot: snap}), httpx.MustJSON(rec))

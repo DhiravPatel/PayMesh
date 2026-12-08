@@ -405,6 +405,7 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
       onDispose: (fn) => fresh.push(fn),
       submitOtp: (otp) => otpCall({ otp }),
       resendOtp: () => otpCall({ resend: true }),
+      simulatorBase: session?.livemode === false ? opts.baseUrl || window.location.origin : undefined,
     });
     setView("action", head, node);
     disposers = fresh;

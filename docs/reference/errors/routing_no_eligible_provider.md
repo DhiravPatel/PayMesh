@@ -25,7 +25,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "message": "no eligible provider connection for this payment",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#routing_no_eligible_provider",
+    "doc_url": "https://docs.paymesh.dev/reference/errors/routing_no_eligible_provider",
     "details": {
       "exclusions": [
         {

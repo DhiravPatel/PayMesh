@@ -30,7 +30,7 @@ export default function MandatesList() {
           options={STATUSES.map((s) => ({ value: s, label: humanize(s) }))}
         />
       </div>
-      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No mandates" />}>
+      <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No mandates">Your server creates mandates with POST /v1/mandates; the customer then approves them.</EmptyState>}>
         <Table
           caption="Mandates"
           captionHidden

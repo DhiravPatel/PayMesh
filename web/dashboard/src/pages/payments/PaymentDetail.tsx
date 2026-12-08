@@ -20,8 +20,9 @@ function methodSummary(p: Payment): string {
   const parts = [humanize(m.type)];
   if (m.upi?.flow) parts.push(m.upi.flow);
   if (m.upi?.payer_vpa_masked) parts.push(m.upi.payer_vpa_masked);
-  if (m.card?.brand) parts.push(m.card.brand);
-  if (m.card?.last4) parts.push(`•••• ${m.card.last4}`);
+  const card = m.details?.card;
+  if (card?.brand) parts.push(card.brand);
+  if (card?.last4) parts.push(`•••• ${card.last4}`);
   if (m.netbanking?.bank_code) parts.push(m.netbanking.bank_code);
   if (m.wallet?.provider) parts.push(m.wallet.provider);
   return parts.join(' · ');

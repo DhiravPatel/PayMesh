@@ -17,6 +17,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/idempotency"
@@ -49,6 +50,7 @@ type itest struct {
 func newITest(t *testing.T) *itest {
 	t.Helper()
 	d := testdb.New(t)
+	contract.Events(t, d)
 	ctx := context.Background()
 	it := &itest{t: t, ctx: ctx, d: d}
 	it.s = db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_api"), Environment: "test"}
@@ -91,7 +93,7 @@ func newITest(t *testing.T) *itest {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { it.srv.Close(context.Background()) })
-	it.h = it.srv.Handler()
+	it.h = contract.Handler(t, it.srv.Handler())
 	return it
 }
 

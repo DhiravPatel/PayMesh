@@ -161,7 +161,9 @@ type RiskSimulation struct {
 	Object    string `json:"object"`
 	Simulated bool   `json:"simulated"`
 	risk.Decision
-	Reasons []string `json:"reasons"`
+	MatchedRules []string `json:"matched_rules"` // also when none matched
+	Reasons      []string `json:"reasons"`
+	EvaluationMS float64  `json:"evaluation_ms"`
 	// RuleSetVersion is the stored version evaluated (0 for inline rules or no rule set).
 	RuleSetVersion int  `json:"rule_set_version"`
 	Livemode       bool `json:"livemode"`
@@ -255,6 +257,7 @@ func (s *Service) simulateRisk(w http.ResponseWriter, r *http.Request) error {
 			out.Error = "risk facts or provider unavailable"
 		}
 	}
+	out.MatchedRules, out.EvaluationMS = append([]string{}, out.Decision.MatchedRules...), out.DurationMS
 	out.Reasons = []string{}
 	if out.Reason != "" {
 		out.Reasons = append(out.Reasons, out.Reason)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/customers"
@@ -20,6 +22,7 @@ import (
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/risk"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 	"github.com/paymesh/paymesh/internal/tenant"
 	"github.com/paymesh/paymesh/internal/vault"
@@ -54,6 +57,9 @@ type Engine struct {
 	PreviousTokenKey []byte
 	// SessionHook links checkout sessions (set by the checkout package).
 	SessionHook SessionHook
+	// Credentials, when set, is told that a provider refused a connection's credentials, or
+	// accepted them again (connections.Service.CredentialsSeen).
+	Credentials func(ctx context.Context, s db.Scope, connectionID string, accepted bool) error
 	// Now is the clock (tests).
 	Now func() time.Time
 	// Deadlines for provider calls (05 §5.4).
@@ -111,22 +117,13 @@ func (e *Engine) Render(p *Payment, vpaMasked string, attempts []*Attempt, refun
 		FailureCode: p.FailureCode, FailureMessage: p.FailureMessage, CancellationReason: p.CancellationReason,
 		CustomerID: p.CustomerID, MandateID: p.MandateID, CheckoutSessionID: p.CheckoutSessionID, Description: p.Description,
 		ReturnURL: p.ReturnURL, DuplicateDetected: p.DuplicateDetected, ExpiredUnconfirmed: p.ExpiredWithoutConfirmation,
-		Risk: riskSummary(p.Risk), ExpiresAt: p.ExpiresAt, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		Risk: riskSummary(p.Risk), ExpiresAt: stamp.At(p.ExpiresAt), CreatedAt: stamp.At(p.CreatedAt), UpdatedAt: stamp.At(p.UpdatedAt),
 		Livemode: p.Environment == "live", Metadata: p.Metadata}
 	if o.Metadata == nil {
 		o.Metadata = map[string]string{}
 	}
 	if p.Method != nil {
-		mo := &MethodObject{PaymentMethod: *p.Method, PayerVPAMasked: vpaMasked, Details: p.MethodDetails}
-		if mo.UPI != nil {
-			u := *mo.UPI
-			u.VPA = ""
-			mo.UPI = &u
-		}
-		if mo.Details != nil && mo.Details.PayerVPAMasked != "" {
-			mo.PayerVPAMasked = mo.Details.PayerVPAMasked
-		}
-		o.PaymentMethod = mo
+		o.PaymentMethod = methodObject(*p.Method, vpaMasked, p.MethodDetails)
 	}
 	if p.Status == sm.PaymentRequiresCustomerAction && p.NextAction != nil && e.BaseURL != "" {
 		o.CheckoutURL = e.BaseURL + "/checkout/pay/" + p.ID + "?token=" + e.PageToken(p.ID)
@@ -443,9 +440,12 @@ func (e *Engine) List(ctx context.Context, s db.Scope, f Filter) ([]Object, bool
 			add("p.outcome_uncertain = ?", *f.OutcomeUncertain)
 		}
 		if f.Query != "" {
-			args = append(args, strings.TrimSpace(f.Query))
-			q += fmt.Sprintf(` AND (p.id = $%[1]d OR p.order_id = $%[1]d OR EXISTS (SELECT 1 FROM payment_attempts x WHERE x.payment_id = p.id
-				AND $%[1]d IN (x.id, x.provider_payment_id, x.provider_order_id, x.provider_reference, x.utr, x.rrn, x.arn)))`, len(args))
+			found, err := searchPayments(ctx, tx, s, strings.TrimSpace(f.Query))
+			if err != nil || len(found) == 0 {
+				out = []Object{}
+				return err
+			}
+			add("p.id = ANY(?)", found)
 		}
 		desc := true
 		if f.StartingAfter != "" || f.EndingBefore != "" {
@@ -467,7 +467,9 @@ func (e *Engine) List(ctx context.Context, s db.Scope, f Filter) ([]Object, bool
 			q += " ORDER BY p.created_at ASC, p.id ASC"
 		}
 		q += fmt.Sprintf(" LIMIT %d", limit+1)
-		rows, err := tx.Query(ctx, q, args...)
+		// Planned for these values every time (an unnamed statement): the plan PostgreSQL keeps for
+		// any status reads all payments to find the few that are in a rare one.
+		rows, err := tx.Query(ctx, q, append([]any{pgx.QueryExecModeCacheDescribe}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -499,6 +501,23 @@ func (e *Engine) List(ctx context.Context, s db.Scope, f Filter) ([]Object, bool
 		return nil
 	})
 	return out, hasMore, err
+}
+
+// searchPayments returns the payments that q identifies exactly: by payment or order ID, attempt
+// ID, or a reference of the provider or bank. Each lookup has its own index.
+func searchPayments(ctx context.Context, tx db.Tx, s db.Scope, q string) ([]string, error) {
+	const conns = `connection_id IN (SELECT id FROM provider_connections WHERE tenant_id = $1 AND environment = $2)`
+	const att = ` UNION (SELECT payment_id FROM payment_attempts WHERE tenant_id = $1 AND environment = $2 AND `
+	const end = ` LIMIT 1000)`
+	rows, err := tx.Query(ctx, `(SELECT payment_id FROM payment_index WHERE tenant_id = $1 AND environment = $2 AND payment_id = $3)
+		UNION (SELECT id FROM payments WHERE tenant_id = $1 AND environment = $2 AND order_id = $3 ORDER BY created_at DESC`+end+
+		att+`id = $3`+end+att+`utr = $3`+end+att+`rrn = $3`+end+att+`arn = $3`+end+
+		att+conns+` AND provider_reference = $3`+end+att+conns+` AND provider_payment_id = $3`+end+att+conns+` AND provider_order_id = $3`+end,
+		pgx.QueryExecModeCacheDescribe, s.TenantID, s.Environment, q)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Attempts returns a payment's attempts (timeline, expand).

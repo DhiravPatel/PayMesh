@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/files"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -133,7 +134,7 @@ func (e *env) call(p *auth.Principal, method, url, body string) *httptest.Respon
 	}
 	req = req.WithContext(httpx.WithPrincipal(req.Context(), p))
 	rec := httptest.NewRecorder()
-	e.mux.ServeHTTP(rec, req)
+	contract.Handler(e.t, e.mux).ServeHTTP(rec, req)
 	return rec
 }
 

@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -308,6 +309,28 @@ func List(w http.ResponseWriter, data any, hasMore bool, next string) {
 	OK(w, env)
 }
 
+// ListShort writes a list that is short by nature (saved methods of one customer, versions of
+// one policy) and held in memory. Without limit the rest of the list is returned whole.
+func ListShort[T any](w http.ResponseWriter, r *http.Request, all []T, id func(T) string) error {
+	pg, err := Pagination(r)
+	if err != nil {
+		return err
+	}
+	if pg.StartingAfter != "" {
+		i := slices.IndexFunc(all, func(v T) bool { return id(v) == pg.StartingAfter })
+		if i < 0 {
+			return apierr.Invalid("starting_after", "starting_after is not in this list")
+		}
+		all = all[i+1:]
+	}
+	if !r.URL.Query().Has("limit") || len(all) <= pg.Limit {
+		List(w, append([]T{}, all...), false, "")
+		return nil
+	}
+	List(w, all[:pg.Limit], true, id(all[pg.Limit-1]))
+	return nil
+}
+
 // Page holds pagination parameters.
 type Page struct {
 	Limit         int
@@ -331,7 +354,9 @@ func Pagination(r *http.Request) (Page, error) {
 	return p, nil
 }
 
-// TimeRange reads created[gte] / created[lte] (and the from/to aliases) as RFC 3339 or unix seconds.
+// TimeRange reads created[gte|gt] and created[lt|lte] (and the from/to aliases) as RFC 3339 or
+// unix seconds. Both ends are inclusive: stored times have microseconds, so gt and lt move the
+// end by one.
 func TimeRange(r *http.Request, prefix string) (from, to *time.Time, err error) {
 	q := r.URL.Query()
 	parse := func(name string) (*time.Time, error) {
@@ -355,6 +380,22 @@ func TimeRange(r *http.Request, prefix string) (from, to *time.Time, err error) 
 	}
 	if to, err = parse(prefix + "[lte]"); err != nil {
 		return
+	}
+	for _, x := range []struct {
+		name string
+		dst  **time.Time
+		d    time.Duration
+	}{{"[gt]", &from, time.Microsecond}, {"[lt]", &to, -time.Microsecond}} {
+		if *x.dst == nil {
+			t, err := parse(prefix + x.name)
+			if err != nil {
+				return nil, nil, err
+			}
+			if t != nil {
+				at := t.Add(x.d)
+				*x.dst = &at
+			}
+		}
 	}
 	if from == nil {
 		if from, err = parse("from"); err != nil {

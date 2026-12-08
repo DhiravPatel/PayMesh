@@ -16,7 +16,6 @@ taken, the backup cannot even be opened. Spec references: 15 §15.6 (procedure),
 | PostgreSQL database | Continuous WAL archiving (pgBackRest or WAL-G) + daily full backup; or daily `pg_dump` for small installs | — |
 | Master key (`PAYMESH_MASTER_KEY_FILE`, or the KMS/Vault key), **and every retired master key** still protecting a retained backup | Copy to a separate secret store (password manager, HSM, sealed offline media), access-controlled | **Not in the same backup set or bucket as the database.** A thief with both can open the backup and decrypt every provider credential. |
 | `PAYMESH_SECRET_PEPPER`, **and every replaced pepper** until the backups taken before its [rotation](pepper-rotation.md) ended are gone | Same secret store as the master key | Not in the database backup |
-| `PAYMESH_DATA_DIR` (uploaded reconciliation files, exports) | File backup or object storage replication | — |
 | Configuration (`paymesh.yaml`, env files, Helm values) | Version control (without secrets) | — |
 | Enterprise licence file | With configuration | — |
 

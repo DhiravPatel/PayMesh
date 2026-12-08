@@ -15,13 +15,16 @@ package healthsync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/internal/connections"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Syncer publishes and merges breaker snapshots.
@@ -35,6 +38,9 @@ type Syncer struct {
 	// Freshness bounds which remote rows are merged (default 5 min).
 	Freshness time.Duration
 	Log       *slog.Logger
+	// Changed, when set, is told inside the publishing transaction that a breaker opened,
+	// degraded or closed (connections.Service.HealthChanged emits connection.health_changed).
+	Changed func(ctx context.Context, tx db.Tx, sc db.Scope, connectionID string, c connections.HealthChange) error
 }
 
 // Run syncs until ctx ends.
@@ -90,6 +96,7 @@ func (s *Syncer) publish(ctx context.Context) error {
 					state = routing.HealthOpen
 				}
 			}
+			forced := st.Override != ""
 			st.Transitions = nil // history stays local; the table holds the current state
 			st.Override = ""
 			stats, err := json.Marshal(st)
@@ -123,9 +130,57 @@ func (s *Syncer) publish(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			if s.Changed != nil && !forced {
+				if err := s.announce(ctx, tx, st, state); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
+}
+
+// staleNotice is how long a replica that reported a problem may stay silent before another one
+// may report the recovery.
+const staleNotice = time.Minute
+
+var severity = map[string]int{routing.HealthClosed: 0, routing.HealthDegraded: 1, routing.HealthOpen: 2}
+
+// announce tells Changed about a new breaker state. Half-open is not announced: it is part of
+// recovering from open. Every replica may report a worse state, but a better one only comes from
+// the replica that reported the problem, or from any once that one is silent: replicas see
+// different traffic, and their states would otherwise alternate.
+func (s *Syncer) announce(ctx context.Context, tx db.Tx, st health.State, state string) error {
+	sev, ok := severity[state]
+	if !ok && state != routing.HealthHalfOpen {
+		return nil
+	}
+	var sc db.Scope
+	var told, by string
+	var age float64
+	err := tx.QueryRow(ctx, `SELECT tenant_id, environment, notified_state, coalesce(notified_by,''),
+			extract(epoch FROM now() - coalesce(notified_at, 'epoch'))::float8
+		FROM connection_health WHERE connection_id=$1 AND method=$2 FOR UPDATE`, st.ConnectionID, string(st.Method)).
+		Scan(&sc.TenantID, &sc.Environment, &told, &by, &age)
+	if errors.Is(db.NotFound(err), db.ErrNotFound) {
+		return nil // the connection was deleted
+	}
+	if err != nil {
+		return err
+	}
+	mine := by == s.Replica
+	if !ok || state == told || (sev < severity[told] && !mine && age < staleNotice.Seconds()) {
+		if mine && told != routing.HealthClosed {
+			_, err = tx.Exec(ctx, `UPDATE connection_health SET notified_at=now() WHERE connection_id=$1 AND method=$2 AND tenant_id=$3`,
+				st.ConnectionID, string(st.Method), sc.TenantID)
+		}
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE connection_health SET notified_state=$4, notified_by=$5, notified_at=now()
+		WHERE connection_id=$1 AND method=$2 AND tenant_id=$3`, st.ConnectionID, string(st.Method), sc.TenantID, state, s.Replica); err != nil {
+		return err
+	}
+	return s.Changed(ctx, tx, sc, st.ConnectionID, connections.HealthChange{Method: st.Method, State: state, PreviousState: told, Since: stamp.At(st.Since)})
 }
 
 func (s *Syncer) merge(ctx context.Context) error {

@@ -1,0 +1,300 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/config"
+	"github.com/paymesh/paymesh/internal/contract"
+	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/testdb"
+)
+
+// contractClient calls the wired server; contract.Handler checks each exchange.
+type contractClient struct {
+	t   *testing.T
+	h   http.Handler
+	key string
+}
+
+func (c *contractClient) call(want int, method, target, body string, hdr ...string) map[string]any {
+	c.t.Helper()
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	r.RemoteAddr = "198.51.100.7:5000"
+	r.Header.Set("Authorization", "Bearer "+c.key)
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if method != "GET" {
+		r.Header.Set("Idempotency-Key", ids.New("idem_"))
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		r.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	c.h.ServeHTTP(w, r)
+	if w.Code != want {
+		c.t.Fatalf("%s %s: %d, want %d: %s", method, target, w.Code, want, w.Body)
+	}
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return out
+}
+
+// The operations merchants integrate with, called on the server as `paymesh serve` wires it, with
+// every request field the contract documents: each must be accepted, and each response must have
+// the documented shape.
+func TestMerchantOperationsMatchTheContract(t *testing.T) {
+	d := testdb.New(t)
+	contract.Events(t, d)
+	ctx := context.Background()
+	env := map[string]string{"HOME": t.TempDir(), "PAYMESH_DATABASE_URL": d.Pool.Config().ConnString(), "PAYMESH_DATABASE_MAX_CONNS": "6"}
+	c, err := config.Load(config.Options{Getenv: func(k string) string { return env[k] }, Local: true, Defaults: sandboxDefaults})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runInit(ctx, c, initOptions{tenantName: "Contract", country: "IN", currency: "INR", adminEmail: "admin@localhost", sandboxConnection: true}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := build(ctx, c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.lookup.Close(); s.d.Close() })
+	srv, err := s.apiServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close(ctx) })
+	var tenantID, conn string
+	var key *auth.APIKey
+	if err := d.System(ctx, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT tenant_id, id FROM provider_connections LIMIT 1`).Scan(&tenantID, &conn)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Tenant(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, func(tx db.Tx) (err error) {
+		key, err = newKeys(d, peppers(c, s.kek), s.log).Create(ctx, tx, auth.NewKeySpec{TenantID: tenantID, Environment: "test", Kind: "secret", Name: "contract"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := &contractClient{t: t, h: contract.Handler(t, srv.Handler()), key: key.Secret}
+	str := func(m map[string]any, k string) string { v, _ := m[k].(string); return v }
+	order := func() string { return ids.New("ord_") }
+	now := time.Now().UTC()
+
+	a.call(200, "GET", "/health/ready", "")
+	a.call(200, "GET", "/health/live", "")
+	a.call(200, "GET", "/v1/admin/license", "")
+	cus := str(a.call(201, "POST", "/v1/customers", `{"name":"Asha Rao","email":"asha@example.com","phone":"+919876543210","reference":"c-1","metadata":{"segment":"vip"}}`), "id")
+	a.call(200, "PATCH", "/v1/customers/"+cus, `{"name":"Asha R","email":"asha.r@example.com","phone":"+919876543211","reference":"c-2","metadata":{"segment":"gold"}}`)
+	a.call(200, "GET", "/v1/customers?limit=5&created%5Bgte%5D=2026-01-01T00:00:00Z", "")
+
+	// Payments.
+	const success = "instant_success"
+	pay := func(want int, extra string, hdr ...string) map[string]any {
+		t.Helper()
+		return a.call(want, "POST", "/v1/payments", fmt.Sprintf(`{"amount":5000,"currency":"INR","order_id":%q,"return_url":"https://shop.example/return"%s}`, order(), extra), hdr...)
+	}
+	browser := `{"ip":"203.0.113.9","user_agent":"UA","accept_header":"*/*","language":"en-IN","screen_width":400,"screen_height":800,
+		"screen_color_depth":24,"timezone_offset_minutes":-330,"javascript_enabled":true,"ip_country":"IN"}`
+	address := `{"line1":"1 MG Road","line2":"2","city":"Pune","state":"MH","postal_code":"411001","country":"IN"}`
+	full := pay(201, `,"payment_method":{"type":"card","card":{"network_preference":"visa","installments":1,"provider_hosted":true,"flow":"hosted"}},
+		"capture_method":"manual","customer":{"id":"`+cus+`"},"description":"d","cancel_url":"https://shop.example/cancel","confirm":false,
+		"routing":{"connection_id":"`+conn+`"},"expires_in":900,"statement_descriptor":"ACME","billing_address":`+address+`,"shipping_address":`+address+`,
+		"browser_info":`+browser+`,"setup_future_usage":"off_session","metadata":{"k":"v"},"channel":"app"`)
+	id := str(full, "id")
+	a.call(200, "POST", "/v1/payments/"+id+"/confirm", `{"payment_method":"card","return_url":"https://shop.example/r2","browser_info":`+browser+`}`,
+		"PayMesh-Sandbox-Scenario", success)
+	a.call(200, "POST", "/v1/payments/"+id+"/capture", `{"amount":4000,"final":true}`)
+	a.call(200, "GET", "/v1/payments/"+id+"?expand%5B%5D=attempts&expand%5B%5D=refunds", "")
+	methods := a.call(200, "GET", "/v1/customers/"+cus+"/payment_methods?limit=10", "")["data"].([]any)
+	if len(methods) != 1 {
+		t.Fatalf("setup_future_usage saved %d methods", len(methods))
+	}
+	a.call(200, "DELETE", "/v1/customers/"+cus+"/payment_methods/"+str(methods[0].(map[string]any), "id"), "")
+	a.call(200, "GET", "/v1/payment_methods?amount=5000&currency=INR", "")
+	a.call(200, "POST", "/v1/payments/"+str(pay(201, `,"payment_method":"upi"`), "id")+"/cancel", `{"reason":"abandoned"}`)
+
+	// Refunds.
+	paid := str(pay(201, `,"payment_method":"card"`, "PayMesh-Sandbox-Scenario", success), "id")
+	ref := a.call(201, "POST", "/v1/refunds", `{"payment_id":"`+paid+`","amount":100,"reason":"duplicate","speed":"instant","refund_reference":"r-1","metadata":{"k":"v"}}`)
+	a.call(201, "POST", "/v1/payments/"+paid+"/refunds", `{"amount":100,"reason":"other","speed":"normal","refund_reference":"r-2","metadata":{"k":"v"}}`)
+	a.call(200, "POST", "/v1/refunds/"+str(ref, "id")+"/sync", "")
+	if got := a.call(200, "GET", "/v1/refunds/"+str(ref, "id"), ""); got["simulated"] != true {
+		t.Errorf("a sandbox refund is not marked simulated: %v", got)
+	}
+	a.call(200, "POST", "/v1/payments/"+paid+"/sync", "")
+	a.call(200, "GET", "/v1/payments/"+paid+"/timeline", "")
+
+	// Review.
+	a.call(200, "PUT", "/v1/admin/risk_rules", `{"rules":[{"id":"big","when":{"field":"amount","op":"gt","value":900000},"action":"review","reason":"big","enabled":true,"score":10},
+		{"id":"kp","when":{"field":"ip_country","op":"eq","value":"KP"},"action":"block"}],"fail_mode":"open"}`)
+	held := a.call(201, "POST", "/v1/payments", fmt.Sprintf(`{"amount":950000,"currency":"INR","order_id":%q,"payment_method":"upi","return_url":"https://shop.example/r"}`, order()))
+	a.call(200, "POST", "/v1/payments/"+str(held, "id")+"/review", `{"decision":"approve"}`)
+
+	// Mandates.
+	start, end := now.Add(time.Minute).Format(time.RFC3339), now.AddDate(1, 0, 0).Format(time.RFC3339)
+	for _, frequency := range []string{"daily", "weekly", "monthly", "quarterly", "half_yearly", "yearly", "as_presented"} {
+		pay(201, `,"payment_method":{"type":"upi","upi":{"flow":"collect","vpa":"asha@okbank"}},"customer":{"id":"`+cus+`"},
+			"mandate":{"amount_rule":"max","max_amount":90000,"frequency":"`+frequency+`","start_at":"`+start+`","end_at":"`+end+`"}`)
+	}
+	m := str(a.call(201, "POST", "/v1/mandates", `{"customer_id":"`+cus+`","method":{"type":"upi","upi":{"flow":"collect","vpa":"asha@okbank"}},"amount_rule":"max",
+		"max_amount":90000,"currency":"INR","frequency":"monthly","end_at":"`+end+`","return_url":"https://shop.example/m","connection_id":"`+conn+`","metadata":{"k":"v"}}`), "id")
+	var sim string
+	if err := d.System(ctx, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM sandbox_objects WHERE kind='mandate' ORDER BY created_at DESC LIMIT 1`).Scan(&sim)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.sbx.SimAct(ctx, sim, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.eng.InquireMandate(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, m); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.call(200, "GET", "/v1/mandates/"+m, ""); got["status"] != "active" {
+		t.Fatalf("mandate %v", got)
+	}
+	a.call(200, "GET", "/v1/mandates?limit=3&customer_id="+cus, "")
+	a.call(201, "POST", "/v1/mandates/"+m+"/executions", fmt.Sprintf(`{"amount":5000,"debit_at":%q,"order_id":%q,"description":"d","metadata":{"k":"v"}}`,
+		now.Add(48*time.Hour).Format(time.RFC3339), order()))
+	a.call(200, "POST", "/v1/mandates/"+m+"/pause", "")
+	if e, _ := a.call(409, "POST", "/v1/mandates/"+m+"/executions", fmt.Sprintf(`{"amount":5000,"order_id":%q}`, order()))["error"].(map[string]any); e["code"] != "mandate_not_active" {
+		t.Errorf("paused mandate: %v", e)
+	}
+	a.call(200, "POST", "/v1/mandates/"+m+"/resume", "")
+	a.call(200, "POST", "/v1/mandates/"+m+"/revoke", "")
+
+	// Checkout and payment links.
+	session := func() map[string]any {
+		t.Helper()
+		return a.call(201, "POST", "/v1/checkout/sessions", fmt.Sprintf(`{"amount":5000,"currency":"INR","order_id":%q,"allowed_methods":["upi","card"],
+			"method_order":["card","upi"],"customer":{"id":%q},"return_url":"https://shop.example/r","ui":{"mode":"hosted","locale":"en","theme":{"primary_color":"#111111"}},
+			"expires_in":600,"description":"d","metadata":{"k":"v"}}`, order(), cus))
+	}
+	cs := session()
+	secret := str(cs, "client_secret")
+	a.call(200, "GET", "/v1/checkout/sessions/"+str(cs, "id"), "")
+	a.call(200, "GET", "/v1/checkout/sessions/"+str(cs, "id")+"/public", "", "Authorization", "", "PayMesh-Client-Secret", secret)
+	// The customer's browser sends this one: the address and country in it must not reach risk rules.
+	paying := a.call(200, "POST", "/v1/checkout/sessions/"+str(cs, "id")+"/pay", `{"payment_method":"upi","browser_info":`+strings.Replace(browser, `"IN"`, `"KP"`, 1)+`}`,
+		"Authorization", "", "PayMesh-Client-Secret", secret)
+	if p, _ := paying["payment"].(map[string]any); p["status"] != "requires_customer_action" {
+		t.Errorf("session payment %v", p)
+	}
+	a.call(422, "POST", "/v1/checkout/sessions/"+str(cs, "id")+"/otp", `{"otp":"123456"}`, "Authorization", "", "PayMesh-Client-Secret", secret)
+	a.call(200, "POST", "/v1/checkout/sessions/"+str(session(), "id")+"/expire", "")
+	link := str(a.call(201, "POST", "/v1/payment_links", `{"amount":5000,"currency":"INR","description":"d","expires_at":"`+end+`","max_uses":2,
+		"customer_notify":{"email":"asha@example.com","phone":"+919876543210"},"allowed_methods":["upi"],"return_url":"https://shop.example/r","metadata":{"k":"v"}}`), "id")
+	a.call(200, "GET", "/v1/payment_links/"+link, "")
+	a.call(200, "GET", "/v1/payment_links?limit=2", "")
+	a.call(200, "POST", "/v1/payment_links/"+link+"/deactivate", "")
+
+	// Reports.
+	day := now.AddDate(0, 0, -1).Format("2006-01-02") + "T00:00:00Z"
+	run := str(a.call(201, "POST", "/v1/admin/reconciliation/runs", `{"connection_id":"`+conn+`","source":"provider_api","period_start":"`+day+`","period_end":"`+day+`"}`), "id")
+	if err := s.recon.Execute(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, run); err != nil {
+		t.Fatal(err)
+	}
+	a.call(200, "GET", "/v1/admin/reconciliation/runs?limit=2", "")
+	a.call(200, "GET", "/v1/admin/reconciliation/runs/"+run, "")
+	a.call(200, "GET", "/v1/admin/reconciliation/runs/"+run+"/items?limit=2", "")
+	item := ids.New(ids.ReconItem)
+	if err := d.System(ctx, func(tx db.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO reconciliation_items (id, tenant_id, environment, run_id, outcome, details, status)
+			VALUES ($1,$2,'test',$3,'amount_mismatch','{}','open')`, item, tenantID, run)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.call(200, "POST", "/v1/admin/reconciliation/items/"+item+"/resolve", `{"resolution":"ignore","note":"checked by hand"}`)
+	window := "from=" + now.AddDate(0, 0, -2).Format(time.RFC3339) + "&to=" + now.Format(time.RFC3339)
+	a.call(200, "GET", "/v1/admin/reconciliation/fee_audit?"+window, "")
+	a.call(200, "GET", "/v1/admin/analytics/overview", "")
+	a.call(200, "GET", "/v1/admin/analytics/timeseries?metric=success_rate&"+window, "")
+	a.call(200, "GET", "/v1/admin/analytics/summary?group_by=connection&"+window, "")
+
+	// Every list filter: a value nothing has leaves nothing.
+	a.call(201, "POST", "/v1/admin/webhook_endpoints", `{"url":"http://127.0.0.1:1/hooks","events":["*"],"description":"d","max_concurrency":2}`)
+	for range 2 {
+		a.call(201, "POST", "/v1/admin/blocklists/blocked_emails/entries", `{"kind":"email","value":"`+ids.New("x")+`@example.com","note":"n","expires_at":"`+end+`"}`)
+	}
+	const future, past = "2099-01-01T00:00:00Z", "2001-01-01T00:00:00Z"
+	for _, l := range []struct {
+		path    string
+		filters []string
+	}{
+		{"/v1/payments", []string{"status=expired", "order_id=none", "customer_id=cus_none", "provider=stripe", "connection_id=conn_none", "payment_method_type=wallet",
+			"currency=USD", "created[gte]=" + future, "created[lt]=" + past, "amount[gte]=99999999", "amount[lte]=1", "outcome_uncertain=true", "q=nothing-like-it", "mandate_id=man_none"}},
+		{"/v1/refunds", []string{"payment_id=pay_none", "status=failed", "created[gte]=" + future, "created[lt]=" + past}},
+		{"/v1/customers", []string{"reference=none", "email=none@example.com", "phone=%2B919999999999", "created[gte]=" + future, "created[lt]=" + past}},
+		{"/v1/mandates", []string{"customer_id=cus_none", "status=expired", "connection_id=conn_none"}},
+		{"/v1/events", []string{"type=dispute.created", "types[]=dispute.created", "object_id=none", "created[gte]=" + future, "created[lt]=" + past}},
+		{"/v1/admin/connections", []string{"status=disabled", "provider=stripe"}},
+		{"/v1/admin/routing/decisions", []string{"payment_id=pay_none"}},
+		{"/v1/admin/blocklists/blocked_emails/entries", []string{"value=none@example.com"}},
+		{"/v1/admin/webhook_endpoints", []string{"status=disabled"}},
+		{"/v1/admin/reconciliation/runs", []string{"connection_id=conn_none", "status=failed"}},
+		{"/v1/admin/reconciliation/runs/" + run + "/items", []string{"outcome=duplicate", "status=open"}},
+		{"/v1/admin/audit_events", []string{"actor=none", "action=none.none", "object_id=none", "from=" + future, "to=" + past}},
+		{"/v1/payment_links", nil},
+		{"/v1/admin/api_keys", nil},
+	} {
+		get := func(q string) []any {
+			t.Helper()
+			d, _ := a.call(200, "GET", l.path+"?"+strings.NewReplacer("[", "%5B", "]", "%5D").Replace(q), "")["data"].([]any)
+			return d
+		}
+		all := get("limit=100")
+		if len(all) == 0 {
+			t.Errorf("%s is empty: its filters are not tested", l.path)
+		}
+		for _, q := range l.filters {
+			if n := len(get(q)); n != 0 {
+				t.Errorf("%s?%s returned %d of %d rows", l.path, q, n, len(all))
+			}
+		}
+		if len(all) < 2 {
+			continue
+		}
+		id := func(v any) string { return str(v.(map[string]any), "id") }
+		if one := get("limit=1"); len(one) != 1 || id(one[0]) != id(all[0]) {
+			t.Errorf("%s?limit=1 returned %v", l.path, one)
+		}
+		if next := get("limit=1&starting_after=" + id(all[0])); len(next) != 1 || id(next[0]) != id(all[1]) {
+			t.Errorf("%s: starting_after does not continue the list", l.path)
+		}
+	}
+
+	// The operations above must also have passed the contract check.
+	spec, err := contract.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range spec.Operations() {
+		p := op.Path
+		mine := strings.HasPrefix(p, "/v1/payment") || strings.HasPrefix(p, "/v1/mandates") || strings.HasPrefix(p, "/v1/refunds") ||
+			strings.HasPrefix(p, "/v1/checkout/") || strings.HasPrefix(p, "/v1/admin/reconciliation/")
+		if mine && !spec.Covered(op.Key()) && notCalled[op.Key()] == "" {
+			t.Errorf("%s: no successful call was checked; add one here", op.Key())
+		}
+	}
+}
+
+// notCalled lists operations TestMerchantOperationsMatchTheContract does not call, and why.
+var notCalled = map[string]string{
+	"POST /v1/checkout/sessions/{id}/otp": "always refused: no adapter takes one-time passwords yet",
+	"POST /v1/refunds/{id}/cancel":        "only refunds waiting for approval; internal/api",
+}

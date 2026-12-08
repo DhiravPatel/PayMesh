@@ -38,6 +38,31 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+// TestLocalAndPresetDefaults: Defaults and Local fill in only what is not configured, so a
+// configuration file that says production is never overridden by the sandbox's defaults.
+func TestLocalAndPresetDefaults(t *testing.T) {
+	e := map[string]string{"HOME": "/home/dev", "PAYMESH_DATABASE_URL": "postgres://u:p@localhost/paymesh", "PAYMESH_HTTP_ADDR": "127.0.0.1:8099"}
+	o := Options{Getenv: envOf(e), Local: true, Defaults: map[string]string{"ENVIRONMENT_MODE": "development"}}
+	c, err := Load(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Development() || c.BaseURL() != "http://localhost:8099" || c.MasterKeyFile != "/home/dev/.paymesh/master.key" || c.DataDir != "/home/dev/.paymesh" {
+		t.Fatalf("local defaults: mode %s, base %s, key %s, data %s", c.EnvironmentMode, c.BaseURL(), c.MasterKeyFile, c.DataDir)
+	}
+	o.File = filepath.Join(t.TempDir(), "paymesh.yaml")
+	if err := os.WriteFile(o.File, []byte("environment_mode: production\nmaster_key_file: /etc/key\n"+
+		"public_base_url: https://pay.example.com\nsecret_pepper: "+valid()["PAYMESH_SECRET_PEPPER"]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(o); err != nil {
+		t.Fatal(err)
+	}
+	if c.Development() || c.MasterKeyFile != "/etc/key" || c.BaseURL() != "https://pay.example.com" {
+		t.Fatalf("the file must win over defaults: %+v", c)
+	}
+}
+
 func TestFailClosed(t *testing.T) {
 	e := valid()
 	delete(e, "PAYMESH_SECRET_PEPPER")

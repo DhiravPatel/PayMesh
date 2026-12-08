@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { analytics } from '../api/endpoints';
+import { analytics, payments } from '../api/endpoints';
 import { Badge } from '../components/Badge';
 import { BarChart } from '../components/BarChart';
+import { FirstPayment } from '../components/FirstPayment';
 import { Glyph } from '../components/Icon';
 import type { GlyphName } from '../components/Icon';
 import { Callout, PageHeader, Section } from '../components/Misc';
@@ -97,6 +98,12 @@ export default function Home() {
   const conns = useConnections();
   const tenant = useTenant();
   const o = q.data;
+  // A new account has nothing to look at yet: say how to make the first payment.
+  const any = useQuery({
+    queryKey: ['payments', 'any'],
+    queryFn: () => payments.list({ limit: 1 }),
+    enabled: environment === 'test' && o?.today.payments === 0,
+  });
   const currency = o?.today.currency ?? tenant.data?.default_currency;
   const disabledEndpoints = o?.webhook_health.disabled_endpoints ?? 0;
 
@@ -123,6 +130,11 @@ export default function Home() {
                 </p>
               </Callout>
             )}
+            {any.data?.data.length === 0 && (
+              <Section title="Make your first payment" id="home-first-payment">
+                <FirstPayment />
+              </Section>
+            )}
             <div className="metrics" role="list" aria-label="Key metrics">
               <div role="listitem">
                 <Metric label="Payments today" icon="payments" note="Created since midnight" value={formatCount(o.today.payments)} />
@@ -136,7 +148,7 @@ export default function Home() {
                 />
               </div>
               <div role="listitem">
-                <Metric label="Payment success rate" icon="rate" note="Of payments that have ended" value={formatPercent(o.today.success_rate)} />
+                <Metric label="Payment success rate" icon="rate" note="Of payments that have ended" value={o.today.payments === 0 ? '—' : formatPercent(o.today.success_rate)} />
               </div>
               <div role="listitem">
                 <Metric

@@ -36,13 +36,13 @@ groups:
           description: "Includes provider time. PayMesh-added latency (target p95 < 50 ms) is measured from traces."
           runbook: docs/operations/runbooks/provider-outage.md
       - alert: PayMeshDBPoolSaturated
-        expr: max by (instance) (paymesh_db_pool_in_use) >= 0.9 * 20
+        expr: max by (instance) (paymesh_db_pool_in_use / paymesh_db_pool_max) >= 0.9
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "Database pool on {{ $labels.instance }} is >= 90% in use"
-          description: "Threshold assumes PAYMESH_DATABASE_MAX_CONNS=20; adjust to your pool size."
+          description: "At least 90% of the pool (PAYMESH_DATABASE_MAX_CONNS) has been in use: requests wait for a connection, and /v1 answers 503 once they wait 2 s."
           runbook: docs/operations/runbooks/database-failover.md
 
   - name: paymesh.providers

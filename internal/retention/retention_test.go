@@ -69,6 +69,16 @@ func TestPurge(t *testing.T) {
 	exec(`INSERT INTO recon_records (tenant_id, environment, connection_id, source, source_key, kind, amount, currency, created_at)
 		VALUES ($1,'test',$2,'provider_txn','k1','payment',1,'INR',$3), ($1,'test',$2,'provider_txn','k2','payment',1,'INR',now())`,
 		tenant, conn, ancient)
+	// Routing counters serve the current day's caps only.
+	for slot, at := range []time.Time{now, now.AddDate(0, 0, -9), now.AddDate(0, 0, -10)} {
+		exec(`INSERT INTO routing_counter_shards (tenant_id, environment, day, connection_id, slot) VALUES ($1,'test',$2::timestamptz::date,$3,$4)`,
+			tenant, at, conn, slot)
+		exec(`INSERT INTO routing_counters (tenant_id, environment, day, connection_id) VALUES ($1,'test',$2::timestamptz::date,$3)`, tenant, at, conn)
+	}
+	// Velocity counters: the longest rule window is 24 hours.
+	exec(`INSERT INTO velocity_events (tenant_id, environment, dimension, key_hash, amount, currency, at)
+		SELECT $1,'test','ip','k',1,'INR',at FROM unnest($2::timestamptz[]) at`, tenant,
+		[]time.Time{now, now.Add(-23 * time.Hour), old, old, old, old})
 	// Sandbox webhooks: delivered long ago (purged), and live-environment rows are never touched.
 	for _, envName := range []string{"test", "live"} {
 		exec(`INSERT INTO sandbox_webhooks (tenant_id, environment, connection_id, object_id, body, deliver_at, delivered_at, created_at)
@@ -82,7 +92,8 @@ func TestPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]int64{"request_logs": 7, "analytics_rollups_minute": 1, "analytics_rollups": 2, "recon_records": 1,
-		"reconciliation_items": 1, "reconciliation_runs": 1, "sandbox_webhooks": 1}
+		"reconciliation_items": 1, "reconciliation_runs": 1, "sandbox_webhooks": 1,
+		"routing_counter_shards": 2, "routing_counters": 2, "velocity_events": 4}
 	for k, v := range want {
 		if rep[k] != v {
 			t.Errorf("%s purged %d, want %d (report %v)", k, rep[k], v, rep)

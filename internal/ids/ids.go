@@ -123,6 +123,17 @@ func Time(id string) (time.Time, error) {
 	return time.UnixMilli(int64(ms)).UTC(), nil
 }
 
+// CreatedAround returns the bounds of the created_at of the object with this id, a day around
+// the time in it. payments is partitioned by created_at: a lookup by id alone plans, locks and
+// reads every month the installation has ever run.
+func CreatedAround(id string) (from, to time.Time) {
+	t, err := Time(id)
+	if err != nil || t.Year() > 9998 {
+		return time.Unix(0, 0).UTC(), time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return t.AddDate(0, 0, -1), t.AddDate(0, 0, 1)
+}
+
 // Valid reports whether id has the prefix and a well-formed ULID.
 func Valid(id, prefix string) bool {
 	if !strings.HasPrefix(id, prefix) || len(id) != len(prefix)+26 {

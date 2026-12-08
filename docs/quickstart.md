@@ -38,6 +38,21 @@ curl -fsS http://localhost:8080/health/ready   # 200 once DB, migrations and mas
 From the repository root, `make compose-up` creates `secrets/master.key` if it is missing and runs
 `docker compose up -d`.
 
+### Without Docker
+
+With Go 1.26, Node 20.19 or later and an empty PostgreSQL database you can run the same thing from
+the repository root:
+
+```bash
+make web build                              # dashboard, checkout.js and bin/paymesh
+export PAYMESH_DATABASE_URL=postgres://user:password@localhost:5432/paymesh
+bin/paymesh sandbox start
+```
+
+`sandbox start` applies the migrations, creates the tenant, owner and test keys, prints them and
+serves the API, worker and dashboard on <http://localhost:8080>. It keeps the master key in
+`~/.paymesh`. Export the test secret key it prints (end of step 2), then continue with step 3.
+
 ## 2. Create a tenant and a test API key
 
 ```bash
@@ -66,11 +81,13 @@ credentials.
 ```bash
 curl -X POST http://localhost:8080/v1/payments -H "Authorization: Bearer $PAYMESH_SECRET_KEY" \
   -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
-  -d '{"amount":250000,"currency":"INR","order_id":"order_12345","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/payment-result"}'
+  -d '{"amount":250000,"currency":"INR","order_id":"order_'$(date +%s)'","payment_method":{"type":"upi","upi":{"flow":"intent"}},"return_url":"https://merchant.example/payment-result"}'
 ```
 
 `amount` is in minor units: `250000` INR is ₹2,500.00. Every mutating `POST` needs an
-`Idempotency-Key`; sending the same key and body again replays the stored response with
+`Idempotency-Key`, and `order_id` must be new for every payment (the example takes it from the
+clock): a second payment with the same `order_id` is refused with `409 order_id_duplicate`.
+Sending the same key and body again replays the stored response with
 `PayMesh-Idempotent-Replayed: true` instead of creating a second payment.
 
 The response (`201 Created`) looks like:
@@ -134,6 +151,10 @@ server with the API or a webhook.
 All server SDKs generate an `Idempotency-Key` automatically for mutating calls (and reuse it for
 their own network retries) unless you pass one.
 
+The packages are not on npm, PyPI, Packagist, Maven Central or the Go module proxy yet, so install
+them from your checkout of this repository. [sdks/README.md](../sdks/README.md#install) has the
+commands.
+
 ### Node.js / TypeScript (`@paymesh/node`)
 
 ```ts
@@ -146,7 +167,7 @@ const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY!, {
 const payment = await paymesh.payments.create({
   amount: 250000,
   currency: "INR",
-  order_id: "order_12345",
+  order_id: `order_${Date.now()}`, // your own id, new for every payment
   payment_method: { type: "upi", upi: { flow: "intent" } },
   customer: { name: "Customer", email: "customer@example.com" },
   return_url: "https://merchant.example/payment-result",
@@ -160,19 +181,20 @@ if (payment.status === "requires_customer_action") {
 ### Go (`github.com/paymesh/paymesh-go`)
 
 ```go
+orderID := fmt.Sprintf("order_%d", time.Now().Unix()) // your own id, new for every payment
 client := paymesh.NewClient(os.Getenv("PAYMESH_SECRET_KEY"),
     paymesh.WithBaseURL("http://localhost:8080"))
 
 p, err := client.Payments.Create(ctx, &paymesh.PaymentCreateParams{
     Amount:   250000,
     Currency: "INR",
-    OrderID:  "order_12345",
+    OrderID:  orderID,
     PaymentMethod: &paymesh.PaymentMethod{
         Type: paymesh.MethodUPI,
         UPI:  &paymesh.UPIOptions{Flow: paymesh.UPIIntent},
     },
     ReturnURL: "https://merchant.example/payment-result",
-}, paymesh.WithIdempotencyKey("order_12345-attempt-1"))
+}, paymesh.WithIdempotencyKey(orderID+"-attempt-1"))
 if err != nil {
     var apiErr *paymesh.Error
     if errors.As(err, &apiErr) && apiErr.Code == "routing_no_eligible_provider" {
@@ -187,6 +209,7 @@ fmt.Println(p.ID, p.Status)
 
 ```python
 import os
+import time
 import paymesh
 
 client = paymesh.Client(api_key=os.environ["PAYMESH_SECRET_KEY"], base_url="http://localhost:8080")
@@ -194,7 +217,7 @@ client = paymesh.Client(api_key=os.environ["PAYMESH_SECRET_KEY"], base_url="http
 payment = client.payments.create(
     amount=250000,
     currency="INR",
-    order_id="order_12345",
+    order_id=f"order_{int(time.time())}",  # your own id, new for every payment
     payment_method={"type": "upi", "upi": {"flow": "intent"}},
     return_url="https://merchant.example/payment-result",
 )
@@ -209,7 +232,7 @@ $paymesh = new \PayMesh\Client(getenv('PAYMESH_SECRET_KEY'), ['base_url' => 'htt
 $payment = $paymesh->payments->create([
     'amount' => 250000,
     'currency' => 'INR',
-    'order_id' => 'order_12345',
+    'order_id' => 'order_' . time(), // your own id, new for every payment
     'payment_method' => ['type' => 'upi', 'upi' => ['flow' => 'intent']],
     'return_url' => 'https://merchant.example/payment-result',
 ]);
@@ -226,14 +249,13 @@ PayMeshClient client = PayMeshClient.builder()
 Payment payment = client.payments().create(PaymentCreateParams.builder()
     .amount(250000L)
     .currency("INR")
-    .orderId("order_12345")
+    .orderId("order_" + System.currentTimeMillis()) // your own id, new for every payment
     .paymentMethod(PaymentMethod.upi(UpiFlow.INTENT))
     .returnUrl("https://merchant.example/payment-result")
     .build());
 ```
 
-SDK availability follows the roadmap: Node and Go first, Python next, PHP and Java later. Every SDK
-call maps 1:1 to an HTTP endpoint in [api/openapi.yaml](../api/openapi.yaml).
+Every SDK call maps 1:1 to an HTTP endpoint in [api/openapi.yaml](../api/openapi.yaml).
 
 ## 6. Receive webhooks on localhost
 
@@ -242,17 +264,29 @@ need a public tunnel: `paymesh listen` opens an authenticated Server-Sent Events
 (`GET /v1/events/stream`) to your PayMesh instance and forwards each event to a local URL,
 signed the same way as a real delivery.
 
+The CLI is the `paymesh` binary. With Docker Compose, use the one in the container, which reaches
+your machine as `host.docker.internal`:
+
+```bash
+docker compose exec -e PAYMESH_SECRET_KEY="$PAYMESH_SECRET_KEY" paymesh paymesh listen \
+  --forward-to http://host.docker.internal:3000/webhooks/paymesh
+```
+
+On Linux your app must listen on all interfaces, not only on `127.0.0.1`, for the container to
+reach it. If you built the binary yourself (`make web build`, then `bin/paymesh`):
+
 ```bash
 paymesh listen --forward-to http://localhost:3000/webhooks/paymesh
 ```
 
-The CLI authenticates with your test secret key and prints the signing secret (`whsec_...`) it
-uses for forwarded events; set it as `PAYMESH_WEBHOOK_SECRET` in your app. Run
-`paymesh listen --help` for the flags that select the PayMesh URL and API key. Trigger a test event
-without creating a payment:
+The CLI authenticates with `PAYMESH_SECRET_KEY` and prints the signing secret (`whsec_cli_...`) it
+uses for forwarded events; set it as `PAYMESH_WEBHOOK_SECRET` in your app. The secret changes with
+every start unless you pass your own with `--secret`. `--api-base` selects a PayMesh at another
+address. In a second terminal, export `PAYMESH_SECRET_KEY` again and cause an event; `trigger`
+creates a small sandbox payment that produces it:
 
 ```bash
-paymesh trigger payment.succeeded
+docker compose exec -e PAYMESH_SECRET_KEY="$PAYMESH_SECRET_KEY" paymesh paymesh trigger payment.succeeded
 ```
 
 Your handler must verify the signature over the **raw** body before parsing it:

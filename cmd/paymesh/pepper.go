@@ -152,12 +152,8 @@ func keysPepperStatus(ctx context.Context, args []string) error {
 	fs := newFlags("keys pepper-status", "[--check]")
 	file := fs.String("config", "", "config file")
 	check := fs.Bool("check", false, "exit 1 while a stored value still depends on the previous pepper")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		fs.Usage()
-		return errUsage
 	}
 	c, err := loadConfig(*file, false)
 	if err != nil {

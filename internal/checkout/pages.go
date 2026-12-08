@@ -512,7 +512,7 @@ func (s *Service) actionView(v *pageView, t *tenant.Tenant, p *payments.Object, 
 				a.Simulator = sandboxSimulatorPath(na.UPIIntent.AppSpecificURLs["sandbox"])
 			}
 		}
-		exp = p.ExpiresAt
+		exp = p.ExpiresAt.Time
 	case sdk.NextActionUPIQR:
 		a.Heading = "Scan to pay with UPI"
 		if na.UPIQR != nil {
@@ -522,6 +522,9 @@ func (s *Service) actionView(v *pageView, t *tenant.Tenant, p *payments.Object, 
 				a.IntentURL = u
 			}
 			exp = na.UPIQR.ExpiresAt
+			if env == "test" {
+				a.Simulator = sandboxQRSimulatorPath(na.UPIQR.QRPayload)
+			}
 		}
 	case sdk.NextActionUPICollectPending:
 		a.Heading = "Approve the request in your UPI app"
@@ -625,6 +628,23 @@ func sandboxSimulatorPath(raw string) string {
 		return ""
 	}
 	return u.Path
+}
+
+// sandboxQRSimulatorPath returns the simulator page of a sandbox QR payment, or "". A QR has no
+// app links, but the sandbox adapter's UPI payload names the simulated payment in tr.
+func sandboxQRSimulatorPath(payload string) string {
+	if len(payload) > 2048 {
+		return ""
+	}
+	u, err := url.Parse(payload)
+	if err != nil || u.Scheme != "upi" || u.Query().Get("pa") != "merchant@sandbox" {
+		return ""
+	}
+	p := "/sandbox/upi/" + u.Query().Get("tr")
+	if !sandboxSimPathRe.MatchString(p) {
+		return ""
+	}
+	return p
 }
 
 // safeRedirect accepts provider redirect URLs over https (http only in test mode, for the

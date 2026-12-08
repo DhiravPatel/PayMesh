@@ -13,7 +13,8 @@ orchestration API.
 ## Install
 
 ```bash
-pip install paymesh
+# not on PyPI yet: install it from a checkout of this repository
+pip install /path/to/paymesh/sdks/python
 ```
 
 ## Quick start (sandbox, under 10 minutes)
@@ -30,6 +31,7 @@ export PAYMESH_WEBHOOK_SECRET=whsec_...
 
 ```python
 import os
+import time
 import paymesh
 
 client = paymesh.Client(api_key=os.environ["PAYMESH_SECRET_KEY"], base_url="http://localhost:8080")
@@ -37,7 +39,7 @@ client = paymesh.Client(api_key=os.environ["PAYMESH_SECRET_KEY"], base_url="http
 payment = client.payments.create(
     amount=250000,                      # ₹2,500.00 in paise (minor units)
     currency="INR",
-    order_id="order_12345",
+    order_id=f"order_{int(time.time())}", # your own id, new for every payment
     payment_method={"type": "upi", "upi": {"flow": "intent"}},
     customer={"name": "Customer", "email": "customer@example.com"},
     return_url="https://merchant.example/payment-result",
@@ -73,7 +75,7 @@ Prefer checkout sessions for browser flows:
 
 ```python
 session = client.checkout.sessions.create(
-    amount=250000, currency="INR", order_id="order_12345",
+    amount=250000, currency="INR", order_id=f"order_{int(time.time())}",
     allowed_methods=["upi", "card", "netbanking"],
     return_url="https://merchant.example/payment-result",
 )
@@ -159,7 +161,7 @@ API parameters are keyword arguments with the API's `snake_case` names. Nested f
 (`created={"gte": "2026-12-01T00:00:00Z"}` → `created[gte]=...`), lists become `key[]=`
 (`expand=["attempts"]` → `expand[]=attempts`), and `datetime` values are sent as RFC 3339 UTC.
 The Python keyword `from` is passed as `from_=` (for example
-`client.admin.analytics.summary(from_="2026-11-01", to="2026-12-01", group_by="connection,method")`).
+`client.admin.analytics.summary(from_="2026-11-01T00:00:00Z", to="2026-12-01T00:00:00Z", group_by="connection,method")`).
 
 ### Models
 

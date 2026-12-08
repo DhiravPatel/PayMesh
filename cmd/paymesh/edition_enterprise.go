@@ -80,7 +80,7 @@ func cmdLicense(ctx context.Context, args []string) error {
 func licenseShow(ctx context.Context, args []string) error {
 	fs := newFlags("license show", "[-config file]")
 	file := fs.String("config", "", "config file")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	c, err := loadConfig(*file, true)

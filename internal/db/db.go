@@ -25,6 +25,8 @@ type Options struct {
 	// StatementTimeout bounds every statement (default 15 s).
 	StatementTimeout time.Duration
 	ApplicationName  string
+	// BackgroundConns bounds the connections that Background work uses (0: no bound).
+	BackgroundConns int32
 	// Tracer, when set, is installed on every connection (tests: testdb's tenant guard).
 	Tracer pgx.QueryTracer
 }
@@ -32,6 +34,10 @@ type Options struct {
 // DB is the shared pool.
 type DB struct {
 	Pool *pgxpool.Pool
+
+	background chan struct{} // slots of Background work; nil: unbounded
+	wait       gauge
+	wakeups    *wakeups
 }
 
 // Open connects and verifies the database.
@@ -80,7 +86,12 @@ func Open(ctx context.Context, o Options) (*DB, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	return &DB{Pool: pool}, nil
+	d := &DB{Pool: pool}
+	d.wakeups = &wakeups{send: d.notify}
+	if o.BackgroundConns > 0 {
+		d.background = make(chan struct{}, o.BackgroundConns)
+	}
+	return d, nil
 }
 
 // Close closes the pool.
@@ -111,41 +122,26 @@ func (s Scope) valid() error {
 
 // Tenant runs fn in a transaction scoped to one tenant and environment.
 func (d *DB) Tenant(ctx context.Context, s Scope, fn func(tx Tx) error) error {
-	if err := s.valid(); err != nil {
-		return err
-	}
-	return d.run(ctx, pgx.TxOptions{}, func(tx Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true), set_config('app.environment', $2, true)`,
-			s.TenantID, s.Environment); err != nil {
-			return err
-		}
-		return fn(tx)
-	})
+	return d.tenant(ctx, pgx.TxOptions{}, s, fn)
 }
 
 // TenantRead is Tenant with a read-only transaction.
 func (d *DB) TenantRead(ctx context.Context, s Scope, fn func(tx Tx) error) error {
+	return d.tenant(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly}, s, fn)
+}
+
+func (d *DB) tenant(ctx context.Context, opts pgx.TxOptions, s Scope, fn func(tx Tx) error) error {
 	if err := s.valid(); err != nil {
 		return err
 	}
-	return d.run(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true), set_config('app.environment', $2, true)`,
-			s.TenantID, s.Environment); err != nil {
-			return err
-		}
-		return fn(tx)
-	})
+	return d.run(ctx, opts, statement{`SELECT set_config('app.tenant_id', $1, true), set_config('app.environment', $2, true)`,
+		[]any{s.TenantID, s.Environment}}, fn)
 }
 
 // System runs fn with row-level security bypassed for this transaction only. Use for work that
 // spans tenants (job claiming, key lookup before the tenant is known, migrations, CLI).
 func (d *DB) System(ctx context.Context, fn func(tx Tx) error) error {
-	return d.run(ctx, pgx.TxOptions{}, func(tx Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.bypass_rls', 'on', true)`); err != nil {
-			return err
-		}
-		return fn(tx)
-	})
+	return d.run(ctx, pgx.TxOptions{}, statement{sql: `SELECT set_config('app.bypass_rls', 'on', true)`}, fn)
 }
 
 // SetScope switches a System transaction into a tenant scope (drops the bypass).
@@ -166,15 +162,12 @@ func KeepUpdatedAt(ctx context.Context, tx Tx) error {
 	return err
 }
 
-func (d *DB) run(ctx context.Context, opts pgx.TxOptions, fn func(tx Tx) error) error {
+func (d *DB) run(ctx context.Context, opts pgx.TxOptions, scope statement, fn func(tx Tx) error) error {
 	const maxRetries = 3
 	var err error
 	for i := 0; i < maxRetries; i++ {
 		var hooked *hookTx
-		err = pgx.BeginTxFunc(ctx, d.Pool, opts, func(tx Tx) error {
-			hooked = &hookTx{Tx: tx}
-			return fn(hooked)
-		})
+		hooked, err = d.attempt(ctx, opts, scope, fn)
 		if err == nil {
 			hooked.committed()
 			return nil
@@ -185,6 +178,29 @@ func (d *DB) run(ctx context.Context, opts pgx.TxOptions, fn func(tx Tx) error) 
 		time.Sleep(time.Duration(10*(i+1)) * time.Millisecond)
 	}
 	return err
+}
+
+func (d *DB) attempt(ctx context.Context, opts pgx.TxOptions, scope statement, fn func(tx Tx) error) (*hookTx, error) {
+	conn, release, err := d.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release() // also when fn panics
+	tx := &hookTx{conn: conn.Conn(), opts: opts, scope: scope, wakeups: d.wakeups}
+	done := false
+	defer func() {
+		if !done {
+			tx.rollback(ctx)
+		}
+	}()
+	if err := fn(tx); err != nil {
+		return nil, err
+	}
+	if err := tx.commit(ctx); err != nil {
+		return nil, err
+	}
+	done = true
+	return tx, nil
 }
 
 // retryable reports serialization failures and deadlocks, which are safe to retry because the

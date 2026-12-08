@@ -133,7 +133,11 @@ func mergeSettings(stored, patch json.RawMessage) (json.RawMessage, []string, er
 	}
 	sort.Strings(changed)
 	kb, _ := json.Marshal(cur)
-	if _, err := tenant.ParseSettings(kb); err != nil {
+	parsed, err := tenant.ParseSettings(kb)
+	if err == nil {
+		err = parsed.Check(changed)
+	}
+	if err != nil {
 		msg := strings.TrimPrefix(err.Error(), "tenant settings: ")
 		return nil, nil, apierr.Invalid("settings", "invalid settings: %s", msg)
 	}

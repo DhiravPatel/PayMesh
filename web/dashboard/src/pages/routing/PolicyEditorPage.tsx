@@ -13,7 +13,7 @@ import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
 import { formatDateTime } from '../../lib/format';
 import { useCan } from '../../lib/permissions';
-import { emptyPolicy, serializePolicy } from '../../lib/policy';
+import { emptyPolicy, samePolicy } from '../../lib/policy';
 import { useConnections } from '../../lib/queries';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
@@ -43,7 +43,7 @@ function EditorBody({ policy }: { policy: RoutingPolicy | null }) {
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const [confirmActivate, setConfirmActivate] = useState(false);
   const [rollbackTo, setRollbackTo] = useState<number | null>(null);
-  const dirty = serializePolicy(doc) !== serializePolicy(saved);
+  const dirty = !samePolicy(doc, saved);
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {

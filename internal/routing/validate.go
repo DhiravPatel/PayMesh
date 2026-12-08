@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 )
@@ -47,9 +48,7 @@ func Validate(p *Policy, in ValidationInput) []Issue {
 			add(fmt.Sprintf("defaults.failover.on_codes[%d]", i), "unsafe_failover_code", "unmapped codes are never failover-eligible (REQ-ERR-002)")
 		}
 	}
-	if p.Defaults.StickyBy != "" && p.Defaults.StickyBy != "customer.id" {
-		add("defaults.sticky_by", "unsupported", "sticky_by supports only customer.id")
-	}
+	validateSticky("defaults", p.Defaults.StickyBy, p.Defaults.StickyTTL, add)
 	if p.Defaults.HalfOpenShare < 0 || p.Defaults.HalfOpenShare > 0.5 {
 		add("defaults.half_open_share", "out_of_range", "half_open_share must be within [0, 0.5]")
 	}
@@ -157,7 +156,7 @@ func validateLeaf(path string, leaf *Condition, add func(string, string, string,
 var riskFields = map[string]bool{
 	"upi.vpa": true, "customer.email": true, "customer.email_domain": true, "customer.phone": true,
 	"ip": true, "ip_country": true, "billing.country": true, "card.fingerprint": true,
-	"geo_mismatch": true, "customer.phone_country": true,
+	"geo_mismatch": true,
 }
 
 func validateStrategy(path string, s *Strategy, byID map[string]ConnectionInfo, enterprise bool, add func(string, string, string, ...any)) {
@@ -200,9 +199,33 @@ func validateStrategy(path string, s *Strategy, byID map[string]ConnectionInfo, 
 	if s.Type == StrategyFixed && len(ids) != 1 && !s.Connections.All {
 		add(path+".connections", "fixed_requires_one", "fixed strategy takes exactly one connection")
 	}
-	for id, c := range s.Caps {
+	validateSticky(path, s.StickyBy, s.StickyTTL, add)
+	checkCap := func(at string, c Cap) {
 		if c.DailyAmount < 0 || c.DailyCount < 0 {
-			add(path+".caps."+id, "invalid_cap", "caps must be non-negative")
+			add(at, "invalid_cap", "caps must be non-negative")
+		}
+	}
+	for id, c := range s.Caps {
+		checkCap(path+".caps."+id, c)
+	}
+	for id, c := range s.Cap.ByID {
+		checkCap(path+".cap."+id, c)
+		if _, ok := byID[id]; !ok {
+			add(path+".cap."+id, "unknown_connection", "connection %q does not exist in this tenant and environment", id)
+		}
+	}
+	if s.Cap.All != nil {
+		checkCap(path+".cap", *s.Cap.All)
+	}
+}
+
+func validateSticky(path, by, ttl string, add func(string, string, string, ...any)) {
+	if by != "" && by != "customer.id" {
+		add(path+".sticky_by", "unsupported", "sticky_by supports only customer.id")
+	}
+	if ttl != "" {
+		if d, err := time.ParseDuration(ttl); err != nil || d <= 0 {
+			add(path+".sticky_ttl", "invalid_duration", "sticky_ttl must be a positive duration such as 720h")
 		}
 	}
 }

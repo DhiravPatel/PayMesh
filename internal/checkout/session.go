@@ -23,6 +23,7 @@ import (
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 )
 
@@ -398,9 +399,9 @@ type SessionObject struct {
 	UI             UI                `json:"ui"`
 	Description    string            `json:"description,omitempty"`
 	Metadata       map[string]string `json:"metadata"`
-	ExpiresAt      time.Time         `json:"expires_at"`
-	CompletedAt    *time.Time        `json:"completed_at,omitempty"`
-	CreatedAt      time.Time         `json:"created_at"`
+	ExpiresAt      stamp.Time        `json:"expires_at"`
+	CompletedAt    *stamp.Time       `json:"completed_at,omitempty"`
+	CreatedAt      stamp.Time        `json:"created_at"`
 	Livemode       bool              `json:"livemode"`
 }
 
@@ -410,14 +411,14 @@ func (s *Service) render(cs *session, secret string) SessionObject {
 	o := SessionObject{ID: cs.ID, Object: "checkout_session", Status: cs.Status, Amount: cs.Amount, Currency: cs.Currency,
 		OrderID: cs.OrderID, AllowedMethods: cs.AllowedMethods, MethodOrder: cs.MethodOrder, URL: s.sessionURL(cs.ID, secret),
 		ClientSecret: secret, PaymentID: cs.PaymentID, PaymentLinkID: cs.PaymentLinkID, ReturnURL: cs.ReturnURL, UI: cs.UI,
-		Description: cs.Description, Metadata: cs.Metadata, ExpiresAt: ms(cs.ExpiresAt), CreatedAt: ms(cs.CreatedAt),
+		Description: cs.Description, Metadata: cs.Metadata, ExpiresAt: stamp.At(ms(cs.ExpiresAt)), CreatedAt: stamp.At(ms(cs.CreatedAt)),
 		Livemode: cs.Environment == "live"}
 	if o.UI.Mode == "" {
 		o.UI.Mode = "hosted"
 	}
 	if cs.CompletedAt != nil {
 		t := ms(*cs.CompletedAt)
-		o.CompletedAt = &t
+		o.CompletedAt = stamp.Ptr(&t)
 	}
 	if o.AllowedMethods == nil {
 		o.AllowedMethods = []string{}
@@ -520,7 +521,7 @@ func checkOrderID(ctx context.Context, tx db.Tx, sc db.Scope, orderID string) er
 	if terminalFailure(status) {
 		return nil
 	}
-	return apierr.Param("order_id_duplicate", "order_id", "order_id %q was already used", orderID).
+	return apierr.Param("order_id_duplicate", "order_id", "order_id %q was already used; use a new order_id for each payment", orderID).
 		WithDetails(map[string]any{"payment_id": paymentID})
 }
 

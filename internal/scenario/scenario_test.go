@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/testdb"
 	"github.com/paymesh/paymesh/internal/vault"
 )
@@ -83,6 +84,7 @@ func TestLookupAndCompare(t *testing.T) {
 // TestScenarios runs the files of test/scenarios against PostgreSQL.
 func TestScenarios(t *testing.T) {
 	d := testdb.New(t)
+	contract.Events(t, d)
 	key, err := vault.GenerateKey()
 	if err != nil {
 		t.Fatal(err)

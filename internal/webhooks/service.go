@@ -16,6 +16,7 @@ import (
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/vault"
 )
 
@@ -39,7 +40,7 @@ const (
 	maxOverlap              = 7 * 24 * time.Hour
 	maxEndpointConcurrency  = 10 // SaaS default, 07 §7.2.3
 	defaultPumpBudget       = 30 * time.Second
-	defaultPumpConcurrency  = 32
+	defaultPumpConcurrency  = 256     // a delivery in flight holds no database connection
 	inboundBodyLimit        = 1 << 20 // 07 §7.1.2
 	responseReadLimit       = 64 << 10
 	responseExcerptLimit    = 1 << 10
@@ -86,7 +87,7 @@ type Config struct {
 	// MaxEndpointConcurrency caps max_concurrency per endpoint (default and maximum 10 unless
 	// a self-hosted operator raises it).
 	MaxEndpointConcurrency int
-	// PumpConcurrency is the number of parallel deliveries per delivery pump (default 32).
+	// PumpConcurrency is the number of parallel deliveries per delivery pump (default 256).
 	PumpConcurrency int
 	// DisableAfter is how long an endpoint may go without any successful delivery while
 	// failing before it is disabled (default 72 h).
@@ -230,10 +231,10 @@ func (s *Service) Register(r *jobs.Runner) {
 	// pump is never handed to a second worker while it runs, and a dead worker's pump is
 	// re-claimed within one lease.
 	r.Handle(JobDispatch, 100*time.Second, func(ctx context.Context, _ *jobs.Job) error {
-		return s.runDispatchPump(ctx)
+		return s.again(s.runDispatchPump(ctx))
 	})
 	r.Handle(JobDeliver, 100*time.Second, func(ctx context.Context, _ *jobs.Job) error {
-		return s.runDeliveryPump(ctx)
+		return s.again(s.runDeliveryPump(ctx))
 	})
 	r.Handle(JobRetention, 10*time.Minute, func(ctx context.Context, _ *jobs.Job) error {
 		_, err := s.Purge(ctx)
@@ -244,6 +245,15 @@ func (s *Service) Register(r *jobs.Runner) {
 	r.Every(jobs.Cron{Kind: JobDeliver, Interval: time.Second})
 	r.Every(jobs.Cron{Kind: JobInboundSweep, Interval: 5 * time.Minute})
 	r.Every(jobs.Cron{Kind: JobRetention, Interval: time.Hour})
+}
+
+// again keeps the pumps running, here or (during shutdown) on another replica: waiting for the
+// next cron tick would stop all deliveries for seconds after every budget.
+func (s *Service) again(err error) error {
+	if err != nil {
+		return err
+	}
+	return &jobs.RetryAfter{Reason: "pump continues"}
 }
 
 // Close stops the pumps from claiming more work and ends open event streams. Call it when
@@ -264,7 +274,10 @@ func (s *Service) stopping() bool {
 }
 
 // pause waits d; false when ctx ended or Close was called.
-func (s *Service) pause(ctx context.Context, d time.Duration) bool {
+func (s *Service) pause(ctx context.Context, d time.Duration) bool { return s.pauseOr(ctx, d, nil) }
+
+// pauseOr is pause that also ends when early delivers.
+func (s *Service) pauseOr(ctx context.Context, d time.Duration, early <-chan struct{}) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
@@ -272,6 +285,8 @@ func (s *Service) pause(ctx context.Context, d time.Duration) bool {
 		return false
 	case <-s.stop:
 		return false
+	case <-early:
+		return true
 	case <-t.C:
 		return true
 	}
@@ -290,7 +305,7 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 }
 
 // fmtTime renders API timestamps: RFC 3339 UTC with milliseconds (04 §4.1).
-func fmtTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z07:00") }
+func fmtTime(t time.Time) string { return stamp.Format(t) }
 
 func fmtTimePtr(t *time.Time) *string {
 	if t == nil {

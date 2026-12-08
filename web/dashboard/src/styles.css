@@ -1693,6 +1693,20 @@ select.input {
   padding: 0;
 }
 
+/* ---------- First payment ---------- */
+.first-payment__code {
+  margin: 0.75rem 0;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 10px;
+  color: var(--text);
+  text-align: left;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Toasts ---------- */
 .toasts {
   position: fixed;

@@ -26,7 +26,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "param": "payment_id",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#refund_window_expired"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/refund_window_expired"
   }
 }
 ```

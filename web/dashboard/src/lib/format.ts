@@ -52,10 +52,17 @@ export function formatCount(n: number | null | undefined): string {
   return new Intl.NumberFormat().format(n);
 }
 
-/** "requires_customer_action" → "Requires customer action". */
+const ACRONYMS = new Set(['upi', 'emi', 'bnpl', 'qr', 'api', 'vpa']);
+
+/** "requires_customer_action" → "Requires customer action"; "upi" → "UPI". */
 export function humanize(value?: string | null): string {
   if (!value) return '—';
-  const s = value.replace(/[_.]+/g, ' ').trim();
+  const s = value
+    .replace(/[_.]+/g, ' ')
+    .trim()
+    .split(' ')
+    .map((w) => (ACRONYMS.has(w) ? w.toUpperCase() : w))
+    .join(' ');
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 

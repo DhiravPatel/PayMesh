@@ -276,7 +276,7 @@ docker compose up -d</code></pre>
                 </div>
                 <div>
                   <dt>Password</dt>
-                  <dd>A generated password for the email address you gave. Change it after you sign in.</dd>
+                  <dd>A generated password for the email address you gave. You choose a new one when you first sign in.</dd>
                 </div>
               </dl>
               <p>Put the secret key in your terminal session. The next steps read it from there.</p>
@@ -317,14 +317,15 @@ docker compose up -d</code></pre>
   -d '{
     "amount": 250003,
     "currency": "INR",
-    "order_id": "order_12345",
+    "order_id": "order_'$(date +%s)'",
     "payment_method": { "type": "upi", "upi": { "flow": "intent" } },
     "return_url": "https://merchant.example/payment-result"
   }'</code></pre>
               </div>
               <p>
                 The <code>Idempotency-Key</code> header makes the call safe to repeat. If your request times out, send it again
-                with the same key and PayMesh returns the first answer instead of creating a second payment.
+                with the same key and PayMesh returns the first answer instead of creating a second payment. Each new payment needs its own
+                <code>order_id</code>. The command takes one from the clock, so you can run it again as it is.
               </p>
               <ol class="do">
                 <li>
@@ -412,7 +413,7 @@ docker compose up -d</code></pre>
                   <span class="cmd__title">Your server · Node.js</span>
                   <button class="cmd__copy" type="button" data-copy="cmd-4" hidden>Copy</button>
                 </div>
-                <pre class="cmd__body"><code id="cmd-4"><span class="c">// npm install @paymesh/node</span>
+                <pre class="cmd__body"><code id="cmd-4"><span class="c">// Install it from the repository: see sdks/README.md</span>
 import PayMesh from "@paymesh/node";
 
 const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY, {
@@ -422,7 +423,7 @@ const paymesh = new PayMesh(process.env.PAYMESH_SECRET_KEY, {
 const payment = await paymesh.payments.create({
   amount: 250000,
   currency: "INR",
-  order_id: "order_12345",
+  order_id: `order_${Date.now()}`, <span class="c">// your own ID, new for every payment</span>
   payment_method: { type: "upi", upi: { flow: "intent" } },
   return_url: "https://merchant.example/payment-result",
 });
@@ -510,8 +511,8 @@ const payment = await paymesh.payments.create({
                 <pre class="cmd__body"><code id="cmd-5"><span class="c"># Build the tool once. This needs Go and writes bin/paymesh.</span>
 make build
 
-<span class="c"># The tool reads the key from PAYMESH_API_KEY. Use your key from step 2.</span>
-export PAYMESH_API_KEY=sk_test_...
+<span class="c"># The tool uses your key from step 2.</span>
+export PAYMESH_SECRET_KEY=sk_test_...
 ./bin/paymesh listen --forward-to http://localhost:3000/webhooks/paymesh</code></pre>
               </div>
               <p>
@@ -524,7 +525,7 @@ export PAYMESH_API_KEY=sk_test_...
                   <span class="cmd__title">Second terminal · top folder of the repository</span>
                   <button class="cmd__copy" type="button" data-copy="cmd-5b" hidden>Copy</button>
                 </div>
-                <pre class="cmd__body"><code id="cmd-5b">export PAYMESH_API_KEY=sk_test_...
+                <pre class="cmd__body"><code id="cmd-5b">export PAYMESH_SECRET_KEY=sk_test_...
 ./bin/paymesh trigger payment.succeeded</code></pre>
               </div>
               <p>Your app must check that each message really comes from PayMesh before it trusts it:</p>

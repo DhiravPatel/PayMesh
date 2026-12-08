@@ -144,8 +144,9 @@ POST /v1/payments
 
 ## Card routing
 
-Policies can match on `card.network`, `card.issuer_country`, `card.type` and `card.bin` (6–8
-digits, never a full PAN) when that metadata is known from a token or provider BIN data. See
+Policies can match on `card.network`, `card.issuer_country` and `card.type` when that metadata is
+known from a token or provider BIN data. `card.bin` never matches real payments, because PayMesh
+does not see card numbers. See
 [routing rules](routing-rules.md). A saved card token that is not portable restricts routing to the
 connection that issued it ([saved methods](saved-methods.md)).
 

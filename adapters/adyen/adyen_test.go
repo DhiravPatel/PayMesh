@@ -222,6 +222,23 @@ func TestRequestThreeDS(t *testing.T) {
 	})
 }
 
+// statement_descriptor goes to Adyen as shopperStatement; characters Adyen refuses must not fail
+// the payment.
+func TestStatementDescriptor(t *testing.T) {
+	for descriptor, want := range map[string]any{"ACME Store 42": "ACME Store 42", "": nil, "ACME <b>": nil, "more than 22 characters long": nil} {
+		ps := testkit.NewProviderServer(t)
+		ps.Handle("POST", "/v71/sessions", sessionOK)
+		r := cardReq("sdk")
+		r.StatementDescriptor = descriptor
+		if _, err := New().CreatePayment(context.Background(), newConn(ps), r); err != nil {
+			t.Fatal(err)
+		}
+		if got := jsonBody(t, lastCall(t, ps))["shopperStatement"]; got != want {
+			t.Errorf("%q: shopperStatement %v, want %v", descriptor, got, want)
+		}
+	}
+}
+
 func TestCreateNeedsConfigBeforeCall(t *testing.T) {
 	ps := testkit.NewProviderServer(t)
 	ps.Handle("POST", "/v71/sessions", sessionOK)

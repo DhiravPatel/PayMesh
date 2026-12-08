@@ -1,7 +1,8 @@
 # PayMesh load tests (k6)
 
 [k6](https://k6.io) scripts for the load profiles in spec section 12.6. Every published performance number must
-come from these profiles, recorded with its hardware, configuration and dataset.
+come from these profiles, recorded with its hardware, configuration and dataset. `tools/loadtest` runs the same
+profiles without k6; its results are in [performance](../../../docs/operations/performance.md).
 
 | Profile | Script | Mix | Default duration | Reports | Pass criteria (thresholds) |
 |---|---|---|---|---|---|

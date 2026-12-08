@@ -29,6 +29,10 @@ type CustomerParams struct {
 	Reference string `json:"reference,omitempty"`
 }
 
+// ChannelRecurring is the channel of mandate executions; merchants choose among web, app, pos
+// and api.
+const ChannelRecurring = "recurring"
+
 // CreateParams is a validated create request (04 §4.3.1).
 type CreateParams struct {
 	Amount              int64
@@ -64,6 +68,7 @@ type CreateParams struct {
 	MandateID         string // mandate execution
 	MandateConnection string
 	DebitAt           time.Time // mandate execution: scheduled debit
+	ExpiresAt         time.Time // mandate execution: overrides ExpiresIn and the default
 	ActorID           string
 }
 
@@ -230,6 +235,11 @@ func (e *Engine) validate(p *CreateParams, s db.Scope, t *tenant.Tenant) error {
 		(p.Method.Card == nil || p.Method.Card.Token == "") {
 		return apierr.Invalid("return_url", "return_url is required for %s payments, which can redirect the customer", p.Method.Type)
 	}
+	switch p.Channel {
+	case "", "web", "app", "pos", "api", ChannelRecurring:
+	default:
+		return apierr.Invalid("channel", "channel must be web, app, pos or api")
+	}
 	switch p.SetupFutureUsage {
 	case "", "on_session", "off_session":
 	default:
@@ -334,7 +344,7 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 		return nil, err
 	}
 	now := e.now()
-	pay := &Payment{ID: ids.New(ids.Payment), TenantID: s.TenantID, Environment: s.Environment, OrderID: p.OrderID,
+	pay := &Payment{ID: ids.Payment + ids.ULIDAt(now), TenantID: s.TenantID, Environment: s.Environment, OrderID: p.OrderID,
 		Amount: p.Amount, Currency: p.Currency, Status: sm.PaymentCreated, CaptureMethod: p.CaptureMethod,
 		Method: p.Method, Description: p.Description, StatementDescriptor: p.StatementDescriptor, ReturnURL: p.ReturnURL,
 		CancelURL: p.CancelURL, SetupFutureUsage: p.SetupFutureUsage, Channel: p.Channel, Metadata: p.Metadata,
@@ -355,8 +365,11 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 	if p.ExpiresIn > 0 {
 		pay.ExpiresAt = now.Add(time.Duration(p.ExpiresIn) * time.Second)
 	}
+	if !p.ExpiresAt.IsZero() {
+		pay.ExpiresAt = p.ExpiresAt
+	}
 	d := &Details{Billing: p.Billing, Shipping: p.Shipping, BrowserInfo: p.BrowserInfo, IP: p.ClientIP, IPCountry: p.IPCountry, Mandate: p.Mandate,
-		DebitAt: p.DebitAt}
+		DebitAt: p.DebitAt, ExpiresIn: p.ExpiresIn}
 	if p.Method != nil && p.Method.UPI != nil && p.Method.UPI.VPA != "" {
 		d.VPA = strings.ToLower(p.Method.UPI.VPA)
 		m := *p.Method
@@ -407,7 +420,7 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 					s.TenantID, s.Environment, p.OrderID).Scan(&existing); err != nil {
 					return err
 				}
-				return apierr.Param("order_id_duplicate", "order_id", "order_id %q was already used", p.OrderID).
+				return apierr.Param("order_id_duplicate", "order_id", "order_id %q was already used; use a new order_id for each payment", p.OrderID).
 					WithDetails(map[string]any{"payment_id": existing})
 			}
 		}
@@ -475,7 +488,7 @@ func maskOrEmpty(v string) string {
 }
 
 func insertPayment(ctx context.Context, tx db.Tx, p *Payment) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO payment_index (payment_id, tenant_id, environment, created_at) VALUES ($1,$2,$3,$4)`,
+	if err := db.Later(ctx, tx, `INSERT INTO payment_index (payment_id, tenant_id, environment, created_at) VALUES ($1,$2,$3,$4)`,
 		p.ID, p.TenantID, p.Environment, p.CreatedAt); err != nil {
 		return err
 	}
@@ -626,7 +639,7 @@ func (e *Engine) confirmPayment(ctx context.Context, s db.Scope, id string, cp C
 				return apierr.Param("capability_not_supported", "capture_method", "manual capture is available only for cards and wallets")
 			}
 			p.Method = &m
-			if p.Status == sm.PaymentCreated {
+			if p.Status == sm.PaymentCreated && d.ExpiresIn == 0 {
 				p.ExpiresAt = maxTime(p.ExpiresAt, e.now().Add(t.Settings.DefaultExpiry(m.Type)))
 			}
 		}

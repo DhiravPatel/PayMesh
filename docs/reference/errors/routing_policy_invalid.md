@@ -26,7 +26,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "param": "rules[0].strategy",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#routing_policy_invalid",
+    "doc_url": "https://docs.paymesh.dev/reference/errors/routing_policy_invalid",
     "details": { "issues": [ { "path": "rules[0].strategy", "code": "unknown_connection", "message": "..." } ] }
   }
 }

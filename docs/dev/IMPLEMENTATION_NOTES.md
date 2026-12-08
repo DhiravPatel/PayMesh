@@ -1397,3 +1397,58 @@ Migrations 0017 and 0018.
   them first ([upgrading](../guides/upgrading.md#migrations-that-build-indexes)).
 - Custom proxies must allow 1100 KiB on `/v1/admin/files` (the shipped ones refused uploads above
   256 KiB), must not cache checkout pages, and must not log `Location` and `Set-Cookie`.
+
+### 10.17 Contract audit, first-run walkthrough and performance
+
+Migrations 0019 to 0021. Measured results: [performance](../operations/performance.md).
+
+**Performance**
+
+- **Routing counters** (`internal/payments/counters.go`): every payment updated the same
+  `routing_counters` row, so payments waited for each other's provider call. Each attempt now adds
+  to one of 64 rows in `routing_counter_shards`, as the last write of its transaction; readers sum
+  both tables. Retention deletes counters after 7 days.
+- **Wake-ups** (`db.Wake`): `NOTIFY` inside a transaction takes a database-wide lock at commit. It
+  is now sent after the commit and repeats are merged. A lost wake-up costs one poll interval.
+- **Connection pool** (`internal/db/acquire.go`): in `all` mode jobs use at most half the pool.
+  When requests wait 2 s or longer for a connection, `/v1/*` answers `503 service_unavailable`
+  with `Retry-After: 1` before doing anything. Health checks, provider webhooks and payment pages
+  are always served. `PAYMESH_DATABASE_MAX_CONNS` must be at least 4.
+- **Fewer round trips** (`internal/db/tx.go`): `BEGIN` and the tenant scope go out with the first
+  statement of a transaction. Writes whose result nobody needs are queued with `db.Later` and go
+  out with the next statement or with `COMMIT`. A queued write that fails makes the transaction
+  fail, even when the caller ignored the error. A transaction without statements sends nothing.
+- **Event delivery**: endpoints take turns, one that keeps failing gets two deliveries at a time,
+  and the pumps and the job runner continue at once while work is left.
+- **Matching provider events** (`payments.AttemptsByReference`): one index lookup per reference. The
+  earlier `OR` condition read all attempts of a connection that was newer than the table's
+  statistics, so each webhook got slower as the connection grew.
+- **Large tables**: a payment ID carries its creation time, so lookups read one monthly partition
+  first. Search, timeline and list queries use the indexes of migration 0021.
+
+**Contract audit**
+
+- `internal/contract` validates API responses and events against `openapi.yaml` and the event
+  schemas in the Go tests.
+- Request logs hold metadata only; `request_log_bodies: true` is refused.
+- `connection.health_changed`: any replica may report a worse state. A better one comes from the
+  replica that reported last, or from any after it was silent for a minute. Half-open breakers and
+  manual overrides are not announced.
+- `connection.credentials_invalid` is also sent when a live payment creation is refused; a success
+  clears it after 10 minutes.
+- `settlement.reported` is sent when a settlement is first seen and when its status changes. The
+  `stl_` ID is a hash of the provider's reference.
+- `browser_info` sent by a checkout browser never supplies the IP address or country to risk rules.
+  `customer.segment` is the customer metadata key `segment`.
+- `maintenance.partitions` keeps payment partitions three months ahead through the
+  `SECURITY DEFINER` function `pm_create_payment_partitions`. Velocity counters are kept 48 hours.
+
+**First-run walkthrough**
+
+- `sandbox start` supplies local defaults only where the environment and the configuration file set
+  nothing. The sandbox connection it creates has weak idempotency, so failover tests behave like a
+  real provider.
+- The CLI reads `PAYMESH_API_KEY`, then `PAYMESH_SECRET_KEY`. Wrong usage exits with status 2.
+  `listen` stops on a 4xx answer other than 408 and 429.
+- `invite_emailed` is true only when the mailer really sends.
+- `tools/docscheck/samples_test.go` keeps the documented samples runnable more than once.

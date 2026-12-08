@@ -26,7 +26,7 @@ func auditVerify(ctx context.Context, args []string) error {
 	fs := newFlags("audit verify", "[--anchor file] [-config file]")
 	file := fs.String("config", "", "config file")
 	anchorFile := fs.String("anchor", "", "anchor JSON from 'paymesh audit anchor' (or an 'audit anchor' log line of the worker): its row must still be in the chain unchanged")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	// The KEK (full configuration) unwraps the audit key. With only the database configured the
@@ -91,7 +91,7 @@ func auditVerify(ctx context.Context, args []string) error {
 func auditAnchor(ctx context.Context, args []string) error {
 	fs := newFlags("audit anchor", "[-config file]")
 	file := fs.String("config", "", "config file")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	c, err := loadConfig(*file, true)

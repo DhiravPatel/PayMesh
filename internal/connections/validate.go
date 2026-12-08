@@ -174,7 +174,7 @@ func checkConfig(a *registry.Adapter, caps sdk.Capabilities, c *config) []issue 
 		add("fees", "too_many", "at most 200 fee rules")
 	}
 	for i, w := range c.Maintenance {
-		if w.Start.IsZero() || w.End.IsZero() || !w.End.After(w.Start) {
+		if w.Start.IsZero() || w.End.IsZero() || !w.End.After(w.Start.Time) {
 			add(fmt.Sprintf("maintenance[%d]", i), "invalid_range", "maintenance windows need start before end")
 		}
 	}

@@ -76,6 +76,23 @@ describe("renderNextAction", () => {
     expect(el.querySelector("svg")).toBeNull();
   });
 
+  it("links sandbox UPI payments to the simulator in test mode only", () => {
+    const upi = "upi://pay?am=2500.00&cu=INR&pa=merchant%40sandbox&tr=sbx_pay_0123456789abcdef";
+    const link = (el: HTMLElement) => el.querySelector<HTMLAnchorElement>('a[target="_blank"]');
+    for (const na of [
+      { type: "upi_intent", upi_intent: { intent_url: upi } },
+      { type: "upi_qr", upi_qr: { qr_payload: upi } },
+    ] as NextAction[]) {
+      const a = link(mount(na, { ...makeCtx(), simulatorBase: "http://localhost:8080/" }));
+      expect(a?.getAttribute("href")).toBe("http://localhost:8080/sandbox/upi/sbx_pay_0123456789abcdef");
+      expect(a?.textContent).toBe("Open the sandbox simulator");
+      expect(a?.rel).toBe("noopener");
+      expect(link(mount(na, makeCtx()))).toBeNull(); // live mode
+    }
+    const other = { type: "upi_qr", upi_qr: { qr_payload: "upi://pay?pa=m@bank&tr=order_1" } } as NextAction;
+    expect(link(mount(other, { ...makeCtx(), simulatorBase: "http://localhost:8080" }))).toBeNull();
+  });
+
   it("upi_intent on desktop suggests a client-side QR of the intent URL", () => {
     const ctx = makeCtx(DESKTOP);
     const el = mount({ type: "upi_intent", upi_intent: { intent_url: "upi://pay?pa=m@bank&am=1.00" } }, ctx);

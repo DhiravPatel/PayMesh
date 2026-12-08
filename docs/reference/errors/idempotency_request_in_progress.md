@@ -25,7 +25,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "message": "a request with this Idempotency-Key is still in progress",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": true,
-    "doc_url": "https://docs.paymesh.example/errors#idempotency_request_in_progress"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/idempotency_request_in_progress"
   }
 }
 ```

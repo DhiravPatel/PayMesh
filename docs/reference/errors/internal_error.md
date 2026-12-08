@@ -4,7 +4,7 @@
 |---|---|
 | HTTP status | `500` |
 | `error.type` | `api_error` |
-| Retryable | maybe |
+| Retryable | yes |
 | Source | Spec 04 §4.12 |
 
 An unexpected error inside PayMesh.
@@ -24,8 +24,8 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "code": "internal_error",
     "message": "an internal error occurred",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
-    "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#internal_error"
+    "retryable": true,
+    "doc_url": "https://docs.paymesh.dev/reference/errors/internal_error"
   }
 }
 ```

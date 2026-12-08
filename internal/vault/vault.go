@@ -159,7 +159,7 @@ const dekLockClass int32 = 0x504d444b
 // An advisory lock, unlike SELECT ... FOR SHARE, writes nothing to the hot data_keys row (no
 // WAL or multixact per encrypted write) and is allowed in read-only transactions.
 func lockDEKShared(ctx context.Context, tx db.Tx, tenant string) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1, hashtext($2))`, dekLockClass, tenant); err != nil {
+	if err := db.Later(ctx, tx, `SELECT pg_advisory_xact_lock_shared($1, hashtext($2))`, dekLockClass, tenant); err != nil {
 		return fmt.Errorf("lock data keys: %w", err)
 	}
 	return nil

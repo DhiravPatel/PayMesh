@@ -142,12 +142,20 @@ sum by (provider) (rate(paymesh_inbound_webhooks_total{outcome="duplicate"}[5m])
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `paymesh_db_pool_in_use` | gauge | — | Connections in use in the process's pool (compare with `PAYMESH_DATABASE_MAX_CONNS`). |
+| `paymesh_db_pool_in_use` | gauge | — | Connections in use in the process's pool (compare with `paymesh_db_pool_max`). |
+| `paymesh_db_pool_max` | gauge | — | Size of the pool (`PAYMESH_DATABASE_MAX_CONNS`). Not in 15 §15.1.2. |
+| `paymesh_db_pool_wait_seconds_total` | counter | — | Time spent waiting for a connection, added up over all callers. A rate near or above 1 means the pool is too small. Not in 15 §15.1.2. |
+| `go_goroutines` | gauge | — | Goroutines in the process. Not in 15 §15.1.2. |
+| `go_memstats_heap_alloc_bytes` | gauge | — | Bytes of heap objects. Not in 15 §15.1.2. |
+| `go_memstats_sys_bytes` | gauge | — | Memory obtained from the system. Not in 15 §15.1.2. |
+| `go_gc_cycles_total` | counter | — | Completed garbage collections. Not in 15 §15.1.2. |
+| `process_start_time_seconds` | gauge | — | When the process started (Unix time). Not in 15 §15.1.2. |
+| `process_cpu_seconds_total` | counter | — | CPU time used. Not on Windows. Not in 15 §15.1.2. |
 | `paymesh_reconciliation_items_total` | counter | `outcome` | Items of completed reconciliation runs by outcome. A discrepancy that stays open counts again in each run that finds it (`matched`, `missing_in_paymesh`, `missing_at_provider`, `status_mismatch`, `amount_mismatch`, `currency_mismatch`, `duplicate`, `refund_mismatch`, `fee_mismatch`, `unsettled_overdue`, `settlement_mismatch`, `bank_missing`). |
 
 ```promql
 # Pool saturation per instance
-max by (instance) (paymesh_db_pool_in_use) / 20
+max by (instance) (paymesh_db_pool_in_use / paymesh_db_pool_max)
 
 # Discrepancies (non-matched) in the last day
 sum by (outcome) (increase(paymesh_reconciliation_items_total{outcome!="matched"}[1d]))

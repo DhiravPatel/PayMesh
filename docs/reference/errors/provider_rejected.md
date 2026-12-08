@@ -28,7 +28,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "message": "the provider rejected the revocation",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#provider_rejected"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/provider_rejected"
   }
 }
 ```

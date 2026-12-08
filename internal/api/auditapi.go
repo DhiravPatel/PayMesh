@@ -93,7 +93,7 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) error {
 		}
 		out = append(out, auditEventOut{Seq: e.Seq, ID: e.ID, Object: "audit_event", Environment: e.Environment, ActorType: e.ActorType,
 			ActorID: e.ActorID, Action: e.Action, ObjectType: e.ObjectType, ObjectID: e.ObjectID, Details: d, IP: e.IP,
-			RequestID: e.RequestID, Hash: e.Hash, CreatedAt: Time(e.CreatedAt)})
+			RequestID: e.RequestID, Hash: e.Hash, CreatedAt: Time(e.CreatedAt.Time)})
 	}
 	next := ""
 	if len(out) > 0 {

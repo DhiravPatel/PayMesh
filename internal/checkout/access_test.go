@@ -18,6 +18,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 	"github.com/paymesh/paymesh/internal/tenant"
 )
@@ -251,7 +252,7 @@ func TestPaymentPageMovesTokenToCookie(t *testing.T) {
 		t.Fatalf("hops %v, page %s", b.hops, w.Body)
 	}
 	c := w.Result().Cookies()
-	if left := int(time.Until(p.ExpiresAt) / time.Second); len(c) != 1 || c[0].Path != clean || c[0].MaxAge > left+1 || c[0].MaxAge < left-60 {
+	if left := int(time.Until(p.ExpiresAt.Time) / time.Second); len(c) != 1 || c[0].Path != clean || c[0].MaxAge > left+1 || c[0].MaxAge < left-60 {
 		t.Fatalf("cookie %+v, payment expires in %d s", c, left)
 	}
 	off := h.browser(false)
@@ -366,7 +367,7 @@ func TestPageCookieSecureAndBasePath(t *testing.T) {
 func TestPageCookieLifetime(t *testing.T) {
 	now := time.Now()
 	pay := func(st sm.PaymentStatus, left time.Duration) *payments.Object {
-		return &payments.Object{Status: string(st), ExpiresAt: now.Add(left)}
+		return &payments.Object{Status: string(st), ExpiresAt: stamp.At(now.Add(left))}
 	}
 	for _, tc := range []struct {
 		name   string

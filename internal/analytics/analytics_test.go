@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
@@ -236,7 +237,7 @@ func TestRollupAndQueries(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, url, nil)
 		req = req.WithContext(httpx.WithPrincipal(req.Context(), p))
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
+		contract.Handler(t, mux).ServeHTTP(rec, req)
 		return rec
 	}
 	ro := &auth.Principal{Kind: auth.KindUser, TenantID: e.sc.TenantID, Environment: "test", UserID: "usr_ro", Role: auth.RoleReadOnly}

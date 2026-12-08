@@ -179,7 +179,7 @@ func TestWebhookConnectionMismatchRejected(t *testing.T) {
 	h := newHarness(t)
 	connA := h.addConn(0, nil)
 	// Tenant B with its own sandbox connection and webhook secret; its webhooks are held.
-	sB := db.Scope{TenantID: testdb.SeedTenant(t, h.d, "ten_pay_b"), Environment: "test"}
+	sB := db.Scope{TenantID: testdb.SeedTenant(t, h.d, "ten_payb"), Environment: "test"}
 	connB := ids.New(ids.Connection)
 	secretB := []byte("whsec_tenant_b_0123456789abcdef0123")
 	if err := h.d.Tenant(h.ctx, sB, func(tx db.Tx) error {

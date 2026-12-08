@@ -115,7 +115,7 @@ func TestBlocklistPepperRotation(t *testing.T) {
 		t.Helper()
 		var out []entry
 		write(func(tx db.Tx) error {
-			rows, err := tx.Query(ctx, `SELECT value_hash, coalesce(pepper_id, ''), value FROM blocklist_entries WHERE list_id = $1 ORDER BY id`, "bl_rot_"+list)
+			rows, err := tx.Query(ctx, `SELECT value_hash, coalesce(pepper_id, ''), value FROM blocklist_entries WHERE list_id = $1 AND tenant_id = $2 ORDER BY id`, "bl_rot_"+list, tenant)
 			if err != nil {
 				return err
 			}
@@ -194,7 +194,7 @@ func TestBlocklistPepperRotation(t *testing.T) {
 		t.Fatalf("counts %+v: current %d, previous %d, other %d", counts, cur, prev, other)
 	}
 	write(func(tx db.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE blocklist_entries SET pepper_id = NULL`)
+		_, err := tx.Exec(ctx, `UPDATE blocklist_entries SET pepper_id = NULL WHERE tenant_id = $1`, tenant)
 		return err
 	})
 	if n, err := BackfillPepperIDs(ctx, d, pepper.ID(newPepper)); err != nil || n != 5 {

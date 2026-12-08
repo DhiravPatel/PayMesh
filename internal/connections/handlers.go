@@ -20,6 +20,7 @@ import (
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/routing"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Overlap bounds for rotate_credentials (09 §9.1.4; same model as webhook secrets, 07 §7.2.3:
@@ -508,8 +509,10 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 
 // ValidationResult is the response of POST .../validate (IMPLEMENTATION_NOTES §8).
 type ValidationResult struct {
-	Valid  bool    `json:"valid"`
-	Issues []issue `json:"issues"`
+	ConnectionID string     `json:"connection_id"`
+	ValidatedAt  stamp.Time `json:"validated_at"`
+	Valid        bool       `json:"valid"`
+	Issues       []issue    `json:"issues"`
 }
 
 func (s *Service) validate(w http.ResponseWriter, r *http.Request) error {
@@ -529,12 +532,12 @@ func (s *Service) validate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if c.Adapter == nil {
-		res := ValidationResult{Issues: []issue{{Code: "adapter_unavailable", Message: "the " + c.AdapterCode + " adapter is not available in this build"}}}
+		res := ValidationResult{ConnectionID: id, ValidatedAt: stamp.At(s.now()), Issues: []issue{{Code: "adapter_unavailable", Message: "the " + c.AdapterCode + " adapter is not available in this build"}}}
 		httpx.OK(w, res)
 		return nil
 	}
 	check := checkCredentials(ctx, c.Adapter, s.reg.SDKConn(c))
-	res := ValidationResult{Valid: check.Status == "valid", Issues: check.Issues}
+	res := ValidationResult{ConnectionID: id, ValidatedAt: stamp.At(s.now()), Valid: check.Status == "valid", Issues: check.Issues}
 	if res.Issues == nil {
 		res.Issues = []issue{}
 	}
@@ -551,18 +554,9 @@ func (s *Service) validate(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if check.Status == "invalid" && c.CredentialsStatus != "invalid" {
-			cur, err := s.loadTx(ctx, tx, sc, id)
-			if err != nil {
-				return err
-			}
-			o, err := s.object(ctx, tx, cur)
-			if err != nil {
-				return err
-			}
-			// connection.credentials_invalid (07 §7.2.4) on the transition to invalid. The
-			// sequence is time-based: connection events have no per-object version column.
-			if _, err := outbox.Emit(ctx, tx, sc, outbox.Event{Type: "connection.credentials_invalid", ObjectType: "provider_connection",
-				ObjectID: id, Sequence: s.now().UnixMicro(), Object: o, Previous: map[string]any{"credentials_status": c.CredentialsStatus}}); err != nil {
+			// On the transition to invalid (07 §7.2.4).
+			if err := s.emit(ctx, tx, sc, id, outbox.Event{Type: EventCredentialsInvalid,
+				Previous: map[string]any{"credentials_status": c.CredentialsStatus}}); err != nil {
 				return err
 			}
 		}
@@ -787,7 +781,18 @@ func (s *Service) setStatus(w http.ResponseWriter, r *http.Request, id, status, 
 type CapabilitiesObject struct {
 	Object       string `json:"object"`
 	ConnectionID string `json:"connection_id"`
+	// Adapter and Declared are the contract's shape; the embedded fields repeat Declared for
+	// clients that read them at the top level.
+	Adapter  CapabilitiesAdapter `json:"adapter"`
+	Declared sdk.Capabilities    `json:"capabilities"`
 	sdk.Capabilities
+}
+
+// CapabilitiesAdapter identifies the adapter that declared the capabilities.
+type CapabilitiesAdapter struct {
+	Code     string `json:"code"`
+	Version  string `json:"version"`
+	Contract string `json:"contract"`
 }
 
 func (s *Service) capabilities(w http.ResponseWriter, r *http.Request) error {
@@ -807,7 +812,12 @@ func (s *Service) capabilities(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return apierr.New("connection_disabled", "capabilities of connection %s are unavailable", id).Wrap(err)
 	}
-	httpx.OK(w, CapabilitiesObject{Object: "connection_capabilities", ConnectionID: id, Capabilities: caps})
+	o := CapabilitiesObject{Object: "connection_capabilities", ConnectionID: id, Adapter: CapabilitiesAdapter{Code: c.AdapterCode},
+		Declared: caps, Capabilities: caps}
+	if c.Adapter != nil {
+		o.Adapter.Version, o.Adapter.Contract = c.Adapter.Info.Version, c.Adapter.Info.ContractVersion
+	}
+	httpx.OK(w, o)
 	return nil
 }
 

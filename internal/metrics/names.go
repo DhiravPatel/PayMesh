@@ -25,6 +25,8 @@ const (
 	JobsPending                    = "paymesh_jobs_pending"                      // gauge: kind
 	JobsTenantMismatchTotal        = "paymesh_jobs_tenant_mismatch_total"        // counter: kind (alert; 12 TST-TEN-005)
 	DBPoolInUse                    = "paymesh_db_pool_in_use"                    // gauge
+	DBPoolMax                      = "paymesh_db_pool_max"                       // gauge (not in 15 §15.1.2)
+	DBPoolWaitSecondsTotal         = "paymesh_db_pool_wait_seconds_total"        // counter (not in 15 §15.1.2)
 	AdapterUnmappedCodeTotal       = "paymesh_adapter_unmapped_code_total"       // counter: provider
 	RefundsTotal                   = "paymesh_refunds_total"                     // counter: provider, outcome
 	ReconciliationItemsTotal       = "paymesh_reconciliation_items_total"        // counter: outcome

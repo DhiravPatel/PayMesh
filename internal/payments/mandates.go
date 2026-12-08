@@ -17,6 +17,7 @@ import (
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/stamp"
 	sm "github.com/paymesh/paymesh/internal/statemachine"
 )
 
@@ -144,16 +145,16 @@ type MandateObject struct {
 	MaxAmount         int64              `json:"max_amount"`
 	Currency          string             `json:"currency"`
 	Frequency         string             `json:"frequency"`
-	StartAt           *time.Time         `json:"start_at,omitempty"`
-	EndAt             *time.Time         `json:"end_at,omitempty"`
+	StartAt           *stamp.Time        `json:"start_at,omitempty"`
+	EndAt             *stamp.Time        `json:"end_at,omitempty"`
 	ProviderMandateID string             `json:"provider_mandate_id,omitempty"`
 	SetupPaymentID    string             `json:"setup_payment_id,omitempty"`
 	NextAction        *sdk.NextAction    `json:"next_action,omitempty"`
 	FailureCode       string             `json:"failure_code,omitempty"`
 	FailureMessage    string             `json:"failure_message,omitempty"`
 	Metadata          map[string]string  `json:"metadata"`
-	CreatedAt         time.Time          `json:"created_at"`
-	UpdatedAt         time.Time          `json:"updated_at"`
+	CreatedAt         stamp.Time         `json:"created_at"`
+	UpdatedAt         stamp.Time         `json:"updated_at"`
 	Livemode          bool               `json:"livemode"`
 }
 
@@ -169,9 +170,9 @@ func (m *Mandate) Object() MandateObject {
 	}
 	return MandateObject{ID: m.ID, Object: "mandate", CustomerID: m.CustomerID, ConnectionID: m.ConnectionID, Provider: m.Provider,
 		Method: method, Status: m.Status, AmountRule: m.AmountRule, MaxAmount: m.MaxAmount, Currency: m.Currency,
-		Frequency: m.Frequency, StartAt: m.StartAt, EndAt: m.EndAt, ProviderMandateID: m.ProviderMandateID,
+		Frequency: m.Frequency, StartAt: stamp.Ptr(m.StartAt), EndAt: stamp.Ptr(m.EndAt), ProviderMandateID: m.ProviderMandateID,
 		SetupPaymentID: m.SetupPaymentID, NextAction: m.NextAction, FailureCode: m.FailureCode, FailureMessage: m.FailureMessage,
-		Metadata: meta, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, Livemode: m.Environment == "live"}
+		Metadata: meta, CreatedAt: stamp.At(m.CreatedAt), UpdatedAt: stamp.At(m.UpdatedAt), Livemode: m.Environment == "live"}
 }
 
 func (e *Engine) emitMandate(ctx context.Context, tx db.Tx, m *Mandate, types ...string) error {
@@ -895,18 +896,23 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 		return nil, err
 	}
 	if m.Status != sdk.MandateActive {
-		return nil, apierr.Transition("mandate %s is %s; only active mandates can be debited", id, m.Status)
+		return nil, apierr.New("mandate_not_active", "mandate %s is %s; only active mandates can be debited", id, m.Status)
 	}
 	now := e.now()
 	if m.EndAt != nil && now.After(*m.EndAt) {
-		return nil, apierr.Transition("mandate %s ended at %s", id, m.EndAt.Format(time.RFC3339))
+		return nil, apierr.New("mandate_not_active", "mandate %s ended at %s", id, m.EndAt.Format(time.RFC3339))
 	}
-	if xp.Amount <= 0 || xp.Amount > m.MaxAmount || (m.AmountRule == "fixed" && xp.Amount != m.MaxAmount) {
-		return nil, apierr.Param("amount_invalid", "amount", "amount must be positive and within the mandate's %s amount %d", m.AmountRule, m.MaxAmount)
+	switch {
+	case xp.Amount <= 0:
+		return nil, apierr.Param("amount_invalid", "amount", "amount must be a positive integer in minor units")
+	case xp.Amount > m.MaxAmount:
+		return nil, apierr.Param("mandate_amount_exceeds_limit", "amount", "amount exceeds the mandate's maximum of %d", m.MaxAmount)
+	case m.AmountRule == "fixed" && xp.Amount != m.MaxAmount:
+		return nil, apierr.Param("mandate_amount_exceeds_limit", "amount", "amount must be the mandate's fixed amount of %d", m.MaxAmount)
 	}
 	if caps.Mandates != nil {
 		if lim := caps.Mandates.MaxAmountNoAuth[m.Currency]; lim > 0 && xp.Amount > lim {
-			return nil, apierr.Param("amount_invalid", "amount",
+			return nil, apierr.Param("mandate_amount_exceeds_limit", "amount",
 				"amount exceeds the connection's limit of %d for debits without customer authentication", lim)
 		}
 	}
@@ -917,13 +923,13 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 	cp := CreateParams{Amount: xp.Amount, Currency: m.Currency, OrderID: xp.OrderID, Method: &method,
 		CaptureMethod: sdk.CaptureAutomatic, Customer: &CustomerParams{ID: m.CustomerID}, Description: xp.Description,
 		Confirm: true, Metadata: xp.Metadata, IdempotencyKey: xp.IdempotencyKey, MandateID: m.ID,
-		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: "recurring"}
+		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: ChannelRecurring}
 	if xp.DebitAt != nil {
 		cp.DebitAt = *xp.DebitAt
 		// Pre-debit notification lead times are enforced by the provider; the payment must not
 		// expire before the scheduled debit.
-		if d := time.Until(*xp.DebitAt) + 24*time.Hour; d > 0 {
-			cp.ExpiresIn = int(min(d, 86400*time.Second) / time.Second)
+		if at := xp.DebitAt.Add(24 * time.Hour); xp.DebitAt.After(now) {
+			cp.ExpiresAt = at
 		}
 	}
 	return e.Create(ctx, s, cp)
@@ -948,8 +954,11 @@ func (e *Engine) observeMandate(ctx context.Context, conn *registry.Conn, o sdk.
 	s := conn.Scope()
 	return e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 		var id string
-		err := tx.QueryRow(ctx, `SELECT id FROM mandates WHERE connection_id=$1 AND (($2 <> '' AND id=$2) OR
-			($3 <> '' AND provider_reference=$3) OR ($4 <> '' AND provider_mandate_id=$4)) AND tenant_id=$5 LIMIT 1`,
+		err := tx.QueryRow(ctx, `SELECT id FROM ( -- as AttemptsByReference
+				SELECT id, tenant_id FROM mandates WHERE id=$2 AND connection_id=(SELECT $1::text)
+				UNION ALL SELECT id, tenant_id FROM mandates WHERE connection_id=(SELECT $1::text) AND provider_reference=$3 AND $3 <> ''
+				UNION ALL SELECT id, tenant_id FROM mandates WHERE connection_id=(SELECT $1::text) AND provider_mandate_id=$4 AND $4 <> ''
+			) m WHERE tenant_id=$5 LIMIT 1`,
 			conn.ID, ref.MandateID, ref.ProviderReference, ref.ProviderMandateID, s.TenantID).Scan(&id)
 		if errors.Is(db.NotFound(err), db.ErrNotFound) {
 			return ErrUnmatched

@@ -22,6 +22,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/contract"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
@@ -119,7 +120,7 @@ func (h *harness) call(method, path string, body any, p *auth.Principal) (int, m
 	}
 	r = r.WithContext(httpx.WithPrincipal(r.Context(), p))
 	w := httptest.NewRecorder()
-	h.mux.ServeHTTP(w, r)
+	contract.Handler(h.t, h.mux).ServeHTTP(w, r)
 	var out map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out
@@ -744,7 +745,7 @@ func TestConcurrencyOrderingAndAutoDisable(t *testing.T) {
 	if _, err := h.s.DispatchOnce(h.ctx); err != nil {
 		t.Fatal(err)
 	}
-	got, err := h.s.claimDeliveries(h.ctx, 10)
+	got, _, err := h.s.claimDeliveries(h.ctx, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -752,13 +753,13 @@ func TestConcurrencyOrderingAndAutoDisable(t *testing.T) {
 		t.Fatalf("claimed %+v", got)
 	}
 	// While those are in flight nothing else of pay_A is claimable.
-	if more, _ := h.s.claimDeliveries(h.ctx, 10); len(more) != 0 {
+	if more, _, _ := h.s.claimDeliveries(h.ctx, 10); len(more) != 0 {
 		t.Fatalf("claimed while object in flight: %+v", more)
 	}
 	// TST-WHK-004: a worker that dies mid-delivery leaves the claim; after the 60 s lease the
 	// delivery is claimable again (same delivery, same event id).
 	h.advance(61 * time.Second)
-	again, err := h.s.claimDeliveries(h.ctx, 10)
+	again, _, err := h.s.claimDeliveries(h.ctx, 10)
 	if err != nil || len(again) != 2 || again[0].ID != got[0].ID {
 		t.Fatalf("after lease expiry: %+v %v", again, err)
 	}
@@ -779,7 +780,7 @@ func TestConcurrencyOrderingAndAutoDisable(t *testing.T) {
 	done := make(chan int)
 	go func() { n, _ := h.s.DeliverDue(h.ctx); done <- n }()
 	time.Sleep(300 * time.Millisecond)
-	if more, _ := h.s.claimDeliveries(h.ctx, 10); len(more) != 0 {
+	if more, _, _ := h.s.claimDeliveries(h.ctx, 10); len(more) != 0 {
 		t.Fatalf("claimed beyond max_concurrency: %d", len(more))
 	}
 	close(rc.block)

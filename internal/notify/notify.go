@@ -57,6 +57,16 @@ type Mailer struct {
 // Enabled reports whether messages are delivered.
 func (m *Mailer) Enabled() bool { return m != nil && m.Transport != nil && m.Sealer != nil }
 
+// Sends reports whether messages reach their recipient. The development transport Dir only
+// writes them to files.
+func (m *Mailer) Sends() bool {
+	if !m.Enabled() {
+		return false
+	}
+	_, files := m.Transport.(Dir)
+	return !files
+}
+
 func (m *Mailer) now() time.Time {
 	if m.Now != nil {
 		return m.Now()

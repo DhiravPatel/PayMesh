@@ -111,6 +111,7 @@ type createPaymentRequest struct {
 	BrowserInfo         *sdk.BrowserInfo          `json:"browser_info"`
 	Mandate             *payments.MandateParams   `json:"mandate"`
 	SetupFutureUsage    string                    `json:"setup_future_usage"`
+	Channel             string                    `json:"channel"`
 	Metadata            map[string]string         `json:"metadata"`
 }
 
@@ -155,12 +156,19 @@ func (s *Server) createPayment(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return apierr.Invalid("setup_future_usage", "setup_future_usage must be on_session or off_session")
 	}
+	switch req.Channel {
+	case "":
+		req.Channel = "api"
+	case "web", "app", "pos", "api":
+	default:
+		return apierr.Invalid("channel", "channel must be web, app, pos or api")
+	}
 	cp := payments.CreateParams{Amount: int64(req.Amount), Currency: req.Currency, OrderID: req.OrderID, Method: req.PaymentMethod.method(),
 		CaptureMethod: sdk.CaptureMethod(req.CaptureMethod), Customer: req.Customer, Description: req.Description,
 		ReturnURL: req.ReturnURL, CancelURL: req.CancelURL, Confirm: req.Confirm == nil || *req.Confirm, Routing: req.Routing,
 		StatementDescriptor: req.StatementDescriptor, Billing: req.BillingAddress, Shipping: req.ShippingAddress,
 		BrowserInfo: req.BrowserInfo, Mandate: req.Mandate, SetupFutureUsage: req.SetupFutureUsage, Metadata: req.Metadata,
-		IdempotencyKey: IdempotencyKey(r.Context()), Scenario: sc, ActorID: p.ActorID()}
+		IdempotencyKey: IdempotencyKey(r.Context()), Scenario: sc, ActorID: p.ActorID(), Channel: req.Channel}
 	if cp.CaptureMethod == "" {
 		cp.CaptureMethod = sdk.CaptureAutomatic
 	}

@@ -18,6 +18,7 @@ import (
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Settings are the per-tenant knobs used by the engines. Zero values mean "default".
@@ -41,11 +42,13 @@ type Settings struct {
 	MetadataForwardKeys []string `json:"metadata_forward_keys,omitempty"`
 	// AutoVoidOnExpiry voids authorizations past capture_before (08 §8.2).
 	AutoVoidOnExpiry bool `json:"auto_void_on_expiry,omitempty"`
-	// RefundApprovalThreshold (Enterprise four-eyes): refunds above it need a second approver.
+	// RefundApprovalThreshold, in minor units: a live dashboard refund above it needs a fresh
+	// re-authentication. Nothing requires a second approver. 0 switches it off.
 	RefundApprovalThreshold int64 `json:"refund_approval_threshold,omitempty"`
 	// AllowedCurrencies restricts currencies accepted by the API (empty = any ISO 4217).
 	AllowedCurrencies []string `json:"allowed_currencies,omitempty"`
-	// RequestLogBodies stores redacted request/response bodies in request logs (default off).
+	// RequestLogBodies has no effect: request logs hold metadata only (IMPLEMENTATION_NOTES
+	// §10.8). Check refuses true, so nobody relies on it; false and stored values are accepted.
 	RequestLogBodies bool `json:"request_log_bodies,omitempty"`
 	// RiskFailMode applies when risk evaluation times out or fails and the rule set does not
 	// name its own fail_mode (02 §2.3.1): open (default) or closed.
@@ -106,17 +109,17 @@ func (s Settings) AllowsReturnURL(raw, env string) bool {
 
 // Tenant is a tenant record.
 type Tenant struct {
-	ID              string    `json:"id"`
-	OrganizationID  string    `json:"organization_id,omitempty"`
-	ParentTenantID  string    `json:"parent_tenant_id,omitempty"`
-	Name            string    `json:"name"`
-	Status          string    `json:"status"`
-	Country         string    `json:"country"`
-	DefaultCurrency string    `json:"default_currency"`
-	Timezone        string    `json:"timezone"`
-	APIVersion      string    `json:"api_version"`
-	Settings        Settings  `json:"settings"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID              string     `json:"id"`
+	OrganizationID  string     `json:"organization_id,omitempty"`
+	ParentTenantID  string     `json:"parent_tenant_id,omitempty"`
+	Name            string     `json:"name"`
+	Status          string     `json:"status"`
+	Country         string     `json:"country"`
+	DefaultCurrency string     `json:"default_currency"`
+	Timezone        string     `json:"timezone"`
+	APIVersion      string     `json:"api_version"`
+	Settings        Settings   `json:"settings"`
+	CreatedAt       stamp.Time `json:"created_at"`
 }
 
 // OrderIDUniqueOn reports the effective order_id uniqueness.
@@ -200,6 +203,61 @@ func ParseSettings(b []byte) (Settings, error) {
 		}
 	}
 	return s, nil
+}
+
+// Check validates the values of the changed keys. ParseSettings also reads stored settings, so
+// it cannot refuse a value that an earlier version accepted (and ignored).
+func (s Settings) Check(changed []string) error {
+	for _, key := range changed {
+		var err error
+		switch key {
+		case "expiry_seconds":
+			err = checkSeconds(s.ExpirySeconds, 60, maxExpirySeconds)
+		case "expiry_grace_seconds":
+			err = checkSeconds(s.ExpiryGraceSeconds, 0, maxGraceSeconds)
+		case "review_window_hours":
+			if s.ReviewWindowHours < 0 || s.ReviewWindowHours > maxReviewHours {
+				err = fmt.Errorf("must be 0 (default) to %d", maxReviewHours)
+			}
+		case "refund_approval_threshold":
+			if s.RefundApprovalThreshold < 0 {
+				err = errors.New("must not be negative")
+			}
+		case "allowed_currencies":
+			for _, c := range s.AllowedCurrencies {
+				if !sdk.ValidCurrency(c) {
+					err = fmt.Errorf("%q is not a supported ISO 4217 code such as INR", c)
+				}
+			}
+		case "request_log_bodies":
+			if s.RequestLogBodies {
+				err = errors.New("is not supported: request logs never store bodies")
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("tenant settings: %s: %w", key, err)
+		}
+	}
+	return nil
+}
+
+// Upper bounds of time settings: a longer payment lifetime could outlive its provider order.
+const (
+	maxExpirySeconds = 30 * 24 * 3600
+	maxGraceSeconds  = 7 * 24 * 3600
+	maxReviewHours   = 30 * 24
+)
+
+func checkSeconds(m map[string]int, lo, hi int) error {
+	for k, v := range m {
+		if !sdk.MethodType(k).Valid() {
+			return fmt.Errorf("%q is not a payment method type", k)
+		}
+		if v < lo || v > hi {
+			return fmt.Errorf("%s must be %d to %d seconds", k, lo, hi)
+		}
+	}
+	return nil
 }
 
 // ErrNotFound is returned for unknown tenants.

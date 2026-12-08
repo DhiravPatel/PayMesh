@@ -25,7 +25,7 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
     "message": "missing or invalid CSRF token",
     "request_id": "req_01JDA7F3K9M2Q4R6T8V0W1X3Y5",
     "retryable": false,
-    "doc_url": "https://docs.paymesh.example/errors#csrf_token_invalid"
+    "doc_url": "https://docs.paymesh.dev/reference/errors/csrf_token_invalid"
   }
 }
 ```

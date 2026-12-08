@@ -11,7 +11,9 @@ orchestration API.
 ## Install
 
 ```bash
-go get github.com/paymesh/paymesh-go
+# not published yet: use a checkout of this repository
+go mod edit -require=github.com/paymesh/paymesh-go@v0.0.0 \
+  -replace=github.com/paymesh/paymesh-go=/path/to/paymesh/sdks/go
 ```
 
 ## Quick start (about 10 minutes against the sandbox)
@@ -35,26 +37,28 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	paymesh "github.com/paymesh/paymesh-go"
 )
 
 func main() {
 	ctx := context.Background()
+	orderID := fmt.Sprintf("order_%d", time.Now().Unix()) // your own id, new for every payment
 	client := paymesh.NewClient(os.Getenv("PAYMESH_SECRET_KEY"),
 		paymesh.WithBaseURL("http://localhost:8080")) // self-hosted
 
 	p, err := client.Payments.Create(ctx, &paymesh.PaymentCreateParams{
 		Amount:   250000, // ₹2,500.00 in paise
 		Currency: "INR",
-		OrderID:  "order_12345",
+		OrderID:  orderID,
 		PaymentMethod: &paymesh.PaymentMethod{
 			Type: paymesh.MethodUPI,
 			UPI:  &paymesh.UPIOptions{Flow: paymesh.UPIIntent},
 		},
 		Customer:  &paymesh.CustomerInput{Name: "Customer", Email: "customer@example.com"},
 		ReturnURL: "https://merchant.example/payment-result",
-	}, paymesh.WithIdempotencyKey("order_12345-attempt-1"))
+	}, paymesh.WithIdempotencyKey(orderID+"-attempt-1"))
 	if err != nil {
 		var apiErr *paymesh.Error
 		if errors.As(err, &apiErr) && apiErr.Code == "routing_no_eligible_provider" {

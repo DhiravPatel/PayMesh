@@ -16,6 +16,7 @@ import (
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/risk"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // listIDPrefix prefixes blocklists.id. Lists are addressed by name in the API, so this id
@@ -40,13 +41,13 @@ type Entry struct {
 	List   string `json:"list"`
 	Kind   string `json:"kind"`
 	// ValueMasked and Value (kept for existing clients) both show the display form.
-	ValueMasked string     `json:"value_masked"`
-	Value       string     `json:"value"`
-	Note        string     `json:"note,omitempty"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	CreatedBy   string     `json:"created_by,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	Livemode    bool       `json:"livemode"`
+	ValueMasked string      `json:"value_masked"`
+	Value       string      `json:"value"`
+	Note        string      `json:"note,omitempty"`
+	ExpiresAt   *stamp.Time `json:"expires_at,omitempty"`
+	CreatedBy   string      `json:"created_by,omitempty"`
+	CreatedAt   stamp.Time  `json:"created_at"`
+	Livemode    bool        `json:"livemode"`
 }
 
 type list struct{ id, name, kind string }

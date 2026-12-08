@@ -12,7 +12,9 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -95,7 +97,7 @@ func Enqueue(ctx context.Context, tx db.Tx, s Spec) error {
 		return fmt.Errorf("enqueue %s: %w", s.Kind, err)
 	}
 	if runAt.Before(time.Now().Add(time.Second)) {
-		_, err = tx.Exec(ctx, `SELECT pg_notify('paymesh_jobs', $1)`, s.Kind)
+		err = db.Wake(ctx, tx, "paymesh_jobs", s.Kind)
 	}
 	return err
 }
@@ -144,7 +146,7 @@ func EnqueueIfAbsent(ctx context.Context, tx db.Tx, s Spec) error {
 		return fmt.Errorf("enqueue %s: %w", s.Kind, err)
 	}
 	if tag.RowsAffected() == 1 && runAt.Before(time.Now().Add(time.Second)) {
-		_, err = tx.Exec(ctx, `SELECT pg_notify('paymesh_jobs', $1)`, s.Kind)
+		err = db.Wake(ctx, tx, "paymesh_jobs", s.Kind)
 	}
 	return err
 }
@@ -237,7 +239,11 @@ func (r *Runner) Wake() {
 
 // Run blocks until ctx is cancelled, then waits for in-flight jobs (bounded by their timeouts).
 func (r *Runner) Run(ctx context.Context) error {
+	ctx = db.Background(ctx)
 	sem := make(chan struct{}, r.Concurrency)
+	// full: the last claim took every free slot, so more work is probably due and each job that
+	// ends makes room for it.
+	var full atomic.Bool
 	var wg sync.WaitGroup
 	// Leases are renewed until the last in-flight job has finished, also during shutdown.
 	renewCtx, stopRenew := context.WithCancel(context.WithoutCancel(ctx))
@@ -260,11 +266,16 @@ func (r *Runner) Run(ctx context.Context) error {
 				r.track(j.ID, true)
 				go func(j *Job) {
 					defer wg.Done()
-					defer func() { <-sem }()
+					defer func() {
+						if <-sem; full.Load() {
+							r.Wake()
+						}
+					}()
 					defer r.track(j.ID, false)
 					r.execute(ctx, j)
 				}(j)
 			}
+			full.Store(len(jobs) == free)
 			if len(jobs) == free {
 				continue // likely more work
 			}
@@ -451,27 +462,46 @@ func (r *Runner) checkTenant(ctx context.Context, j *Job) error {
 	if json.Unmarshal(j.Payload, &m) != nil {
 		return nil // not an object: nothing to check
 	}
+	// One query for all fields: every job pays for this check.
+	var q strings.Builder
+	var args []any
 	for field, table := range OwnerTables {
-		id, _ := m[field].(string)
-		if id == "" {
-			continue
+		if id, _ := m[field].(string); id != "" {
+			if len(args) > 0 {
+				q.WriteString(" UNION ALL ")
+			}
+			args = append(args, id)
+			fmt.Fprintf(&q, "SELECT '%s', id, tenant_id, environment FROM %s WHERE id = $%d", field, table, len(args))
+			if table == "payments" {
+				from, to := ids.CreatedAround(id)
+				args = append(args, from, to)
+				fmt.Fprintf(&q, " AND created_at BETWEEN $%d AND $%d", len(args)-1, len(args))
+			}
 		}
-		var tenant, env string
-		err := r.DB.System(ctx, func(tx db.Tx) error {
-			return tx.QueryRow(ctx, `SELECT tenant_id, environment FROM `+table+` WHERE id = $1`, id).Scan(&tenant, &env)
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	type owner struct{ Field, ID, Tenant, Env string }
+	var owners []owner
+	err := r.DB.System(ctx, func(tx db.Tx) error {
+		rows, err := tx.Query(ctx, q.String(), args...)
 		if err != nil {
-			return fmt.Errorf("jobs: tenant check of %s: %w", field, err)
+			return err
 		}
-		if tenant != j.TenantID || env != j.Environment {
+		owners, err = pgx.CollectRows(rows, pgx.RowToStructByPos[owner])
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("jobs: tenant check: %w", err)
+	}
+	for _, o := range owners {
+		if o.Tenant != j.TenantID || o.Env != j.Environment {
 			tenantMismatchTotal.With(j.Kind).Inc()
 			r.Log.Error("job rejected: payload names an object of another tenant", "alert", true, "kind", j.Kind, "job_id", j.ID,
-				"tenant_id", j.TenantID, "environment", j.Environment, "field", field, "object_id", id,
-				"object_tenant_id", tenant, "object_environment", env)
-			return &Permanent{Err: fmt.Errorf("%w: %s %s", ErrTenantMismatch, field, id)}
+				"tenant_id", j.TenantID, "environment", j.Environment, "field", o.Field, "object_id", o.ID,
+				"object_tenant_id", o.Tenant, "object_environment", o.Env)
+			return &Permanent{Err: fmt.Errorf("%w: %s %s", ErrTenantMismatch, o.Field, o.ID)}
 		}
 	}
 	return nil

@@ -15,6 +15,7 @@ import (
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/vault"
 )
 
@@ -45,14 +46,14 @@ type Object struct {
 	Metadata   map[string]string `json:"metadata"`
 	Anonymised bool              `json:"anonymised"`
 	Livemode   bool              `json:"livemode"`
-	CreatedAt  time.Time         `json:"created_at"`
-	UpdatedAt  time.Time         `json:"updated_at"`
+	CreatedAt  stamp.Time        `json:"created_at"`
+	UpdatedAt  stamp.Time        `json:"updated_at"`
 }
 
 // Render renders a customer; full reveals PII.
 func (c *Customer) Render(full bool) Object {
 	o := Object{ID: c.ID, Object: "customer", Reference: c.Reference, Metadata: c.Metadata, Anonymised: c.Anonymised,
-		Livemode: c.Environment == "live", CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+		Livemode: c.Environment == "live", CreatedAt: stamp.At(c.CreatedAt), UpdatedAt: stamp.At(c.UpdatedAt)}
 	if o.Metadata == nil {
 		o.Metadata = map[string]string{}
 	}
@@ -399,6 +400,8 @@ type ListFilter struct {
 	Email         string
 	Phone         string
 	Reference     string
+	CreatedGTE    *time.Time
+	CreatedLT     *time.Time
 	Limit         int
 	StartingAfter string
 }
@@ -430,6 +433,14 @@ func (s *Store) List(ctx context.Context, tx db.Tx, sc db.Scope, f ListFilter) (
 	if f.Reference != "" {
 		args = append(args, f.Reference)
 		q += fmt.Sprintf(" AND reference = $%d", len(args))
+	}
+	if f.CreatedGTE != nil {
+		args = append(args, *f.CreatedGTE)
+		q += fmt.Sprintf(" AND created_at >= $%d", len(args))
+	}
+	if f.CreatedLT != nil {
+		args = append(args, *f.CreatedLT)
+		q += fmt.Sprintf(" AND created_at < $%d", len(args))
 	}
 	if f.StartingAfter != "" {
 		args = append(args, f.StartingAfter)
@@ -497,7 +508,7 @@ type Token struct {
 	Portable     bool              `json:"portable"`
 	Status       string            `json:"status"`
 	Livemode     bool              `json:"livemode"`
-	CreatedAt    time.Time         `json:"created_at"`
+	CreatedAt    stamp.Time        `json:"created_at"`
 }
 
 // SaveToken stores a provider token returned with a successful payment (encrypted).
@@ -564,7 +575,7 @@ func (s *Store) resolveToken(ctx context.Context, tx db.Tx, sc db.Scope, id, loc
 // Tokens lists a customer's active saved methods.
 func (s *Store) Tokens(ctx context.Context, tx db.Tx, sc db.Scope, customerID string) ([]Token, error) {
 	rows, err := tx.Query(ctx, `SELECT id, coalesce(customer_id,''), type, display, connection_id, token_kind, portable, status, created_at
-		FROM payment_method_tokens WHERE tenant_id=$1 AND environment=$2 AND customer_id=$3 AND status='active' ORDER BY created_at DESC`,
+		FROM payment_method_tokens WHERE tenant_id=$1 AND environment=$2 AND customer_id=$3 AND status='active' ORDER BY created_at DESC, id DESC`,
 		sc.TenantID, sc.Environment, customerID)
 	if err != nil {
 		return nil, err

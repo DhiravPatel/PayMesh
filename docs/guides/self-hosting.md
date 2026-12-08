@@ -24,10 +24,8 @@ number of worker replicas is safe.
 Caddy/Nginx (TLS) ─► paymesh serve all ─► PostgreSQL 15+
 ```
 
-Sizing is a placeholder until load-test results are published: start with 2 vCPU, 4 GB RAM,
-40 GB SSD for an estimated 50k payments/day; a 4 vCPU / 8 GB node with PostgreSQL on the same host
-is expected to handle tens of payments per second. These numbers are explicitly unbenchmarked;
-published figures will come from the load profiles in `test/load/k6/` with hardware details.
+Start with 2 vCPU, 4 GB RAM and 40 GB SSD. [Performance](../operations/performance.md) has the
+measured results, sizing advice and why the database should be in the same availability zone.
 
 ### High availability
 
@@ -112,7 +110,6 @@ override `paymesh.yaml`; startup fails closed on invalid configuration.
 | `PAYMESH_SANDBOX_ENABLED` | `false` in production |
 | `PAYMESH_TRUSTED_PROXIES` | Your proxy CIDRs only |
 | `PAYMESH_SESSION_SECURE_COOKIE` | `true` (automatic when the public URL is HTTPS) |
-| `PAYMESH_DATA_DIR` | Persistent, backed-up path for uploaded reconciliation files and exports |
 
 ## Keys and secrets
 

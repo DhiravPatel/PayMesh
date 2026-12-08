@@ -86,7 +86,7 @@ func Emit(ctx context.Context, tx db.Tx, s db.Scope, events ...Event) ([]string,
 		}
 	}
 	if len(out) > 0 {
-		if _, err := tx.Exec(ctx, `SELECT pg_notify('paymesh_outbox', $1)`, s.TenantID); err != nil {
+		if err := db.Wake(ctx, tx, "paymesh_outbox", s.TenantID); err != nil {
 			return nil, err
 		}
 	}

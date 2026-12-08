@@ -143,7 +143,7 @@ func (o *object) paymentObs(src sdk.ObservationSource, fam *family) sdk.PaymentO
 	}
 	if o.Data.SaveToken && obs.State == sdk.AttemptSucceeded {
 		obs.SavedMethodToken = &sdk.SavedToken{Token: "sbx_tok_" + o.ID, Kind: "provider_token",
-			Display: sdk.TokenDisplay{Brand: o.Data.CardBrand, Last4: o.Data.CardLast4}}
+			Display: sdk.TokenDisplay{Brand: o.Data.CardBrand, Last4: o.Data.CardLast4, IssuerCountry: "IN", Type: "credit"}}
 	}
 	return obs
 }
@@ -383,7 +383,7 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		if prof.visibilityLag && o.VisibleAt.Before(now.Add(prof.VisibilityDelay)) {
 			o.VisibleAt = now.Add(prof.VisibilityDelay) // the profile's eventual consistency
 		}
-		o.Data.SaveToken = req.MandateSetup != nil && req.Method.Type == sdk.MethodCard
+		o.Data.SaveToken = (req.MandateSetup != nil || req.SetupFutureUsage != "") && req.Method.Type == sdk.MethodCard
 		if req.MandateSetup != nil {
 			o.Data.MandateID = req.MandateSetup.MandateID
 		}

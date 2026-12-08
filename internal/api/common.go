@@ -12,6 +12,7 @@ import (
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 // Time renders an RFC 3339 UTC timestamp with millisecond precision (04 §4.1).
@@ -19,7 +20,7 @@ type Time time.Time
 
 // MarshalJSON implements json.Marshaler.
 func (t Time) MarshalJSON() ([]byte, error) {
-	return []byte(`"` + time.Time(t).UTC().Format("2006-01-02T15:04:05.000Z07:00") + `"`), nil
+	return stamp.At(time.Time(t)).MarshalJSON()
 }
 
 func tptr(t *time.Time) *Time {

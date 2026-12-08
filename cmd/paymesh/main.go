@@ -6,11 +6,12 @@
 //	paymesh init                          create a master key, migrate, first tenant, admin, test key
 //	paymesh doctor                        environment checks
 //	paymesh healthcheck                   container HEALTHCHECK probe of /health/live
+//	paymesh sandbox start                 local sandbox: setup, API and worker in one command
 //	paymesh sandbox clock show|advance    sandbox clock (test environment)
 //	paymesh sandbox scenario run <file>   run a failure-simulator scenario (12 §12.3)
 //	paymesh listen --forward-to <url>     relay events to a local URL (07 §7.3)
 //	paymesh trigger <event-type>          emit a test event
-//	paymesh connection|routing|payments   API helpers (use PAYMESH_API_KEY)
+//	paymesh connection|routing|payments   API helpers (use PAYMESH_SECRET_KEY)
 //	paymesh keys rotate-dek|rewrap|reindex-lookups|pepper-status   key rotation
 //	paymesh users reset-mfa|password-reset-link      account recovery by the operator
 //	paymesh license show|install          Enterprise licence
@@ -27,6 +28,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -64,7 +66,7 @@ func commands() []command {
 		{"init", "First-run setup: master key, migrations, tenant, admin user, test API key", cmdInit},
 		{"doctor", "Check database, migrations, keys, clock and configuration", cmdDoctor},
 		{"healthcheck", "Probe /health/live (container HEALTHCHECK)", cmdHealthcheck},
-		{"sandbox", "Sandbox clock and scenario runner", cmdSandbox},
+		{"sandbox", "Start a local sandbox, move its clock, run failure scenarios", cmdSandbox},
 		{"listen", "Relay events from PayMesh to a local URL", cmdListen},
 		{"trigger", "Emit a test event (test environment)", cmdTrigger},
 		{"connection", "Manage provider connections through the API", cmdConnection},
@@ -97,6 +99,9 @@ func main() {
 }
 
 func run(args []string) int {
+	if len(args) > 1 && args[0] == "help" {
+		args = append(slices.Clone(args[1:]), "-h") // "paymesh help backup create" is "paymesh backup create -h"
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		usage(os.Stdout)
 		return 0
@@ -135,8 +140,8 @@ func run(args []string) int {
 }
 
 func cmdVersion(_ context.Context, args []string) error {
-	fs := flag.NewFlagSet("version", flag.ContinueOnError)
-	if err := parseFlags(fs, args); err != nil {
+	fs := newFlags("version", "")
+	if err := parseOnlyFlags(fs, args); err != nil {
 		return err
 	}
 	fmt.Printf("paymesh %s (commit %s, built %s, %s edition)\n", version, commit, date, editionName)
@@ -151,7 +156,10 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 	var pos []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
-			return err
+			if errors.Is(err, flag.ErrHelp) {
+				return err
+			}
+			return errUsage // fs has printed the problem and the usage
 		}
 		rest := fs.Args()
 		consumed := len(args) - len(rest)
@@ -166,6 +174,25 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 	}
 	// Leave fs.Args() holding exactly the positional arguments (flag values are kept).
 	return fs.Parse(append([]string{"--"}, pos...))
+}
+
+// parseOnlyFlags is parseFlags for a command without positional arguments: a stray word (a typo,
+// a forgotten flag name, an unquoted value with a space) is refused instead of ignored.
+func parseOnlyFlags(fs *flag.FlagSet, args []string) error {
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	return maxArgs(fs, 0)
+}
+
+// maxArgs refuses more than n positional arguments.
+func maxArgs(fs *flag.FlagSet, n int) error {
+	if fs.NArg() <= n {
+		return nil
+	}
+	fmt.Fprintf(fs.Output(), "unexpected argument %q\n", fs.Arg(n))
+	fs.Usage()
+	return errUsage
 }
 
 // newFlags returns a flag set whose usage line names the command.
@@ -186,7 +213,7 @@ func subcommand(ctx context.Context, group string, args []string, verbs map[stri
 	}
 	sort.Strings(names)
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintf(os.Stderr, "Usage: paymesh %s <%s> [flags]\n", group, strings.Join(names, "|"))
+		fmt.Fprintf(os.Stderr, "Usage: paymesh %s <%s> [flags]\nRun 'paymesh %s <subcommand> -h' for its arguments and flags.\n", group, strings.Join(names, "|"), group)
 		if len(args) == 0 {
 			return errUsage
 		}

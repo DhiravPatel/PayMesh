@@ -50,29 +50,45 @@ type claimed struct {
 
 func (c claimed) scope() db.Scope { return db.Scope{TenantID: c.TenantID, Environment: c.Environment} }
 
-// claimDeliveries claims up to n due deliveries with a lease (REQ-WHO-002). It honours each
-// endpoint's max_concurrency across replicas (the endpoint rows are locked while counting
-// in-flight deliveries) and orders per object on a best-effort basis: a delivery is not
-// claimed while another delivery of the same object to the same endpoint is in flight or
-// earlier in this batch, so a merchant usually sees an object's events in sequence. A failed
-// delivery waits for its retry and never blocks later events (07 §7.2.1: ordering is best
-// effort; sequence makes it checkable).
-func (s *Service) claimDeliveries(ctx context.Context, n int) ([]claimed, error) {
+// failingConcurrency is the number of parallel deliveries to an endpoint whose latest delivery
+// failed. Servers that hang keep every delivery for the full timeout; this way a few of them
+// cannot occupy the pump. The first success lifts it.
+const failingConcurrency = 2
+
+// claimDeliveries claims up to n due deliveries with a lease (REQ-WHO-002) and reports whether
+// more are due that have to wait for one in flight.
+//
+// Every endpoint with due deliveries gets its turn, so the backlog of one merchant does not
+// delay the others. It honours each endpoint's max_concurrency across replicas (the endpoint
+// rows are locked while counting in-flight deliveries) and orders per object on a best-effort
+// basis: a delivery is not claimed while another delivery of the same object to the same
+// endpoint is in flight or earlier in this batch, so a merchant usually sees an object's events
+// in sequence. A failed delivery waits for its retry and never blocks later events (07 §7.2.1:
+// ordering is best effort; sequence makes it checkable).
+func (s *Service) claimDeliveries(ctx context.Context, n int) (out []claimed, more bool, err error) {
 	if n <= 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	now := s.now()
-	var out []claimed
-	err := s.db.System(ctx, func(tx db.Tx) error {
-		out = out[:0]
-		rows, err := tx.Query(ctx, `SELECT d.id, d.tenant_id, d.environment, d.endpoint_id, d.event_id, coalesce(ev.object_id, ''), coalesce(ev.trace_context, '')
-			FROM webhook_deliveries d
-			JOIN webhook_endpoints e ON e.id = d.endpoint_id AND e.status = 'active'
+	err = s.db.System(ctx, func(tx db.Tx) error {
+		out, more = nil, false
+		// The endpoints with open deliveries, one index probe each, and the first due ones of
+		// each. The limit leaves room for deliveries that wait for another of their object.
+		rows, err := tx.Query(ctx, `WITH RECURSIVE open(endpoint_id) AS (
+				(SELECT endpoint_id FROM webhook_deliveries WHERE status IN ('pending','failed') ORDER BY endpoint_id LIMIT 1)
+				UNION ALL
+				SELECT (SELECT d.endpoint_id FROM webhook_deliveries d WHERE d.status IN ('pending','failed') AND d.endpoint_id > open.endpoint_id
+					ORDER BY d.endpoint_id LIMIT 1)
+				FROM open WHERE open.endpoint_id IS NOT NULL)
+			SELECT d.id, d.tenant_id, d.environment, d.endpoint_id, d.event_id, coalesce(ev.object_id, ''), coalesce(ev.trace_context, '')
+			FROM (SELECT q.*, row_number() OVER (PARTITION BY q.endpoint_id ORDER BY q.next_attempt_at, q.id) AS turn
+				FROM open JOIN webhook_endpoints e ON e.id = open.endpoint_id AND e.status = 'active'
+				CROSS JOIN LATERAL (SELECT id, tenant_id, environment, endpoint_id, event_id, next_attempt_at FROM webhook_deliveries
+					WHERE endpoint_id = e.id AND status IN ('pending','failed') AND next_attempt_at <= $1
+					  AND (claimed_until IS NULL OR claimed_until < $1)
+					ORDER BY next_attempt_at, id LIMIT $2) q) d
 			LEFT JOIN outbox_events ev ON ev.id = d.event_id
-			WHERE d.status IN ('pending','failed') AND d.next_attempt_at <= $1
-			  AND (d.claimed_until IS NULL OR d.claimed_until < $1)
-			ORDER BY d.next_attempt_at, d.id
-			LIMIT $2 FOR UPDATE OF d SKIP LOCKED`, now, n*4)
+			ORDER BY d.turn, d.next_attempt_at, d.id LIMIT $3`, now, 4*s.cfg.MaxEndpointConcurrency, 8*n)
 		if err != nil {
 			return err
 		}
@@ -95,7 +111,7 @@ func (s *Service) claimDeliveries(ctx context.Context, n int) ([]claimed, error)
 		}
 		slices.Sort(endpoints)
 		// Serialise claimers per endpoint (sorted to avoid lock-order deadlocks).
-		capRows, err := tx.Query(ctx, `SELECT id, max_concurrency FROM webhook_endpoints WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE`, endpoints)
+		capRows, err := tx.Query(ctx, `SELECT id, max_concurrency, failing_since IS NOT NULL FROM webhook_endpoints WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE`, endpoints)
 		if err != nil {
 			return err
 		}
@@ -103,11 +119,15 @@ func (s *Service) claimDeliveries(ctx context.Context, n int) ([]claimed, error)
 		for capRows.Next() {
 			var id string
 			var m int
-			if err := capRows.Scan(&id, &m); err != nil {
+			var failing bool
+			if err := capRows.Scan(&id, &m, &failing); err != nil {
 				capRows.Close()
 				return err
 			}
 			limit[id] = min(max(m, 1), s.cfg.MaxEndpointConcurrency)
+			if failing {
+				limit[id] = min(limit[id], failingConcurrency)
+			}
 		}
 		capRows.Close()
 		if err := capRows.Err(); err != nil {
@@ -136,38 +156,56 @@ func (s *Service) claimDeliveries(ctx context.Context, n int) ([]claimed, error)
 		if err := fl.Err(); err != nil {
 			return err
 		}
-		var chosen []int64
+		chosen := map[int64]claimed{}
+		var ids []int64
 		for _, c := range cands {
-			if len(chosen) >= n {
-				break
-			}
-			if inflight[c.EndpointID] >= limit[c.EndpointID] {
-				continue
-			}
 			key := c.EndpointID + "|" + c.ObjectID
-			if c.ObjectID != "" && busy[key] {
+			if len(ids) >= n || inflight[c.EndpointID] >= limit[c.EndpointID] || (c.ObjectID != "" && busy[key]) {
+				more = true
 				continue
 			}
 			inflight[c.EndpointID]++
 			if c.ObjectID != "" {
 				busy[key] = true
 			}
-			chosen = append(chosen, c.ID)
-			out = append(out, c)
+			chosen[c.ID] = c
+			ids = append(ids, c.ID)
 		}
-		if len(chosen) == 0 {
+		if len(ids) == 0 {
 			return nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE webhook_deliveries SET claimed_until = $2 WHERE id = ANY($1)`, chosen, now.Add(defaultLease))
-		return err
+		// The candidates were read before the endpoints were locked: another replica may have
+		// taken some. SKIP LOCKED, because record locks a delivery first and its endpoint second.
+		got, err := tx.Query(ctx, `UPDATE webhook_deliveries SET claimed_until = $2 WHERE id IN (
+				SELECT id FROM webhook_deliveries WHERE id = ANY($1) AND status IN ('pending','failed') AND next_attempt_at <= $3
+				  AND (claimed_until IS NULL OR claimed_until < $3) FOR UPDATE SKIP LOCKED) RETURNING id`, ids, now.Add(defaultLease), now)
+		if err != nil {
+			return err
+		}
+		mine := map[int64]bool{}
+		for got.Next() {
+			var id int64
+			if err := got.Scan(&id); err != nil {
+				got.Close()
+				return err
+			}
+			mine[id] = true
+		}
+		got.Close()
+		for _, id := range ids {
+			if mine[id] {
+				out = append(out, chosen[id])
+			}
+		}
+		return got.Err()
 	})
-	return out, err
+	return out, more, err
 }
 
 // DeliverDue claims one batch of due deliveries, attempts them concurrently and waits for
 // them. It returns the number attempted (tests and operators; the worker uses the pump).
 func (s *Service) DeliverDue(ctx context.Context) (int, error) {
-	batch, err := s.claimDeliveries(ctx, s.cfg.PumpConcurrency)
+	batch, _, err := s.claimDeliveries(ctx, s.cfg.PumpConcurrency)
 	if err != nil {
 		return 0, err
 	}
@@ -188,28 +226,35 @@ func (s *Service) DeliverDue(ctx context.Context) (int, error) {
 func (s *Service) runDeliveryPump(ctx context.Context) error {
 	deadline := time.Now().Add(s.pumpBudget)
 	sem := make(chan struct{}, s.cfg.PumpConcurrency)
+	done := make(chan struct{}, 1) // a delivery ended since the last claim
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for time.Now().Before(deadline) && ctx.Err() == nil && !s.stopping() {
-		if free := cap(sem) - len(sem); free > 0 {
-			batch, err := s.claimDeliveries(ctx, free)
-			if err != nil {
-				return err
-			}
-			for _, c := range batch {
-				sem <- struct{}{}
-				wg.Add(1)
-				go func(c claimed) {
-					defer wg.Done()
-					defer func() { <-sem }()
-					s.deliverClaimed(ctx, c)
-				}(c)
-			}
-			if len(batch) == free {
-				continue
-			}
+		batch, more, err := s.claimDeliveries(ctx, cap(sem)-len(sem))
+		if err != nil {
+			return err
 		}
-		if !s.pause(ctx, 500*time.Millisecond) {
+		for _, c := range batch {
+			sem <- struct{}{}
+			wg.Add(1)
+			go func(c claimed) {
+				defer wg.Done()
+				defer func() {
+					<-sem
+					select {
+					case done <- struct{}{}:
+					default:
+					}
+				}()
+				s.deliverClaimed(ctx, c)
+			}(c)
+		}
+		// Due deliveries that wait for a slot go out as soon as one is free.
+		var next chan struct{}
+		if more || len(sem) == cap(sem) {
+			next = done
+		}
+		if !s.pauseOr(ctx, 500*time.Millisecond, next) {
 			break
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/stamp"
 )
 
 func TestIsPublicAPIPath(t *testing.T) {
@@ -384,7 +385,7 @@ func TestActionViewUPI(t *testing.T) {
 	s := testService()
 	v := s.newView(nil, "", "live")
 	v.Amount = "₹500.00"
-	p := &payments.Object{ID: "pay_1", Status: "requires_customer_action", ExpiresAt: time.Date(2026, 1, 2, 10, 4, 0, 0, time.UTC),
+	p := &payments.Object{ID: "pay_1", Status: "requires_customer_action", ExpiresAt: stamp.At(time.Date(2026, 1, 2, 10, 4, 0, 0, time.UTC)),
 		NextAction: &sdk.NextAction{Type: sdk.NextActionUPIIntent, UPIIntent: &sdk.UPIIntentAction{
 			IntentURL:       "upi://pay?pa=merchant@bank&pn=Shop&am=500.00&cu=INR&tr=pay_1",
 			AppSpecificURLs: map[string]string{"phonepe": "phonepe://pay?pa=merchant@bank", "evil": "javascript:alert(1)"}}}}
@@ -428,7 +429,7 @@ func TestActionViewSandboxSimulator(t *testing.T) {
 		s := testService()
 		v := s.newView(nil, "", env)
 		v.Amount = "₹2,500.00"
-		p := &payments.Object{ID: "pay_1", Status: "requires_customer_action", ExpiresAt: time.Date(2026, 1, 2, 10, 4, 0, 0, time.UTC),
+		p := &payments.Object{ID: "pay_1", Status: "requires_customer_action", ExpiresAt: stamp.At(time.Date(2026, 1, 2, 10, 4, 0, 0, time.UTC)),
 			NextAction: &sdk.NextAction{Type: sdk.NextActionUPIIntent, UPIIntent: &sdk.UPIIntentAction{
 				IntentURL: "upi://pay?pa=merchant@sandbox&am=2500.00&cu=INR&tr=sbx_pay_0123456789abcdef", AppSpecificURLs: map[string]string{"sandbox": link}}}}
 		s.actionView(v, nil, p, env)
@@ -455,6 +456,38 @@ func TestActionViewSandboxSimulator(t *testing.T) {
 	} {
 		if got := sandboxSimulatorPath(bad); got != "" {
 			t.Errorf("sandboxSimulatorPath(%q) = %q, want empty", bad, got)
+		}
+	}
+}
+
+// TestActionViewSandboxQRSimulator: a QR has no app links, so the simulator page comes from the
+// sandbox's own UPI payload; without it a test QR payment could not be approved in a browser.
+func TestActionViewSandboxQRSimulator(t *testing.T) {
+	const sim = "/sandbox/upi/sbx_pay_0123456789abcdef"
+	const payload = "upi://pay?am=2500.00&cu=INR&pa=merchant%40sandbox&pn=PayMesh+Sandbox&tr=sbx_pay_0123456789abcdef"
+	page := func(env, qr string) string {
+		s := testService()
+		v := s.newView(nil, "", env)
+		v.Amount = "₹2,500.00"
+		p := &payments.Object{ID: "pay_1", Status: "requires_customer_action",
+			NextAction: &sdk.NextAction{Type: sdk.NextActionUPIQR, UPIQR: &sdk.UPIQRAction{QRPayload: qr}}}
+		s.actionView(v, nil, p, env)
+		w := httptest.NewRecorder()
+		s.renderPage(w, v)
+		return w.Body.String()
+	}
+	if body := page("test", payload); !strings.Contains(body, `href="`+sim+`"`) || !strings.Contains(body, "Open the sandbox simulator") {
+		t.Fatalf("test mode QR has no simulator link:\n%s", body)
+	}
+	if body := page("live", payload); strings.Contains(body, "/sandbox/") {
+		t.Fatalf("live mode shows the simulator:\n%s", body)
+	}
+	for _, other := range []string{
+		"upi://pay?pa=shop%40okbank&tr=sbx_pay_0123456789abcdef", "upi://pay?pa=merchant%40sandbox&tr=../../admin",
+		"https://pay?pa=merchant%40sandbox&tr=sbx_pay_0123456789abcdef", "",
+	} {
+		if got := sandboxQRSimulatorPath(other); got != "" {
+			t.Errorf("sandboxQRSimulatorPath(%q) = %q, want empty", other, got)
 		}
 	}
 }
