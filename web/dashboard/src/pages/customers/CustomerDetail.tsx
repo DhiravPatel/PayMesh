@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { customers, mandates, payments } from '../../api/endpoints';
+import { customers, mandates, payments, subscriptions } from '../../api/endpoints';
 import type { PaymentMethodToken } from '../../api/types';
 import { Badge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
@@ -14,6 +14,7 @@ import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { useConnections } from '../../lib/queries';
 import { CreateMandate } from '../mandates/CreateMandate';
+import { CreateSubscription } from '../subscriptions/CreateSubscription';
 
 export function maskedMethod(m: PaymentMethodToken): string {
   if (m.card) {
@@ -32,6 +33,8 @@ export default function CustomerDetail() {
   const canMandate = useCan('mandates:manage');
   const q = useQuery({ queryKey: ['customers', 'detail', id], queryFn: () => customers.get(id) });
   const methods = useQuery({ queryKey: ['customers', 'methods', id], queryFn: () => customers.paymentMethods(id), enabled: q.isSuccess });
+  const [subscribing, setSubscribing] = useState(false);
+  const subs = useQuery({ queryKey: ['subscriptions', 'by-customer', id], queryFn: () => subscriptions.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
   const mds = useQuery({ queryKey: ['mandates', 'by-customer', id], queryFn: () => mandates.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
   const pays = useQuery({ queryKey: ['payments', 'by-customer', id], queryFn: () => payments.list({ customer_id: id, limit: 10 }), enabled: q.isSuccess });
   const remove = useApiMutation({
@@ -93,6 +96,34 @@ export default function CustomerDetail() {
       </Section>
 
       <Section
+        title="Subscriptions"
+        id="customer-subscriptions"
+        actions={
+          canMandate &&
+          !c.anonymised && (
+            <Button size="sm" onClick={() => setSubscribing(true)}>
+              Create subscription
+            </Button>
+          )
+        }
+      >
+        <QueryState query={subs} isEmpty={(subs.data?.data.length ?? 0) === 0} empty={<EmptyState title="No subscriptions" />}>
+          <Table
+            caption="Subscriptions"
+            captionHidden
+            rows={subs.data?.data ?? []}
+            rowKey={(s) => s.id}
+            columns={[
+              { header: 'Plan', cell: (s) => <Link to={`/subscriptions/${s.id}`}>{s.plan_name}</Link> },
+              { header: 'Status', cell: (s) => <StatusBadge status={s.status} /> },
+              { header: 'Amount', align: 'right', cell: (s) => <Money amount={s.amount} currency={s.currency} /> },
+              { header: 'Next billing', cell: (s) => formatDateTime(s.next_billing_at) },
+            ]}
+          />
+        </QueryState>
+      </Section>
+
+      <Section
         title="Mandates"
         id="customer-mandates"
         actions={
@@ -137,6 +168,7 @@ export default function CustomerDetail() {
         </QueryState>
       </Section>
 
+      <CreateSubscription open={subscribing} onClose={() => setSubscribing(false)} customerId={id} />
       <CreateMandate open={creating} onClose={() => setCreating(false)} customerId={id} />
       <ConfirmDialog
         open={removing !== null}

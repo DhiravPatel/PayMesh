@@ -7,16 +7,10 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { SelectField, TextField } from '../../components/Field';
 import { localInputToIso } from '../../lib/format';
+import { MANDATE_METHODS } from '../../lib/mandateMethods';
 import { parseMajorToMinor } from '../../lib/money';
 import { CURRENCIES, useTenant } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
-
-/** The methods providers offer recurring payments for, and the one currency some of them take. */
-const METHODS: Record<string, { label: string; method: MandateInput['method']; currency?: string }> = {
-  upi: { label: 'UPI AutoPay', method: { type: 'upi' }, currency: 'INR' },
-  card: { label: 'Card', method: { type: 'card' } },
-  sepa_debit: { label: 'SEPA direct debit', method: { type: 'international_apm', apm: { type: 'sepa_debit' } }, currency: 'EUR' },
-};
 
 const FREQUENCIES = [
   { value: 'weekly', label: 'Every week' },
@@ -34,7 +28,7 @@ export function CreateMandate({ open, onClose, customerId }: { open: boolean; on
   const [f, setF] = useState(EMPTY);
   const set = (key: keyof typeof EMPTY) => (e: { target: { value: string } }) => setF({ ...f, [key]: e.target.value });
 
-  const choice = METHODS[f.method]!;
+  const choice = MANDATE_METHODS[f.method]!;
   const base = tenant.data?.default_currency ?? 'INR';
   const currency = choice.currency ?? (f.currency || base);
   const amount = parseMajorToMinor(f.amount, currency);
@@ -74,7 +68,7 @@ export function CreateMandate({ open, onClose, customerId }: { open: boolean; on
         {!customerId && (
           <TextField label="Customer ID" hint="From the Customers page, e.g. cus_01J…" value={f.customer} onChange={set('customer')} error={customerError} required autoFocus />
         )}
-        <SelectField label="Method" value={f.method} onChange={set('method')} options={Object.entries(METHODS).map(([value, m]) => ({ value, label: m.label }))} />
+        <SelectField label="Method" value={f.method} onChange={set('method')} options={Object.entries(MANDATE_METHODS).map(([value, m]) => ({ value, label: m.label }))} />
         <SelectField
           label="Amount of each debit"
           value={f.rule}

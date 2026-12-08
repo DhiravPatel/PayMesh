@@ -1594,3 +1594,20 @@ Migration 0027. Adapter contract 2.6: see its changelog in `adapters/sdk/contrac
   a payment after 15 minutes has failed. The INR 1 of the approval is an adjustment in reconciliation.
 - **Cashfree** mandates are `ON_DEMAND` plans, so its own schedule never charges the customer.
 - **Stripe** cannot debit Indian cards this way, so it is not offered for INR.
+
+### 10.25 Subscriptions
+
+Migration 0028, package `internal/subscriptions`.
+
+- **Subscriptions sit on top of mandates.** The payment engine does not know them; it calls `DebitHook` and
+  `MandateHook` in the transaction that changes a payment or mandate.
+- **One debit for each attempt.** The row in `subscription_debits` is written before the request, with the
+  order ID `{charge_id}-{attempt}`. That ID is used once (`OrderOnce`) even if the tenant allows
+  repeated order IDs. After a crash the same row is sent again and finds the first payment.
+- **Unknown results are never repeated** (`outcome_uncertain`). The charge is `unpaid` until the result
+  arrives or the merchant decides.
+- **The sweep runs every 15 seconds** and queues one job for each subscription that is due. The job locks the
+  subscription, so concurrent workers send one debit.
+- **UPI bank cycles** (`bank_cycles`): one successful debit in each calendar cycle and none on its last day,
+  from Razorpay's documentation [Unverified with a real account].
+- **No scope of its own.** A key that can debit mandates can bill subscriptions.

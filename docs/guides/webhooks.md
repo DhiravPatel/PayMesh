@@ -397,6 +397,11 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `refund.failed` | Rejected | refund |
 | `refund.reversed` | Succeeded refund later reversed by provider | refund |
 | `mandate.requires_action`, `mandate.active`, `mandate.paused`, `mandate.revoked`, `mandate.expired`, `mandate.failed` | Mandate lifecycle | mandate |
+| `subscription.created`, `subscription.active`, `subscription.past_due`, `subscription.unpaid`, `subscription.paused`, `subscription.cancelled`, `subscription.completed` | [Subscription](subscriptions.md) created, or its status changed | subscription |
+| `subscription.updated` | Its plan, number of periods, metadata or planned cancellation changed | subscription |
+| `subscription_charge.paid` | A period was paid: give access until `period_end` | subscription_charge |
+| `subscription_charge.failed` | A debit failed. `next_attempt_at` is set if it is tried again | subscription_charge |
+| `subscription_charge.duplicate_payment` | A period was paid twice: refund `duplicate_payment_id` | subscription_charge |
 | `dispute.created`, `dispute.updated`, `dispute.closed` | Dispute lifecycle | dispute |
 | `dispute.evidence_due_soon` | Evidence is due in 7, 3 or 1 days (`data.days_remaining`) and none was submitted | dispute |
 | `checkout_session.completed`, `checkout_session.expired` | Session lifecycle | checkout_session |

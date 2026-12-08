@@ -1,0 +1,100 @@
+package io.paymesh.model;
+
+/** One billed period of a subscription. */
+public class SubscriptionCharge extends ApiResource {
+  private String id;
+  private String object;
+  private String subscriptionId;
+  private String planId;
+  private Integer cycle;
+  private String periodStart;
+  private String periodEnd;
+  private Long amount;
+  private String currency;
+  private String status;
+  private Integer attempts;
+  private String nextAttemptAt;
+  private String paymentId;
+  private String duplicatePaymentId;
+  private String failureCode;
+  private String failureMessage;
+  private String paidAt;
+  private boolean livemode;
+  private String createdAt;
+
+  public String getId() {
+    return id;
+  }
+
+  public String getObject() {
+    return object;
+  }
+
+  public String getSubscriptionId() {
+    return subscriptionId;
+  }
+
+  public String getPlanId() {
+    return planId;
+  }
+
+  public Integer getCycle() {
+    return cycle;
+  }
+
+  public String getPeriodStart() {
+    return periodStart;
+  }
+
+  public String getPeriodEnd() {
+    return periodEnd;
+  }
+
+  public Long getAmount() {
+    return amount;
+  }
+
+  public String getCurrency() {
+    return currency;
+  }
+
+  public String getStatus() {
+    return status;
+  }
+
+  public Integer getAttempts() {
+    return attempts;
+  }
+
+  public String getNextAttemptAt() {
+    return nextAttemptAt;
+  }
+
+  public String getPaymentId() {
+    return paymentId;
+  }
+
+  public String getDuplicatePaymentId() {
+    return duplicatePaymentId;
+  }
+
+  public String getFailureCode() {
+    return failureCode;
+  }
+
+  public String getFailureMessage() {
+    return failureMessage;
+  }
+
+  public String getPaidAt() {
+    return paidAt;
+  }
+
+  public boolean isLivemode() {
+    return livemode;
+  }
+
+  public String getCreatedAt() {
+    return createdAt;
+  }
+}

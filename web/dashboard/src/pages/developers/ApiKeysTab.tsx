@@ -110,8 +110,12 @@ export function ApiKeysTab() {
             { header: 'Type', cell: (k) => humanize(k.kind) },
             {
               header: 'Status',
-              cell: (k) =>
-                k.revoked_at ? <StatusBadge status="revoked" /> : k.expires_at && new Date(k.expires_at) < new Date() ? <StatusBadge status="expired" /> : <StatusBadge status="active" />,
+              cell: (k) => (
+                <>
+                  <StatusBadge status={k.status} />
+                  {k.status === 'expiring' && <div className="muted">Works until {formatDateTime(k.revoked_at)}</div>}
+                </>
+              ),
             },
             { header: 'Scopes', cell: (k) => (k.kind === 'restricted' ? k.scopes.join(', ') : k.kind === 'secret' ? 'Full access' : 'Checkout only'), priority: 'low' },
             { header: 'IP allowlist', cell: (k) => (k.ip_allowlist.length ? k.ip_allowlist.join(', ') : 'Any'), priority: 'low' },
@@ -125,11 +129,13 @@ export function ApiKeysTab() {
             {
               header: <span className="sr-only">Actions</span>,
               cell: (k) =>
-                canManage && !k.revoked_at ? (
+                canManage && (k.status === 'active' || k.status === 'expiring') ? (
                   <span className="btn-group">
-                    <Button size="sm" onClick={() => setRolling(k)}>
-                      Roll
-                    </Button>
+                    {k.status === 'active' && (
+                      <Button size="sm" onClick={() => setRolling(k)}>
+                        Roll
+                      </Button>
+                    )}
                     <Button size="sm" variant="danger" onClick={() => setRevoking(k)}>
                       Revoke
                     </Button>

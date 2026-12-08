@@ -185,6 +185,14 @@ The release with migration 0022 changes the provider adapters. Check each provid
 - **A mandate the customer paused** can no longer be resumed by you.
 - **Mandates are looked up at the provider once a day.**
 
+## Changes with migration 0028
+
+- **[Subscriptions](subscriptions.md)** are new: plans, automatic billing and retries. Nothing changes for
+  mandates you debit yourself. The migration only adds tables.
+- **Keys with `mandates:write`** can now create subscriptions too.
+- **New webhook events** start with `subscription.` and `subscription_charge.`. Endpoints that receive all
+  events get them as soon as you use subscriptions.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

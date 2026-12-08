@@ -52,6 +52,8 @@ final class Client
     public readonly Service\RefundService $refunds;
     public readonly Service\CustomerService $customers;
     public readonly Service\MandateService $mandates;
+    public readonly Service\PlanService $plans;
+    public readonly Service\SubscriptionService $subscriptions;
     public readonly Service\DisputeService $disputes;
     public readonly Service\EventService $events;
     public readonly Service\PaymentLinkService $paymentLinks;
@@ -110,6 +112,8 @@ final class Client
         $this->refunds = new Service\RefundService($this->requestor);
         $this->customers = new Service\CustomerService($this->requestor);
         $this->mandates = new Service\MandateService($this->requestor);
+        $this->plans = new Service\PlanService($this->requestor);
+        $this->subscriptions = new Service\SubscriptionService($this->requestor);
         $this->disputes = new Service\DisputeService($this->requestor);
         $this->events = new Service\EventService($this->requestor);
         $this->paymentLinks = new Service\PaymentLinkService($this->requestor);

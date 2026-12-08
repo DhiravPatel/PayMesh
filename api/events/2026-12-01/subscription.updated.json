@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/subscription.updated.json",
+  "title": "subscription.updated",
+  "description": "Subscription changed. Envelope per spec 07 §7.2.1; `data.object` is a Subscription rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "subscription.updated"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Subscription"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Amount": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
+      "minimum": 1,
+      "maximum": 1000000000000000,
+      "examples": [
+        250000
+      ]
+    },
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "Metadata": {
+      "type": "object",
+      "description": "Merchant key/value data. ≤ 50 keys, string values ≤ 500 characters, ≤ 8 KiB total. Values that look like card numbers (Luhn-valid 13–19 digits) are rejected (REQ-PCI-001).",
+      "maxProperties": 50,
+      "propertyNames": {
+        "maxLength": 40
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "Subscription": {
+      "type": "object",
+      "description": "A customer who is debited for a plan on a schedule.",
+      "required": [
+        "id",
+        "object",
+        "customer_id",
+        "plan_id",
+        "plan_name",
+        "mandate_id",
+        "status",
+        "amount",
+        "currency",
+        "frequency",
+        "trial_days",
+        "cycles",
+        "cancel_at_period_end",
+        "notify_customer",
+        "metadata",
+        "livemode",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^sub_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "subscription"
+        },
+        "customer_id": {
+          "type": "string",
+          "pattern": "^cus_[0-9A-Za-z]+$"
+        },
+        "plan_id": {
+          "type": "string",
+          "pattern": "^plan_[0-9A-Za-z]+$"
+        },
+        "plan_name": {
+          "type": "string"
+        },
+        "mandate_id": {
+          "type": "string",
+          "pattern": "^mdt_[0-9A-Za-z]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "incomplete",
+            "active",
+            "past_due",
+            "unpaid",
+            "paused",
+            "cancelled",
+            "completed"
+          ],
+          "description": "`incomplete`: the customer has not approved the mandate. `past_due`: a debit failed and is tried again.\n`unpaid`: every try failed; billing is stopped until you retry or void the unpaid charge.\n`completed`: all `total_cycles` are settled."
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "frequency": {
+          "type": "string",
+          "enum": [
+            "weekly",
+            "monthly",
+            "quarterly",
+            "half_yearly",
+            "yearly"
+          ]
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The first billing date you asked for."
+        },
+        "trial_days": {
+          "type": "integer"
+        },
+        "current_period_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "current_period_end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "next_billing_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the next period is billed. UPI and Indian card debits reach the bank about a day later."
+        },
+        "total_cycles": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1200,
+          "description": "Periods to bill. Absent: until cancelled."
+        },
+        "cycles": {
+          "type": "integer",
+          "description": "Periods billed so far."
+        },
+        "cancel_at_period_end": {
+          "type": "boolean"
+        },
+        "cancelled_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cancellation_reason": {
+          "type": "string",
+          "description": "Your reason, or `requested_by_merchant`, `mandate_revoked`, `mandate_expired`, `mandate_failed`, `not_approved`, `customer_deleted`."
+        },
+        "pause_reason": {
+          "type": "string",
+          "enum": [
+            "merchant",
+            "mandate"
+          ],
+          "description": "`mandate`: the mandate is paused, usually by the customer in their app. Billing resumes with it."
+        },
+        "notify_customer": {
+          "type": "boolean"
+        },
+        "checkout_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Page where the customer approves the mandate. Returned for one subscription, while it is `incomplete`."
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "livemode": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

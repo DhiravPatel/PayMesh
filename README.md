@@ -178,6 +178,7 @@ bin/paymesh sandbox start                   # sets up the database, prints the k
   [cards and 3DS](docs/guides/cards-3ds.md) ·
   [saved methods](docs/guides/saved-methods.md) ·
   [recurring payments](docs/guides/recurring-payments.md) ·
+  [subscriptions](docs/guides/subscriptions.md) ·
   [refunds](docs/guides/refunds.md) ·
   [payouts](docs/guides/payouts.md) ·
   [disputes](docs/guides/disputes.md) ·

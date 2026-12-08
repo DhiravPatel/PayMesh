@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/db"
 )
 
@@ -253,4 +254,46 @@ func (m *Mailer) PaymentLink(ctx context.Context, tx db.Tx, in PaymentLink) erro
 	}
 	b.WriteString("If you do not recognise this request, do not pay it and contact the sender.\n")
 	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "payment_link", Subject: tenant + " sent you a payment request", Text: b.String()})
+}
+
+// Subscription asks a customer to approve a subscription, or tells them that a payment failed.
+type Subscription struct {
+	To        string
+	Tenant    string
+	Plan      string
+	Amount    int64
+	Currency  string
+	Frequency string
+	Timezone  string
+	URL       string     // approval page
+	Failed    bool       // a payment failed
+	RetryAt   *time.Time // when it is tried again; nil: it is not
+}
+
+// Subscription queues the message.
+func (m *Mailer) Subscription(ctx context.Context, tx db.Tx, in Subscription) error {
+	tenant, plan := cleanLine(in.Tenant, 100), cleanLine(in.Plan, 100)
+	amount, err := sdk.FormatDecimal(in.Amount, in.Currency)
+	if err != nil {
+		return err
+	}
+	amount = in.Currency + " " + amount
+	msg := Message{To: in.To, Kind: "subscription", Subject: tenant + " asks you to approve your subscription"}
+	if !in.Failed {
+		every := map[string]string{"weekly": "week", "monthly": "month", "quarterly": "3 months", "half_yearly": "6 months", "yearly": "year"}[in.Frequency]
+		msg.Text = fmt.Sprintf("Hello,\n\n%s asks you to approve automatic payments of %s every %s for: %s.\n\nApprove securely:\n%s\n\n"+
+			"If you do not recognise this request, do not approve it and contact the sender.\n", tenant, amount, every, plan, in.URL)
+		return m.Enqueue(ctx, tx, msg)
+	}
+	msg.Subject = "Your payment to " + tenant + " did not go through"
+	next := "It will not be tried again automatically. Please contact " + tenant + " to pay."
+	if in.RetryAt != nil {
+		loc, err := time.LoadLocation(in.Timezone)
+		if err != nil {
+			loc = time.UTC
+		}
+		next = "It will be tried again on " + in.RetryAt.In(loc).Format("2 January 2006") + ". Please make sure your account or card has enough money."
+	}
+	msg.Text = fmt.Sprintf("Hello,\n\nthe automatic payment of %s to %s for %s did not go through.\n\n%s\n", amount, tenant, plan, next)
+	return m.Enqueue(ctx, tx, msg)
 }

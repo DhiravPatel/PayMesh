@@ -41,8 +41,9 @@ updated with every release.
   defence reason for each dispute and cannot report a dispute's status. PayU and PhonePe disputes are
   not shown: PayU's dispute webhooks carry no signature, and PhonePe documents none.
 - **[Recurring payments](../guides/recurring-payments.md) work with Razorpay, Cashfree, Stripe and the
-  sandbox only**, and are untested with real accounts. There is no subscription billing: your server
-  starts every debit. PayMesh cannot pause a mandate at the provider.
+  sandbox only**, and are untested with real accounts. PayMesh cannot pause a mandate at the provider.
+- **[Subscriptions](../guides/subscriptions.md#not-possible-yet) have no daily plans, proration, coupons,
+  taxes or invoices**, and cannot take the first payment together with the approval.
 - **Razorpay hides UPI mandates from accounts without `save_vpa`.** PayMesh then takes a paid approval as
   active after 30 minutes, and does not notice a lost cancellation webhook.
 - **Cashfree's INR 1 approval payments** can show up in reconciliation as missing in PayMesh. The

@@ -14,17 +14,17 @@ export function Badge({ tone = 'neutral', children, title }: { tone?: Tone; chil
 
 const STATUS_TONES: Record<string, Tone> = {
   // success
-  succeeded: 'success', active: 'success', completed: 'success', complete: 'success', matched: 'success',
+  succeeded: 'success', paid: 'success', active: 'success', completed: 'success', complete: 'success', matched: 'success',
   passed: 'success', closed: 'success', won: 'success', valid: 'success', production_verified: 'success', forced_closed: 'success',
   // danger
   failed: 'danger', dead: 'danger', open: 'danger', forced_open: 'danger', lost: 'danger', revoked: 'danger',
-  disabled: 'danger', invalid: 'danger', block: 'danger', deprecated: 'danger',
+  unpaid: 'danger', disabled: 'danger', invalid: 'danger', block: 'danger', deprecated: 'danger',
   // warning
   requires_review: 'warning', requires_customer_action: 'warning', processing: 'warning', unknown: 'warning',
-  pending: 'warning', half_open: 'warning', degraded: 'warning', needs_response: 'warning', paused: 'warning',
+  past_due: 'warning', retrying: 'warning', incomplete: 'warning', pending: 'warning', half_open: 'warning', degraded: 'warning', needs_response: 'warning', paused: 'warning',
   warning_needs_response: 'warning', running: 'warning', queued: 'warning', review: 'warning',
   disabled_for_new_payments: 'warning', experimental: 'warning', pending_confirmation: 'warning',
-  request_sent: 'warning', requires_action: 'warning', expired: 'neutral', cancelled: 'neutral',
+  request_sent: 'warning', requires_action: 'warning', expiring: 'warning', expired: 'neutral', cancelled: 'neutral', void: 'neutral',
   // info
   authorized: 'info', created: 'info', under_review: 'info', initialized: 'info', sandbox_verified: 'info',
   test_account_verified: 'info', allow: 'success', accepted: 'neutral', planned: 'neutral', warning_closed: 'neutral',

@@ -342,6 +342,11 @@ func (e *Engine) eraseMandates(ctx context.Context, tx db.Tx, s db.Scope, custom
 	if err := rows.Err(); err != nil || len(mandates) == 0 {
 		return err
 	}
+	// The customer's subscriptions are cancelled by their next run, which is now.
+	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET next_run_at=$4 WHERE tenant_id=$1 AND environment=$2 AND customer_id=$3
+		AND status NOT IN ('cancelled','completed')`, s.TenantID, s.Environment, customerID, e.now()); err != nil {
+		return err
+	}
 	n, err := e.Customers.ScrubStoredResponses(ctx, tx, s, mandates)
 	sum.StoredResponses += n
 	if err != nil {

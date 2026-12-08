@@ -30,15 +30,17 @@ const (
 
 // Client is a PayMesh API client. It is safe for concurrent use.
 type Client struct {
-	Payments     *PaymentsService
-	Checkout     *CheckoutService
-	Refunds      *RefundsService
-	Customers    *CustomersService
-	PaymentLinks *PaymentLinksService
-	Mandates     *MandatesService
-	Disputes     *DisputesService
-	Events       *EventsService
-	Admin        *AdminService
+	Payments      *PaymentsService
+	Checkout      *CheckoutService
+	Refunds       *RefundsService
+	Customers     *CustomersService
+	PaymentLinks  *PaymentLinksService
+	Mandates      *MandatesService
+	Plans         *PlansService
+	Subscriptions *SubscriptionsService
+	Disputes      *DisputesService
+	Events        *EventsService
+	Admin         *AdminService
 
 	apiKey string
 	cfg    clientConfig
@@ -77,6 +79,8 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 	c.Customers = &CustomersService{c}
 	c.PaymentLinks = &PaymentLinksService{c}
 	c.Mandates = &MandatesService{c}
+	c.Plans = &PlansService{c}
+	c.Subscriptions = &SubscriptionsService{c}
 	c.Disputes = &DisputesService{c}
 	c.Events = &EventsService{c}
 	c.Admin = newAdminService(c)

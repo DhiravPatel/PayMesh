@@ -140,6 +140,72 @@
       "schema": "mandate.failed.json"
     },
     {
+      "type": "subscription.created",
+      "object": "Subscription",
+      "when": "Subscription created",
+      "schema": "subscription.created.json"
+    },
+    {
+      "type": "subscription.active",
+      "object": "Subscription",
+      "when": "Subscription active",
+      "schema": "subscription.active.json"
+    },
+    {
+      "type": "subscription.past_due",
+      "object": "Subscription",
+      "when": "A debit failed and is tried again",
+      "schema": "subscription.past_due.json"
+    },
+    {
+      "type": "subscription.unpaid",
+      "object": "Subscription",
+      "when": "Every try failed; billing stopped",
+      "schema": "subscription.unpaid.json"
+    },
+    {
+      "type": "subscription.paused",
+      "object": "Subscription",
+      "when": "Subscription paused",
+      "schema": "subscription.paused.json"
+    },
+    {
+      "type": "subscription.cancelled",
+      "object": "Subscription",
+      "when": "Subscription cancelled",
+      "schema": "subscription.cancelled.json"
+    },
+    {
+      "type": "subscription.completed",
+      "object": "Subscription",
+      "when": "All cycles are settled",
+      "schema": "subscription.completed.json"
+    },
+    {
+      "type": "subscription.updated",
+      "object": "Subscription",
+      "when": "Subscription changed",
+      "schema": "subscription.updated.json"
+    },
+    {
+      "type": "subscription_charge.paid",
+      "object": "SubscriptionCharge",
+      "when": "Charge paid",
+      "schema": "subscription_charge.paid.json"
+    },
+    {
+      "type": "subscription_charge.failed",
+      "object": "SubscriptionCharge",
+      "when": "Debit of a charge failed",
+      "schema": "subscription_charge.failed.json"
+    },
+    {
+      "type": "subscription_charge.duplicate_payment",
+      "object": "SubscriptionCharge",
+      "when": "A second debit took money for a paid charge",
+      "schema": "subscription_charge.duplicate_payment.json"
+    },
+    {
       "type": "dispute.created",
       "object": "Dispute",
       "when": "Dispute opened",

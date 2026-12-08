@@ -69,6 +69,7 @@ type CreateParams struct {
 	MandateID         string // mandate execution
 	MandateConnection string
 	DebitAt           time.Time // mandate execution: scheduled debit
+	OrderOnce         bool      // refuse a used order_id even when the tenant allows reuse
 	ExpiresAt         time.Time // mandate execution: overrides ExpiresIn and the default
 	ActorID           string
 }
@@ -418,7 +419,7 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 		if err := e.sealDetails(ctx, tx, pay, d); err != nil {
 			return err
 		}
-		if t.Settings.OrderIDUniqueOn() {
+		if p.OrderOnce || t.Settings.OrderIDUniqueOn() {
 			// ON CONFLICT keeps the transaction usable, so the existing payment can be named
 			// (a unique violation would abort it and the lookup would silently fail).
 			tag, err := tx.Exec(ctx, `INSERT INTO payment_order_ids (tenant_id, environment, order_id, payment_id) VALUES ($1,$2,$3,$4)

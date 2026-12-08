@@ -710,3 +710,83 @@ type AmountRange struct {
 	Lt  *int64 `query:"lt"`
 	Lte *int64 `query:"lte"`
 }
+
+// ---- subscriptions ----
+
+// Plan: what a subscription costs and how often it is billed.
+type Plan struct {
+	ID          string            `json:"id"`
+	Object      string            `json:"object"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Amount      int64             `json:"amount"`
+	Currency    string            `json:"currency"`
+	Frequency   string            `json:"frequency"`
+	TrialDays   int               `json:"trial_days"`
+	Active      bool              `json:"active"`
+	Metadata    map[string]string `json:"metadata"`
+	Livemode    bool              `json:"livemode"`
+	CreatedAt   time.Time         `json:"created_at"`
+}
+
+// Subscription: a customer who is billed for a plan on a schedule.
+type Subscription struct {
+	ID                 string            `json:"id"`
+	Object             string            `json:"object"`
+	CustomerID         string            `json:"customer_id"`
+	PlanID             string            `json:"plan_id"`
+	PlanName           string            `json:"plan_name"`
+	MandateID          string            `json:"mandate_id"`
+	Status             string            `json:"status"`
+	Amount             int64             `json:"amount"`
+	Currency           string            `json:"currency"`
+	Frequency          string            `json:"frequency"`
+	StartAt            *time.Time        `json:"start_at,omitempty"`
+	TrialDays          int               `json:"trial_days"`
+	CurrentPeriodStart *time.Time        `json:"current_period_start,omitempty"`
+	CurrentPeriodEnd   *time.Time        `json:"current_period_end,omitempty"`
+	NextBillingAt      *time.Time        `json:"next_billing_at,omitempty"`
+	TotalCycles        *int              `json:"total_cycles,omitempty"`
+	Cycles             int               `json:"cycles"`
+	CancelAtPeriodEnd  bool              `json:"cancel_at_period_end"`
+	CancelledAt        *time.Time        `json:"cancelled_at,omitempty"`
+	CancellationReason string            `json:"cancellation_reason,omitempty"`
+	PauseReason        string            `json:"pause_reason,omitempty"`
+	NotifyCustomer     bool              `json:"notify_customer"`
+	CheckoutURL        string            `json:"checkout_url,omitempty"`
+	Metadata           map[string]string `json:"metadata"`
+	Livemode           bool              `json:"livemode"`
+	CreatedAt          time.Time         `json:"created_at"`
+	UpdatedAt          time.Time         `json:"updated_at"`
+}
+
+// SubscriptionCharge: one billed period of a subscription.
+type SubscriptionCharge struct {
+	ID                 string     `json:"id"`
+	Object             string     `json:"object"`
+	SubscriptionID     string     `json:"subscription_id"`
+	PlanID             string     `json:"plan_id"`
+	Cycle              int        `json:"cycle"`
+	PeriodStart        time.Time  `json:"period_start"`
+	PeriodEnd          time.Time  `json:"period_end"`
+	Amount             int64      `json:"amount"`
+	Currency           string     `json:"currency"`
+	Status             string     `json:"status"`
+	Attempts           int        `json:"attempts"`
+	NextAttemptAt      *time.Time `json:"next_attempt_at,omitempty"`
+	PaymentID          string     `json:"payment_id,omitempty"`
+	DuplicatePaymentID string     `json:"duplicate_payment_id,omitempty"`
+	FailureCode        string     `json:"failure_code,omitempty"`
+	FailureMessage     string     `json:"failure_message,omitempty"`
+	PaidAt             *time.Time `json:"paid_at,omitempty"`
+	Livemode           bool       `json:"livemode"`
+	CreatedAt          time.Time  `json:"created_at"`
+}
+
+// Subscription decodes data.object as a Subscription.
+func (d EventData) Subscription() (*Subscription, error) { return decodeAs[Subscription](d.Object) }
+
+// SubscriptionCharge decodes data.object as a SubscriptionCharge.
+func (d EventData) SubscriptionCharge() (*SubscriptionCharge, error) {
+	return decodeAs[SubscriptionCharge](d.Object)
+}

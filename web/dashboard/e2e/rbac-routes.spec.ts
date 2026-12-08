@@ -39,6 +39,9 @@ const PREFIXES: [string, string, string][] = [
   ['/v1/payments/', 'id', 'pay_'],
   ['/v1/refunds/', 'id', 'rfd_'],
   ['/v1/mandates/', 'id', 'mdt_'],
+  ['/v1/plans/', 'id', 'plan_'],
+  ['/v1/subscriptions/', 'id', 'sub_'],
+  ['/v1/subscriptions/', 'charge_id', 'sch_'],
   ['/v1/disputes/', 'id', 'dsp_'],
   ['/v1/events/', 'id', 'evt_'],
 ];

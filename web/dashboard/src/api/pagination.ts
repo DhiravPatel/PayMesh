@@ -11,7 +11,7 @@ import type { ListResponse } from './types';
 export function useCursorList<T>(
   key: readonly unknown[],
   fetchPage: (cursor: { limit: number; starting_after?: string }) => Promise<ListResponse<T>>,
-  opts: { limit?: number; enabled?: boolean } = {},
+  opts: { limit?: number; enabled?: boolean; refetchInterval?: number | false } = {},
 ) {
   const limit = opts.limit ?? 20;
   const filterKey = JSON.stringify(key);
@@ -26,6 +26,7 @@ export function useCursorList<T>(
     queryFn: () => fetchPage({ limit, starting_after: cursor }),
     placeholderData: keepPreviousData,
     enabled: opts.enabled ?? true,
+    refetchInterval: opts.refetchInterval,
   });
 
   const next = useCallback(() => {

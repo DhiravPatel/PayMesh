@@ -181,6 +181,38 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "POST", "/v1/mandates/"+m+"/resume", "")
 	a.call(200, "POST", "/v1/mandates/"+m+"/revoke", "")
 
+	// Plans and subscriptions.
+	plan := str(a.call(201, "POST", "/v1/plans", `{"name":"Gold","description":"d","amount":5000,"currency":"INR","frequency":"monthly","trial_days":0,"metadata":{"k":"v"}}`), "id")
+	failing := str(a.call(201, "POST", "/v1/plans", `{"name":"Declined","amount":5002,"currency":"INR","frequency":"monthly"}`), "id") // the bank declines ...02
+	a.call(200, "GET", "/v1/plans?limit=1&active=true", "")
+	a.call(200, "PATCH", "/v1/plans/"+plan, `{"name":"Gold","description":"e","active":true,"metadata":{}}`)
+	a.call(200, "GET", "/v1/plans/"+plan, "")
+	subscription := str(a.call(201, "POST", "/v1/subscriptions", `{"customer_id":"`+cus+`","plan_id":"`+plan+`","method":{"type":"upi"},"max_amount":9000,
+		"connection_id":"`+conn+`","return_url":"https://shop.example/m","total_cycles":12,"notify_customer":true,"metadata":{"k":"v"}}`), "id")
+	if err := d.System(ctx, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM sandbox_objects WHERE kind='mandate' ORDER BY created_at DESC LIMIT 1`).Scan(&sim)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.sbx.SimAct(ctx, sim, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.eng.InquireMandate(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, str(a.call(200, "GET", "/v1/subscriptions/"+subscription, ""), "mandate_id")); err != nil {
+		t.Fatal(err)
+	}
+	a.call(200, "PATCH", "/v1/subscriptions/"+subscription, `{"plan_id":"`+failing+`","total_cycles":24,"metadata":{"k":"w"}}`)
+	if got := a.call(200, "POST", "/v1/subscriptions/"+subscription+"/bill_now", ""); got["status"] != "past_due" {
+		t.Fatalf("declined subscription %v", got)
+	}
+	charge := str(a.call(200, "GET", "/v1/subscriptions/"+subscription+"/charges?limit=1", "")["data"].([]any)[0].(map[string]any), "id")
+	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/charges/"+charge+"/retry", "")
+	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/charges/"+charge+"/void", "")
+	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/pause", "")
+	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/resume", "")
+	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/cancel", `{"at_period_end":true,"reason":"r"}`)
+	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/cancel", "")
+	a.call(200, "GET", "/v1/subscriptions?limit=3&status=active,cancelled&customer_id="+cus, "")
+
 	// Checkout and payment links.
 	session := func() map[string]any {
 		t.Helper()
@@ -282,6 +314,8 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 		{"/v1/refunds", []string{"payment_id=pay_none", "status=failed", "created[gte]=" + future, "created[lt]=" + past}},
 		{"/v1/customers", []string{"reference=none", "email=none@example.com", "phone=%2B919999999999", "created[gte]=" + future, "created[lt]=" + past}},
 		{"/v1/mandates", []string{"customer_id=cus_none", "status=expired", "connection_id=conn_none"}},
+		{"/v1/plans", []string{"active=false"}},
+		{"/v1/subscriptions", []string{"customer_id=cus_none", "status=unpaid", "plan_id=plan_none", "mandate_id=mdt_none"}},
 		{"/v1/events", []string{"type=dispute.created", "types[]=dispute.created", "object_id=none", "created[gte]=" + future, "created[lt]=" + past}},
 		{"/v1/admin/connections", []string{"status=disabled", "provider=stripe"}},
 		{"/v1/admin/routing/decisions", []string{"payment_id=pay_none"}},
@@ -328,7 +362,7 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	}
 	for _, op := range spec.Operations() {
 		p := op.Path
-		mine := strings.HasPrefix(p, "/v1/payment") || strings.HasPrefix(p, "/v1/mandates") || strings.HasPrefix(p, "/v1/refunds") ||
+		mine := strings.HasPrefix(p, "/v1/payment") || strings.HasPrefix(p, "/v1/mandates") || strings.HasPrefix(p, "/v1/plans") || strings.HasPrefix(p, "/v1/subscriptions") || strings.HasPrefix(p, "/v1/refunds") ||
 			strings.HasPrefix(p, "/v1/checkout/") || strings.HasPrefix(p, "/v1/admin/alert") || strings.HasPrefix(p, "/v1/admin/reconciliation/") ||
 			strings.HasPrefix(p, "/v1/admin/settlements")
 		if mine && !spec.Covered(op.Key()) && notCalled[op.Key()] == "" {

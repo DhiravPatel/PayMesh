@@ -30,9 +30,11 @@ test('create, roll and revoke a restricted API key', async ({ page }) => {
   await rolled.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(2);
 
-  const active = page.getByRole('row').filter({ hasText: name }).filter({ hasText: 'Active' });
-  await active.getByRole('button', { name: 'Revoke' }).click();
-  await page.getByRole('dialog', { name: `Revoke key “${name}”` }).getByRole('button', { name: /Revoke/ }).click();
-  await expect(page.getByRole('row').filter({ hasText: name }).filter({ hasText: 'Revoked' })).toHaveCount(1);
+  // The old key still works during the overlap, so it can be revoked too.
+  for (const [i, status] of ['Expiring', 'Active'].entries()) {
+    await row.filter({ hasText: status }).getByRole('button', { name: 'Revoke' }).click();
+    await page.getByRole('dialog', { name: `Revoke key “${name}”` }).getByRole('button', { name: /Revoke/ }).click();
+    await expect(row.filter({ hasText: 'Revoked' })).toHaveCount(i + 1);
+  }
   await expectAccessible(page, 'API keys after roll and revoke');
 });

@@ -1,0 +1,116 @@
+package subscriptions
+
+import (
+	"time"
+
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
+)
+
+const day = 24 * time.Hour
+
+// approvalWindow is how long the customer has to approve the mandate (a bank can take days).
+const approvalWindow = 30 * day
+
+// months per frequency; weekly is counted in days.
+var months = map[string]int{"monthly": 1, "quarterly": 3, "half_yearly": 6, "yearly": 12}
+
+// retryDelays are the pauses between a failed debit and the next one. UPI AutoPay allows three
+// retries in a period.
+func retryDelays(frequency string) []time.Duration {
+	if frequency == "weekly" {
+		return []time.Duration{day, day, 2 * day}
+	}
+	return []time.Duration{day, 2 * day, 3 * day}
+}
+
+// periodStart is the start of period n. Every period is counted from the anchor, in the
+// merchant's time zone: a subscription of the 31st is billed on the last day of shorter months,
+// and on the 31st again afterwards.
+func periodStart(anchor time.Time, frequency, timezone string, n int) time.Time {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	a := anchor.In(loc)
+	if frequency == "weekly" {
+		return a.AddDate(0, 0, 7*n).UTC()
+	}
+	first := time.Date(a.Year(), a.Month()+time.Month(n*months[frequency]), 1, a.Hour(), a.Minute(), a.Second(), a.Nanosecond(), loc)
+	last := first.AddDate(0, 1, -1).Day()
+	return first.AddDate(0, 0, min(a.Day(), last)-1).UTC()
+}
+
+var kolkata = time.FixedZone("IST", 5*3600+1800)
+
+// closesCycle reports whether t is the last day of a UPI AutoPay cycle. Cycles are calendar weeks
+// and months, banks allow one successful debit in each, and a debit requested on the last day
+// fails, because the customer is told a day before.
+func closesCycle(t time.Time, frequency string) bool {
+	l := t.In(kolkata)
+	if frequency == "weekly" {
+		return l.Weekday() == time.Sunday
+	}
+	return l.AddDate(0, 0, 1).Day() == 1
+}
+
+// cycleRule reports whether the mandate has the bank's calendar cycles.
+func cycleRule(method sdk.MethodType, mandateFrequency string) bool {
+	return method == sdk.MethodUPI && mandateFrequency != "as_presented"
+}
+
+// schedule sets the next billing date from x.NextPeriod. A UPI debit that would fall on the last
+// day of its cycle is requested the day before.
+func (x *sub) schedule() {
+	x.NextBillingAt = nil
+	if x.AnchorAt == nil || (x.TotalCycles != nil && x.Cycles >= *x.TotalCycles) {
+		return
+	}
+	t := periodStart(*x.AnchorAt, x.Frequency, x.Timezone, x.NextPeriod)
+	if x.BankCycles && closesCycle(t, x.Frequency) {
+		t = t.Add(-day)
+	}
+	x.NextBillingAt = &t
+}
+
+// start sets the first billing date when the mandate is approved; mandateStart is the first day
+// the mandate allows a debit.
+func (x *sub) start(now time.Time, mandateStart *time.Time) {
+	a := now.Add(time.Duration(x.TrialDays) * day)
+	if x.StartAt != nil {
+		a = *x.StartAt
+	}
+	if a.Before(now) {
+		a = now
+	}
+	if mandateStart != nil && a.Before(*mandateStart) {
+		a = *mandateStart
+	}
+	if x.BankCycles && closesCycle(a, x.Frequency) {
+		a = a.Add(day)
+	}
+	x.AnchorAt, x.NextPeriod = &a, 0
+	x.schedule()
+}
+
+// skip leaves out periods that are not billed any more: those that ended, or with started, also
+// the one that is running (after a pause).
+func (x *sub) skip(now time.Time, started bool) {
+	if x.AnchorAt == nil || x.NextBillingAt == nil {
+		return
+	}
+	n := x.NextPeriod
+	if !started {
+		n++
+	}
+	for !periodStart(*x.AnchorAt, x.Frequency, x.Timezone, n).After(now) {
+		n++
+		x.NextPeriod++
+	}
+	x.schedule()
+}
+
+// covers reports whether a mandate of frequency m allows debits of frequency f.
+func covers(m, f string) bool {
+	rank := map[string]int{"as_presented": 0, "daily": 1, "weekly": 2, "monthly": 3, "quarterly": 4, "half_yearly": 5, "yearly": 6}
+	return rank[m] <= rank[f]
+}

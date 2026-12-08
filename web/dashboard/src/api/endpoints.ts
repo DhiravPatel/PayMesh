@@ -133,6 +133,39 @@ export const mandates = {
     api.post<T.Mandate>(`/v1/mandates/${enc(id)}/${action}`, {}, k(key)),
 };
 
+export interface PlanInput {
+  name: string;
+  amount: number;
+  currency: string;
+  frequency: string;
+  trial_days?: number;
+}
+
+export const plans = {
+  list: (q: ListQuery & { active?: boolean }) => list<T.Plan>('/v1/plans', q),
+  create: (body: PlanInput, key?: string) => api.post<T.Plan>('/v1/plans', body, k(key)),
+  setActive: (id: string, active: boolean, key?: string) => api.patch<T.Plan>(`/v1/plans/${enc(id)}`, { active }, k(key)),
+};
+
+export interface SubscriptionInput {
+  customer_id: string;
+  plan_id: string;
+  method: MandateInput['method'];
+  total_cycles?: number;
+  notify_customer?: boolean;
+}
+
+export const subscriptions = {
+  list: (q: ListQuery & { customer_id?: string; status?: string }) => list<T.Subscription>('/v1/subscriptions', q),
+  get: (id: string) => api.get<T.Subscription>(`/v1/subscriptions/${enc(id)}`),
+  create: (body: SubscriptionInput, key?: string) => api.post<T.Subscription>('/v1/subscriptions', body, k(key)),
+  action: (id: string, action: 'pause' | 'resume' | 'cancel' | 'bill_now', body: { at_period_end?: boolean } = {}, key?: string) =>
+    api.post<T.Subscription>(`/v1/subscriptions/${enc(id)}/${action}`, body, k(key)),
+  charges: (id: string, q: ListQuery) => list<T.SubscriptionCharge>(`/v1/subscriptions/${enc(id)}/charges`, q),
+  chargeAction: (id: string, chargeId: string, action: 'retry' | 'void', key?: string) =>
+    api.post<T.SubscriptionCharge>(`/v1/subscriptions/${enc(id)}/charges/${enc(chargeId)}/${action}`, {}, k(key)),
+};
+
 export const disputes = {
   list: (q: ListQuery & { status?: string; payment_id?: string }) => list<T.Dispute>('/v1/disputes', q),
   get: (id: string) => api.get<T.Dispute>(`/v1/disputes/${enc(id)}`),

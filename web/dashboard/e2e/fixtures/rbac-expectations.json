@@ -2482,6 +2482,88 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/v1/plans/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/plans/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plans",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plans",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
       "method": "POST",
       "path": "/v1/refunds/{id}/cancel",
       "allowed": {
@@ -2588,6 +2670,214 @@
           "developer",
           "finance",
           "support"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/bill_now",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/cancel",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/charges/{charge_id}/retry",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/charges/{charge_id}/void",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/subscriptions/{id}/charges",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/pause",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/resume",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/subscriptions/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/subscriptions/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/subscriptions",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
         ]
       }
     }

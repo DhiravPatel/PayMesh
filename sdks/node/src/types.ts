@@ -130,6 +130,17 @@ export type EventType = Loose<
   | "mandate.revoked"
   | "mandate.expired"
   | "mandate.failed"
+  | "subscription.created"
+  | "subscription.active"
+  | "subscription.past_due"
+  | "subscription.unpaid"
+  | "subscription.paused"
+  | "subscription.cancelled"
+  | "subscription.completed"
+  | "subscription.updated"
+  | "subscription_charge.paid"
+  | "subscription_charge.failed"
+  | "subscription_charge.duplicate_payment"
   | "dispute.created"
   | "dispute.updated"
   | "dispute.closed"
@@ -610,6 +621,144 @@ export interface MandateExecutionParams {
   amount: number;
   debit_at?: Timestamp;
   order_id: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plans and subscriptions
+// ---------------------------------------------------------------------------------------------
+
+export type PlanFrequency = Loose<"weekly" | "monthly" | "quarterly" | "half_yearly" | "yearly">;
+export type SubscriptionStatus = Loose<"incomplete" | "active" | "past_due" | "unpaid" | "paused" | "cancelled" | "completed">;
+export type SubscriptionChargeStatus = Loose<"processing" | "retrying" | "paid" | "unpaid" | "void">;
+
+/** What a subscription costs and how often it is billed. */
+export interface Plan {
+  id: string;
+  object: "plan";
+  name: string;
+  description: string;
+  amount: number;
+  currency: string;
+  frequency: PlanFrequency;
+  trial_days: number;
+  active: boolean;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+/** A customer who is billed for a plan on a schedule. */
+export interface Subscription {
+  id: string;
+  object: "subscription";
+  customer_id: string;
+  plan_id: string;
+  plan_name: string;
+  mandate_id: string;
+  status: SubscriptionStatus;
+  amount: number;
+  currency: string;
+  frequency: PlanFrequency;
+  start_at?: Timestamp;
+  trial_days: number;
+  current_period_start?: Timestamp;
+  current_period_end?: Timestamp;
+  next_billing_at?: Timestamp;
+  total_cycles?: number;
+  cycles: number;
+  cancel_at_period_end: boolean;
+  cancelled_at?: Timestamp;
+  cancellation_reason?: string;
+  pause_reason?: string;
+  notify_customer: boolean;
+  checkout_url?: string;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/** One billed period of a subscription. */
+export interface SubscriptionCharge {
+  id: string;
+  object: "subscription_charge";
+  subscription_id: string;
+  plan_id: string;
+  cycle: number;
+  period_start: Timestamp;
+  period_end: Timestamp;
+  amount: number;
+  currency: string;
+  status: SubscriptionChargeStatus;
+  attempts: number;
+  next_attempt_at?: Timestamp;
+  payment_id?: string;
+  duplicate_payment_id?: string;
+  failure_code?: string;
+  failure_message?: string;
+  paid_at?: Timestamp;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+export interface PlanCreateParams {
+  name: string;
+  description?: string;
+  amount: number;
+  currency: string;
+  frequency: PlanFrequency;
+  trial_days?: number;
+  metadata?: Metadata;
+}
+
+/** The price of a plan never changes. */
+export interface PlanUpdateParams {
+  name?: string;
+  description?: string;
+  active?: boolean;
+  metadata?: Metadata;
+}
+
+export interface PlanListParams {
+  limit?: number;
+  starting_after?: string;
+  active?: boolean;
+}
+
+/** Give `method` to ask the customer for a new mandate, or `mandate_id`. */
+export interface SubscriptionCreateParams {
+  customer_id: string;
+  plan_id: string;
+  method?: PaymentMethod;
+  mandate_id?: string;
+  max_amount?: number;
+  connection_id?: string;
+  return_url?: string;
+  start_at?: Timestamp;
+  total_cycles?: number;
+  notify_customer?: boolean;
+  metadata?: Metadata;
+}
+
+/** A new plan applies from the next billing date. */
+export interface SubscriptionUpdateParams {
+  plan_id?: string;
+  total_cycles?: number;
+  metadata?: Metadata;
+}
+
+export interface SubscriptionListParams {
+  limit?: number;
+  starting_after?: string;
+  customer_id?: string;
+  plan_id?: string;
+  mandate_id?: string;
+  status?: SubscriptionStatus;
+}
+
+export interface SubscriptionCancelParams {
+  at_period_end?: boolean;
+  reason?: string;
 }
 
 // ---------------------------------------------------------------------------------------------

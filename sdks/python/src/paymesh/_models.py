@@ -33,6 +33,9 @@ __all__ = [
     "PaymentMethodToken",
     "PaymentLink",
     "Mandate",
+    "Plan",
+    "Subscription",
+    "SubscriptionCharge",
     "Dispute",
     "EventData",
     "Event",
@@ -67,6 +70,7 @@ __all__ = [
     "RefundStatus",
     "CheckoutSessionStatus",
     "MandateStatus",
+    "SubscriptionStatus",
     "DisputeStatus",
     "NextActionType",
     "PaymentMethodType",
@@ -469,6 +473,82 @@ class Mandate(PayMeshObject):
     _nested = {"next_action": NextAction}
 
 
+class Plan(PayMeshObject):
+    """What a subscription costs and how often it is billed."""
+
+    OBJECT_NAME = "plan"
+    id: str
+    object: str
+    name: str
+    description: str
+    amount: int
+    currency: str
+    frequency: str
+    trial_days: int
+    active: bool
+    metadata: PayMeshObject
+    livemode: bool
+    created_at: str
+
+
+class Subscription(PayMeshObject):
+    """A customer who is billed for a plan on a schedule."""
+
+    OBJECT_NAME = "subscription"
+    id: str
+    object: str
+    customer_id: str
+    plan_id: str
+    plan_name: str
+    mandate_id: str
+    status: str
+    amount: int
+    currency: str
+    frequency: str
+    start_at: Optional[str]
+    trial_days: int
+    current_period_start: Optional[str]
+    current_period_end: Optional[str]
+    next_billing_at: Optional[str]
+    total_cycles: Optional[int]
+    cycles: int
+    cancel_at_period_end: bool
+    cancelled_at: Optional[str]
+    cancellation_reason: Optional[str]
+    pause_reason: Optional[str]
+    notify_customer: bool
+    checkout_url: Optional[str]
+    metadata: PayMeshObject
+    livemode: bool
+    created_at: str
+    updated_at: str
+
+
+class SubscriptionCharge(PayMeshObject):
+    """One billed period of a subscription."""
+
+    OBJECT_NAME = "subscription_charge"
+    id: str
+    object: str
+    subscription_id: str
+    plan_id: str
+    cycle: int
+    period_start: str
+    period_end: str
+    amount: int
+    currency: str
+    status: str
+    attempts: int
+    next_attempt_at: Optional[str]
+    payment_id: Optional[str]
+    duplicate_payment_id: Optional[str]
+    failure_code: Optional[str]
+    failure_message: Optional[str]
+    paid_at: Optional[str]
+    livemode: bool
+    created_at: str
+
+
 class Dispute(PayMeshObject):
     OBJECT_NAME = "dispute"
     id: str
@@ -858,6 +938,16 @@ class MandateStatus:
     FAILED = "failed"
 
 
+class SubscriptionStatus:
+    INCOMPLETE = "incomplete"
+    ACTIVE = "active"
+    PAST_DUE = "past_due"
+    UNPAID = "unpaid"
+    PAUSED = "paused"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
+
+
 class DisputeStatus:
     NEEDS_RESPONSE = "needs_response"
     UNDER_REVIEW = "under_review"
@@ -951,6 +1041,17 @@ class EventType:
     MANDATE_REVOKED = "mandate.revoked"
     MANDATE_EXPIRED = "mandate.expired"
     MANDATE_FAILED = "mandate.failed"
+    SUBSCRIPTION_CREATED = "subscription.created"
+    SUBSCRIPTION_ACTIVE = "subscription.active"
+    SUBSCRIPTION_PAST_DUE = "subscription.past_due"
+    SUBSCRIPTION_UNPAID = "subscription.unpaid"
+    SUBSCRIPTION_PAUSED = "subscription.paused"
+    SUBSCRIPTION_CANCELLED = "subscription.cancelled"
+    SUBSCRIPTION_COMPLETED = "subscription.completed"
+    SUBSCRIPTION_UPDATED = "subscription.updated"
+    SUBSCRIPTION_CHARGE_PAID = "subscription_charge.paid"
+    SUBSCRIPTION_CHARGE_FAILED = "subscription_charge.failed"
+    SUBSCRIPTION_CHARGE_DUPLICATE_PAYMENT = "subscription_charge.duplicate_payment"
     DISPUTE_CREATED = "dispute.created"
     DISPUTE_UPDATED = "dispute.updated"
     DISPUTE_CLOSED = "dispute.closed"

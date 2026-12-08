@@ -540,6 +540,63 @@ export interface Mandate {
   livemode: boolean;
 }
 
+export interface Plan {
+  id: Id;
+  object: 'plan';
+  name: string;
+  description: string;
+  amount: number;
+  currency: string;
+  frequency: Open<'weekly' | 'monthly' | 'quarterly' | 'half_yearly' | 'yearly'>;
+  trial_days: number;
+  active: boolean;
+  created_at: Timestamp;
+}
+
+export interface Subscription {
+  id: Id;
+  object: 'subscription';
+  customer_id: Id;
+  plan_id: Id;
+  plan_name: string;
+  mandate_id: Id;
+  status: Open<'incomplete' | 'active' | 'past_due' | 'unpaid' | 'paused' | 'cancelled' | 'completed'>;
+  amount: number;
+  currency: string;
+  frequency: Plan['frequency'];
+  current_period_start?: Timestamp;
+  current_period_end?: Timestamp;
+  next_billing_at?: Timestamp;
+  total_cycles?: number;
+  cycles: number;
+  cancel_at_period_end: boolean;
+  cancelled_at?: Timestamp;
+  cancellation_reason?: string;
+  /** `mandate`: the customer or their bank paused the mandate. */
+  pause_reason?: Open<'merchant' | 'mandate'>;
+  /** Page where the customer approves, while the subscription is incomplete. */
+  checkout_url?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+export interface SubscriptionCharge {
+  id: Id;
+  object: 'subscription_charge';
+  cycle: number;
+  period_start: Timestamp;
+  period_end: Timestamp;
+  amount: number;
+  currency: string;
+  status: Open<'processing' | 'retrying' | 'paid' | 'unpaid' | 'void'>;
+  attempts: number;
+  next_attempt_at?: Timestamp;
+  payment_id?: Id;
+  duplicate_payment_id?: Id;
+  failure_code?: string;
+  failure_message?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Disputes
 // ---------------------------------------------------------------------------
@@ -1206,6 +1263,8 @@ export interface ApiKey {
   name: string;
   kind: Open<'secret' | 'restricted' | 'publishable'>;
   environment: Environment;
+  /** `expiring`: rolled, and still working until `revoked_at`. */
+  status: Open<'active' | 'expiring' | 'expired' | 'revoked'>;
   scopes: string[];
   ip_allowlist: string[];
   prefix: string;

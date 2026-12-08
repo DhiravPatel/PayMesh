@@ -135,6 +135,7 @@ tags:
 - name: Customers
 - name: Payment links
 - name: Mandates
+- name: Subscriptions
 - name: Disputes
 - name: Events
 - name: Payment methods
@@ -2826,6 +2827,953 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/plans:
+    post:
+      operationId: createPlan
+      summary: Create a plan
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        The price and frequency of a plan never change: customers approved them. Create a new plan to change the price.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanCreateRequest'
+            example:
+              name: Gold
+              amount: 49900
+              currency: INR
+              frequency: monthly
+              trial_days: 14
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listPlans
+      summary: List plans
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: active
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/plans/{id}:
+    get:
+      operationId: getPlan
+      summary: Retrieve a plan
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^plan_
+        description: Plan ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updatePlan
+      summary: Update a plan
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        Set `active` to `false` to take no new subscriptions. Existing ones continue.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^plan_
+        description: Plan ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions:
+    post:
+      operationId: createSubscription
+      summary: Create a subscription
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        Give `method` to ask the customer for a new mandate: the subscription is `incomplete` until they approve it at `checkout_url`.
+        Or give the `mandate_id` of a mandate of the customer that has no other subscription.
+        PayMesh then debits the customer on every billing date and tries failed debits again.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionCreateRequest'
+            example:
+              customer_id: cus_01JDA6S4T9H8G7F6E5D4C3B2A1
+              plan_id: plan_01JDA6S4T9H8G7F6E5D4C3B2A1
+              method:
+                type: upi
+              return_url: https://merchant.example/subscribed
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listSubscriptions
+      summary: List subscriptions
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: customer_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: plan_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: mandate_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: status
+        in: query
+        required: false
+        description: One or more statuses, separated by commas.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}:
+    get:
+      operationId: getSubscription
+      summary: Retrieve a subscription
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updateSubscription
+      summary: Update a subscription
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        A new plan applies from the next billing date. It must have the same currency and frequency, and an amount the mandate allows.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/pause:
+    post:
+      operationId: pauseSubscription
+      summary: Pause a subscription
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        Nothing is debited until you resume. Billing dates in between are not billed later.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/resume:
+    post:
+      operationId: resumeSubscription
+      summary: Resume a subscription
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/cancel:
+    post:
+      operationId: cancelSubscription
+      summary: Cancel a subscription
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        A mandate created with the subscription is revoked. A debit already sent can still succeed.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionCancelRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/bill_now:
+    post:
+      operationId: billSubscriptionNow
+      summary: Bill the next period now (test mode)
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        Sends the next retry, or bills the next period, without waiting for its date. Test mode only.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/charges:
+    get:
+      operationId: listSubscriptionCharges
+      summary: List the charges of a subscription
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionChargeList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/charges/{charge_id}/retry:
+    post:
+      operationId: retrySubscriptionCharge
+      summary: Debit an unpaid charge again
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        Refused while the result of the last debit is not known (`failure_code` `outcome_uncertain`): the customer could be charged twice.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - name: charge_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sch_
+        description: Subscription charge ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionCharge'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/charges/{charge_id}/void:
+    post:
+      operationId: voidSubscriptionCharge
+      summary: Void an unpaid charge
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        Gives up the money, or records that the customer paid another way. An `unpaid` subscription continues with its next billing date.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - name: charge_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sch_
+        description: Subscription charge ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionCharge'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -10979,6 +11927,468 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription.created:
+    post:
+      operationId: event_subscription_created
+      summary: '`subscription.created` — Subscription created'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription.created
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Subscription'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription.active:
+    post:
+      operationId: event_subscription_active
+      summary: '`subscription.active` — Subscription active'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription.active
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Subscription'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription.past_due:
+    post:
+      operationId: event_subscription_past_due
+      summary: '`subscription.past_due` — A debit failed and is tried again'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription.past_due
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Subscription'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription.unpaid:
+    post:
+      operationId: event_subscription_unpaid
+      summary: '`subscription.unpaid` — Every try failed; billing stopped'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription.unpaid
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Subscription'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription.paused:
+    post:
+      operationId: event_subscription_paused
+      summary: '`subscription.paused` — Subscription paused'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription.paused
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Subscription'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription.cancelled:
+    post:
+      operationId: event_subscription_cancelled
+      summary: '`subscription.cancelled` — Subscription cancelled'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription.cancelled
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Subscription'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription.completed:
+    post:
+      operationId: event_subscription_completed
+      summary: '`subscription.completed` — All cycles are settled'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription.completed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Subscription'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription.updated:
+    post:
+      operationId: event_subscription_updated
+      summary: '`subscription.updated` — Subscription changed'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription.updated
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Subscription'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription_charge.paid:
+    post:
+      operationId: event_subscription_charge_paid
+      summary: '`subscription_charge.paid` — Charge paid'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription_charge.paid
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/SubscriptionCharge'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription_charge.failed:
+    post:
+      operationId: event_subscription_charge_failed
+      summary: '`subscription_charge.failed` — Debit of a charge failed'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription_charge.failed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/SubscriptionCharge'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  subscription_charge.duplicate_payment:
+    post:
+      operationId: event_subscription_charge_duplicate_payment
+      summary: '`subscription_charge.duplicate_payment` — A second debit took money for a paid charge'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: subscription_charge.duplicate_payment
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/SubscriptionCharge'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   dispute.created:
     post:
       operationId: event_dispute_created
@@ -12185,6 +13595,17 @@ components:
       - mandate.revoked
       - mandate.expired
       - mandate.failed
+      - subscription.created
+      - subscription.active
+      - subscription.past_due
+      - subscription.unpaid
+      - subscription.paused
+      - subscription.cancelled
+      - subscription.completed
+      - subscription.updated
+      - subscription_charge.paid
+      - subscription_charge.failed
+      - subscription_charge.duplicate_payment
       - dispute.created
       - dispute.updated
       - dispute.closed
@@ -14242,6 +15663,378 @@ components:
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
+    Plan:
+      type: object
+      description: What a subscription costs and how often it is billed.
+      required:
+      - id
+      - object
+      - name
+      - description
+      - amount
+      - currency
+      - frequency
+      - trial_days
+      - active
+      - metadata
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^plan_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: plan
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        amount:
+          $ref: '#/components/schemas/Amount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        frequency:
+          type: string
+          enum:
+          - weekly
+          - monthly
+          - quarterly
+          - half_yearly
+          - yearly
+        trial_days:
+          type: integer
+          minimum: 0
+          maximum: 730
+          description: 'Days between the approval and the first debit.'
+        active:
+          type: boolean
+          description: 'The plan takes new subscriptions.'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    PlanCreateRequest:
+      type: object
+      required:
+      - name
+      - amount
+      - currency
+      - frequency
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        amount:
+          $ref: '#/components/schemas/Amount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        frequency:
+          type: string
+          enum:
+          - weekly
+          - monthly
+          - quarterly
+          - half_yearly
+          - yearly
+        trial_days:
+          type: integer
+          minimum: 0
+          maximum: 730
+          description: 'Days between the approval and the first debit.'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+      additionalProperties: false
+    PlanUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        active:
+          type: boolean
+          description: 'The plan takes new subscriptions.'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+      additionalProperties: false
+    Subscription:
+      type: object
+      description: A customer who is debited for a plan on a schedule.
+      required:
+      - id
+      - object
+      - customer_id
+      - plan_id
+      - plan_name
+      - mandate_id
+      - status
+      - amount
+      - currency
+      - frequency
+      - trial_days
+      - cycles
+      - cancel_at_period_end
+      - notify_customer
+      - metadata
+      - livemode
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          pattern: ^sub_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: subscription
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        plan_id:
+          type: string
+          pattern: ^plan_[0-9A-Za-z]+$
+        plan_name:
+          type: string
+        mandate_id:
+          type: string
+          pattern: ^mdt_[0-9A-Za-z]+$
+        status:
+          type: string
+          enum:
+          - incomplete
+          - active
+          - past_due
+          - unpaid
+          - paused
+          - cancelled
+          - completed
+          description: |-
+            `incomplete`: the customer has not approved the mandate. `past_due`: a debit failed and is tried again.
+            `unpaid`: every try failed; billing is stopped until you retry or void the unpaid charge.
+            `completed`: all `total_cycles` are settled.
+        amount:
+          $ref: '#/components/schemas/Amount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        frequency:
+          type: string
+          enum:
+          - weekly
+          - monthly
+          - quarterly
+          - half_yearly
+          - yearly
+        start_at:
+          type: string
+          format: date-time
+          description: 'The first billing date you asked for.'
+        trial_days:
+          type: integer
+        current_period_start:
+          type: string
+          format: date-time
+        current_period_end:
+          type: string
+          format: date-time
+        next_billing_at:
+          type: string
+          format: date-time
+          description: 'When the next period is billed. UPI and Indian card debits reach the bank about a day later.'
+        total_cycles:
+          type: integer
+          minimum: 1
+          maximum: 1200
+          description: 'Periods to bill. Absent: until cancelled.'
+        cycles:
+          type: integer
+          description: 'Periods billed so far.'
+        cancel_at_period_end:
+          type: boolean
+        cancelled_at:
+          type: string
+          format: date-time
+        cancellation_reason:
+          type: string
+          description: 'Your reason, or `requested_by_merchant`, `mandate_revoked`, `mandate_expired`, `mandate_failed`, `not_approved`, `customer_deleted`.'
+        pause_reason:
+          type: string
+          enum:
+          - merchant
+          - mandate
+          description: '`mandate`: the mandate is paused, usually by the customer in their app. Billing resumes with it.'
+        notify_customer:
+          type: boolean
+        checkout_url:
+          type: string
+          format: uri
+          description: Page where the customer approves the mandate. Returned for one subscription, while it is `incomplete`.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    SubscriptionCreateRequest:
+      type: object
+      required:
+      - customer_id
+      - plan_id
+      properties:
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        plan_id:
+          type: string
+          pattern: ^plan_[0-9A-Za-z]+$
+        method:
+          $ref: '#/components/schemas/PaymentMethod'
+        mandate_id:
+          type: string
+          pattern: ^mdt_[0-9A-Za-z]+$
+          description: 'Use this mandate of the customer instead of `method`.'
+        max_amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 'The limit the customer approves for each debit, in minor units, to allow a dearer plan later. Default: the amount of the plan.'
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+          description: 'Optional: force the connection of the new mandate.'
+        return_url:
+          type: string
+          format: uri
+        start_at:
+          type: string
+          format: date-time
+          description: 'First billing date. Default: when the customer approves, after the trial days of the plan.'
+        total_cycles:
+          type: integer
+          minimum: 1
+          maximum: 1200
+          description: 'Periods to bill. Default: until cancelled.'
+        notify_customer:
+          type: boolean
+          description: 'E-mail the customer the approval link and failed payments. Live mode only.'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+      additionalProperties: false
+    SubscriptionUpdateRequest:
+      type: object
+      properties:
+        plan_id:
+          type: string
+          pattern: ^plan_[0-9A-Za-z]+$
+        total_cycles:
+          type: integer
+          minimum: 1
+          maximum: 1200
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+      additionalProperties: false
+    SubscriptionCancelRequest:
+      type: object
+      properties:
+        at_period_end:
+          type: boolean
+          description: 'Cancel on the next billing date instead of now.'
+        reason:
+          type: string
+          maxLength: 255
+      additionalProperties: false
+    SubscriptionCharge:
+      type: object
+      description: One billed period of a subscription.
+      required:
+      - id
+      - object
+      - subscription_id
+      - plan_id
+      - cycle
+      - period_start
+      - period_end
+      - amount
+      - currency
+      - status
+      - attempts
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^sch_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: subscription_charge
+        subscription_id:
+          type: string
+          pattern: ^sub_[0-9A-Za-z]+$
+        plan_id:
+          type: string
+          pattern: ^plan_[0-9A-Za-z]+$
+        cycle:
+          type: integer
+        period_start:
+          type: string
+          format: date-time
+        period_end:
+          type: string
+          format: date-time
+        amount:
+          $ref: '#/components/schemas/Amount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        status:
+          type: string
+          enum:
+          - processing
+          - retrying
+          - paid
+          - unpaid
+          - void
+        attempts:
+          type: integer
+          description: 'Debits sent for this charge.'
+        next_attempt_at:
+          type: string
+          format: date-time
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+          description: 'The last debit, or the one that paid.'
+        duplicate_payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+          description: 'A second debit that also took money, after it was reported as failed. Refund it.'
+        failure_code:
+          type: string
+        failure_message:
+          type: string
+        paid_at:
+          type: string
+          format: date-time
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
     Dispute:
       type: object
       required:
@@ -18902,6 +20695,75 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Mandate'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    PlanList:
+      type: object
+      description: Cursor-paginated list of Plan objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Plan'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    SubscriptionList:
+      type: object
+      description: Cursor-paginated list of Subscription objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Subscription'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    SubscriptionChargeList:
+      type: object
+      description: Cursor-paginated list of SubscriptionCharge objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionCharge'
         has_more:
           type: boolean
         next_cursor:

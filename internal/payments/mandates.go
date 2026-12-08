@@ -311,6 +311,11 @@ func (e *Engine) applyMandate(ctx context.Context, tx db.Tx, m *Mandate, obs sdk
 	if err := saveMandate(ctx, tx, m); err != nil {
 		return err
 	}
+	if e.MandateHook != nil {
+		if err := e.MandateHook(ctx, tx, m); err != nil {
+			return err
+		}
+	}
 	return e.emitMandate(ctx, tx, m, sm.MandateEvent(m.Status))
 }
 
@@ -369,6 +374,8 @@ type CreateMandateParams struct {
 	FirstPayment *int64
 	ReturnURL    string
 	Metadata     map[string]string
+	// OnCreate, when set, runs in the transaction that creates the mandate.
+	OnCreate func(ctx context.Context, tx db.Tx, m *Mandate, caps *sdk.MandateCaps) error
 }
 
 func (p *CreateMandateParams) validate(env string) error {
@@ -537,7 +544,14 @@ func (e *Engine) CreateMandate(ctx context.Context, s db.Scope, p CreateMandateP
 			return err
 		}
 		opID = op.ID
-		return nil
+		if p.OnCreate == nil {
+			return nil
+		}
+		m, err := loadMandate(ctx, tx, s, mandateID, false)
+		if err != nil {
+			return err
+		}
+		return p.OnCreate(ctx, tx, m, caps.Mandates)
 	})
 	if err != nil {
 		return nil, err
@@ -954,6 +968,7 @@ type ExecuteParams struct {
 	Metadata       map[string]string
 	IdempotencyKey string
 	ActorID        string
+	OrderOnce      bool // see CreateParams
 }
 
 // ExecuteMandate creates and sends a mandate execution payment. Executions never fail over
@@ -1027,7 +1042,7 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 	cp := CreateParams{Amount: xp.Amount, Currency: m.Currency, OrderID: xp.OrderID, Method: &method,
 		CaptureMethod: sdk.CaptureAutomatic, Customer: &CustomerParams{ID: m.CustomerID}, Description: xp.Description,
 		Confirm: true, Metadata: xp.Metadata, IdempotencyKey: xp.IdempotencyKey, MandateID: m.ID,
-		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: ChannelRecurring}
+		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: ChannelRecurring, OrderOnce: xp.OrderOnce}
 	// Pre-debit notifications are the provider's: the payment stays open until its result is due.
 	cp.ExpiresAt = now.Add(window)
 	if xp.DebitAt != nil {
@@ -1037,6 +1052,38 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 		}
 	}
 	return e.Create(ctx, s, cp)
+}
+
+// LockMandate loads a mandate in the caller's transaction and keeps its status from changing
+// until the transaction ends. It also returns what the mandate's connection can do.
+func (e *Engine) LockMandate(ctx context.Context, tx db.Tx, s db.Scope, id string) (*Mandate, *sdk.MandateCaps, error) {
+	m, err := loadMandate(ctx, tx, s, id, true)
+	if errors.Is(err, ErrMandateNotFound) || (err == nil && m.Environment != s.Environment) {
+		return nil, nil, apierr.Missing("mandate", id)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := e.Registry.Get(ctx, s, m.ConnectionID)
+	if err != nil {
+		return m, nil, nil // not routed yet, or the connection is gone
+	}
+	caps, _ := e.Registry.Capabilities(ctx, conn)
+	return m, caps.Mandates, nil
+}
+
+// MandatePage is the page where the customer approves a mandate.
+func (e *Engine) MandatePage(m *Mandate) string { return e.mandateObject(m).CheckoutURL }
+
+// ReplayDebit tells DebitHook the current state of a mandate debit again.
+func (e *Engine) ReplayDebit(ctx context.Context, s db.Scope, paymentID string) error {
+	return e.DB.Tenant(ctx, s, func(tx db.Tx) error {
+		p, err := loadPayment(ctx, tx, s, paymentID, true)
+		if err != nil || e.DebitHook == nil || p.MandateRole != "execution" {
+			return err
+		}
+		return e.DebitHook(ctx, tx, p)
+	})
 }
 
 // observeMandate applies a provider mandate observation from a webhook.

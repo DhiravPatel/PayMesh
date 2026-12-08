@@ -600,6 +600,12 @@ func TestRoutesAndBodies(t *testing.T) {
 			return e
 		}, "POST", "/v1/mandates/mdt_1/executions", `{"amount":100,"order_id":"o1"}`},
 		{func() error { _, e := c.Mandates.Revoke(ctx, "mdt_1"); return e }, "POST", "/v1/mandates/mdt_1/revoke", `{}`},
+		{func() error {
+			_, e := c.Subscriptions.Create(ctx, &SubscriptionCreateParams{CustomerID: "cus_1", PlanID: "plan_1", MandateID: "mdt_1"})
+			return e
+		}, "POST", "/v1/subscriptions", `{"customer_id":"cus_1","plan_id":"plan_1","mandate_id":"mdt_1"}`},
+		{func() error { _, e := c.Subscriptions.Cancel(ctx, "sub_1", nil); return e }, "POST", "/v1/subscriptions/sub_1/cancel", `{}`},
+		{func() error { _, e := c.Subscriptions.RetryCharge(ctx, "sub_1", "sch_1"); return e }, "POST", "/v1/subscriptions/sub_1/charges/sch_1/retry", `{}`},
 		{func() error { _, e := c.Disputes.Accept(ctx, "dp_1"); return e }, "POST", "/v1/disputes/dp_1/accept", `{}`},
 		{func() error { _, e := c.Disputes.RecordAccepted(ctx, "dp_1"); return e }, "POST", "/v1/disputes/dp_1/accept", `{"handled_externally":true}`},
 		{func() error {

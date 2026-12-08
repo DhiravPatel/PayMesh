@@ -247,6 +247,68 @@ class MandateExecutionCreateParams(_MandateExecutionRequired, RequestOptions, to
     metadata: Mapping[str, str]
 
 
+# ---------------------------------------------------------------------------- plans / subscriptions
+
+
+class _PlanCreateRequired(TypedDict):
+    name: str
+    amount: int
+    currency: str
+    frequency: str
+
+
+class PlanCreateParams(_PlanCreateRequired, RequestOptions, total=False):
+    description: str
+    trial_days: int
+    metadata: Mapping[str, str]
+
+
+class PlanUpdateParams(RequestOptions, total=False):
+    name: str
+    description: str
+    active: bool
+    metadata: Mapping[str, str]
+
+
+class PlanListParams(ListParams, total=False):
+    active: bool
+
+
+class _SubscriptionCreateRequired(TypedDict):
+    customer_id: str
+    plan_id: str
+
+
+class SubscriptionCreateParams(_SubscriptionCreateRequired, RequestOptions, total=False):
+    method: Mapping[str, Any]
+    mandate_id: str
+    max_amount: int
+    connection_id: str
+    return_url: str
+    start_at: Timestamp
+    total_cycles: int
+    notify_customer: bool
+    metadata: Mapping[str, str]
+
+
+class SubscriptionUpdateParams(RequestOptions, total=False):
+    plan_id: str
+    total_cycles: int
+    metadata: Mapping[str, str]
+
+
+class SubscriptionListParams(ListParams, total=False):
+    customer_id: str
+    plan_id: str
+    mandate_id: str
+    status: str
+
+
+class SubscriptionCancelParams(RequestOptions, total=False):
+    at_period_end: bool
+    reason: str
+
+
 # ---------------------------------------------------------------------------- disputes / events
 
 

@@ -58,6 +58,11 @@ type Engine struct {
 	PreviousTokenKey []byte
 	// SessionHook links checkout sessions (set by the checkout package).
 	SessionHook SessionHook
+	// DebitHook is called inside the transaction that changes the status of a mandate debit, and
+	// MandateHook inside the one that changes the status of a mandate (set by the subscriptions
+	// package). The payment or mandate row is locked.
+	DebitHook   SessionHook
+	MandateHook func(ctx context.Context, tx db.Tx, m *Mandate) error
 	// Credentials, when set, is told that a provider refused a connection's credentials, or
 	// accepted them again (connections.Service.CredentialsSeen).
 	Credentials func(ctx context.Context, s db.Scope, connectionID string, accepted bool) error
@@ -300,6 +305,11 @@ func (e *Engine) commit(ctx context.Context, tx db.Tx, c *change) error {
 	}
 	if p.MandateRole == "setup" && p.MandateID != "" && c.prevStatus != p.Status {
 		if err := e.onSetupPayment(ctx, tx, p); err != nil {
+			return err
+		}
+	}
+	if e.DebitHook != nil && p.MandateRole == "execution" && c.prevStatus != p.Status {
+		if err := e.DebitHook(ctx, tx, p); err != nil {
 			return err
 		}
 	}

@@ -24,6 +24,9 @@ from ._models import (
     Dispute,
     Event,
     Mandate,
+    Plan,
+    Subscription,
+    SubscriptionCharge,
     Overview,
     Payment,
     PaymentLink,
@@ -75,6 +78,13 @@ if TYPE_CHECKING:
         MandateCreateParams,
         MandateExecutionCreateParams,
         MandateListParams,
+        PlanCreateParams,
+        PlanListParams,
+        PlanUpdateParams,
+        SubscriptionCancelParams,
+        SubscriptionCreateParams,
+        SubscriptionListParams,
+        SubscriptionUpdateParams,
         PaymentCancelParams,
         PaymentCaptureParams,
         PaymentConfirmParams,
@@ -261,6 +271,68 @@ class AsyncMandates(AsyncResource):
 
     async def revoke(self, id: str, **params: Unpack[RequestOptions]) -> Mandate:
         return await self._request("POST", "/v1/mandates/%s/revoke" % _p(id), params, Mandate)
+
+
+class AsyncPlans(AsyncResource):
+    async def create(self, **params: Unpack[PlanCreateParams]) -> Plan:
+        return await self._request("POST", "/v1/plans", params, Plan)
+
+    async def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Plan:
+        return await self._request("GET", "/v1/plans/%s" % _p(id), params, Plan)
+
+    async def update(self, id: str, **params: Unpack[PlanUpdateParams]) -> Plan:
+        """The price of a plan never changes."""
+        return await self._request("PATCH", "/v1/plans/%s" % _p(id), params, Plan)
+
+    async def list(self, **params: Unpack[PlanListParams]) -> AsyncPage[Plan]:
+        return await self._list("/v1/plans", params, Plan)
+
+
+class AsyncSubscriptions(AsyncResource):
+    async def create(self, **params: Unpack[SubscriptionCreateParams]) -> Subscription:
+        """Give ``method`` to ask the customer for a new mandate, or ``mandate_id``."""
+        return await self._request("POST", "/v1/subscriptions", params, Subscription)
+
+    async def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Subscription:
+        return await self._request("GET", "/v1/subscriptions/%s" % _p(id), params, Subscription)
+
+    async def update(self, id: str, **params: Unpack[SubscriptionUpdateParams]) -> Subscription:
+        """A new plan applies from the next billing date."""
+        return await self._request("PATCH", "/v1/subscriptions/%s" % _p(id), params, Subscription)
+
+    async def pause(self, id: str, **params: Unpack[RequestOptions]) -> Subscription:
+        return await self._request("POST", "/v1/subscriptions/%s/pause" % _p(id), params, Subscription)
+
+    async def resume(self, id: str, **params: Unpack[RequestOptions]) -> Subscription:
+        return await self._request("POST", "/v1/subscriptions/%s/resume" % _p(id), params, Subscription)
+
+    async def cancel(self, id: str, **params: Unpack[SubscriptionCancelParams]) -> Subscription:
+        """Cancels now, or with ``at_period_end=True`` on the next billing date."""
+        return await self._request("POST", "/v1/subscriptions/%s/cancel" % _p(id), params, Subscription)
+
+    async def bill_now(self, id: str, **params: Unpack[RequestOptions]) -> Subscription:
+        """Bills the next period or retry now (test mode)."""
+        return await self._request("POST", "/v1/subscriptions/%s/bill_now" % _p(id), params, Subscription)
+
+    async def list_charges(self, id: str, **params: Unpack[ListParams]) -> AsyncPage[SubscriptionCharge]:
+        return await self._list("/v1/subscriptions/%s/charges" % _p(id), params, SubscriptionCharge)
+
+    async def retry_charge(
+        self, id: str, charge_id: str, **params: Unpack[RequestOptions]
+    ) -> SubscriptionCharge:
+        """Debits an unpaid charge again."""
+        path = "/v1/subscriptions/%s/charges/%s/retry" % (_p(id), _p(charge_id))
+        return await self._request("POST", path, params, SubscriptionCharge)
+
+    async def void_charge(
+        self, id: str, charge_id: str, **params: Unpack[RequestOptions]
+    ) -> SubscriptionCharge:
+        """Gives up an unpaid charge, or records that it was paid another way."""
+        path = "/v1/subscriptions/%s/charges/%s/void" % (_p(id), _p(charge_id))
+        return await self._request("POST", path, params, SubscriptionCharge)
+
+    async def list(self, **params: Unpack[SubscriptionListParams]) -> AsyncPage[Subscription]:
+        return await self._list("/v1/subscriptions", params, Subscription)
 
 
 class AsyncDisputes(AsyncResource):

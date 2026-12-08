@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/subscription_charge.duplicate_payment.json",
+  "title": "subscription_charge.duplicate_payment",
+  "description": "A second debit took money for a paid charge. Envelope per spec 07 §7.2.1; `data.object` is a SubscriptionCharge rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "subscription_charge.duplicate_payment"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/SubscriptionCharge"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Amount": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
+      "minimum": 1,
+      "maximum": 1000000000000000,
+      "examples": [
+        250000
+      ]
+    },
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "SubscriptionCharge": {
+      "type": "object",
+      "description": "One billed period of a subscription.",
+      "required": [
+        "id",
+        "object",
+        "subscription_id",
+        "plan_id",
+        "cycle",
+        "period_start",
+        "period_end",
+        "amount",
+        "currency",
+        "status",
+        "attempts",
+        "livemode",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^sch_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "subscription_charge"
+        },
+        "subscription_id": {
+          "type": "string",
+          "pattern": "^sub_[0-9A-Za-z]+$"
+        },
+        "plan_id": {
+          "type": "string",
+          "pattern": "^plan_[0-9A-Za-z]+$"
+        },
+        "cycle": {
+          "type": "integer"
+        },
+        "period_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "processing",
+            "retrying",
+            "paid",
+            "unpaid",
+            "void"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "description": "Debits sent for this charge."
+        },
+        "next_attempt_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$",
+          "description": "The last debit, or the one that paid."
+        },
+        "duplicate_payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$",
+          "description": "A second debit that also took money, after it was reported as failed. Refund it."
+        },
+        "failure_code": {
+          "type": "string"
+        },
+        "failure_message": {
+          "type": "string"
+        },
+        "paid_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "livemode": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

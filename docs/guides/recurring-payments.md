@@ -1,7 +1,8 @@
 # Recurring payments
 
 A **mandate** is the customer's permission to be debited again without being there. The customer
-approves it once. After that you start every debit yourself: PayMesh does not bill on a schedule.
+approves it once. After that you start every debit yourself. To let PayMesh bill on a schedule, use
+[subscriptions](subscriptions.md).
 
 A mandate stays with the provider connection it was made with and never fails over.
 

@@ -18,6 +18,16 @@ import type {
   MandateCreateParams,
   MandateExecutionParams,
   MandateListParams,
+  Plan,
+  PlanCreateParams,
+  PlanListParams,
+  PlanUpdateParams,
+  Subscription,
+  SubscriptionCancelParams,
+  SubscriptionCharge,
+  SubscriptionCreateParams,
+  SubscriptionListParams,
+  SubscriptionUpdateParams,
   Payment,
   PaymentLink,
   PaymentLinkCreateParams,
@@ -169,6 +179,76 @@ export class Mandates extends APIResource {
 
   revoke(id: string, options?: RequestOptions): Promise<WithResponse<Mandate>> {
     return this._post<Mandate>(`/v1/mandates/${seg(id)}/revoke`, undefined, options);
+  }
+}
+
+/** `/v1/plans`. */
+export class Plans extends APIResource {
+  create(params: PlanCreateParams, options?: RequestOptions): Promise<WithResponse<Plan>> {
+    return this._post<Plan>("/v1/plans", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<Plan>> {
+    return this._get<Plan>(`/v1/plans/${seg(id)}`, undefined, options);
+  }
+
+  update(id: string, params: PlanUpdateParams, options?: RequestOptions): Promise<WithResponse<Plan>> {
+    return this._send<Plan>("PATCH", `/v1/plans/${seg(id)}`, params, options);
+  }
+
+  list(params?: PlanListParams, options?: RequestOptions): PagePromise<Plan> {
+    return this._list<Plan>("/v1/plans", params, options);
+  }
+}
+
+/** `/v1/subscriptions`: customers billed for a plan on a schedule. */
+export class Subscriptions extends APIResource {
+  create(params: SubscriptionCreateParams, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._post<Subscription>("/v1/subscriptions", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._get<Subscription>(`/v1/subscriptions/${seg(id)}`, undefined, options);
+  }
+
+  update(id: string, params: SubscriptionUpdateParams, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._send<Subscription>("PATCH", `/v1/subscriptions/${seg(id)}`, params, options);
+  }
+
+  list(params?: SubscriptionListParams, options?: RequestOptions): PagePromise<Subscription> {
+    return this._list<Subscription>("/v1/subscriptions", params, options);
+  }
+
+  pause(id: string, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._post<Subscription>(`/v1/subscriptions/${seg(id)}/pause`, undefined, options);
+  }
+
+  resume(id: string, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._post<Subscription>(`/v1/subscriptions/${seg(id)}/resume`, undefined, options);
+  }
+
+  /** Cancels now, or with `at_period_end` on the next billing date. */
+  cancel(id: string, params?: SubscriptionCancelParams, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._post<Subscription>(`/v1/subscriptions/${seg(id)}/cancel`, params, options);
+  }
+
+  /** Bills the next period or retry now (test mode). */
+  billNow(id: string, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._post<Subscription>(`/v1/subscriptions/${seg(id)}/bill_now`, undefined, options);
+  }
+
+  listCharges(id: string, params?: { limit?: number; starting_after?: string }, options?: RequestOptions): PagePromise<SubscriptionCharge> {
+    return this._list<SubscriptionCharge>(`/v1/subscriptions/${seg(id)}/charges`, params, options);
+  }
+
+  /** Debits an unpaid charge again. */
+  retryCharge(id: string, chargeId: string, options?: RequestOptions): Promise<WithResponse<SubscriptionCharge>> {
+    return this._post<SubscriptionCharge>(`/v1/subscriptions/${seg(id)}/charges/${seg(chargeId)}/retry`, undefined, options);
+  }
+
+  /** Gives up an unpaid charge, or records that it was paid another way. */
+  voidCharge(id: string, chargeId: string, options?: RequestOptions): Promise<WithResponse<SubscriptionCharge>> {
+    return this._post<SubscriptionCharge>(`/v1/subscriptions/${seg(id)}/charges/${seg(chargeId)}/void`, undefined, options);
   }
 }
 

@@ -22,6 +22,7 @@ const KEY = {
   name: 'Support bot',
   kind: 'restricted',
   environment: 'test',
+  status: 'active',
   scopes: ['refunds:write'],
   ip_allowlist: [],
   prefix: 'rk_test_abcd',
@@ -30,6 +31,19 @@ const KEY = {
 };
 
 describe('API keys', () => {
+  it('can revoke a rolled key that still works', async () => {
+    const rolled = { ...KEY, status: 'expiring', revoked_at: '2099-01-01T00:00:00.000Z' };
+    mockFetch({
+      'GET /v1/auth/session': { body: SESSION },
+      'GET /v1/admin/tenant': { body: TENANT },
+      'GET /v1/admin/api_keys': { body: { ...EMPTY_LIST, data: [rolled] } },
+    });
+    renderApp('/developers/api-keys');
+    expect(await screen.findByText(/Works until/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Revoke' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Roll' })).toBeNull();
+  });
+
   it('shows and sets a daily refund limit in minor units (09 §9.3)', async () => {
     const user = userEvent.setup();
     const { calls } = mockFetch({

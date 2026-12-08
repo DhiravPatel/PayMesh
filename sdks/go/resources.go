@@ -397,3 +397,159 @@ func (s *EventsService) Iter(ctx context.Context, params *EventListParams, opts 
 func (s *EventsService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*Event, error) {
 	return doObj[Event](ctx, s.c, http.MethodGet, pathf("/v1/events/%s", id), nil, nil, opts)
 }
+
+// ===================== Plans and subscriptions =====================
+
+// PlansService accesses /v1/plans.
+type PlansService struct{ c *Client }
+
+// PlanCreateParams is the body of POST /v1/plans.
+type PlanCreateParams struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Amount      int64  `json:"amount"`
+	Currency    string `json:"currency"`
+	// Frequency: weekly, monthly, quarterly, half_yearly, yearly.
+	Frequency string            `json:"frequency"`
+	TrialDays int               `json:"trial_days,omitempty"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+}
+
+// PlanUpdateParams is the body of PATCH /v1/plans/{id}. The price of a plan never changes.
+type PlanUpdateParams struct {
+	Name        *string           `json:"name,omitempty"`
+	Description *string           `json:"description,omitempty"`
+	Active      *bool             `json:"active,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
+}
+
+// PlanListParams filters GET /v1/plans.
+type PlanListParams struct {
+	ListParams
+	Active *bool `query:"active"`
+}
+
+// Create creates a plan.
+func (s *PlansService) Create(ctx context.Context, params *PlanCreateParams, opts ...RequestOption) (*Plan, error) {
+	return doObj[Plan](ctx, s.c, http.MethodPost, "/v1/plans", nil, params, opts)
+}
+
+// Retrieve fetches a plan.
+func (s *PlansService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*Plan, error) {
+	return doObj[Plan](ctx, s.c, http.MethodGet, pathf("/v1/plans/%s", id), nil, nil, opts)
+}
+
+// Update changes a plan.
+func (s *PlansService) Update(ctx context.Context, id string, params *PlanUpdateParams, opts ...RequestOption) (*Plan, error) {
+	return doObj[Plan](ctx, s.c, http.MethodPatch, pathf("/v1/plans/%s", id), nil, params, opts)
+}
+
+// List returns one page of plans.
+func (s *PlansService) List(ctx context.Context, params *PlanListParams, opts ...RequestOption) (*List[Plan], error) {
+	return getList[Plan](ctx, s.c, "/v1/plans", encodeQuery(params), opts)
+}
+
+// SubscriptionsService accesses /v1/subscriptions.
+type SubscriptionsService struct{ c *Client }
+
+// SubscriptionCreateParams is the body of POST /v1/subscriptions. Give Method to ask the customer
+// for a new mandate, or MandateID.
+type SubscriptionCreateParams struct {
+	CustomerID     string            `json:"customer_id"`
+	PlanID         string            `json:"plan_id"`
+	Method         *PaymentMethod    `json:"method,omitempty"`
+	MandateID      string            `json:"mandate_id,omitempty"`
+	MaxAmount      int64             `json:"max_amount,omitempty"`
+	ConnectionID   string            `json:"connection_id,omitempty"`
+	ReturnURL      string            `json:"return_url,omitempty"`
+	StartAt        *time.Time        `json:"start_at,omitempty"`
+	TotalCycles    int               `json:"total_cycles,omitempty"`
+	NotifyCustomer bool              `json:"notify_customer,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitempty"`
+}
+
+// SubscriptionUpdateParams is the body of PATCH /v1/subscriptions/{id}. A new plan applies from
+// the next billing date.
+type SubscriptionUpdateParams struct {
+	PlanID      string            `json:"plan_id,omitempty"`
+	TotalCycles int               `json:"total_cycles,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
+}
+
+// SubscriptionListParams filters GET /v1/subscriptions.
+type SubscriptionListParams struct {
+	ListParams
+	CustomerID string `query:"customer_id"`
+	PlanID     string `query:"plan_id"`
+	MandateID  string `query:"mandate_id"`
+	Status     string `query:"status"`
+}
+
+// SubscriptionCancelParams is the body of POST /v1/subscriptions/{id}/cancel.
+type SubscriptionCancelParams struct {
+	AtPeriodEnd bool   `json:"at_period_end,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// Create subscribes a customer to a plan.
+func (s *SubscriptionsService) Create(ctx context.Context, params *SubscriptionCreateParams, opts ...RequestOption) (*Subscription, error) {
+	return doObj[Subscription](ctx, s.c, http.MethodPost, "/v1/subscriptions", nil, params, opts)
+}
+
+// Retrieve fetches a subscription.
+func (s *SubscriptionsService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*Subscription, error) {
+	return doObj[Subscription](ctx, s.c, http.MethodGet, pathf("/v1/subscriptions/%s", id), nil, nil, opts)
+}
+
+// Update changes a subscription.
+func (s *SubscriptionsService) Update(ctx context.Context, id string, params *SubscriptionUpdateParams, opts ...RequestOption) (*Subscription, error) {
+	return doObj[Subscription](ctx, s.c, http.MethodPatch, pathf("/v1/subscriptions/%s", id), nil, params, opts)
+}
+
+// List returns one page of subscriptions.
+func (s *SubscriptionsService) List(ctx context.Context, params *SubscriptionListParams, opts ...RequestOption) (*List[Subscription], error) {
+	return getList[Subscription](ctx, s.c, "/v1/subscriptions", encodeQuery(params), opts)
+}
+
+// Iter iterates over all subscriptions.
+func (s *SubscriptionsService) Iter(ctx context.Context, params *SubscriptionListParams, opts ...RequestOption) *Iter[Subscription] {
+	return iterList[Subscription](ctx, s.c, "/v1/subscriptions", encodeQuery(params), opts)
+}
+
+// Cancel cancels a subscription, now or on its next billing date.
+func (s *SubscriptionsService) Cancel(ctx context.Context, id string, params *SubscriptionCancelParams, opts ...RequestOption) (*Subscription, error) {
+	if params == nil {
+		params = &SubscriptionCancelParams{}
+	}
+	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/cancel", id), nil, params, opts)
+}
+
+// ListCharges returns one page of the billed periods of a subscription.
+func (s *SubscriptionsService) ListCharges(ctx context.Context, id string, params *ListParams, opts ...RequestOption) (*List[SubscriptionCharge], error) {
+	return getList[SubscriptionCharge](ctx, s.c, pathf("/v1/subscriptions/%s/charges", id), encodeQuery(params), opts)
+}
+
+// Pause pauses a subscription.
+func (s *SubscriptionsService) Pause(ctx context.Context, id string, opts ...RequestOption) (*Subscription, error) {
+	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/pause", id), nil, nil, opts)
+}
+
+// Resume resumes a paused subscription.
+func (s *SubscriptionsService) Resume(ctx context.Context, id string, opts ...RequestOption) (*Subscription, error) {
+	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/resume", id), nil, nil, opts)
+}
+
+// BillNow bills the next period or retry now (test mode).
+func (s *SubscriptionsService) BillNow(ctx context.Context, id string, opts ...RequestOption) (*Subscription, error) {
+	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/bill_now", id), nil, nil, opts)
+}
+
+// RetryCharge debits an unpaid charge again.
+func (s *SubscriptionsService) RetryCharge(ctx context.Context, id, chargeID string, opts ...RequestOption) (*SubscriptionCharge, error) {
+	return doObj[SubscriptionCharge](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/charges/%s/retry", id, chargeID), nil, nil, opts)
+}
+
+// VoidCharge gives up an unpaid charge, or records that it was paid another way.
+func (s *SubscriptionsService) VoidCharge(ctx context.Context, id, chargeID string, opts ...RequestOption) (*SubscriptionCharge, error) {
+	return doObj[SubscriptionCharge](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/charges/%s/void", id, chargeID), nil, nil, opts)
+}
