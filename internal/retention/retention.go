@@ -172,6 +172,8 @@ func (s *Service) tasks() []task {
 	}})
 	add(c.Reconciliation, task{name: "recon_records", step: s.deleteOlder(
 		`DELETE FROM recon_records WHERE id IN (SELECT id FROM recon_records WHERE created_at < $1 ORDER BY created_at LIMIT $2)`, c.Reconciliation)})
+	add(c.Reconciliation, task{name: "settlements", step: s.deleteOlder(
+		`DELETE FROM settlements WHERE id IN (SELECT id FROM settlements WHERE created_at < $1 ORDER BY created_at LIMIT $2)`, c.Reconciliation)})
 	// Open items are kept whatever their age: they are unresolved discrepancies.
 	add(c.Reconciliation, task{name: "reconciliation_items", step: s.deleteOlder(
 		`DELETE FROM reconciliation_items WHERE id IN (SELECT id FROM reconciliation_items WHERE created_at < $1 AND status <> 'open'

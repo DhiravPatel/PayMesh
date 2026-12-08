@@ -867,6 +867,16 @@ func TestReconciliation(t *testing.T) {
 	if err != nil || items.Items[0].SettlementID != "po_1" || lastCall(t, ps).Query.Get("payout") != "po_1" {
 		t.Fatalf("settlement items %+v %v", items, err)
 	}
+	// The payout's own ledger entry is not one of its transactions.
+	ps = testkit.NewProviderServer(t)
+	conn = newConn(ps)
+	ps.Handle("GET", "/v1/balance_transactions", testkit.JSON(200, map[string]any{"has_more": true, "data": []any{
+		map[string]any{"id": "txn_po", "amount": -9680, "net": -9680, "currency": "usd", "type": "payout", "reporting_category": "payout",
+			"status": "available", "created": t0.Unix(), "source": "po_1"}}}))
+	items, err = a.ListSettlementItems(context.Background(), conn, "po_1", "")
+	if err != nil || len(items.Items) != 0 || items.NextCursor != "txn_po" {
+		t.Fatalf("payout entry %+v %v", items, err)
+	}
 }
 
 func TestCancelPending(t *testing.T) {

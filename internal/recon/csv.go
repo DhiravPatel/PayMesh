@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,12 +89,11 @@ func normHeader(s string) string {
 	return strings.NewReplacer("_", "", "-", "", " ", "", ".", "").Replace(s)
 }
 
-// ParseCSV parses a report into normalized records (source provider_txn). Rows that fail
-// validation are reported and skipped; a missing required column fails the whole file.
-func ParseCSV(data []byte) ([]*Record, *ImportReport, error) {
+// csvReader reads a report: UTF-8 text with a comma, semicolon or tab between the columns.
+func csvReader(data []byte) (*csv.Reader, []string, error) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	if !utf8.Valid(data) {
-		return nil, nil, errors.New("the file is not valid UTF-8 text")
+		return nil, nil, errors.New("the file is not valid UTF-8 text; export it as CSV")
 	}
 	line, _, _ := bytes.Cut(data, []byte("\n"))
 	delim := ','
@@ -109,6 +109,85 @@ func ParseCSV(data []byte) ([]*Record, *ImportReport, error) {
 	header, err := cr.Read()
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not read the header row: %w", err)
+	}
+	return cr, header, nil
+}
+
+// ParseReport parses an uploaded report: Adyen's settlement details report, recognised by its
+// columns, or the generic layout. merchantAccount is the connection's Adyen account.
+func ParseReport(data []byte, merchantAccount string) ([]*Record, *ImportReport, error) {
+	cr, header, err := csvReader(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cols, ok := adyenColumns(header); ok {
+		return parseAdyen(cr, cols, merchantAccount)
+	}
+	recs, rep, err := ParseCSV(data)
+	return append(recs, derivedPayouts(recs)...), rep, err
+}
+
+// derivedPayouts adds the payouts a file implies: rows that name a settlement_id the file has no
+// payout row for. A file must hold all rows of such a payout.
+func derivedPayouts(recs []*Record) []*Record {
+	byID := map[string]*Record{}
+	var out []*Record
+	for _, r := range recs {
+		if r.SettlementID != "" && r.Kind == string(sdk.TxnPayout) {
+			byID[r.SettlementID] = nil
+		}
+	}
+	for _, r := range recs {
+		if r.SettlementID == "" {
+			continue
+		}
+		p, seen := byID[r.SettlementID]
+		if seen && p == nil {
+			continue
+		}
+		if !seen {
+			p = &Record{Source: r.Source, SourceKey: "payout:" + r.SettlementID, Kind: string(sdk.TxnPayout), SettlementID: r.SettlementID,
+				Currency: r.Currency, Net: new(int64)}
+			byID[r.SettlementID] = p
+			out = append(out, p)
+		}
+		if r.Currency != p.Currency {
+			p.Currency = "" // a payout has one currency
+			continue
+		}
+		net := signedAmount(r)
+		if r.Net != nil {
+			net = *r.Net
+			if signedAmount(r) < 0 && net > 0 {
+				net = -net
+			}
+		} else {
+			for _, v := range []*int64{r.Fee, r.Tax} {
+				if v != nil {
+					net -= *v
+				}
+			}
+		}
+		*p.Net += net
+		if r.SettledAt != nil {
+			p.SettledAt, p.OccurredAt, p.StatusRaw = r.SettledAt, r.SettledAt, "settled"
+		}
+		if p.BankReference == "" && r.SettledAt != nil {
+			p.BankReference = r.BankReference
+		}
+	}
+	for _, p := range out {
+		p.Amount = absInt(*p.Net)
+	}
+	return slices.DeleteFunc(out, func(p *Record) bool { return p.Currency == "" })
+}
+
+// ParseCSV parses a report into normalized records (source provider_txn). Rows that fail
+// validation are reported and skipped; a missing required column fails the whole file.
+func ParseCSV(data []byte) ([]*Record, *ImportReport, error) {
+	cr, header, err := csvReader(data)
+	if err != nil {
+		return nil, nil, err
 	}
 	cols := map[string]int{}
 	byNorm := map[string]int{}

@@ -35,7 +35,8 @@ Settings: `preflight_verify` (default `true`: ask PayU for the transaction befor
 | Manual capture, void, cancel | no (an authorised payment is shown as processing) |
 | Saved cards, mandates | no, see below |
 | 3-D Secure request | no (PayU's page decides) |
-| Settlements, disputes | no |
+| Payouts | yes, with their transactions (`GET /settlement/range`, 3 days per request) |
+| Disputes | no |
 
 ## What is sent
 
@@ -91,6 +92,7 @@ On [docs.payu.in](https://docs.payu.in): `docs/hashing-request-and-response`,
 `docs/create-a-new-webhook`, `reference/addl_info-payment-apis`,
 `reference/verify_payment_api`, `reference/payment-state-explanations`,
 `reference/refund_transaction_api`, `reference/check_action_status_api_with_payu_id`,
+`reference/settlement-detail-range-api`,
 `reference/issuer-decline-error-codes`, `reference/payu-errors-v2`,
 `reference/error-codes-for-refund-initiation`; also the sources of PayU's Go, Node, PHP and Python SDKs.
 
@@ -98,6 +100,8 @@ On [docs.payu.in](https://docs.payu.in): `docs/hashing-request-and-response`,
 
 - `surl` and `furl` are documented with 50 characters, but PayU's own samples are longer, as are
   PayMesh's URLs;
+- payouts: whether the test server has any, the time zone (India time assumed), the sign of refunds
+  and what `totalCount` counts;
 - one table calls the method field `enforced_payment`; every sample uses `enforce_paymethod`;
 - the plan code `EMI` (HDFC, 3 months) differs from the category `emi` only in upper case;
 - how long a new transaction takes to show up in `verify_payment` (60 seconds assumed), and the rate

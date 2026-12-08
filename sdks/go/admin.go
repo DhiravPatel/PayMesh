@@ -934,6 +934,106 @@ func (s *ReconciliationService) ResolveItem(ctx context.Context, itemID string, 
 	return doObj[ReconciliationItem](ctx, s.c, http.MethodPost, pathf("/v1/admin/reconciliation/items/%s/resolve", itemID), nil, params, opts)
 }
 
+// Settlement is a provider payout. The parts are nil when the provider did not list its
+// transactions.
+type Settlement struct {
+	ID                   string `json:"id"`
+	Object               string `json:"object"`
+	ConnectionID         string `json:"connection_id"`
+	Provider             string `json:"provider"`
+	ProviderSettlementID string `json:"provider_settlement_id"`
+	// State: in_transit, paid, failed, unknown. Status is the provider's own word.
+	State       string     `json:"state"`
+	Status      string     `json:"status,omitempty"`
+	Currency    string     `json:"currency"`
+	Gross       *int64     `json:"gross,omitempty"`
+	Refunds     *int64     `json:"refunds,omitempty"`
+	Chargebacks *int64     `json:"chargebacks,omitempty"`
+	Fees        *int64     `json:"fees,omitempty"`
+	Tax         *int64     `json:"tax,omitempty"`
+	Adjustments *int64     `json:"adjustments,omitempty"`
+	Net         int64      `json:"net"`
+	ItemCount   int        `json:"item_count"`
+	UTR         string     `json:"utr,omitempty"`
+	SettledAt   *time.Time `json:"settled_at,omitempty"`
+	// BankStatus: unconfirmed, received, missing. You set it with CheckSettlementBank.
+	BankStatus    string     `json:"bank_status"`
+	BankNote      string     `json:"bank_note,omitempty"`
+	BankCheckedBy string     `json:"bank_checked_by,omitempty"`
+	BankCheckedAt *time.Time `json:"bank_checked_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	Livemode      bool       `json:"livemode"`
+}
+
+// SettlementTransaction is one transaction of a settlement. PaymentID and RefundID are set when
+// PayMesh knows it.
+type SettlementTransaction struct {
+	ID                string     `json:"id"`
+	Object            string     `json:"object"`
+	SettlementID      string     `json:"settlement_id"`
+	Kind              string     `json:"kind"`
+	Amount            int64      `json:"amount"`
+	Currency          string     `json:"currency"`
+	Fee               *int64     `json:"fee,omitempty"`
+	Tax               *int64     `json:"tax,omitempty"`
+	Net               *int64     `json:"net,omitempty"`
+	ProviderPaymentID string     `json:"provider_payment_id,omitempty"`
+	ProviderRefundID  string     `json:"provider_refund_id,omitempty"`
+	PaymentID         string     `json:"payment_id,omitempty"`
+	RefundID          string     `json:"refund_id,omitempty"`
+	OccurredAt        *time.Time `json:"occurred_at,omitempty"`
+}
+
+// SettlementListParams filters GET /v1/admin/settlements.
+type SettlementListParams struct {
+	ListParams
+	ConnectionID string `query:"connection_id"`
+	State        string `query:"state"`
+	BankStatus   string `query:"bank_status"`
+}
+
+// SettlementBankCheckParams is the body of POST /v1/admin/settlements/{id}/bank_check.
+type SettlementBankCheckParams struct {
+	Params `json:"-"`
+	// Status: received, missing or unconfirmed.
+	Status string `json:"status"`
+	Note   string `json:"note,omitempty"`
+}
+
+// ListSettlements returns one page of provider payouts, newest first.
+func (s *ReconciliationService) ListSettlements(ctx context.Context, params *SettlementListParams, opts ...RequestOption) (*List[Settlement], error) {
+	return getList[Settlement](ctx, s.c, "/v1/admin/settlements", encodeQuery(params), opts)
+}
+
+// IterSettlements iterates over all provider payouts.
+func (s *ReconciliationService) IterSettlements(ctx context.Context, params *SettlementListParams, opts ...RequestOption) *Iter[Settlement] {
+	return iterList[Settlement](ctx, s.c, "/v1/admin/settlements", encodeQuery(params), opts)
+}
+
+// RetrieveSettlement fetches a payout.
+func (s *ReconciliationService) RetrieveSettlement(ctx context.Context, id string, opts ...RequestOption) (*Settlement, error) {
+	return doObj[Settlement](ctx, s.c, http.MethodGet, pathf("/v1/admin/settlements/%s", id), nil, nil, opts)
+}
+
+// ListSettlementTransactions returns one page of a payout's transactions.
+func (s *ReconciliationService) ListSettlementTransactions(ctx context.Context, id string, params *ListParams, opts ...RequestOption) (*List[SettlementTransaction], error) {
+	return getList[SettlementTransaction](ctx, s.c, pathf("/v1/admin/settlements/%s/transactions", id), encodeQuery(params), opts)
+}
+
+// CheckSettlementBank records whether the payout reached your bank account.
+func (s *ReconciliationService) CheckSettlementBank(ctx context.Context, id string, params *SettlementBankCheckParams, opts ...RequestOption) (*Settlement, error) {
+	return doObj[Settlement](ctx, s.c, http.MethodPost, pathf("/v1/admin/settlements/%s/bank_check", id), nil, params, opts)
+}
+
+// SettlementSummary adds up the payouts of the last 30 days and the payments waiting for one.
+func (s *ReconciliationService) SettlementSummary(ctx context.Context, opts ...RequestOption) (map[string]any, error) {
+	out := map[string]any{}
+	if err := s.c.call(ctx, http.MethodGet, "/v1/admin/settlements/summary", nil, nil, &out, opts); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FeeAudit compares actual and estimated fees (shape not pinned; generic map).
 func (s *ReconciliationService) FeeAudit(ctx context.Context, params *FeeAuditParams, opts ...RequestOption) (map[string]any, error) {
 	out := map[string]any{}

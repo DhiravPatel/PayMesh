@@ -89,6 +89,15 @@ func (s *Service) settlementReporter(ctx context.Context, conn *registry.Conn) (
 	return r, caps.Settlement != nil && caps.Settlement.Settlements, nil
 }
 
+// reports says whether the connection can be reconciled over its provider's API.
+func (s *Service) reports(ctx context.Context, conn *registry.Conn) (bool, error) {
+	if _, ok, err := s.transactionLister(ctx, conn); ok || err != nil {
+		return ok, err
+	}
+	_, ok, err := s.settlementReporter(ctx, conn)
+	return ok, err
+}
+
 // CreateRun validates and queues a run. Scheduled runs are unique per connection and period:
 // when one exists already, CreateRun returns (nil, nil).
 func (s *Service) CreateRun(ctx context.Context, sc db.Scope, p CreateParams) (*Run, error) {
@@ -122,13 +131,13 @@ func (s *Service) CreateRun(ctx context.Context, sc db.Scope, p CreateParams) (*
 		if p.FileID != "" {
 			return nil, apierr.Invalid("file_id", "file_id is only allowed with source file")
 		}
-		_, ok, err := s.transactionLister(ctx, conn)
+		ok, err := s.reports(ctx, conn)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			return nil, apierr.Param("capability_not_supported", "source",
-				"the %s adapter does not list transactions; upload a report file and use source file", conn.AdapterCode)
+				"the %s adapter lists neither transactions nor payouts; upload a report file and use source file", conn.AdapterCode)
 		}
 	case "file":
 		if p.FileID == "" {
@@ -265,7 +274,7 @@ func (s *Service) Execute(ctx context.Context, sc db.Scope, runID string) error 
 	if run.Checkpoint.Phase != phaseMatch {
 		switch run.Source {
 		case "file":
-			err = s.ingestFile(ctx, run)
+			err = s.ingestFile(ctx, run, conn)
 		default:
 			err = s.ingestAPI(ctx, run, conn, deadline)
 		}
@@ -301,8 +310,8 @@ func (s *Service) ingestAPI(ctx context.Context, run *Run, conn *registry.Conn, 
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return &jobs.Permanent{Err: errors.New("the connection's adapter does not list transactions")}
+	if !ok && run.Checkpoint.Phase == phaseTransactions {
+		run.Checkpoint.Phase = phaseSettlements // the provider only lists payouts
 	}
 	sconn := s.Registry.SDKConn(conn)
 	// Pull the period plus one day of margin on both sides (08 §8.8 step 1): provider timestamps
@@ -325,7 +334,7 @@ func (s *Service) ingestAPI(ctx context.Context, run *Run, conn *registry.Conn, 
 		case cp.TxnCursor:
 			return &jobs.Permanent{Err: errors.New("the provider returned the same page cursor twice")}
 		}
-		if err := s.saveRecords(ctx, run, recordsFromTxns(page.Items, SourceProviderTxn, ""), next); err != nil {
+		if err := s.saveRecords(ctx, run, recordsFromTxns(page.Items, SourceProviderTxn, ""), next, true); err != nil {
 			return err
 		}
 		*cp = next
@@ -333,34 +342,79 @@ func (s *Service) ingestAPI(ctx context.Context, run *Run, conn *registry.Conn, 
 			return &jobs.RetryAfter{After: time.Second, Reason: "reconciliation run continues from its checkpoint"}
 		}
 	}
-	if cp.Phase != phaseSettlements {
-		return nil
-	}
 	reporter, ok, err := s.settlementReporter(ctx, conn)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	finish := func(phase string) error {
 		next := *cp
-		next.Phase = phaseMatch
-		if err := s.saveRecords(ctx, run, nil, next); err != nil {
+		next.Phase, next.SettlementCursor = phase, ""
+		if err := s.saveRecords(ctx, run, nil, next, false); err != nil {
 			return err
 		}
 		*cp = next
 		return nil
 	}
-	for cp.Phase == phaseSettlements {
+	if !ok {
+		return finish(phaseMatch)
+	}
+	if cp.Phase == phaseSettlements {
+		if err := s.ingestPayouts(ctx, run, conn, reporter, sdk.SettlementQuery{From: from, To: to}, deadline, phaseRefresh); err != nil {
+			return err
+		}
+	}
+	// A recent run also looks at earlier payouts: they can arrive or fail days later.
+	if cp.Phase == phaseRefresh && s.now().Sub(to) > 3*24*time.Hour {
+		return finish(phaseMatch)
+	}
+	if cp.Phase == phaseRefresh {
+		return s.ingestPayouts(ctx, run, conn, reporter, sdk.SettlementQuery{From: from.AddDate(0, 0, -payoutRefreshDays), To: from}, deadline, phaseMatch)
+	}
+	return nil
+}
+
+// ingestPayouts reads the payouts of q and then moves the run to phase after. Each payout is
+// stored on its own, so a run that a rate limit or its time budget stops goes on with the next
+// one. In phaseRefresh only the status of payouts already known with their transactions is read.
+func (s *Service) ingestPayouts(ctx context.Context, run *Run, conn *registry.Conn, reporter sdk.SettlementReporter, q sdk.SettlementQuery,
+	deadline time.Time, after string) error {
+	cp, phase := &run.Checkpoint, run.Checkpoint.Phase
+	sconn := s.Registry.SDKConn(conn)
+	yield := &jobs.RetryAfter{After: time.Second, Reason: "reconciliation run continues from its checkpoint"}
+	for cp.Phase == phase {
+		q.Cursor = cp.SettlementCursor
 		start := time.Now()
-		page, err := reporter.ListSettlements(ctx, sconn, sdk.SettlementQuery{From: from, To: to, Cursor: cp.SettlementCursor})
+		page, err := reporter.ListSettlements(ctx, sconn, q)
 		registry.ObserveCall(conn.AdapterCode, "list_settlements", start, err)
 		if err != nil {
 			return classifyAdapterError(err)
 		}
-		var recs []*Record
+		var ids []string
 		for _, st := range page.Items {
-			recs = append(recs, payoutRecord(st))
-			cursor := ""
-			for {
+			ids = append(ids, st.ProviderSettlementID)
+		}
+		onlyRun := run.ID
+		if phase == phaseRefresh {
+			onlyRun = ""
+		}
+		known, err := s.knownSettlements(ctx, run, ids, onlyRun)
+		if err != nil {
+			return err
+		}
+		for _, st := range page.Items {
+			payout := payoutRecord(st)
+			if known[st.ProviderSettlementID] && (phase == phaseRefresh || !st.ItemsIncluded) {
+				if phase == phaseRefresh {
+					if err := s.DB.Tenant(ctx, run.Scope(), func(tx db.Tx) error {
+						return s.syncSettlements(ctx, tx, run, []*Record{payout}, false)
+					}); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			recs := append([]*Record{payout}, recordsFromTxns(st.Items, SourceProviderSettlement, st.ProviderSettlementID)...)
+			for cursor := ""; !st.ItemsIncluded; {
 				items, err := reporter.ListSettlementItems(ctx, sconn, st.ProviderSettlementID, cursor)
 				if err != nil {
 					return classifyAdapterError(err)
@@ -371,27 +425,33 @@ func (s *Service) ingestAPI(ctx context.Context, run *Run, conn *registry.Conn, 
 				}
 				cursor = items.NextCursor
 			}
+			if err := s.saveRecords(ctx, run, recs, *cp, true); err != nil {
+				return err
+			}
+			if !st.ItemsIncluded && time.Now().After(deadline) {
+				return yield
+			}
 		}
 		next := *cp
 		next.SettlementCursor, next.SettlementPages = page.NextCursor, cp.SettlementPages+1
 		switch page.NextCursor {
 		case "":
-			next.Phase = phaseMatch
+			next.Phase = after
 		case cp.SettlementCursor:
 			return &jobs.Permanent{Err: errors.New("the provider returned the same settlement cursor twice")}
 		}
-		if err := s.saveRecords(ctx, run, recs, next); err != nil {
+		if err := s.saveRecords(ctx, run, nil, next, false); err != nil {
 			return err
 		}
 		*cp = next
-		if cp.Phase == phaseSettlements && time.Now().After(deadline) {
-			return &jobs.RetryAfter{After: time.Second, Reason: "reconciliation run continues from its checkpoint"}
+		if cp.Phase == phase && time.Now().After(deadline) {
+			return yield
 		}
 	}
 	return nil
 }
 
-func (s *Service) ingestFile(ctx context.Context, run *Run) error {
+func (s *Service) ingestFile(ctx context.Context, run *Run, conn *registry.Conn) error {
 	data, f, err := s.Files.ReadAll(ctx, run.Scope(), run.FileID, s.MaxFileBytes)
 	if errors.Is(err, files.ErrNotFound) {
 		return &jobs.Permanent{Err: errors.New("the report file no longer exists")}
@@ -402,14 +462,14 @@ func (s *Service) ingestFile(ctx context.Context, run *Run) error {
 		}
 		return err
 	}
-	recs, rep, err := ParseCSV(data)
+	recs, rep, err := ParseReport(data, conn.SettingString("merchant_account"))
 	if err != nil {
 		return &jobs.Permanent{Err: fmt.Errorf("the report file could not be imported: %w", err)}
 	}
 	rep.FileID, rep.SHA256 = f.ID, hex.EncodeToString(f.SHA256)
 	next := run.Checkpoint
 	next.Phase, next.Import = phaseMatch, rep
-	if err := s.saveRecords(ctx, run, recs, next); err != nil {
+	if err := s.saveRecords(ctx, run, recs, next, true); err != nil {
 		return err
 	}
 	run.Checkpoint = next
@@ -496,16 +556,14 @@ const upsertRecord = `INSERT INTO recon_records (tenant_id, environment, connect
 
 // saveRecords upserts records (idempotent by source key) and stores the checkpoint in the same
 // transaction, so a resumed run never re-reads a page it already persisted.
-func (s *Service) saveRecords(ctx context.Context, run *Run, recs []*Record, cp checkpoint) error {
+// withItems says that recs hold the transactions of their payouts too.
+func (s *Service) saveRecords(ctx context.Context, run *Run, recs []*Record, cp checkpoint, withItems bool) error {
 	sc := run.Scope()
 	cpJSON, err := json.Marshal(cp)
 	if err != nil {
 		return err
 	}
 	return s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
-		if err := s.emitSettlements(ctx, tx, run, recs); err != nil {
-			return err
-		}
 		for i := 0; i < len(recs); i += 1000 {
 			b := &pgx.Batch{}
 			for _, r := range recs[i:min(i+1000, len(recs))] {
@@ -516,6 +574,9 @@ func (s *Service) saveRecords(ctx context.Context, run *Run, recs []*Record, cp 
 			if err := tx.SendBatch(ctx, b).Close(); err != nil {
 				return fmt.Errorf("save reconciliation records: %w", err)
 			}
+		}
+		if err := s.syncSettlements(ctx, tx, run, recs, withItems); err != nil {
+			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE reconciliation_runs SET checkpoint=$2 WHERE id=$1 AND tenant_id=$3 AND environment=$4`,
 			run.ID, cpJSON, sc.TenantID, sc.Environment)
@@ -663,19 +724,19 @@ func dedupeAttempts(in []*Attempt) []*Attempt {
 	return out
 }
 
-// loadUnreported returns PayMesh successes in the window that no provider transaction record
+// loadUnreported returns PayMesh successes in the window that no provider record of the source
 // (from any run) references.
-func (s *Service) loadUnreported(ctx context.Context, sc db.Scope, connID string, from, to time.Time) ([]*Attempt, error) {
+func (s *Service) loadUnreported(ctx context.Context, sc db.Scope, connID, source string, from, to time.Time) ([]*Attempt, error) {
 	var out []*Attempt
 	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
 		var err error
 		out, err = queryAttempts(ctx, tx, `SELECT `+attemptCols+` FROM payment_attempts a
 			WHERE a.connection_id=$1 AND a.tenant_id=$2 AND a.environment=$3 AND a.status='succeeded'
 			  AND a.completed_at >= $4 AND a.completed_at < $5
-			  AND NOT EXISTS (SELECT 1 FROM recon_records r WHERE r.connection_id = a.connection_id AND r.source = 'provider_txn'
+			  AND NOT EXISTS (SELECT 1 FROM recon_records r WHERE r.connection_id = a.connection_id AND r.source = $6
 			    AND r.kind = 'payment' AND (r.provider_reference = a.provider_reference
 			      OR (a.provider_payment_id IS NOT NULL AND r.provider_payment_id = a.provider_payment_id)))
-			ORDER BY a.completed_at, a.id`, connID, sc.TenantID, sc.Environment, from, to)
+			ORDER BY a.completed_at, a.id`, connID, sc.TenantID, sc.Environment, from, to, source)
 		return err
 	})
 	return out, err
@@ -718,7 +779,7 @@ func (s *Service) matchAndFinish(ctx context.Context, run *Run, conn *registry.C
 	if err != nil {
 		return err
 	}
-	var txns, payouts []*Record
+	var txns, payouts, allItems []*Record
 	items := map[string][]*Record{}
 	settled := map[string]bool{}
 	settlementReported := false
@@ -730,6 +791,7 @@ func (s *Service) matchAndFinish(ctx context.Context, run *Run, conn *registry.C
 				continue
 			}
 			items[r.SettlementID] = append(items[r.SettlementID], r)
+			allItems = append(allItems, r)
 			if r.ProviderPaymentID != "" {
 				settled[r.ProviderPaymentID] = true
 			}
@@ -740,21 +802,62 @@ func (s *Service) matchAndFinish(ctx context.Context, run *Run, conn *registry.C
 		}
 		txns = append(txns, r)
 	}
+	_, lists, err := s.transactionLister(ctx, conn)
+	if err != nil {
+		return err
+	}
+	// Without a list of transactions, the payouts say what the provider knows.
+	fromPayouts := len(txns) == 0 && ((run.Source == "file" && len(allItems) > 0) || (run.Source != "file" && !lists))
+	if fromPayouts {
+		more, err := s.siblings(ctx, sc, run, allItems)
+		if err != nil {
+			return err
+		}
+		txns = append(allItems, more...)
+	} else if settlementReported {
+		var ids []string
+		for _, r := range txns {
+			if r.Kind == string(sdk.TxnPayment) && r.ProviderPaymentID != "" && !settled[r.ProviderPaymentID] {
+				ids = append(ids, r.ProviderPaymentID)
+			}
+		}
+		if err := s.settledBefore(ctx, sc, conn.ID, ids, settled); err != nil {
+			return err
+		}
+	}
 	atts, rfds, err := s.loadPayMesh(ctx, sc, conn.ID, txns)
 	if err != nil {
 		return err
 	}
 	now := s.now()
 	m := &Matcher{Fees: conn.Fees, Tolerance: s.tolerance(conn), SettlementReported: settlementReported, Settled: settled,
-		UnsettledAfter: s.unsettledAfter(conn), Now: now}
+		UnsettledAfter: s.unsettledAfter(conn), FromPayouts: fromPayouts, Now: now}
 	results := m.Match(txns, NewIndex(atts, rfds))
 	results = append(results, CheckSettlements(payouts, items)...)
 	from, to := run.window()
-	unreported, err := s.loadUnreported(ctx, sc, conn.ID, from, to)
+	source := SourceProviderTxn
+	if fromPayouts {
+		source = SourceProviderSettlement
+		// A test account without payouts never pays out.
+		if run.Environment != "live" {
+			if known, err := s.hasSettlements(ctx, sc, conn.ID); err != nil {
+				return err
+			} else if !known {
+				to = from
+			}
+		}
+	}
+	unreported, err := s.loadUnreported(ctx, sc, conn.ID, source, from, to)
 	if err != nil {
 		return err
 	}
-	missing, pending := MissingAtProvider(unreported, now, s.MissingAfter)
+	var missing []Result
+	var pending int
+	if fromPayouts {
+		missing, pending = NotPaidOut(unreported, now, m.UnsettledAfter)
+	} else {
+		missing, pending = MissingAtProvider(unreported, now, s.MissingAfter)
+	}
 	results = append(results, missing...)
 	for i := range results {
 		if results[i].Auto != nil {
@@ -864,13 +967,17 @@ func summarize(results []Result, txns, payouts []*Record, pending int64, imp *Im
 			sum.Open++
 		}
 	}
-	if len(payouts) > 0 {
-		for _, p := range payouts {
-			if p.Net != nil {
-				sum.NetSettled += *p.Net
-			}
+	for _, r := range txns { // payouts of a file
+		if r.Kind == string(sdk.TxnPayout) {
+			payouts = append(payouts, r)
 		}
-	} else {
+	}
+	for _, p := range payouts {
+		if p.Net != nil {
+			sum.NetSettled += *p.Net
+		}
+	}
+	if len(payouts) == 0 {
 		for _, r := range txns {
 			if r.Net != nil && (r.SettledAt != nil || r.SettlementID != "") {
 				sum.NetSettled += *r.Net

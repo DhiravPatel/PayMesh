@@ -226,7 +226,10 @@ type Matcher struct {
 	// Settled holds provider payment ids that appear in a settlement report.
 	Settled        map[string]bool
 	UnsettledAfter time.Duration
-	Now            time.Time
+	// FromPayouts: the records are the transactions of payouts. One payment can have several, in
+	// one payout or in different ones.
+	FromPayouts bool
+	Now         time.Time
 }
 
 // stateClass groups attempt states for comparison: provider reports never distinguish
@@ -318,6 +321,16 @@ func expectedAmount(a *Attempt) int64 {
 
 func (m *Matcher) matchPayment(a *Attempt, group []*Record) Result {
 	res := Result{Subject: "att:" + a.ID, Attempt: a, Method: a.Method, Currency: a.Currency}
+	all := group
+	if m.FromPayouts {
+		var total int64
+		if group, total = m.paidOut(a, group); total > expectedAmount(a) && len(all) > 1 {
+			d := total - expectedAmount(a)
+			res.Outcome, res.Records, res.Amount, res.AmountDifference = OutcomeDuplicate, all, total, &d
+			res.Reason = fmt.Sprintf("payouts contain %d for this payment, PayMesh captured %d", total, expectedAmount(a))
+			return res
+		}
+	}
 	// Several provider transactions for one attempt: a duplicate only when more than one of them
 	// succeeded (a failed try followed by a success on the same order is normal).
 	var successes []*Record
@@ -345,6 +358,9 @@ func (m *Matcher) matchPayment(a *Attempt, group []*Record) Result {
 		r = group[0]
 	}
 	res.Records = []*Record{r}
+	if m.FromPayouts {
+		res.Records = all
+	}
 	res.Amount = r.Amount
 	pc, mc := stateClass(r.State), stateClass(a.Status)
 	switch {
@@ -396,6 +412,34 @@ func (m *Matcher) matchPayment(a *Attempt, group []*Record) Result {
 		}
 	}
 	return res
+}
+
+// paidOut adds up what payouts contain for one attempt. While the rest can still be on its way,
+// a part counts as the whole.
+func (m *Matcher) paidOut(a *Attempt, group []*Record) ([]*Record, int64) {
+	sum := *group[0]
+	if sum.State == "" {
+		sum.State = string(sdk.AttemptSucceeded)
+	}
+	add := func(dst **int64, v *int64) {
+		if *dst == nil || v == nil {
+			*dst = nil // one part without a fee: the total is unknown
+			return
+		}
+		t := **dst + *v
+		*dst = &t
+	}
+	for _, r := range group[1:] {
+		sum.Amount += r.Amount
+		add(&sum.Fee, r.Fee)
+		add(&sum.Tax, r.Tax)
+		add(&sum.Net, r.Net)
+	}
+	total := sum.Amount
+	if total < expectedAmount(a) && a.CompletedAt != nil && m.Now.Sub(*a.CompletedAt) <= m.UnsettledAfter {
+		sum.Amount, sum.Fee = expectedAmount(a), nil
+	}
+	return []*Record{&sum}, total
 }
 
 func (m *Matcher) matchRefund(f *Refund, group []*Record) Result {
@@ -465,7 +509,14 @@ func CheckSettlements(payouts []*Record, items map[string][]*Record) []Result {
 		if p.Net != nil {
 			net = *p.Net
 		}
-		if len(its) > 0 && sum != net {
+		// An instant payout has a price of its own, which is on none of the items.
+		cost := int64(0)
+		for _, v := range []*int64{p.Fee, p.Tax} {
+			if v != nil {
+				cost += *v
+			}
+		}
+		if len(its) > 0 && sum != net && sum != net+cost {
 			d := net - sum
 			res.Outcome, res.AmountDifference = OutcomeSettlementMismatch, &d
 			res.Reason = fmt.Sprintf("settlement net %d, sum of %d items %d", net, len(its), sum)
@@ -499,6 +550,17 @@ func MissingAtProvider(atts []*Attempt, now time.Time, after time.Duration) (out
 		out = append(out, Result{Outcome: OutcomeMissingAtProvider, Subject: "att:" + a.ID, Attempt: a,
 			Amount: expectedAmount(a), Currency: a.Currency, Method: a.Method,
 			Reason: "PayMesh recorded a success that the provider does not report"})
+	}
+	return out, pending
+}
+
+// NotPaidOut classifies PayMesh successes that no payout contains, for providers that only report
+// payouts. They are overdue after the connection's settlement time.
+func NotPaidOut(atts []*Attempt, now time.Time, after time.Duration) ([]Result, int) {
+	out, pending := MissingAtProvider(atts, now, after)
+	for i := range out {
+		out[i].Outcome = OutcomeUnsettledOverdue
+		out[i].Reason = fmt.Sprintf("captured %s and in no payout after %d days", out[i].Attempt.CompletedAt.UTC().Format(time.DateOnly), int(after.Hours()/24))
 	}
 	return out, pending
 }

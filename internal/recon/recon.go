@@ -112,7 +112,7 @@ type Summary struct {
 
 // checkpoint is the resumable progress of a run (reconciliation_runs.checkpoint).
 type checkpoint struct {
-	Phase            string        `json:"phase,omitempty"` // "" (transactions), settlements, match
+	Phase            string        `json:"phase,omitempty"` // "" (transactions), settlements, refresh, match
 	TxnCursor        string        `json:"txn_cursor,omitempty"`
 	TxnPages         int           `json:"txn_pages,omitempty"`
 	SettlementCursor string        `json:"settlement_cursor,omitempty"`
@@ -123,6 +123,7 @@ type checkpoint struct {
 const (
 	phaseTransactions = ""
 	phaseSettlements  = "settlements"
+	phaseRefresh      = "refresh"
 	phaseMatch        = "match"
 )
 

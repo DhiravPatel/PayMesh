@@ -29,6 +29,13 @@ updated with every release.
   page. At the other providers it stays open, so a customer who pays both is charged twice: turn on
   `auto_refund_duplicates`. A second checkout session for the same `order_id` closes the page of the
   first; a new payment with another `order_id` does not.
+- **[Payouts](../guides/payouts.md) are not read automatically from Adyen and PhonePe.** Upload their
+  reports. Adyen offers automatic report downloads, which PayMesh does not use yet; PhonePe's pages
+  describe no API for it.
+- **Payout reports are untested with real accounts.** Cashfree's test environment returns no
+  transactions for a payout. PayU does not document the time zone of its payouts (India time is
+  assumed) or the sign of refunds.
+- **PayMesh cannot see your bank account.** Whether a payout arrived is something you mark yourself.
 - **Dispute acceptance and dispute listing** are recorded in PayMesh only: no adapter exposes a
   provider operation for them.
 - **No out-of-process adapter plugins.** The plugin host of spec 05 §5.6 is not built. Every

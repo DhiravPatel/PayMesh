@@ -22,6 +22,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/admin/reconciliation/runs/{id}/items", s.handleItems)
 	httpx.Route(m, "POST /v1/admin/reconciliation/items/{id}/resolve", s.handleResolve)
 	httpx.Route(m, "GET /v1/admin/reconciliation/fee_audit", s.handleFeeAudit)
+	s.settlementRoutes(m)
 }
 
 func actorOf(r *http.Request) Actor {

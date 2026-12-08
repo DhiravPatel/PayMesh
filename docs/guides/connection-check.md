@@ -12,7 +12,8 @@ when it really happened with your account at that provider.
 | `refund` | The provider accepted a refund that PayMesh sent. |
 
 Any traffic counts, not only test payments. New credentials or settings start the check again, and
-payments started before the change no longer count.
+payments started before the change no longer count. Reconciliation settings such as
+`settlement_days` do not.
 
 ## Check a provider
 

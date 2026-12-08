@@ -455,6 +455,24 @@ class ReconciliationItemResolveParams(_ReconResolveRequired, RequestOptions, tot
     note: str
 
 
+class SettlementListParams(ListParams, total=False):
+    connection_id: str
+    state: str
+    bank_status: str
+
+
+class _SettlementBankCheckRequired(TypedDict):
+    status: str
+
+
+class SettlementBankCheckParams(_SettlementBankCheckRequired, RequestOptions, total=False):
+    note: str
+
+
+class SettlementSummaryParams(RequestOptions, total=False):
+    connection_id: str
+
+
 class FeeAuditParams(RequestOptions, total=False):
     connection_id: str
     to: Timestamp

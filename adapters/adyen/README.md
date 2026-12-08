@@ -19,7 +19,8 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 | 3-D Secure on request | Cards: `authenticationData.attemptAuthentication=always` |
 | Disputes | Read from webhooks; answer them in the Customer Area |
 | Saved cards | **No**, see below |
-| Status lookup, mandates, settlement reports | No |
+| Payouts | Upload the settlement details report, see [payouts](../../docs/guides/payouts.md) |
+| Status lookup, mandates | No |
 
 ## What you must configure
 

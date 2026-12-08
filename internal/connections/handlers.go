@@ -495,7 +495,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 			httpx.MustJSON(cfg.Settings), jsonOr(cfg.Maintenance, "[]"), order, allowExp, sc.TenantID); err != nil {
 			return err
 		}
-		if string(httpx.MustJSON(cfg.Settings)) != string(httpx.MustJSON(c.Settings)) { // may name another provider account
+		if providerSettings(cfg.Settings) != providerSettings(c.Settings) { // may name another provider account
 			if err := s.resetChecks(ctx, tx, sc, id); err != nil {
 				return err
 			}

@@ -805,7 +805,8 @@ type SettlementQuery struct {
 	Cursor   string
 }
 
-// Settlement is one provider payout to the merchant.
+// Settlement is one provider payout to the merchant. Fee and Tax are what the payout itself cost
+// (an instant settlement); the fees of its payments are on the items. Net is what reaches the bank.
 type Settlement struct {
 	ProviderSettlementID string    `json:"provider_settlement_id"`
 	Amount               Money     `json:"amount"`
@@ -815,6 +816,11 @@ type Settlement struct {
 	UTR                  string    `json:"utr,omitempty"`
 	Status               string    `json:"status"`
 	SettledAt            time.Time `json:"settled_at"`
+	// Items are the payout's transactions when the provider lists them together with it
+	// (ItemsIncluded); the core then does not call ListSettlementItems. A payout may come back on
+	// several pages, each with some of its items. Contract 2.4.
+	Items         []TxnRecord `json:"-"`
+	ItemsIncluded bool        `json:"-"`
 }
 
 // SettlementPage is a page of settlements.

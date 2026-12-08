@@ -13,6 +13,7 @@ Microsoft Teams or a signed webhook. The dashboard shows them under **Alerts**.
 | `unknown_outcomes` | More than 0.5% of the attempts of the last 15 minutes (at least 3) have an unknown outcome, or one has been unknown for over an hour. |
 | `webhook_delivery_failed` | Events for one of your webhook endpoints ended in the dead-letter queue in the last 7 days. |
 | `reconciliation_discrepancy` | Open reconciliation items of a connection differ by more than `reconciliation_alert_threshold` in total, or a payment is missing on one side. |
+| `payout_failed` | A provider could not send a [payout](payouts.md) to your bank. Ends when it is paid, when you mark it as received, or after 14 days. |
 | `dispute_deadline` | Evidence for a dispute is due within 7 days. Sent again at 3 days and at 1 day. |
 | `capture_failed` | A capture failed, so the money has not arrived. |
 | `duplicate_charge` | A customer was charged twice for one order. |

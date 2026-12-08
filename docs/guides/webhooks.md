@@ -404,7 +404,7 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `connection.credentials_invalid` | Provider rejected credentials | connection |
 | `reconciliation.completed` | Run finished | reconciliation_run |
 | `reconciliation.discrepancy_detected` | Item needs review | reconciliation_item |
-| `settlement.reported` | Provider settlement ingested | settlement |
+| `settlement.reported` | A [payout](payouts.md) was read for the first time, or its status changed (`state`) | settlement |
 
 JSON Schemas for each event type are published under
 [`api/events/2026-12-01/`](../../api/events/2026-12-01/).

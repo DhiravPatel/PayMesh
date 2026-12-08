@@ -31,7 +31,7 @@
 A migration that builds an index blocks writes to that table until it finishes: well under a second
 on small tables, possibly minutes with tens of millions of payments. Migration 0021 builds indexes
 on `webhook_deliveries`, `payment_attempts` and `routing_decisions` (about 15 seconds with a million
-payments), migration 0018 on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens`
+payments), migration 0026 on `payment_attempts`, migration 0018 on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens`
 and `reconciliation_items`. On a large installation, either upgrade in a quiet period or build them
 beforehand, as the table owner, with `psql` (not inside a transaction). Payments continue meanwhile:
 
@@ -52,6 +52,9 @@ CREATE INDEX CONCURRENTLY payment_attempts_utr ON payment_attempts (tenant_id, u
 CREATE INDEX CONCURRENTLY payment_attempts_rrn ON payment_attempts (tenant_id, rrn) WHERE rrn IS NOT NULL;
 CREATE INDEX CONCURRENTLY payment_attempts_arn ON payment_attempts (tenant_id, arn) WHERE arn IS NOT NULL;
 CREATE INDEX CONCURRENTLY routing_decisions_list ON routing_decisions (tenant_id, environment, created_at DESC, id DESC);
+
+-- Migration 0026.
+CREATE INDEX CONCURRENTLY payment_attempts_captured ON payment_attempts (connection_id, completed_at) WHERE status = 'succeeded';
 
 -- Migration 0018 again: payments is partitioned, so build each partition's index first.
 SELECT format('CREATE INDEX CONCURRENTLY %I ON %s (tenant_id, environment, token_id) WHERE token_id IS NOT NULL',
@@ -147,6 +150,15 @@ The release with migration 0022 changes the provider adapters. Check each provid
   connections show a warning in the dashboard; payments are not affected.
 - **Live connections added in the dashboard start switched off for customers.** Test and enable
   them, or clear the option in the last step. The API still creates `active` connections.
+
+## Changes with migration 0026
+
+- **[Payouts](payouts.md) are read from Cashfree and PayU too**, with the keys you already use. If you
+  restrict outgoing traffic, allow `info.payu.in` (live) and `apitest.payu.in` (test).
+- **`settlement.reported` is also sent when a payout changes**, for example from on the way to paid.
+  Its object has a new field `state`.
+- **Payouts already read are kept.** Records that older versions wrongly stored as a transaction of a
+  Stripe payout are removed.
 
 ## After the upgrade
 

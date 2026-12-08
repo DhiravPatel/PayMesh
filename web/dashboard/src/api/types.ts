@@ -1026,13 +1026,74 @@ export interface FeeAuditRow {
   connection_id: Id;
   method: string;
   currency?: string;
-  transactions?: number;
-  fees_actual: number;
-  fees_estimated: number;
+  n: number;
+  actual_fees: number;
+  estimated_fees: number;
   drift: number;
 }
 
-/** GET /v1/admin/reconciliation/fee_audit (see report: shape not pinned in notes). */
+/** A provider payout. `state` is PayMesh's word for the provider's `status`. */
+export interface Settlement {
+  id: Id;
+  object: 'settlement';
+  connection_id: Id;
+  provider: string;
+  provider_settlement_id: string;
+  state: Open<'in_transit' | 'paid' | 'failed' | 'unknown'>;
+  status?: string;
+  currency: string;
+  gross?: number;
+  refunds?: number;
+  chargebacks?: number;
+  fees?: number;
+  tax?: number;
+  adjustments?: number;
+  net: number;
+  item_count: number;
+  utr?: string;
+  settled_at?: Timestamp;
+  bank_status: Open<'unconfirmed' | 'received' | 'missing'>;
+  bank_note?: string;
+  bank_checked_by?: string;
+  bank_checked_at?: Timestamp;
+  created_at: Timestamp;
+}
+
+export interface SettlementTransaction {
+  id: string;
+  kind: string;
+  amount: number;
+  currency: string;
+  fee?: number;
+  tax?: number;
+  net?: number;
+  provider_payment_id?: string;
+  provider_refund_id?: string;
+  payment_id?: Id;
+  refund_id?: Id;
+  occurred_at?: Timestamp;
+}
+
+export interface SettlementSummaryRow {
+  connection_id: Id;
+  provider: string;
+  currency: string;
+  paid: number;
+  paid_count: number;
+  in_transit: number;
+  in_transit_count: number;
+  failed_count: number;
+  missing_count: number;
+  waiting?: number;
+  waiting_count?: number;
+  waiting_partial?: boolean;
+  late?: number;
+  late_count?: number;
+  settlement_days: number;
+  latest_settled_at?: Timestamp;
+}
+
+/** GET /v1/admin/reconciliation/fee_audit. */
 export interface FeeAuditReport {
   from?: Timestamp;
   to?: Timestamp;

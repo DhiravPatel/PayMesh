@@ -545,15 +545,17 @@ func (a *Adapter) ListTransactions(ctx context.Context, conn sdk.Connection, q s
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
+		last := ""
+		for n := 0; rows.Next(); n++ {
 			o, err := scanObject(rows)
 			if err != nil {
 				return err
 			}
-			if len(page.Items) == 200 {
-				page.NextCursor = page.Items[199].SourceKey
+			if n == 200 {
+				page.NextCursor = last
 				break
 			}
+			last = o.ID
 			rec := sdk.TxnRecord{SourceKey: o.ID, StatusRaw: fam.raw(o.Kind, o.State, o.Data.Reversed), State: o.State, OccurredAt: o.CreatedAt, SettledAt: o.UpdatedAt,
 				Amount: sdk.Money{Amount: o.Amount, Currency: o.Currency}, BankReference: o.Data.UTR}
 			if o.Kind == "payment" {

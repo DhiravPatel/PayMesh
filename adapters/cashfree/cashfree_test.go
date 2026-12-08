@@ -93,7 +93,7 @@ func TestRegistration(t *testing.T) {
 	if len(attemptRef) > caps.Payment.ProviderReferenceMaxLen || !re.MatchString(attemptRef) || !refundIDRe.MatchString(refundRef) {
 		t.Fatal("PayMesh references must fit")
 	}
-	if !caps.Payment.CancelPending || caps.Settlement != nil || caps.Payment.SaveMethod || caps.Idempotency.CreatePayment != sdk.IdempotencyStrong {
+	if !caps.Payment.CancelPending || caps.Settlement == nil || !caps.Settlement.Settlements || !caps.Settlement.Transactions || caps.Payment.SaveMethod || caps.Idempotency.CreatePayment != sdk.IdempotencyStrong {
 		t.Fatalf("caps = %+v", caps)
 	}
 	if _, ok := caps.SupportsMethod(sdk.MethodUPI, "collect"); ok {

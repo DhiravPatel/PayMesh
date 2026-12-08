@@ -321,7 +321,8 @@ func TestProviderAPIRun(t *testing.T) {
 			fmt.Sprintf("sbx_pay_%03d", i), e.sc.TenantID, e.sc.Environment, e.conn, ref, `{"captured":1000,"fee":20}`, at)
 	}
 	run := e.run(CreateParams{Source: "provider_api", PeriodStart: day, PeriodEnd: day})
-	if run.Summary.Counts[OutcomeMatched] != 205 || run.Summary.Records != 205 || run.Checkpoint.TxnPages != 2 {
+	if run.Summary.Counts[OutcomeMatched] != 206 || run.Summary.Records != 411 || // 205 payments, and the day's payout with them
+		run.Summary.NetSettled != 205*980 || run.Checkpoint.TxnPages != 2 {
 		t.Fatalf("summary %+v checkpoint %+v", run.Summary, run.Checkpoint)
 	}
 	// Scheduled runs are unique per connection and period.

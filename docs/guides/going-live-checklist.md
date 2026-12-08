@@ -63,6 +63,7 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
 - [ ] Live webhook endpoints are HTTPS, reachable, and subscribed to the events you handle.
 - [ ] An [alert channel](alerts.md) exists in the live environment, its test message arrived, and
       someone reads it.
+- [ ] Someone checks the [payouts](payouts.md) against your bank statement.
 - [ ] Daily reconciliation runs are scheduled for each live connection and someone owns the
       discrepancy queue.
 

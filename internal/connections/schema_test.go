@@ -38,22 +38,27 @@ func codes(iss []issue) map[string]string {
 func TestValidateSettings(t *testing.T) {
 	sc := schemaFromYAMLLike()
 	ok := map[string]any{"merchant_account": "Acme", "capture_mode": "manual", "upi_collect": true,
-		"profile": `{"rate":0.5,"mode":"weak"}`, "wallets": []any{"paytm"}}
+		"profile": `{"rate":0.5,"mode":"weak"}`, "wallets": []any{"paytm"}, "settlement_days": 5.0, "recon_fee_tolerance": 100.0}
 	if iss := validateSettings(sc, ok); len(iss) != 0 {
 		t.Fatalf("valid settings rejected: %+v", iss)
 	}
 	bad := map[string]any{"capture_mode": "later", "upi_collect": "yes", "prefix": "ABC", "typo": 1,
-		"profile": map[string]any{"rate": 2.0, "extra": true}, "wallets": "paytm"}
+		"profile": map[string]any{"rate": 2.0, "extra": true}, "wallets": "paytm",
+		"settlement_days": 0.0, "recon_fee_tolerance_bps": "ten"}
 	got := codes(validateSettings(sc, bad))
 	want := map[string]string{
 		"settings.merchant_account": "required", "settings.capture_mode": "invalid_value", "settings.upi_collect": "invalid_value",
 		"settings.prefix": "invalid_value", "settings.typo": "unknown_setting", "settings.profile.rate": "out_of_range",
 		"settings.profile.extra": "unknown_setting", "settings.wallets": "invalid_type",
+		"settings.settlement_days": "out_of_range", "settings.recon_fee_tolerance_bps": "invalid_type",
 	}
 	for p, c := range want {
 		if got[p] != c {
 			t.Errorf("%s: got %q want %q (all: %v)", p, got[p], c, got)
 		}
+	}
+	if providerSettings(map[string]any{"a": 1, "settlement_days": 3}) != providerSettings(map[string]any{"a": 1}) {
+		t.Error("a reconciliation setting must not count as a provider change")
 	}
 	if iss := validateSettings(map[string]any{"type": "object", "additionalProperties": true}, map[string]any{"x": 1}); len(iss) != 0 {
 		t.Fatalf("additionalProperties: true must accept unknown keys: %+v", iss)

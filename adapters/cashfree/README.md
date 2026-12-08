@@ -29,7 +29,7 @@ Webhooks of versions 2023-08-01, 2025-01-01 and 2026-01-01 are understood.
 | Refunds | Partial, several, instant; within six months |
 | Disputes | Read from webhooks |
 | Saved cards, mandates | No, see below |
-| Settlement reports | No |
+| Payouts | Yes, with their payments, refunds and fees, see below |
 | Request 3-D Secure | No: the checkout always runs it by itself |
 | Idempotency | Payment and refund: strong (`x-idempotency-key`, and `order_id`/`refund_id` are unique). Cancel: weak |
 
@@ -99,6 +99,13 @@ requested.
   order, such as a second payment.
 - Refund webhooks do not cover every status, so PayMesh also polls.
 
+## Payouts
+
+PayMesh reads `POST /pg/settlements`, `/pg/settlement/recon` and `/pg/recon`, always with
+`x-api-version: 2026-01-01`. Payments that did not succeed are left out, because their order can
+still be paid. Cashfree's sandbox returns no transactions for a payout, so only a live account can
+prove this part.
+
 ## Why saved cards are not offered
 
 Cashfree's checkout saves cards by phone number, shows them after an OTP, and gives the merchant no
@@ -110,6 +117,8 @@ must still enter an OTP. PayMesh stays out of PCI scope, so `SaveMethod` is not 
 
 ## Still [Unverified]
 
+- Payouts: what the dates of a request compare with, the unit of amounts (rupees assumed), and how the
+  last page is marked.
 - The shortest and longest `order_expiry_time` the API takes (the dashboard says 5 minutes to 30 days).
 - How long an idempotency key is kept.
 - Whether a retried webhook gets a new timestamp, and how soon a new order is visible to an inquiry
@@ -125,6 +134,9 @@ Below `https://www.cashfree.com/docs/`: `api-reference/payments/previous/v2023-0
 `api-reference/payments/latest/payments/get-payments-for-an-order`,
 `api-reference/payments/latest/payments/webhooks`, `api-reference/payments/latest/refunds/create-refund`,
 `api-reference/payments/latest/refunds/webhooks`, `api-reference/payments/latest/disputes/dispute-webhooks`,
+`api-reference/payments/latest/settlement-reconciliation/get-all-settlements`,
+`api-reference/payments/latest/settlement-reconciliation/settlement-reconciliation`,
+`api-reference/payments/latest/pg-reconciliation/pg-reconciliation`,
 `api-reference/payments/errors`, `api-reference/payments/rate-limits`,
 `payments/online/resources/payment-lifecycle`, `payments/online/webhooks/signature-verification`,
 `payments/online/go-live/whitelist`, `payments/features/pre-authorisation`.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,10 +14,43 @@ import (
 // coreSettings are connection settings owned by the core rather than the adapter: they are
 // accepted on every connection whatever the adapter's settings_schema declares.
 // wallets / bnpl_providers list the wallet and BNPL providers a connection offers
-// (docs/dev/IMPLEMENTATION_NOTES.md §9, eligible_methods[].providers).
+// (docs/dev/IMPLEMENTATION_NOTES.md §9, eligible_methods[].providers). The others belong to
+// reconciliation (docs/guides/payouts.md).
 var coreSettings = map[string]func(path string, v any) []issue{
 	"wallets":        stringList,
 	"bnpl_providers": stringList,
+
+	"settlement_days":         wholeNumber(1, 364),
+	"recon_fee_tolerance":     wholeNumber(0, 1_000_000_000),
+	"recon_fee_tolerance_bps": wholeNumber(0, 10_000),
+}
+
+// reconSettings never reach the provider, so changing one keeps the connection check.
+var reconSettings = []string{"settlement_days", "recon_fee_tolerance", "recon_fee_tolerance_bps"}
+
+// providerSettings returns the settings without reconSettings, as JSON.
+func providerSettings(settings map[string]any) string {
+	m := make(map[string]any, len(settings))
+	for k, v := range settings {
+		if !slices.Contains(reconSettings, k) {
+			m[k] = v
+		}
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+func wholeNumber(low, high float64) func(string, any) []issue {
+	return func(path string, v any) []issue {
+		n, ok := number(v)
+		if !ok || n != math.Trunc(n) {
+			return []issue{{path, "invalid_type", path + " must be a whole number"}}
+		}
+		if n < low || n > high {
+			return []issue{{path, "out_of_range", fmt.Sprintf("%s must be within %.0f..%.0f", path, low, high)}}
+		}
+		return nil
+	}
 }
 
 func stringList(path string, v any) []issue {

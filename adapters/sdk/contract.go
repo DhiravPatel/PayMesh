@@ -26,6 +26,8 @@ import (
 // knowing them (see CanRequestThreeDS).
 //
 // Changelog:
+//   - 2.4: Settlement.Items and .ItemsIncluded (a payout listed together with its transactions).
+//     An adapter may declare Settlement.Settlements without Settlement.Transactions.
 //   - 2.3: PaymentObservation.CaptureFailed (an accepted capture that did not go through) and
 //     RefundCaps.ByPayment (a refund names one provider payment, not an order).
 //   - 2.2: saved methods with a provider-side customer record: CreatePaymentRequest
@@ -34,7 +36,7 @@ import (
 //   - 2.1: CreatePaymentRequest.RequestThreeDS; PaymentCaps.ThreeDS now means "honours
 //     RequestThreeDS" (an adapter that cannot map it must not declare ThreeDS).
 //   - 2.0: initial contract of this major.
-const ContractVersion = "2.3"
+const ContractVersion = "2.4"
 
 // CanRequestThreeDS reports whether the core may set CreatePaymentRequest.RequestThreeDS on a
 // connection of this adapter: the adapter declares Payment.ThreeDS and was built against

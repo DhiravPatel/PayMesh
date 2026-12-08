@@ -716,6 +716,51 @@ public final class AdminService {
       return requestObject("POST", path("/v1/admin/reconciliation/items/%s/resolve", id), params, opts);
     }
 
+    /** {@code GET /v1/admin/settlements} */
+    public PagedList<PayMeshObject> listSettlements(Map<String, Object> params) {
+      return listSettlements(params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listSettlements(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/settlements", params, opts, PayMeshObject.class);
+    }
+
+    /** {@code GET /v1/admin/settlements/{id}} */
+    public PayMeshObject retrieveSettlement(String id) {
+      return retrieveSettlement(id, RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieveSettlement(String id, RequestOptions opts) {
+      return requestObject("GET", path("/v1/admin/settlements/%s", id), null, opts);
+    }
+
+    /** {@code GET /v1/admin/settlements/{id}/transactions} */
+    public PagedList<PayMeshObject> listSettlementTransactions(String id, Map<String, Object> params) {
+      return listSettlementTransactions(id, params, RequestOptions.NONE);
+    }
+
+    public PagedList<PayMeshObject> listSettlementTransactions(String id, Map<String, Object> params, RequestOptions opts) {
+      return list(path("/v1/admin/settlements/%s/transactions", id), params, opts, PayMeshObject.class);
+    }
+
+    /** {@code POST /v1/admin/settlements/{id}/bank_check} */
+    public PayMeshObject checkSettlementBank(String id, Map<String, Object> params) {
+      return checkSettlementBank(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject checkSettlementBank(String id, Map<String, Object> params, RequestOptions opts) {
+      return requestObject("POST", path("/v1/admin/settlements/%s/bank_check", id), params, opts);
+    }
+
+    /** {@code GET /v1/admin/settlements/summary} */
+    public PayMeshObject settlementSummary(Map<String, Object> params) {
+      return settlementSummary(params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject settlementSummary(Map<String, Object> params, RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/settlements/summary", params, opts);
+    }
+
     /** {@code GET /v1/admin/reconciliation/fee_audit} */
     public PayMeshObject feeAudit(Map<String, Object> params) {
       return feeAudit(params, RequestOptions.NONE);

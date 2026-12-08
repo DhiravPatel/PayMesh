@@ -247,6 +247,20 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.call(200, "POST", "/v1/admin/reconciliation/items/"+item+"/resolve", `{"resolution":"ignore","note":"checked by hand"}`)
+	day2 := now.Format("2006-01-02") + "T00:00:00Z"
+	if err := s.recon.Execute(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, str(a.call(201, "POST", "/v1/admin/reconciliation/runs",
+		`{"connection_id":"`+conn+`","source":"provider_api","period_start":"`+day2+`","period_end":"`+day2+`"}`), "id")); err != nil {
+		t.Fatal(err)
+	}
+	payout, _ := a.call(200, "GET", "/v1/admin/settlements?limit=1", "")["data"].([]any)
+	if len(payout) == 0 {
+		t.Fatal("the run stored no payout")
+	}
+	stl := "/v1/admin/settlements/" + str(payout[0].(map[string]any), "id")
+	a.call(200, "GET", stl, "")
+	a.call(200, "GET", stl+"/transactions?limit=2", "")
+	a.call(200, "POST", stl+"/bank_check", `{"status":"received","note":"statement"}`)
+	a.call(200, "GET", "/v1/admin/settlements/summary?connection_id="+conn, "")
 	window := "from=" + now.AddDate(0, 0, -2).Format(time.RFC3339) + "&to=" + now.Format(time.RFC3339)
 	a.call(200, "GET", "/v1/admin/reconciliation/fee_audit?"+window, "")
 	a.call(200, "GET", "/v1/admin/analytics/overview", "")
@@ -275,6 +289,8 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 		{"/v1/admin/webhook_endpoints", []string{"status=disabled"}},
 		{"/v1/admin/reconciliation/runs", []string{"connection_id=conn_none", "status=failed"}},
 		{"/v1/admin/reconciliation/runs/" + run + "/items", []string{"outcome=duplicate", "status=open"}},
+		{"/v1/admin/settlements", []string{"connection_id=conn_none", "state=failed", "bank_status=missing", "settled[gte]=" + future, "settled[lt]=" + past}},
+		{stl + "/transactions", nil},
 		{"/v1/admin/audit_events", []string{"actor=none", "action=none.none", "object_id=none", "from=" + future, "to=" + past}},
 		{"/v1/payment_links", nil},
 		{"/v1/admin/api_keys", nil},
@@ -313,7 +329,8 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	for _, op := range spec.Operations() {
 		p := op.Path
 		mine := strings.HasPrefix(p, "/v1/payment") || strings.HasPrefix(p, "/v1/mandates") || strings.HasPrefix(p, "/v1/refunds") ||
-			strings.HasPrefix(p, "/v1/checkout/") || strings.HasPrefix(p, "/v1/admin/alert") || strings.HasPrefix(p, "/v1/admin/reconciliation/")
+			strings.HasPrefix(p, "/v1/checkout/") || strings.HasPrefix(p, "/v1/admin/alert") || strings.HasPrefix(p, "/v1/admin/reconciliation/") ||
+			strings.HasPrefix(p, "/v1/admin/settlements")
 		if mine && !spec.Covered(op.Key()) && notCalled[op.Key()] == "" {
 			t.Errorf("%s: no successful call was checked; add one here", op.Key())
 		}

@@ -63,6 +63,7 @@ export type GlyphName =
   | 'risk'
   | 'webhooks'
   | 'reconciliation'
+  | 'payouts'
   | 'analytics'
   | 'developers'
   | 'settings'
@@ -159,6 +160,7 @@ const GLYPHS: Record<GlyphName, ReactElement> = {
     </>
   ),
   webhooks: <path d="M13 2 3 14h9l-1 8 10-12h-9z" />,
+  payouts: <path d="M3 21h18M4 10h16M12 3 4 7v3h16V7zM6 10v8M10 10v8M14 10v8M18 10v8" />,
   reconciliation: (
     <>
       <path d="m9 11 3 3L22 4" />

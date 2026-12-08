@@ -20,6 +20,7 @@ const OBJECT_ROUTES: Record<string, string> = {
   customer: '/customers/',
   provider_connection: '/providers/',
   reconciliation_run: '/reconciliation/',
+  settlement: '/payouts/',
 };
 
 export default function EventDetail() {

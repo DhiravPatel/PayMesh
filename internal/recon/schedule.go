@@ -147,7 +147,7 @@ func (s *Service) Schedule(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		if _, ok, err := s.transactionLister(ctx, conn); err != nil || !ok {
+		if ok, err := s.reports(ctx, conn); err != nil || !ok {
 			continue // file-only providers are reconciled from uploads
 		}
 		periods := [][2]time.Time{{day, day}}

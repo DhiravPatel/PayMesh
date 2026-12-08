@@ -43,6 +43,7 @@ const ID_ROUTES: [string, string][] = [
   ['conn_', '/providers/'],
   ['rtp_', '/routing/'],
   ['rcn_', '/reconciliation/'],
+  ['stl_', '/payouts/'],
   ['whe_', '/webhooks/'],
 ];
 

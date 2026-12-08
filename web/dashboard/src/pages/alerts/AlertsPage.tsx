@@ -31,6 +31,7 @@ const KINDS = [
   { value: 'refund_burst', label: 'Unusual refunds' },
   { value: 'dispute_deadline', label: 'Dispute deadline' },
   { value: 'webhook_delivery_failed', label: 'Webhooks not delivered' },
+  { value: 'payout_failed', label: 'Payout failed' },
   { value: 'reconciliation_discrepancy', label: 'Reconciliation discrepancies' },
 ];
 const kindLabel = (kind: string) => KINDS.find((k) => k.value === kind)?.label ?? humanize(kind);

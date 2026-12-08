@@ -1540,3 +1540,21 @@ Migration 0025.
   refuses the field.
 - **Manual and reconciliation results prove nothing**, nor does a refund the provider made itself. A
   refund that is `processing` counts: live refunds can take days to settle.
+
+### 10.22 Payouts
+
+Migration 0026. Adapter contract 2.4: `Settlement.Items` and `ItemsIncluded`, for providers that send
+a payout together with its transactions.
+
+- **`settlements` holds one row per payout.** Its ID is a hash of the connection and the
+  provider's ID, so every source and run finds the same row. The sums come from one source only:
+  the provider's own list if there is one, otherwise the file.
+- **`state` is PayMesh's word** (`in_transit`, `paid`, `failed`, `unknown`); `status` stays the
+  provider's. Each run reads 7 days further back, because a paid payout can still fail.
+- **PayU lists no transactions**, so its payments are reconciled from the payouts. One that is in no
+  payout yet is waiting, not missing.
+- **The bank check is a note by a person.** It changes no payment or payout state, is audited
+  and ends the `payout_failed` alert.
+- **`settlement_days`, `recon_fee_tolerance` and `recon_fee_tolerance_bps`** are core settings. Before,
+  the API refused them, so they could not be set.
+- **Stripe** lists the payout itself among its transactions. That entry is skipped.

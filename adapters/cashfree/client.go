@@ -43,6 +43,12 @@ var (
 // never stored. out may be nil.
 func (a *Adapter) call(ctx context.Context, conn sdk.Connection, op, method, path string,
 	body any, headers map[string]string, out any) error {
+	return a.callMax(ctx, conn, op, method, path, body, headers, out, maxBody)
+}
+
+// callMax is call with its own response size limit.
+func (a *Adapter) callMax(ctx context.Context, conn sdk.Connection, op, method, path string,
+	body any, headers map[string]string, out any, limit int64) error {
 	clientID, err := sdk.GetString(ctx, conn.Credentials, credClientID)
 	if err != nil {
 		return credentialError(credClientID)
@@ -84,7 +90,7 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, op, method, pat
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }() // ReadBody closes it too; this keeps every path covered
-	b, err := sdk.ReadBody(resp, maxBody)
+	b, err := sdk.ReadBody(resp, limit)
 	if err != nil {
 		return err
 	}

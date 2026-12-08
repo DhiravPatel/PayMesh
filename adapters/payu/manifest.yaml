@@ -1,7 +1,7 @@
 code: payu
 display_name: PayU India
-version: 0.2.0
-contract: "2.2"
+version: 0.3.0
+contract: "2.4"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a PayU test account.
 maturity: experimental
@@ -10,9 +10,9 @@ docs_url: https://docs.payu.in/
 docs_reviewed_at: 2026-12-08
 maintainer: core-team
 egress_hosts:
-  # Only server-to-server calls (postservice). The hosted payment page
+  # Only server-to-server calls (postservice, payouts). The hosted payment page
   # (test.payu.in/_payment, secure.payu.in/_payment) is reached by the customer's browser.
-  test: [test.payu.in]
+  test: [test.payu.in, apitest.payu.in] # apitest: payouts
   live: [info.payu.in]
 credentials:
   - name: merchant_key
@@ -54,12 +54,14 @@ rate_limits:
   get_payment: { rps: 10, burst: 20 }
   create_refund: { rps: 5, burst: 10 }
   get_refund: { rps: 10, burst: 20 }
+  list_settlements: { rps: 1, burst: 2 }
 deadlines:
   create_payment: 10s
   get_payment: 5s
   create_refund: 10s
   get_refund: 5s
   validate_credentials: 10s
+  list_settlements: 30s
 pii_fields:
   upi: [firstname, lastname, email, phone, billing_address]
   card: [firstname, lastname, email, phone, billing_address]

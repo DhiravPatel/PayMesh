@@ -84,15 +84,16 @@ func (a *Adapter) SetHooks(deliver DeliverFunc, conn ConnFunc) {
 }
 
 var (
-	_ sdk.Provider          = (*Adapter)(nil)
-	_ sdk.ManifestProvider  = (*Adapter)(nil)
-	_ sdk.Capturer          = (*Adapter)(nil)
-	_ sdk.Voider            = (*Adapter)(nil)
-	_ sdk.Canceller         = (*Adapter)(nil)
-	_ sdk.MandateProvider   = (*Adapter)(nil)
-	_ sdk.TransactionLister = (*Adapter)(nil)
-	_ sdk.DisputeProvider   = (*Adapter)(nil)
-	_ sdk.HealthProber      = (*Adapter)(nil)
+	_ sdk.Provider           = (*Adapter)(nil)
+	_ sdk.ManifestProvider   = (*Adapter)(nil)
+	_ sdk.Capturer           = (*Adapter)(nil)
+	_ sdk.Voider             = (*Adapter)(nil)
+	_ sdk.Canceller          = (*Adapter)(nil)
+	_ sdk.MandateProvider    = (*Adapter)(nil)
+	_ sdk.TransactionLister  = (*Adapter)(nil)
+	_ sdk.SettlementReporter = (*Adapter)(nil)
+	_ sdk.DisputeProvider    = (*Adapter)(nil)
+	_ sdk.HealthProber       = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -290,7 +291,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Status: sdk.StatusCaps{ByProviderReference: p.byReference(), ByProviderID: true, VisibilityDelay: p.VisibilityDelay,
 			ConsistentRead: true, RefundStatus: true},
 		Mandates:   &sdk.MandateCaps{Methods: []sdk.MethodType{sdk.MethodUPI, sdk.MethodCard}, MaxAmountNoAuth: map[string]int64{"INR": 1_500_000}},
-		Settlement: &sdk.SettlementCaps{Transactions: true},
+		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
 		Disputes:   &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true},
 		Sandbox:    true,
 	}, nil

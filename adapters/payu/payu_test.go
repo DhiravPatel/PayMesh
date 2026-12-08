@@ -115,7 +115,7 @@ func TestRegistration(t *testing.T) {
 	if m.Maturity != sdk.MaturityExperimental || New().Info().Maturity != sdk.MaturityExperimental {
 		t.Fatal("maturity must be experimental")
 	}
-	if m.WebhookCredential() != credSalt || m.DocsReviewedAt != "2026-12-08" || m.Contract != "2.2" {
+	if m.WebhookCredential() != credSalt || m.DocsReviewedAt != "2026-12-08" || m.Contract != "2.4" {
 		t.Fatalf("manifest = %+v", m)
 	}
 	caps, _ := New().Capabilities(context.Background(), newConn(nil, nil))

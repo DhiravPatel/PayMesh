@@ -61,10 +61,12 @@ func New(opts ...Option) *Adapter {
 }
 
 var (
-	_ sdk.Provider         = (*Adapter)(nil)
-	_ sdk.ManifestProvider = (*Adapter)(nil)
-	_ sdk.Canceller        = (*Adapter)(nil)
-	_ sdk.HealthProber     = (*Adapter)(nil)
+	_ sdk.Provider           = (*Adapter)(nil)
+	_ sdk.ManifestProvider   = (*Adapter)(nil)
+	_ sdk.Canceller          = (*Adapter)(nil)
+	_ sdk.HealthProber       = (*Adapter)(nil)
+	_ sdk.SettlementReporter = (*Adapter)(nil)
+	_ sdk.TransactionLister  = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -136,8 +138,9 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			ConsistentRead:      false,
 			RefundStatus:        true,
 		},
-		Disputes: &sdk.DisputeCaps{Webhooks: true},
-		Sandbox:  true,
+		Disputes:   &sdk.DisputeCaps{Webhooks: true},
+		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
+		Sandbox:    true,
 	}, nil
 }
 

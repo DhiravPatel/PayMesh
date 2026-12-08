@@ -41,6 +41,36 @@ final class ReconciliationService extends AbstractService
         return $this->request('POST', self::path('/v1/admin/reconciliation/items/%s/resolve', $id), $params, $opts);
     }
 
+    /** GET /v1/admin/settlements — provider payouts, newest first */
+    public function listSettlements(array $params = [], array $opts = []): Collection
+    {
+        return $this->requestCollection('/v1/admin/settlements', $params, $opts);
+    }
+
+    /** GET /v1/admin/settlements/{id} */
+    public function retrieveSettlement(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('GET', self::path('/v1/admin/settlements/%s', $id), null, $opts);
+    }
+
+    /** GET /v1/admin/settlements/{id}/transactions */
+    public function listSettlementTransactions(string $id, array $params = [], array $opts = []): Collection
+    {
+        return $this->requestCollection(self::path('/v1/admin/settlements/%s/transactions', $id), $params, $opts);
+    }
+
+    /** POST /v1/admin/settlements/{id}/bank_check — ['status' => 'received'|'missing'|'unconfirmed', 'note' => …] */
+    public function checkSettlementBank(string $id, array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/admin/settlements/%s/bank_check', $id), $params, $opts);
+    }
+
+    /** GET /v1/admin/settlements/summary */
+    public function settlementSummary(array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('GET', '/v1/admin/settlements/summary', $params, $opts);
+    }
+
     /** GET /v1/admin/reconciliation/fee_audit */
     public function feeAudit(array $params = [], array $opts = []): PayMeshObject
     {

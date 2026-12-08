@@ -72,7 +72,7 @@
     },
     "Settlement": {
       "type": "object",
-      "description": "A provider payout read by reconciliation (08 §8.6), in `settlement.reported`. The event is sent when the payout is first seen and again when its status changes. `gross`, `refunds` and `chargebacks` add up its transactions and are present when the provider lists them.",
+      "description": "A provider payout read by reconciliation (08 §8.6), in `settlement.reported`. The event is sent when the payout is first seen and again when its status changes. `gross`, `refunds`, `chargebacks`, `fees`, `tax` and `adjustments` add up its transactions and are present when the provider lists them.",
       "required": [
         "id",
         "object",
@@ -153,6 +153,40 @@
         "status": {
           "type": "string",
           "description": "The provider's status of the payout, such as `processed` or `paid`."
+        },
+        "state": {
+          "type": "string",
+          "description": "The status in the same words for every provider.",
+          "enum": [
+            "in_transit",
+            "paid",
+            "failed",
+            "unknown"
+          ]
+        },
+        "adjustments": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Everything else: reversals, corrections, reserves. `net` = `gross` - `refunds` - `chargebacks` - `fees` - `tax` + `adjustments`."
+        },
+        "bank_status": {
+          "type": "string",
+          "description": "What you found in your bank account. You set it; see `bank_check`.",
+          "enum": [
+            "unconfirmed",
+            "received",
+            "missing"
+          ]
+        },
+        "bank_note": {
+          "type": "string"
+        },
+        "bank_checked_by": {
+          "type": "string"
+        },
+        "bank_checked_at": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     }

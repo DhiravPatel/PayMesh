@@ -22,6 +22,7 @@ const PREFIXES: [string, string, string][] = [
   ['/v1/customers/{id}/payment_methods/{pmt_id}', 'pmt_id', 'pmt_'],
   ['/v1/admin/reconciliation/items/', 'id', 'rci_'],
   ['/v1/admin/reconciliation/runs/', 'id', 'rcn_'],
+  ['/v1/admin/settlements/', 'id', 'stl_'],
   ['/v1/admin/routing/decisions/', 'id', 'rtd_'],
   ['/v1/admin/routing_policies/', 'id', 'rtp_'],
   ['/v1/admin/blocklists/{list}/entries/', 'entry_id', 'ble_'],

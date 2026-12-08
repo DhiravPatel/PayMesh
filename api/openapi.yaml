@@ -6915,6 +6915,310 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/admin/settlements:
+    get:
+      operationId: listSettlements
+      summary: List settlements
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - reconciliation:read
+      description: 'The payouts of your providers, newest first. Reconciliation runs read them every day; see the reconciliation guide.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      - $ref: '#/components/parameters/ConnectionIdQuery'
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - in_transit
+          - paid
+          - failed
+          - unknown
+      - name: bank_status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - unconfirmed
+          - received
+          - missing
+      - name: settled[gte]
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: settled[lt]
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettlementList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/settlements/summary:
+    get:
+      operationId: getSettlementSummary
+      summary: Settlement summary
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - reconciliation:read
+      description: 'Payouts of the last 30 days for each connection and currency, and captured payments that are in no payout yet.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      - $ref: '#/components/parameters/ConnectionIdQuery'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettlementSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/settlements/{id}:
+    get:
+      operationId: getSettlement
+      summary: Retrieve a settlement
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - reconciliation:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^stl_
+        description: Settlement ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settlement'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/settlements/{id}/transactions:
+    get:
+      operationId: listSettlementTransactions
+      summary: List the transactions of a settlement
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - reconciliation:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^stl_
+        description: Settlement ID.
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettlementTransactionList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/settlements/{id}/bank_check:
+    post:
+      operationId: checkSettlementBank
+      summary: Record whether a settlement reached your bank
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - reconciliation:write
+      description: 'Changes nothing at the provider. Audited.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^stl_
+        description: Settlement ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettlementBankCheckRequest'
+            example:
+              status: received
+              note: Statement of 8 December
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settlement'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/analytics/overview:
     get:
       operationId: getAnalyticsOverview
@@ -14103,7 +14407,7 @@ components:
           description: Increases per object; ignore events older than the last processed.
     Settlement:
       type: object
-      description: 'A provider payout read by reconciliation (08 §8.6), in `settlement.reported`. The event is sent when the payout is first seen and again when its status changes. `gross`, `refunds` and `chargebacks` add up its transactions and are present when the provider lists them.'
+      description: 'A provider payout read by reconciliation (08 §8.6), in `settlement.reported`. The event is sent when the payout is first seen and again when its status changes. `gross`, `refunds`, `chargebacks`, `fees`, `tax` and `adjustments` add up its transactions and are present when the provider lists them.'
       required:
       - id
       - object
@@ -14166,6 +14470,228 @@ components:
         status:
           type: string
           description: 'The provider''s status of the payout, such as `processed` or `paid`.'
+        state:
+          type: string
+          description: The status in the same words for every provider.
+          enum:
+          - in_transit
+          - paid
+          - failed
+          - unknown
+        adjustments:
+          type: integer
+          format: int64
+          description: 'Everything else: reversals, corrections, reserves. `net` = `gross` - `refunds` - `chargebacks` - `fees` - `tax` + `adjustments`.'
+        bank_status:
+          type: string
+          description: What you found in your bank account. You set it; see `bank_check`.
+          enum:
+          - unconfirmed
+          - received
+          - missing
+        bank_note:
+          type: string
+        bank_checked_by:
+          type: string
+        bank_checked_at:
+          type: string
+          format: date-time
+    SettlementList:
+      type: object
+      description: Cursor-paginated list of Settlement objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Settlement'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    SettlementTransaction:
+      type: object
+      description: One transaction of a settlement. `payment_id` and `refund_id` are set when PayMesh knows it.
+      required:
+      - id
+      - object
+      - settlement_id
+      - kind
+      - amount
+      - currency
+      properties:
+        id:
+          type: string
+          pattern: ^stx_[0-9]+$
+        object:
+          type: string
+          const: settlement_transaction
+        settlement_id:
+          type: string
+          pattern: ^stl_[0-9A-Za-z]+$
+        kind:
+          type: string
+          enum:
+          - payment
+          - refund
+          - chargeback
+          - chargeback_reversal
+          - fee
+          - tax
+          - adjustment
+        amount:
+          type: integer
+          format: int64
+        currency:
+          $ref: '#/components/schemas/Currency'
+        fee:
+          type: integer
+          format: int64
+        tax:
+          type: integer
+          format: int64
+        net:
+          type: integer
+          format: int64
+          description: What it adds to the settlement, in the currency of the settlement.
+        provider_payment_id:
+          type: string
+        provider_refund_id:
+          type: string
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+        refund_id:
+          type: string
+          pattern: ^rfd_[0-9A-Za-z]+$
+        occurred_at:
+          type: string
+          format: date-time
+    SettlementTransactionList:
+      type: object
+      description: Cursor-paginated list of SettlementTransaction objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettlementTransaction'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    SettlementSummary:
+      type: object
+      required:
+      - object
+      - from
+      - to
+      - rows
+      properties:
+        object:
+          type: string
+          const: settlement_summary
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        rows:
+          type: array
+          items:
+            type: object
+            description: '`waiting` is captured payments that are in no settlement yet, `late` the part of it older than `settlement_days`. They are absent when the provider does not say which payments a settlement contains.'
+            required:
+            - connection_id
+            - provider
+            - currency
+            - paid
+            - paid_count
+            - in_transit
+            - in_transit_count
+            - failed_count
+            - missing_count
+            - settlement_days
+            properties:
+              connection_id:
+                type: string
+                pattern: ^conn_[0-9A-Za-z]+$
+              provider:
+                type: string
+              currency:
+                $ref: '#/components/schemas/Currency'
+              paid:
+                type: integer
+                format: int64
+              paid_count:
+                type: integer
+                format: int64
+              in_transit:
+                type: integer
+                format: int64
+              in_transit_count:
+                type: integer
+                format: int64
+              failed_count:
+                type: integer
+                format: int64
+              missing_count:
+                type: integer
+                description: Settlements you marked as missing in your bank account.
+              waiting:
+                type: integer
+                format: int64
+              waiting_count:
+                type: integer
+                format: int64
+              late:
+                type: integer
+                format: int64
+              late_count:
+                type: integer
+                format: int64
+              waiting_partial:
+                type: boolean
+                description: There are too many payments to add up; the oldest 50,000 of the last 30 days were read.
+              settlement_days:
+                type: integer
+              latest_settled_at:
+                type: string
+                format: date-time
+    SettlementBankCheckRequest:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - unconfirmed
+          - received
+          - missing
+        note:
+          type: string
+          maxLength: 500
+      additionalProperties: false
     Adapter:
       type: object
       required:
@@ -18444,6 +18970,7 @@ components:
           - unknown_outcomes
           - webhook_delivery_failed
           - reconciliation_discrepancy
+          - payout_failed
           - dispute_deadline
           - capture_failed
           - duplicate_charge

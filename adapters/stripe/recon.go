@@ -128,6 +128,9 @@ func (a *Adapter) listBalance(ctx context.Context, conn sdk.Connection, v url.Va
 	}
 	out := make([]sdk.TxnRecord, 0, len(list.Data))
 	for _, t := range list.Data {
+		if settlementID != "" && t.Type == "payout" {
+			continue // the payout's own entry, minus the sum of the others
+		}
 		rec, err := mapBalanceTxn(t)
 		if err != nil {
 			return nil, "", err

@@ -94,6 +94,9 @@ if TYPE_CHECKING:
         RoutingPolicyRollbackParams,
         RoutingPolicyUpdateParams,
         RoutingSimulateParams,
+        SettlementBankCheckParams,
+        SettlementListParams,
+        SettlementSummaryParams,
         WebhookDeliveryListParams,
         WebhookEndpointCreateParams,
         WebhookEndpointRotateSecretParams,
@@ -565,6 +568,32 @@ class AsyncAdminReconciliation(AsyncResource):
             params,
             ReconciliationItem,
         )
+
+    async def list_settlements(self, **params: Unpack[SettlementListParams]) -> AsyncPage[PayMeshObject]:
+        """Provider payouts, newest first."""
+        return await self._list("/v1/admin/settlements", params, PayMeshObject)
+
+    async def retrieve_settlement(self, id: str, **params: Unpack[RequestOptions]) -> PayMeshObject:
+        return await self._request("GET", "/v1/admin/settlements/%s" % _p(id), params, PayMeshObject)
+
+    async def list_settlement_transactions(
+        self, id: str, **params: Unpack[ListParams]
+    ) -> AsyncPage[PayMeshObject]:
+        return await self._list(
+            "/v1/admin/settlements/%s/transactions" % _p(id), params, PayMeshObject
+        )
+
+    async def check_settlement_bank(
+        self, id: str, **params: Unpack[SettlementBankCheckParams]
+    ) -> PayMeshObject:
+        """Records whether the payout reached your bank account."""
+        return await self._request(
+            "POST", "/v1/admin/settlements/%s/bank_check" % _p(id), params, PayMeshObject
+        )
+
+    async def settlement_summary(self, **params: Unpack[SettlementSummaryParams]) -> PayMeshObject:
+        """Payouts of the last 30 days, and the payments waiting for one."""
+        return await self._request("GET", "/v1/admin/settlements/summary", params, PayMeshObject)
 
     async def fee_audit(self, **params: Unpack[FeeAuditParams]) -> PayMeshObject:
         """``GET /v1/admin/reconciliation/fee_audit?connection_id=&from=&to=`` (pass ``from_=``)."""

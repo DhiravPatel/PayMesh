@@ -35,6 +35,8 @@ import type {
   RoutingPolicyParams,
   RoutingPolicyVersion,
   RoutingSimulateParams,
+  Settlement,
+  SettlementTransaction,
   ValidationResult,
   WebhookDelivery,
   WebhookEndpoint,
@@ -309,6 +311,36 @@ export class Reconciliation extends APIResource {
     options?: RequestOptions,
   ): Promise<WithResponse<ReconciliationItem>> {
     return this._post<ReconciliationItem>(`/v1/admin/reconciliation/items/${seg(itemId)}/resolve`, params, options);
+  }
+
+  /** Provider payouts, newest first. */
+  listSettlements(
+    params?: ListParams & { connection_id?: string; state?: string; bank_status?: string },
+    options?: RequestOptions,
+  ): PagePromise<Settlement> {
+    return this._list<Settlement>("/v1/admin/settlements", params, options);
+  }
+
+  retrieveSettlement(id: string, options?: RequestOptions): Promise<WithResponse<Settlement>> {
+    return this._get<Settlement>(`/v1/admin/settlements/${seg(id)}`, undefined, options);
+  }
+
+  listSettlementTransactions(id: string, params?: ListParams, options?: RequestOptions): PagePromise<SettlementTransaction> {
+    return this._list<SettlementTransaction>(`/v1/admin/settlements/${seg(id)}/transactions`, params, options);
+  }
+
+  /** Records whether the payout reached your bank account. */
+  checkSettlementBank(
+    id: string,
+    params: { status: "received" | "missing" | "unconfirmed"; note?: string },
+    options?: RequestOptions,
+  ): Promise<WithResponse<Settlement>> {
+    return this._post<Settlement>(`/v1/admin/settlements/${seg(id)}/bank_check`, params, options);
+  }
+
+  /** Payouts of the last 30 days, and the payments waiting for one. */
+  settlementSummary(params?: { connection_id?: string }, options?: RequestOptions): Promise<WithResponse<Record<string, unknown>>> {
+    return this._get<Record<string, unknown>>("/v1/admin/settlements/summary", params, options);
   }
 
   feeAudit(params?: FeeAuditParams, options?: RequestOptions): Promise<WithResponse<Record<string, unknown>>> {

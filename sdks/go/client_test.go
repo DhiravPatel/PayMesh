@@ -640,6 +640,14 @@ func TestRoutesAndBodies(t *testing.T) {
 			_, e := c.Admin.Reconciliation.ListItems(ctx, "rr_1", &ReconciliationItemListParams{Outcome: "amount_mismatch"})
 			return e
 		}, "GET", "/v1/admin/reconciliation/runs/rr_1/items", ``},
+		{func() error {
+			_, e := c.Admin.Reconciliation.CheckSettlementBank(ctx, "stl_1", &SettlementBankCheckParams{Status: "received"})
+			return e
+		}, "POST", "/v1/admin/settlements/stl_1/bank_check", `{"status":"received"}`},
+		{func() error {
+			_, e := c.Admin.Reconciliation.ListSettlementTransactions(ctx, "stl_1", nil)
+			return e
+		}, "GET", "/v1/admin/settlements/stl_1/transactions", ``},
 		{func() error { _, e := c.Admin.Analytics.Overview(ctx); return e }, "GET", "/v1/admin/analytics/overview", ``},
 		{func() error { _, e := c.Payments.Retrieve(ctx, "pay/../x", nil); return e }, "GET", "/v1/payments/pay%2F..%2Fx", ``},
 	}

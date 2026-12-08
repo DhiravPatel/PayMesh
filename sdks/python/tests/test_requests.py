@@ -250,6 +250,7 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.admin.events.redeliver("evt_1", endpoint_id="we_1"), "POST", "/v1/admin/events/evt_1/redeliver"),
         (lambda c: c.admin.api_keys.roll("key_1"), "POST", "/v1/admin/api_keys/key_1/roll"),
         (lambda c: c.admin.reconciliation.resolve_item("ri_1", resolution="accepted"), "POST", "/v1/admin/reconciliation/items/ri_1/resolve"),
+        (lambda c: c.admin.reconciliation.check_settlement_bank("stl_1", status="received"), "POST", "/v1/admin/settlements/stl_1/bank_check"),
         (lambda c: c.admin.reconciliation.fee_audit(connection_id="conn_1"), "GET", "/v1/admin/reconciliation/fee_audit"),
         (lambda c: c.admin.analytics.overview(), "GET", "/v1/admin/analytics/overview"),
         (lambda c: c.admin.analytics.timeseries(metric="success_rate", interval="hour"), "GET", "/v1/admin/analytics/timeseries"),

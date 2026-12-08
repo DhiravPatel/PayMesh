@@ -112,8 +112,8 @@ function RunsTab() {
               <label htmlFor="recon-file" className="field__label">
                 Provider settlement / transaction file *
               </label>
-              <input id="recon-file" type="file" accept=".csv,.xlsx,.xls,.json,.txt" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-describedby="recon-file-hint" />
-              <p id="recon-file-hint" className="field__hint">Uploaded to /v1/admin/files; PayMesh records its SHA-256. Max 1 MiB.</p>
+              <input id="recon-file" type="file" accept=".csv,.tsv,.txt" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-describedby="recon-file-hint" />
+              <p id="recon-file-hint" className="field__hint">Adyen’s settlement details report as it is, or a CSV file in the layout of the payouts guide. Max 1 MiB.</p>
             </div>
           )}
           <div className="grid-2">
@@ -154,9 +154,9 @@ function FeeAuditTab() {
           columns={[
             { header: 'Connection', cell: (r) => conns.name(r.connection_id) },
             { header: 'Method', cell: (r) => r.method },
-            { header: 'Transactions', align: 'right', cell: (r) => formatCount(r.transactions) },
-            { header: 'Actual fees', align: 'right', cell: (r) => (r.currency ? <Money amount={r.fees_actual} currency={r.currency} /> : r.fees_actual) },
-            { header: 'Estimated fees', align: 'right', cell: (r) => (r.currency ? <Money amount={r.fees_estimated} currency={r.currency} /> : r.fees_estimated) },
+            { header: 'Transactions', align: 'right', cell: (r) => formatCount(r.n) },
+            { header: 'Actual fees', align: 'right', cell: (r) => (r.currency ? <Money amount={r.actual_fees} currency={r.currency} /> : r.actual_fees) },
+            { header: 'Estimated fees', align: 'right', cell: (r) => (r.currency ? <Money amount={r.estimated_fees} currency={r.currency} /> : r.estimated_fees) },
             {
               header: 'Drift',
               align: 'right',

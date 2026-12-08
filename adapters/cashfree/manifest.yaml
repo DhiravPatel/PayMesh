@@ -1,6 +1,6 @@
 code: cashfree
 display_name: Cashfree Payments
-version: 0.2.0
+version: 0.3.0
 contract: "2.2"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a Cashfree test account.
@@ -55,6 +55,8 @@ rate_limits:
   create_refund: { rps: 1.5, burst: 10 }
   get_refund: { rps: 0.5, burst: 10 }
   cancel_pending: { rps: 1.5, burst: 10 } # not published [Unverified]
+  list_transactions: { rps: 0.5, burst: 5 }
+  list_settlements: { rps: 0.5, burst: 5 } # 30 a minute live, 20 in test
 deadlines:
   create_payment: 10s
   get_payment: 5s
@@ -62,6 +64,8 @@ deadlines:
   get_refund: 5s
   cancel_pending: 10s
   validate_credentials: 10s
+  list_transactions: 30s
+  list_settlements: 30s
 pii_fields:
   upi: [upi_id, customer_phone, customer_email, customer_name]
   card: [customer_phone, customer_email, customer_name]

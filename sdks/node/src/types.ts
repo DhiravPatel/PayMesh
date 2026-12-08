@@ -1036,6 +1036,54 @@ export interface ReconciliationItemResolveParams {
   note?: string;
 }
 
+/** A provider payout. The parts are absent when the provider did not list its transactions. */
+export interface Settlement {
+  id: string;
+  object: "settlement";
+  connection_id: string;
+  provider: string;
+  provider_settlement_id: string;
+  /** `in_transit`, `paid`, `failed` or `unknown`. `status` is the provider's own word. */
+  state: string;
+  status?: string;
+  currency: string;
+  gross?: number;
+  refunds?: number;
+  chargebacks?: number;
+  fees?: number;
+  tax?: number;
+  adjustments?: number;
+  net: number;
+  item_count: number;
+  utr?: string;
+  settled_at?: Timestamp;
+  /** `unconfirmed`, `received` or `missing`: set with `checkSettlementBank`. */
+  bank_status: string;
+  bank_note?: string;
+  bank_checked_by?: string;
+  bank_checked_at?: Timestamp;
+  created_at: Timestamp;
+  livemode: boolean;
+}
+
+export interface SettlementTransaction {
+  id: string;
+  object: "settlement_transaction";
+  settlement_id: string;
+  kind: string;
+  amount: number;
+  currency: string;
+  fee?: number;
+  tax?: number;
+  net?: number;
+  provider_payment_id?: string;
+  provider_refund_id?: string;
+  /** Set when PayMesh knows the payment. */
+  payment_id?: string;
+  refund_id?: string;
+  occurred_at?: Timestamp;
+}
+
 export interface FeeAuditParams {
   connection_id?: string;
   from?: Timestamp;

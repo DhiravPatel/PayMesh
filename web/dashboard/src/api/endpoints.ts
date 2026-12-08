@@ -278,6 +278,15 @@ export interface CreateReconRunInput {
   file_id?: string;
 }
 
+export const settlements = {
+  list: (q: ListQuery & { connection_id?: string; state?: string; bank_status?: string } = {}) => list<T.Settlement>('/v1/admin/settlements', q),
+  summary: () => api.get<{ rows: T.SettlementSummaryRow[] }>('/v1/admin/settlements/summary'),
+  get: (id: string) => api.get<T.Settlement>(`/v1/admin/settlements/${enc(id)}`),
+  transactions: (id: string, q: ListQuery = {}) => list<T.SettlementTransaction>(`/v1/admin/settlements/${enc(id)}/transactions`, q),
+  bankCheck: (id: string, body: { status: string; note?: string }, key?: string) =>
+    api.post<T.Settlement>(`/v1/admin/settlements/${enc(id)}/bank_check`, body, k(key)),
+};
+
 export const reconciliation = {
   runs: (q: ListQuery & { connection_id?: string; status?: string } = {}) =>
     list<T.ReconciliationRun>('/v1/admin/reconciliation/runs', q),

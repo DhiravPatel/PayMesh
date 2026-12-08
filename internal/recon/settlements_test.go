@@ -27,7 +27,7 @@ func TestSettlementReported(t *testing.T) {
 	}
 	save := func(want int, recs ...*Record) {
 		t.Helper()
-		if err := e.s.saveRecords(e.ctx, run, recs, run.Checkpoint); err != nil {
+		if err := e.s.saveRecords(e.ctx, run, recs, run.Checkpoint, true); err != nil {
 			t.Fatal(err)
 		}
 		if n := e.count(`SELECT count(*) FROM outbox_events WHERE type = 'settlement.reported'`); n != want {

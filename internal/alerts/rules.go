@@ -148,6 +148,19 @@ var rules = []rule{
 		path: func(a *alert) string { return fmt.Sprintf("/reconciliation/%v", a.Details["run_id"]) },
 	},
 	{
+		kind: "payout_failed", title: "Payout failed", severity: critical,
+		// Ends when the provider pays, the merchant finds the money, or after two weeks.
+		query: `SELECT s.tenant_id, s.environment, s.id, 0, jsonb_build_object('settlement_id', s.id, 'connection_id', s.connection_id,
+				'connection', c.display_name, 'provider_settlement_id', s.provider_settlement_id)
+			FROM settlements s JOIN provider_connections c ON c.id = s.connection_id AND c.tenant_id = s.tenant_id
+			WHERE s.state = 'failed' AND s.state_at > $1 AND s.bank_status <> 'received'`,
+		args: func(now time.Time) []any { return []any{now.AddDate(0, 0, -14)} },
+		summary: func(d map[string]any) string {
+			return fmt.Sprintf("%s could not pay out %s. Check your bank details at the provider.", d["connection"], d["provider_settlement_id"])
+		},
+		path: func(a *alert) string { return "/payouts/" + a.Subject },
+	},
+	{
 		kind: "dispute_deadline", title: "Dispute deadline", severity: warning,
 		// Sent 7, 3 and 1 days before the deadline.
 		query: `SELECT tenant_id, environment, id, CASE WHEN evidence_due_by <= $1::timestamptz + interval '1 day' THEN 3
