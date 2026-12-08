@@ -284,6 +284,8 @@ func TestDisputeWebhooks(t *testing.T) {
 		{"DISPUTE_CLOSED", "ARBITRATION_MERCHANT_LOST", sdk.DisputeLost},
 		{"DISPUTE_CLOSED", "CHARGEBACK_MERCHANT_ACCEPTED", sdk.DisputeAccepted},
 		{"DISPUTE_CLOSED", "RETRIEVAL_MERCHANT_WON", sdk.DisputeWarningClosed},
+		{"DISPUTE_UPDATED", "RETRIEVAL_DOCS_RECEIVED", sdk.DisputeUnderReview},
+		{"DISPUTE_UPDATED", "RETRIEVAL_INSUFFICIENT_EVIDENCE", sdk.DisputeWarningNeedsResponse},
 		{"DISPUTE_UPDATED", "SOMETHING_NEW", ""},
 	} {
 		o := parse(t, []byte(`{"data":{"dispute":{"dispute_id":"433475258","dispute_type":"CHARGEBACK","reason_code":"1402","reason_description":"Duplicate Processing",

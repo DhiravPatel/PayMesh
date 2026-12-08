@@ -113,9 +113,12 @@ func MandateTransition(from, to sdk.MandateState) error {
 // ---------------- Disputes (03 §3.13) ----------------
 
 var disputeEdges = map[sdk.DisputeStatus][]sdk.DisputeStatus{
-	sdk.DisputeWarningNeedsResponse: {sdk.DisputeWarningClosed, sdk.DisputeNeedsResponse, sdk.DisputeUnderReview},
+	sdk.DisputeWarningNeedsResponse: {sdk.DisputeWarningClosed, sdk.DisputeNeedsResponse, sdk.DisputeUnderReview, sdk.DisputeWon, sdk.DisputeLost},
 	sdk.DisputeNeedsResponse:        {sdk.DisputeUnderReview, sdk.DisputeAccepted, sdk.DisputeWon, sdk.DisputeLost},
-	sdk.DisputeUnderReview:          {sdk.DisputeWon, sdk.DisputeLost, sdk.DisputeAccepted},
+	// Back to needing a response: the evidence was not enough, or an inquiry became a chargeback.
+	// The caller makes sure that the report is newer than the review.
+	sdk.DisputeUnderReview: {sdk.DisputeWon, sdk.DisputeLost, sdk.DisputeAccepted, sdk.DisputeWarningClosed,
+		sdk.DisputeNeedsResponse, sdk.DisputeWarningNeedsResponse},
 }
 
 // DisputeTransition validates a dispute transition. PayMesh never adjudicates; it only

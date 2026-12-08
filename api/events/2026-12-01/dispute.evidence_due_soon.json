@@ -200,9 +200,16 @@
                 "type": "string"
               }
             },
+            "file_types": {
+              "type": "object",
+              "description": "What each file shows, by file ID.",
+              "additionalProperties": {
+                "$ref": "#/$defs/DisputeFileType"
+              }
+            },
             "handled_externally": {
               "type": "boolean",
-              "description": "The provider has no evidence API: send the evidence in the provider's dashboard."
+              "description": "The merchant answered in the provider's dashboard: PayMesh sent nothing."
             },
             "submitted_by": {
               "type": "string"
@@ -214,10 +221,83 @@
               "type": "string",
               "format": "date-time",
               "description": "The provider has not confirmed the submission yet."
+            },
+            "accept_pending_since": {
+              "type": "string",
+              "format": "date-time",
+              "description": "The provider has not confirmed the acceptance yet."
             }
           }
+        },
+        "answer": {
+          "$ref": "#/$defs/DisputeAnswer"
         }
       }
+    },
+    "DisputeAnswer": {
+      "type": "object",
+      "description": "How this dispute can be answered through PayMesh. Present on a single dispute that needs a response, not in lists or events.",
+      "required": [
+        "evidence",
+        "accept",
+        "file_types",
+        "one_file_per_type",
+        "file_required",
+        "max_text",
+        "max_file_bytes"
+      ],
+      "properties": {
+        "evidence": {
+          "type": "boolean",
+          "description": "PayMesh can send evidence to the provider. If not, answer in the provider's dashboard."
+        },
+        "accept": {
+          "type": "boolean",
+          "description": "PayMesh can accept the dispute at the provider."
+        },
+        "file_types": {
+          "type": "array",
+          "description": "File types the provider has a place for.",
+          "items": {
+            "$ref": "#/$defs/DisputeFileType"
+          }
+        },
+        "one_file_per_type": {
+          "type": "boolean"
+        },
+        "file_required": {
+          "type": "boolean",
+          "description": "Text alone is not enough."
+        },
+        "max_text": {
+          "type": "integer",
+          "description": "Most characters of text, all fields together."
+        },
+        "max_file_bytes": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Most bytes of files, all files together."
+        }
+      }
+    },
+    "DisputeFileType": {
+      "type": "string",
+      "description": "What an evidence file shows.",
+      "enum": [
+        "receipt",
+        "shipping",
+        "service",
+        "activity_log",
+        "customer_communication",
+        "refund",
+        "refund_policy",
+        "cancellation",
+        "terms",
+        "explanation",
+        "withdrawal",
+        "duplicate",
+        "other"
+      ]
     },
     "DisputeStatus": {
       "type": "string",

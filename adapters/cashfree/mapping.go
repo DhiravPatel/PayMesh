@@ -631,10 +631,13 @@ func refundObservation(r refund, src sdk.ObservationSource, now time.Time) (sdk.
 func disputeState(event, status string) (sdk.DisputeStatus, bool) {
 	closed := event == "DISPUTE_CLOSED"
 	if strings.HasPrefix(status, "RETRIEVAL_") {
-		if closed {
+		switch {
+		case closed:
 			return sdk.DisputeWarningClosed, true
+		case strings.HasSuffix(status, "_CREATED"), strings.HasSuffix(status, "_INSUFFICIENT_EVIDENCE"):
+			return sdk.DisputeWarningNeedsResponse, true
 		}
-		return sdk.DisputeWarningNeedsResponse, true
+		return sdk.DisputeUnderReview, true
 	}
 	switch {
 	case strings.HasSuffix(status, "_MERCHANT_WON") && closed:

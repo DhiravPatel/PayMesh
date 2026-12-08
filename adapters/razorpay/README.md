@@ -28,7 +28,7 @@ for that. An intent payment without them uses Checkout instead; a collect paymen
 | Cancel a pending payment | No: Razorpay orders cannot be cancelled |
 | Void | No: Razorpay sends uncaptured money back after 3 days |
 | Refunds | Partial, several, instant (`optimum`); within six months |
-| Disputes | Read from webhooks |
+| Disputes | Yes: webhooks, list, contest (at least one file, text up to 1000 characters), accept |
 | Reports | Settlements and transactions |
 | Saved cards, mandates | No, see below |
 | Request 3-D Secure | No: Checkout always runs it by itself |
@@ -124,5 +124,5 @@ Below `https://razorpay.com/docs/`: `payments/payment-gateway/web-integration/st
 and `.../configure-payment-methods`, `payments/payments/capture-settings/api`,
 `payments/payment-gateway/s2s-integration`, `api/orders`, `api/refunds/create-normal`,
 `payments/refunds/auto-refunds`, `webhooks/payments`, `webhooks/orders`, `webhooks/refunds`,
-`webhooks/disputes`, `webhooks/validate-test`, `webhooks/best-practices`, `api/settlements`,
+`webhooks/disputes`, `api/disputes`, `api/documents`, `webhooks/validate-test`, `webhooks/best-practices`, `api/settlements`,
 `errors/payments/list`, `announcements/upi-collect-migration/s2s-integration`.

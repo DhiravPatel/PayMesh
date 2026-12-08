@@ -51,9 +51,12 @@ func APIPurpose(p string) string {
 // ChunkSize is the plaintext size of one stored chunk.
 const ChunkSize = 256 << 10
 
-// DefaultMaxUpload is the upload limit (04 §4.1: 1 MiB for reconciliation uploads; the same
-// bound applies to dispute evidence unless configured otherwise).
+// DefaultMaxUpload is the upload limit (04 §4.1: 1 MiB for reconciliation uploads).
 const DefaultMaxUpload int64 = 1 << 20
+
+// MaxEvidenceUpload is the upload limit for dispute evidence: scans and photos are larger, and
+// Stripe takes 4.5 MB for all files of a dispute together.
+const MaxEvidenceUpload int64 = 4 << 20
 
 // Default per-environment upload quota (Service.QuotaFiles, QuotaBytes): far above normal use
 // (one evidence bundle per dispute, one report per provider and day), it bounds what one
@@ -131,7 +134,7 @@ type Service struct {
 
 // New returns a file service.
 func New(d *db.DB, v *vault.Vault) *Service {
-	return &Service{DB: d, Vault: v, MaxUpload: map[string]int64{}, ReconciliationRetention: DefaultReconciliationRetention}
+	return &Service{DB: d, Vault: v, MaxUpload: map[string]int64{PurposeDisputeEvidence: MaxEvidenceUpload}, ReconciliationRetention: DefaultReconciliationRetention}
 }
 
 func (s *Service) now() time.Time {

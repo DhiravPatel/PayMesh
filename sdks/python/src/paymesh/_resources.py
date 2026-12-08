@@ -67,6 +67,7 @@ if TYPE_CHECKING:
         CustomerListParams,
         CustomerRetrieveParams,
         CustomerUpdateParams,
+        DisputeAcceptParams,
         DisputeEvidenceParams,
         DisputeListParams,
         EventListParams,
@@ -272,10 +273,11 @@ class Disputes(SyncResource):
         return self._request("GET", "/v1/disputes/%s" % _p(id), params, Dispute)
 
     def submit_evidence(self, id: str, **params: Unpack[DisputeEvidenceParams]) -> Dispute:
-        """``POST /v1/disputes/{id}/evidence`` (reference uploaded files by id)."""
+        """``POST /v1/disputes/{id}/evidence``: saves a draft; ``submit=True`` sends it to the provider for good."""
         return self._request("POST", "/v1/disputes/%s/evidence" % _p(id), params, Dispute)
 
-    def accept(self, id: str, **params: Unpack[RequestOptions]) -> Dispute:
+    def accept(self, id: str, **params: Unpack[DisputeAcceptParams]) -> Dispute:
+        """Concedes the dispute at the provider. ``handled_externally=True`` only records that it was accepted there."""
         return self._request("POST", "/v1/disputes/%s/accept" % _p(id), params, Dispute)
 
 

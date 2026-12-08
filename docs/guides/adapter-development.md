@@ -1,7 +1,7 @@
 # Adapter development
 
 An adapter teaches PayMesh to talk to one payment provider. Every provider implements the same
-contract (adapter contract **2.4**, Go package `adaptersdk` in `adapters/sdk`). The core never
+contract (adapter contract **2.5**, Go package `adaptersdk` in `adapters/sdk`). The core never
 imports provider packages, and adapters never import the core.
 
 ## What an adapter does and does not do
@@ -60,7 +60,7 @@ type Provider interface {
 
 Optional interfaces, detected by type assertion and cross-checked against `Capabilities` (a
 mismatch fails registration): `Capturer`, `Voider`, `Canceller` (`CancelPending`),
-`MandateProvider`, `SettlementReporter`, `TransactionLister`, `DisputeProvider`. `HealthProber` and
+`MandateProvider`, `SettlementReporter`, `TransactionLister`, `DisputeProvider`, `DisputeAccepter`, `DisputeLister`. `HealthProber` and
 `MethodRemover` need no capability flag.
 
 `Connection` gives you the connection ID, tenant, environment, a `CredentialAccessor` (secrets are
@@ -365,7 +365,8 @@ suspected, follow the [malicious adapter runbook](../operations/runbooks/malicio
 - Within a major, contract minors only add optional fields and capabilities: the core loads an
   adapter that declares an older minor of its major (for example a `2.0` adapter on a `2.1` core)
   and treats it as not knowing the newer fields; it refuses a newer minor than its own.
-- Contract changelog: **2.4** adds `Settlement.Items` and `ItemsIncluded`, for providers that send a
+- Contract changelog: **2.5** adds `DisputeAccepter`, `DisputeLister`, `EvidenceFile.Type` and
+  `DisputeCaps.Rules` (the provider's limits for evidence); **2.4** adds `Settlement.Items` and `ItemsIncluded`, for providers that send a
   payout together with its transactions; **2.3** adds `PaymentObservation.CaptureFailed` (a confirmed capture that did
   not go through) and `Refund.ByPayment` (a refund names one provider payment, not an order);
   **2.2** adds saved methods with a provider-side customer record

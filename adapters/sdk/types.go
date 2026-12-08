@@ -922,7 +922,9 @@ type EvidenceRequest struct {
 
 // EvidenceFile is one uploaded evidence document.
 type EvidenceFile struct {
-	Name        string
+	Name string
+	// Type says what the document proves (EvidenceReceipt and so on). Contract 2.5.
+	Type        string
 	ContentType string
 	Data        []byte
 }

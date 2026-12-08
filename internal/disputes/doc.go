@@ -2,8 +2,8 @@
 // 04 §4.9, 08 §8.3):
 //
 //	GET  /v1/disputes                 GET /v1/disputes/{id}
-//	POST /v1/disputes/{id}/evidence   {file_ids, evidence, submit}
-//	POST /v1/disputes/{id}/accept
+//	POST /v1/disputes/{id}/evidence   {file_ids, file_types, evidence, submit, handled_externally}
+//	POST /v1/disputes/{id}/accept     {handled_externally}
 //
 // PayMesh ingests and normalizes; it never adjudicates. Provider facts arrive as
 // sdk.ObsDispute observations from verified webhooks (Apply) and from the daily per-dispute
@@ -21,8 +21,9 @@
 //
 // Jobs (scheduled per dispute in the transaction that creates or changes it):
 //   - dispute.sync: refreshes an open dispute from the provider once a day (08 §8.3 "polled
-//     daily"; adapter contract 2.0 has no dispute list API, so the refresh is per dispute) and
-//     shortly after an evidence submission whose outcome is unknown;
+//     daily") and shortly after an answer whose outcome is unknown;
+//   - dispute.poll, dispute.list: every 6 hours, the disputes of the last 30 days of providers
+//     that can list them, for webhooks that never arrived;
 //   - dispute.reminder: emits dispute.evidence_due_soon 7, 3 and 1 days before
 //     evidence_due_by while a response is still needed (08 §8.3 alerts).
 package disputes

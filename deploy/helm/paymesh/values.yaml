@@ -284,7 +284,7 @@ ingress:
   enabled: false
   className: ""
   # Suggested for ingress-nginx:
-  #   nginx.ingress.kubernetes.io/proxy-body-size: "1100k"       # /hooks and file uploads need 1 MiB; PayMesh limits the API to 256 KiB itself
+  #   nginx.ingress.kubernetes.io/proxy-body-size: "4200k"       # file uploads need 4 MiB, /hooks 1 MiB; PayMesh limits the API to 256 KiB itself
   #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"     # /v1/events/stream (SSE)
   #   nginx.ingress.kubernetes.io/proxy-buffering: "off"         # SSE; PayMesh also sends X-Accel-Buffering: no
   annotations: {}

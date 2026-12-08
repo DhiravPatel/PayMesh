@@ -434,6 +434,71 @@ describe('Disputes', () => {
   });
 });
 
+describe('Dispute answers', () => {
+  const dispute = (answer: object, extra: object = {}) => ({
+    id: 'dsp_1', object: 'dispute', payment_id: 'pay_1', attempt_id: 'att_1', connection_id: 'conn_cf', provider: 'cashfree',
+    provider_dispute_id: 'd1', amount: 1000, currency: 'INR', reason: 'fraudulent', status: 'needs_response',
+    created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z',
+    answer: { evidence: true, accept: true, file_types: ['receipt', 'shipping'], one_file_per_type: false, file_required: true, max_text: 1000, max_file_bytes: 20971520, ...answer },
+    ...extra,
+  });
+
+  it('uploads a file, asks what it shows and sends the evidence once confirmed', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/disputes/dsp_1': { body: dispute({}) },
+      'POST /v1/admin/files': { status: 201, body: { id: 'file_1', object: 'file', purpose: 'dispute_evidence' } },
+      'POST /v1/disputes/dsp_1/evidence': { body: dispute({}) },
+    });
+    const sent = () => calls.filter((c) => c.url.pathname.endsWith('/evidence'));
+    renderApp('/disputes/dsp_1');
+    await user.type(await screen.findByLabelText('Explanation'), 'Delivered.');
+    await user.click(screen.getByRole('button', { name: 'Send to provider…' }));
+    expect(await screen.findByText('Cashfree needs at least one document.')).toBeInTheDocument();
+
+    await user.upload(screen.getByLabelText(/Add a file/), new File(['%PDF'], 'proof.pdf', { type: 'application/pdf' }));
+    expect(await screen.findByText('proof.pdf')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send to provider…' }));
+    expect(await screen.findByText('Choose what each file shows.')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('What file 1 shows'), 'shipping');
+    await user.click(screen.getByRole('button', { name: 'Send to provider…' }));
+    expect(sent()).toHaveLength(0);
+    await user.click(await screen.findByRole('button', { name: 'Send evidence' }));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]!.body).toEqual({ evidence: { explanation: 'Delivered.' }, file_ids: ['file_1'], file_types: { file_1: 'shipping' }, submit: true });
+  });
+
+  it('sends nothing for a provider without an API, and says so', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/disputes/dsp_1': { body: dispute({ evidence: false, accept: false }, { provider: 'adyen' }) },
+      'POST /v1/disputes/dsp_1/evidence': { body: dispute({}) },
+    });
+    renderApp('/disputes/dsp_1');
+    expect(await screen.findByText(/PayMesh cannot send evidence to Adyen/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Explanation')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'I answered it there' }));
+    await user.click(await screen.findByRole('button', { name: 'Yes, I answered it there' }));
+    await waitFor(() => expect(calls.find((c) => c.url.pathname.endsWith('/evidence'))?.body).toEqual({ handled_externally: true }));
+  });
+
+  it('offers no second answer while the provider has not confirmed the first', async () => {
+    mockFetch({
+      ...base,
+      'GET /v1/disputes/dsp_1': {
+        body: dispute({}, { evidence_submitted_at: '2026-11-02T00:00:00.000Z', evidence: { file_ids: [], evidence: { explanation: 'Sent.' }, submission_pending_since: '2026-11-02T00:00:00.000Z' } }),
+      },
+    });
+    renderApp('/disputes/dsp_1');
+    expect(await screen.findByText(/has not confirmed your answer yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept dispute' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send to provider…' })).toBeNull();
+  });
+});
+
 describe('Webhooks', () => {
   it('creating an endpoint shows the whsec_ secret exactly once', async () => {
     const user = userEvent.setup();

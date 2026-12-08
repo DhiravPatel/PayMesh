@@ -182,12 +182,19 @@ export class Disputes extends APIResource {
     return this._get<Dispute>(`/v1/disputes/${seg(id)}`, undefined, options);
   }
 
+  /** Saves evidence and, with `submit`, sends it to the provider (up to 90 seconds with many files). */
   submitEvidence(id: string, params: DisputeEvidenceParams, options?: RequestOptions): Promise<WithResponse<Dispute>> {
     return this._post<Dispute>(`/v1/disputes/${seg(id)}/evidence`, params, options);
   }
 
+  /** Concedes the dispute at the provider. This cannot be undone. */
   accept(id: string, options?: RequestOptions): Promise<WithResponse<Dispute>> {
     return this._post<Dispute>(`/v1/disputes/${seg(id)}/accept`, undefined, options);
+  }
+
+  /** Records a dispute that was accepted in the provider's dashboard. Nothing is sent. */
+  recordAccepted(id: string, options?: RequestOptions): Promise<WithResponse<Dispute>> {
+    return this._post<Dispute>(`/v1/disputes/${seg(id)}/accept`, { handled_externally: true }, options);
   }
 }
 

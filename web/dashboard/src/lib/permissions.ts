@@ -9,6 +9,7 @@ export type Permission =
   | 'payments:view'
   | 'refunds:create'
   | 'payment_links:manage'
+  | 'disputes:answer'
   | 'connections:manage'
   | 'routing:manage'
   | 'webhooks:manage'
@@ -25,6 +26,7 @@ const MATRIX: Record<Permission, Partial<Record<string, Grant>>> = {
   'payments:view': { owner: true, admin: true, developer: true, finance: true, support: true, read_only: true, auditor: true },
   'refunds:create': { owner: true, admin: true, developer: 'test_only', finance: true, support: 'limited' },
   'payment_links:manage': { owner: true, admin: true, developer: 'test_only', finance: true },
+  'disputes:answer': { owner: true, admin: true, finance: true, support: true },
   'connections:manage': { owner: true, admin: true, developer: 'test_only' },
   'routing:manage': { owner: true, admin: true, developer: 'test_only' },
   'webhooks:manage': { owner: true, admin: true, developer: true },

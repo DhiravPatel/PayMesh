@@ -35,6 +35,12 @@ const (
 	codeInFlight  = "operation_in_progress"
 )
 
+// formBody is an encoded multipart request. It holds a document and is never logged.
+type formBody struct {
+	data        []byte
+	contentType string
+}
+
 // call performs one authenticated Razorpay API request. Credentials are fetched per call and
 // never stored. out may be nil.
 func (a *Adapter) call(ctx context.Context, conn sdk.Connection, op, method, path string,
@@ -58,7 +64,10 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, op, method, pat
 	}
 	var rdr *bytes.Reader
 	var reqBody []byte
-	if body != nil {
+	form, isForm := body.(formBody)
+	if isForm {
+		rdr = bytes.NewReader(form.data)
+	} else if body != nil {
 		reqBody, err = json.Marshal(body)
 		if err != nil {
 			return &sdk.AdapterError{Class: sdk.ErrBadRequest, ReachedProvider: sdk.ReachNo, NotProcessed: true,
@@ -78,7 +87,9 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, op, method, pat
 	}
 	req.SetBasicAuth(keyID, keySecret)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if isForm {
+		req.Header.Set("Content-Type", form.contentType)
+	} else if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range headers {

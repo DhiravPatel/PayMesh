@@ -18,7 +18,7 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 | Refunds | Full, partial and several per payment |
 | Cancel before the customer paid | Yes: the Checkout Session is expired, or the PaymentIntent cancelled |
 | 3-D Secure on request | Cards: `request_three_d_secure=any` |
-| Disputes | Read from webhooks; answer them in the Stripe Dashboard |
+| Disputes | Yes: webhooks, list, evidence with files, accept. Appeals only in the Stripe Dashboard |
 | Transactions and payouts | Yes; payout items only for automatic payouts |
 | Mandates, installments | No |
 
@@ -26,7 +26,7 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 
 1. **Keys**: `secret_key`, `publishable_key` and `webhook_secret`. Test keys work only on test
    connections and live keys only on live ones. A restricted key (`rk_...`) needs write access to
-   PaymentIntents, Checkout Sessions, Refunds, Customers and PaymentMethods, and read access to
+   PaymentIntents, Checkout Sessions, Refunds, Customers, PaymentMethods, Disputes and Files, and read access to
    Balance transactions and Payouts.
 2. **Webhook endpoint** with these events:
    - `payment_intent.created`, `.requires_action`, `.processing`, `.amount_capturable_updated`,
@@ -86,6 +86,7 @@ Read on 2026-12-08 in the page named, unless marked **[Unverified]**.
 | Refund lookup by reference | Lists the payment's refunds. That a new refund is listed at once is **[Unverified: not documented]** |
 | Already detached card | Stripe documents no error code for it, so the adapter reads the PaymentMethod to decide **[Unverified: the exact answer needs an account]** |
 | Webhook signature | HMAC-SHA256 over `t + "." + body`, any `v1` may match, 300 seconds tolerance. https://docs.stripe.com/webhooks |
+| Dispute evidence | Final once submitted. One file per type, 4.5 MB together; files go to `files.stripe.com`. Accepting closes the dispute as lost. https://docs.stripe.com/api/disputes and https://docs.stripe.com/disputes/responding |
 | Rate limits | 100 requests a second live, 25 in a sandbox, 25 per endpoint. https://docs.stripe.com/rate-limits |
 
 ## Known limits

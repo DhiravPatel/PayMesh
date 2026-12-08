@@ -403,7 +403,7 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 
 | Requirement | Section | Status | Evidence | Notes |
 |---|---|---|---|---|
-| V12.1.1 | File Upload | Pass | Uploads 1 MiB (files/files.go; files/http.go), API bodies 256 KiB (httpx.go), `/hooks` 1 MiB, non-API 64 KiB (api/policy.go). Test TestUploadHandler (413); black-box 1.1 MB upload → 413 |  |
+| V12.1.1 | File Upload | Pass | Uploads 1 MiB, dispute evidence 4 MiB (files/files.go; files/http.go), API bodies 256 KiB (httpx.go), `/hooks` 1 MiB, non-API 64 KiB (api/policy.go). Test TestUploadHandler (413); black-box 1.1 MB upload → 413 |  |
 | V12.1.2 | File Upload | N/A | recon/csv.go ParseCSV (UTF-8 CSV only) | No archive/compressed uploads; backup restore is an operator CLI. |
 | V12.1.3 | File Upload | Pass | internal/files/files.go checkQuota (DefaultQuotaFiles 50 000, DefaultQuotaBytes 5 GiB per tenant environment); TestUploadHandler | Over quota an upload gets 413 payload_too_large (B-7). |
 | V12.2.1 | File Integrity | Pass | internal/files/http.go contentTypeFor (content sniffing); TestUploadHandler | Dispute evidence must sniff as PDF, PNG or JPEG; reports must be text and are stored as text/csv. The client-declared type is ignored (B-7). |

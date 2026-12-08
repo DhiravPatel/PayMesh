@@ -1,7 +1,11 @@
 package stripe
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"testing"
+	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/adapters/sdk/testkit"
@@ -61,5 +65,63 @@ func TestLiveCharge(t *testing.T) {
 	_, held = charge("pm_card_visa", sdk.CaptureManual)
 	if got, err := a.Void(ctx, conn, sdk.VoidRequest{OperationID: "op_void_" + held.ProviderReference, Payment: held}); err != nil || got.State != sdk.AttemptCancelled {
 		t.Fatalf("void: %+v %v", got, err)
+	}
+}
+
+// Stripe's test card opens a dispute on its own: one is contested with a file and won, one accepted.
+func TestLiveDisputes(t *testing.T) {
+	a := New()
+	conn := testkit.LiveConn(t, a)
+	ctx := testkit.LiveContext(t)
+	open := func() sdk.DisputeRef {
+		t.Helper()
+		req := testkit.LiveRequest(sdk.PaymentMethod{Type: sdk.MethodCard, Card: &sdk.CardMethod{Flow: "token"}}, sdk.Money{Amount: 1000, Currency: "USD"})
+		req.SavedMethodToken = "pm_card_createDispute"
+		paid, err := a.CreatePayment(ctx, conn, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 20 {
+			page, err := a.ListDisputes(ctx, conn, sdk.DisputeQuery{From: time.Now().Add(-time.Hour)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range page.Disputes {
+				if d.Payment.ProviderPaymentID == paid.ProviderPaymentID {
+					if d.Status != sdk.DisputeNeedsResponse || d.EvidenceDueBy.IsZero() {
+						t.Fatalf("new dispute: %+v", d)
+					}
+					return sdk.DisputeRef{ProviderDisputeID: d.ProviderDisputeID}
+				}
+			}
+			time.Sleep(2 * time.Second)
+		}
+		t.Fatal("no dispute after 40 seconds")
+		return sdk.DisputeRef{}
+	}
+	var img bytes.Buffer
+	if err := png.Encode(&img, image.NewGray(image.Rect(0, 0, 200, 200))); err != nil {
+		t.Fatal(err)
+	}
+	ref := open()
+	if _, err := a.SubmitEvidence(ctx, conn, sdk.EvidenceRequest{Ref: ref, Text: map[string]string{"explanation": "winning_evidence"},
+		Files: []sdk.EvidenceFile{{Name: "receipt.png", ContentType: "image/png", Data: img.Bytes(), Type: sdk.EvidenceReceipt}}}); err != nil {
+		t.Fatalf("submit evidence: %v", err)
+	}
+	for i := 0; ; i++ {
+		got, err := a.GetDispute(ctx, conn, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status == sdk.DisputeWon {
+			break
+		}
+		if i == 20 {
+			t.Fatalf("contested dispute is %s after 40 seconds", got.Status)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if got, err := a.AcceptDispute(ctx, conn, open()); err != nil || got.Status != sdk.DisputeLost {
+		t.Fatalf("accept: %+v %v", got, err)
 	}
 }

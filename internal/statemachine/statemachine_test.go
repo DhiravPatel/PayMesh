@@ -202,7 +202,8 @@ func TestMandateDisputeSession(t *testing.T) {
 	if MandateTransition(sdk.MandateActive, sdk.MandatePaused) != nil || MandateTransition(sdk.MandateRevoked, sdk.MandateActive) == nil {
 		t.Fatal("mandate")
 	}
-	if DisputeTransition(sdk.DisputeNeedsResponse, sdk.DisputeUnderReview) != nil || DisputeTransition(sdk.DisputeWon, sdk.DisputeLost) == nil {
+	if DisputeTransition(sdk.DisputeNeedsResponse, sdk.DisputeUnderReview) != nil ||
+		DisputeTransition(sdk.DisputeUnderReview, sdk.DisputeNeedsResponse) != nil || DisputeTransition(sdk.DisputeUnderReview, sdk.DisputeWarningClosed) != nil || DisputeTransition(sdk.DisputeWon, sdk.DisputeLost) == nil {
 		t.Fatal("dispute")
 	}
 	if SessionTransition(SessionOpen, SessionComplete) != nil || SessionTransition(SessionComplete, SessionOpen) == nil {

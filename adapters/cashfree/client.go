@@ -39,6 +39,12 @@ var (
 	serverCodes = map[string]bool{"api_request_timeout": true, "bank_processing_failure": true}
 )
 
+// formBody is an encoded multipart request. It holds a document and is never logged.
+type formBody struct {
+	data        []byte
+	contentType string
+}
+
 // call performs one authenticated Cashfree PG request. Credentials are fetched per call and
 // never stored. out may be nil.
 func (a *Adapter) call(ctx context.Context, conn sdk.Connection, op, method, path string,
@@ -58,13 +64,14 @@ func (a *Adapter) callMax(ctx context.Context, conn sdk.Connection, op, method, 
 		return credentialError(credClientSecret)
 	}
 	var reqBody []byte
-	if body != nil {
+	form, isForm := body.(formBody)
+	if body != nil && !isForm {
 		reqBody, err = json.Marshal(body)
 		if err != nil {
 			return badRequest("%s: encode request: %v", op, err)
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, baseURL(conn)+path, bytes.NewReader(reqBody))
+	req, err := http.NewRequestWithContext(ctx, method, baseURL(conn)+path, bytes.NewReader(append(reqBody, form.data...)))
 	if err != nil {
 		return badRequest("%s: build request: %v", op, err)
 	}
@@ -75,7 +82,9 @@ func (a *Adapter) callMax(ctx context.Context, conn sdk.Connection, op, method, 
 	req.Header.Set("x-client-secret", clientSecret)
 	req.Header.Set("x-api-version", conn.Setting("api_version", defaultAPIVersion))
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if isForm {
+		req.Header.Set("Content-Type", form.contentType)
+	} else if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range headers {

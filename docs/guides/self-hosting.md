@@ -79,8 +79,10 @@ certificates) and [`deploy/nginx/paymesh.conf`](../../deploy/nginx/paymesh.conf)
 Requirements for any proxy:
 
 - HSTS on the dashboard and hosted checkout.
-- Body size limits: 256 KiB for the API, 1 MiB for `/hooks/`, 1100 KiB for `/v1/admin/files` (PayMesh enforces the same limits and
+- Body size limits: 256 KiB for the API, 1 MiB for `/hooks/`, 4200 KiB for `/v1/admin/files` (PayMesh enforces the same limits and
   returns `413`).
+- A response timeout of at least 100 seconds for `POST /v1/disputes/{id}/evidence`: every evidence file is sent to the provider while
+  the request waits.
 - No caching of `/checkout/*` (except `/checkout/assets/*` and `/checkout/v1/checkout.js`) and
   `/pay/*`. A CDN rule such as "cache everything" that ignores `Cache-Control: no-store` could show
   one customer another customer's payment page.

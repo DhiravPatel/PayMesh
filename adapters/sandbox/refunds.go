@@ -526,6 +526,45 @@ func (a *Adapter) SubmitEvidence(ctx context.Context, conn sdk.Connection, req s
 	return obs, err
 }
 
+// AcceptDispute implements sdk.DisputeAccepter.
+func (a *Adapter) AcceptDispute(ctx context.Context, conn sdk.Connection, ref sdk.DisputeRef) (sdk.DisputeObservation, error) {
+	if err := checkEnv(conn); err != nil {
+		return sdk.DisputeObservation{}, err
+	}
+	prof := profileOf(conn)
+	var obs sdk.DisputeObservation
+	err := a.tx(ctx, conn.TenantID, string(conn.Environment), func(tx pgx.Tx) error {
+		now, err := a.now(ctx, tx, conn.TenantID)
+		if err != nil {
+			return err
+		}
+		o, err := lockByID(ctx, tx, conn.TenantID, string(conn.Environment), ref.ProviderDisputeID)
+		if err != nil {
+			return err
+		}
+		if o == nil || o.Kind != "dispute" || o.ConnectionID != conn.ID {
+			return notProcessed(404, "dispute_not_found", 0, "sandbox: no such dispute")
+		}
+		if o.State != string(sdk.DisputeNeedsResponse) && o.State != string(sdk.DisputeWarningNeedsResponse) {
+			return notProcessed(400, "dispute_not_open", 0, "sandbox: a dispute can only be accepted while a response is needed")
+		}
+		o.State = string(sdk.DisputeAccepted)
+		if err := a.emit(ctx, tx, o, prof, now); err != nil {
+			return err
+		}
+		if err := updateObject(ctx, tx, o, now); err != nil {
+			return err
+		}
+		pay, err := lockByID(ctx, tx, o.TenantID, o.Environment, o.ParentID)
+		if err != nil {
+			return err
+		}
+		obs = o.disputeObs(pay)
+		return nil
+	})
+	return obs, err
+}
+
 // ---------------- Reconciliation ----------------
 
 // ListTransactions implements sdk.TransactionLister: captured payments and refunds whose last

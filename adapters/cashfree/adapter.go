@@ -138,7 +138,8 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			ConsistentRead:      false,
 			RefundStatus:        true,
 		},
-		Disputes:   &sdk.DisputeCaps{Webhooks: true},
+		Disputes: &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true, Rules: &sdk.EvidenceRules{
+			FileTypes: evidenceFileTypes, FileRequired: true, MaxText: 1000}},
 		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
 		Sandbox:    true,
 	}, nil

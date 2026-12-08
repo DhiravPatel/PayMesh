@@ -15,6 +15,8 @@ public class Dispute extends ApiResource {
   private String networkReasonCode;
   private DisputeStatus status;
   private String evidenceDueBy;
+  private String evidenceSubmittedAt;
+  private String closedAt;
   private String createdAt;
   private String updatedAt;
   private boolean livemode;
@@ -69,6 +71,14 @@ public class Dispute extends ApiResource {
 
   public String getEvidenceDueBy() {
     return evidenceDueBy;
+  }
+
+  public String getEvidenceSubmittedAt() {
+    return evidenceSubmittedAt;
+  }
+
+  public String getClosedAt() {
+    return closedAt;
   }
 
   public String getCreatedAt() {

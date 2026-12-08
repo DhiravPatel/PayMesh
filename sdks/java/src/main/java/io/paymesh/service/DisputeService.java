@@ -28,7 +28,10 @@ public final class DisputeService extends BaseService {
     return list("/v1/disputes", params, opts, Dispute.class);
   }
 
-  /** Evidence referencing uploaded files, e.g. {@code {"file_ids": ["file_..."], "note": "..."}}. */
+  /**
+   * Saves evidence, e.g. {@code {"explanation": "...", "file_ids": ["file_..."], "file_types": {"file_...": "receipt"}}}.
+   * With {@code "submit": true} it is sent to the provider, which is final.
+   */
   public Dispute submitEvidence(String id, Map<String, Object> evidence) {
     return submitEvidence(id, evidence, RequestOptions.NONE);
   }
@@ -37,11 +40,21 @@ public final class DisputeService extends BaseService {
     return request("POST", path("/v1/disputes/%s/evidence", id), evidence, opts, Dispute.class);
   }
 
+  /** Concedes the dispute at the provider. This cannot be undone. */
   public Dispute accept(String id) {
     return accept(id, RequestOptions.NONE);
   }
 
   public Dispute accept(String id, RequestOptions opts) {
     return request("POST", path("/v1/disputes/%s/accept", id), null, opts, Dispute.class);
+  }
+
+  /** Records a dispute that was accepted in the provider's dashboard. Nothing is sent. */
+  public Dispute recordAccepted(String id) {
+    return recordAccepted(id, RequestOptions.NONE);
+  }
+
+  public Dispute recordAccepted(String id, RequestOptions opts) {
+    return request("POST", path("/v1/disputes/%s/accept", id), Map.of("handled_externally", true), opts, Dispute.class);
   }
 }

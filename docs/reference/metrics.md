@@ -93,7 +93,7 @@ sum(rate(paymesh_failovers_total[15m])) / sum(rate(paymesh_payments_created_tota
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `paymesh_provider_request_duration_seconds` | histogram | `provider`, `operation` | Duration of outbound provider calls (`create_payment`, `get_payment`, `create_refund`, `get_refund`, `capture`, `void`, `cancel_pending`, `create_mandate`, `execute_mandate`, `get_mandate`, `revoke_mandate`, `get_dispute`, `submit_evidence`, `list_transactions`, `list_settlements`, `validate_credentials`). |
+| `paymesh_provider_request_duration_seconds` | histogram | `provider`, `operation` | Duration of outbound provider calls (`create_payment`, `get_payment`, `create_refund`, `get_refund`, `capture`, `void`, `cancel_pending`, `create_mandate`, `execute_mandate`, `get_mandate`, `revoke_mandate`, `get_dispute`, `list_disputes`, `submit_evidence`, `accept_dispute`, `list_transactions`, `list_settlements`, `validate_credentials`). |
 | `paymesh_provider_errors_total` | counter | `provider`, `operation`, `class` | Failed provider calls by class; a decline is an answer, not an error (`timeout`, `connect`, `rate_limited`, `provider_unavailable`, `authentication`, `bad_request`, `not_found`, `protocol`, `unsupported`, `canceled`). |
 | `paymesh_breaker_state` | gauge | `connection_id_hash`, `method` | Circuit breaker state per (connection, method): `0` closed, `1` half-open, `2` open (also when an operator forced it). `connection_id_hash` is the first 12 hex digits of the id's SHA-256: `printf %s conn_... \| sha256sum \| cut -c1-12`. |
 | `paymesh_adapter_unmapped_code_total` | counter | `provider` | Failed attempts and refunds whose provider code is not in the adapter mapping table (mapped to `unknown`, REQ-ERR-002). |

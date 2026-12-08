@@ -177,6 +177,7 @@ describe("resource routes", () => {
     ["mandates.revoke", (p) => p.mandates.revoke("mdt_1"), "POST", "/v1/mandates/mdt_1/revoke"],
     ["disputes.submitEvidence", (p) => p.disputes.submitEvidence("dp_1", { file_ids: ["file_1"] }), "POST", "/v1/disputes/dp_1/evidence"],
     ["disputes.accept", (p) => p.disputes.accept("dp_1"), "POST", "/v1/disputes/dp_1/accept"],
+    ["disputes.recordAccepted", (p) => p.disputes.recordAccepted("dp_1"), "POST", "/v1/disputes/dp_1/accept", { handled_externally: true }],
     ["events.retrieve", (p) => p.events.retrieve("evt_1"), "GET", "/v1/events/evt_1"],
     ["admin.connections.rotateCredentials", (p) => p.admin.connections.rotateCredentials("conn_1", { credentials: { key_id: "k" }, overlap_hours: 24 }), "POST", "/v1/admin/connections/conn_1/rotate_credentials"],
     ["admin.connections.overrideHealth", (p) => p.admin.connections.overrideHealth("conn_1", { method: "upi", state: "forced_open" }), "POST", "/v1/admin/connections/conn_1/health/override"],

@@ -110,10 +110,12 @@ type Dispute struct {
 	EvidenceDueBy       *stamp.Time `json:"evidence_due_by,omitempty"`
 	EvidenceSubmittedAt *stamp.Time `json:"evidence_submitted_at,omitempty"`
 	Evidence            *Evidence   `json:"evidence,omitempty"`
-	ClosedAt            *stamp.Time `json:"closed_at,omitempty"`
-	Livemode            bool        `json:"livemode"`
-	CreatedAt           stamp.Time  `json:"created_at"`
-	UpdatedAt           stamp.Time  `json:"updated_at"`
+	// Answer is set on a single dispute that needs a response, not in lists or events.
+	Answer    *Answer     `json:"answer,omitempty"`
+	ClosedAt  *stamp.Time `json:"closed_at,omitempty"`
+	Livemode  bool        `json:"livemode"`
+	CreatedAt stamp.Time  `json:"created_at"`
+	UpdatedAt stamp.Time  `json:"updated_at"`
 
 	version     int
 	environment string
@@ -121,16 +123,27 @@ type Dispute struct {
 
 // Evidence is the merchant's evidence for a dispute (stored in disputes.evidence).
 type Evidence struct {
-	FileIDs []string          `json:"file_ids"`
-	Fields  map[string]string `json:"evidence"`
-	// HandledExternally records a submission for a provider without an evidence API: the
-	// merchant responds in the provider dashboard (08 §8.3).
+	FileIDs []string `json:"file_ids"`
+	// FileTypes says what a file shows (sdk.EvidenceTypes), by file id.
+	FileTypes map[string]string `json:"file_types,omitempty"`
+	Fields    map[string]string `json:"evidence"`
+	// HandledExternally records that the merchant answered in the provider's dashboard (08 §8.3):
+	// PayMesh sent nothing.
 	HandledExternally bool   `json:"handled_externally,omitempty"`
 	SubmittedBy       string `json:"submitted_by,omitempty"`
 	AcceptedBy        string `json:"accepted_by,omitempty"`
 	// SubmissionPending is set while a provider submission is in flight or its outcome is
 	// unknown; it blocks a second submission.
-	SubmissionPending *time.Time `json:"submission_pending_since,omitempty"`
+	SubmissionPending *stamp.Time `json:"submission_pending_since,omitempty"`
+	// AcceptPending is the same for an acceptance.
+	AcceptPending *stamp.Time `json:"accept_pending_since,omitempty"`
+}
+
+func (e *Evidence) fileType(id string) string {
+	if t := e.FileTypes[id]; t != "" {
+		return t
+	}
+	return sdk.EvidenceOther
 }
 
 // open reports whether a response is still possible.
@@ -142,6 +155,10 @@ func open(status string) bool {
 var reasons = map[string]bool{"fraudulent": true, "product_not_received": true, "duplicate": true, "subscription_cancelled": true,
 	"credit_not_processed": true, "general": true, "unrecognized": true, "other": true}
 
+// reasonAliases are provider words for them (Stripe, Razorpay).
+var reasonAliases = map[string]string{"subscription_canceled": "subscription_cancelled",
+	"goods_or_services_not_received_or_partially_received": "product_not_received"}
+
 func normalizeReason(r string) string {
 	r = strings.ToLower(strings.TrimSpace(r))
 	switch {
@@ -149,6 +166,8 @@ func normalizeReason(r string) string {
 		return "general"
 	case reasons[r]:
 		return r
+	case reasonAliases[r] != "":
+		return reasonAliases[r]
 	}
 	return "other"
 }
@@ -205,7 +224,7 @@ func get(ctx context.Context, tx db.Tx, s db.Scope, id string, forUpdate bool) (
 // eventObject is the event payload: the dispute without the merchant's evidence text.
 func (d *Dispute) eventObject() Dispute {
 	c := *d
-	c.Evidence = nil
+	c.Evidence, c.Answer = nil, nil
 	return c
 }
 
@@ -369,12 +388,31 @@ func (s *Service) insert(ctx context.Context, tx db.Tx, conn *registry.Conn, obs
 func (s *Service) update(ctx context.Context, tx db.Tx, conn *registry.Conn, d *Dispute, obs sdk.DisputeObservation) error {
 	prev := map[string]any{}
 	next := *d
+	accepting := d.Evidence != nil && d.Evidence.AcceptPending != nil
+	if accepting && obs.Status == sdk.DisputeLost {
+		obs.Status = sdk.DisputeAccepted // how providers report an accepted dispute
+	}
+	reopened := d.Status == string(sdk.DisputeUnderReview) && open(string(obs.Status))
 	if obs.Status != "" && string(obs.Status) != d.Status {
-		if err := sm.DisputeTransition(sdk.DisputeStatus(d.Status), obs.Status); err != nil {
+		if reopened && !obs.ObservedAt.After(d.UpdatedAt.Time) {
+			s.log.Info("dispute observation ignored: older than the review", "dispute_id", d.ID, "to", obs.Status)
+		} else if err := sm.DisputeTransition(sdk.DisputeStatus(d.Status), obs.Status); err != nil {
 			s.log.Info("dispute observation ignored: transition not allowed", "dispute_id", d.ID, "from", d.Status, "to", obs.Status)
 		} else {
 			prev["status"] = d.Status
 			next.Status = string(obs.Status)
+			if reopened && d.EvidenceSubmittedAt != nil {
+				// The provider wants more: the saved evidence becomes the draft of the next answer.
+				prev["evidence_submitted_at"], next.EvidenceSubmittedAt = d.EvidenceSubmittedAt, nil
+			}
+			if d.Evidence != nil && (reopened || !open(next.Status)) {
+				ev := *d.Evidence
+				ev.SubmissionPending, ev.AcceptPending = nil, nil
+				if reopened {
+					ev.HandledExternally, ev.SubmittedBy = false, ""
+				}
+				next.Evidence = &ev
+			}
 		}
 	}
 	// Facts other than the status are only taken while the dispute is open: after closing,
@@ -437,6 +475,8 @@ func (s *Service) save(ctx context.Context, tx db.Tx, conn *registry.Conn, old, 
 const (
 	JobSync     = "dispute.sync"
 	JobReminder = "dispute.reminder"
+	JobPoll     = "dispute.poll"
+	JobList     = "dispute.list"
 )
 
 // reminderDays are the alert points before evidence_due_by (08 §8.3).

@@ -120,7 +120,8 @@ export const disputes = {
   get: (id: string) => api.get<T.Dispute>(`/v1/disputes/${enc(id)}`),
   submitEvidence: (id: string, body: T.DisputeEvidenceRequest, key?: string) =>
     api.post<T.Dispute>(`/v1/disputes/${enc(id)}/evidence`, body, k(key)),
-  accept: (id: string, key?: string) => api.post<T.Dispute>(`/v1/disputes/${enc(id)}/accept`, {}, k(key)),
+  accept: (id: string, handledExternally: boolean, key?: string) =>
+    api.post<T.Dispute>(`/v1/disputes/${enc(id)}/accept`, { handled_externally: handledExternally }, k(key)),
 };
 
 export const events = {

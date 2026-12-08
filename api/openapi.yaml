@@ -2977,7 +2977,10 @@ paths:
       - Disputes
       x-paymesh-scopes:
       - disputes:write
-      description: Forwarded where the provider has an evidence API; otherwise recorded as handled externally.
+      description: |-
+        Saves evidence as a draft, or with `submit: true` sends it to the provider, which is final. The dispute's `answer` says whether the provider takes evidence through PayMesh, and its limits.
+
+        Where it does not, `submit: true` answers `capability_not_supported`: answer in the provider's dashboard and record that with `handled_externally: true`. `provider_timeout` means the provider did not confirm: PayMesh asks it for the dispute's status, and refuses a second submission until then. A submission with many files can take up to 90 seconds.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -3049,6 +3052,10 @@ paths:
       - Disputes
       x-paymesh-scopes:
       - disputes:write
+      description: |-
+        Concedes the dispute at the provider. This cannot be undone.
+
+        Where the provider has no API for it (`answer.accept` is `false`), the answer is `capability_not_supported`: accept it in the provider's dashboard and record that with `handled_externally: true`.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -3066,6 +3073,12 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DisputeAcceptRequest'
       responses:
         '200':
           description: OK
@@ -6498,7 +6511,7 @@ paths:
         Multipart upload (`file`, `purpose`). SHA-256 recorded; re-importing the same checksum is a no-op for reconciliation.
         The stored `content_type` is detected from the file's bytes, not taken from the request: dispute evidence must be
         a PDF, PNG or JPEG file and reconciliation reports CSV text (`400 invalid_request`, `param: file` otherwise).
-        Each environment holds at most 50,000 unexpired uploads and 5 GiB (`413 payload_too_large` beyond that).
+        Files are limited to 1 MiB, dispute evidence to 4 MiB. Each environment holds at most 50,000 unexpired uploads and 5 GiB (`413 payload_too_large` beyond that).
         With a malware scanner configured (`PAYMESH_CLAMAV_ADDR`), an infected file answers `400 invalid_request`
         (`param: file`) and a file that cannot be scanned right now `503`; neither is stored.
       security:
@@ -14307,9 +14320,14 @@ components:
               type: object
               additionalProperties:
                 type: string
+            file_types:
+              type: object
+              description: What each file shows, by file ID.
+              additionalProperties:
+                $ref: '#/components/schemas/DisputeFileType'
             handled_externally:
               type: boolean
-              description: 'The provider has no evidence API: send the evidence in the provider''s dashboard.'
+              description: 'The merchant answered in the provider''s dashboard: PayMesh sent nothing.'
             submitted_by:
               type: string
             accepted_by:
@@ -14318,6 +14336,72 @@ components:
               type: string
               format: date-time
               description: The provider has not confirmed the submission yet.
+            accept_pending_since:
+              type: string
+              format: date-time
+              description: The provider has not confirmed the acceptance yet.
+        answer:
+          $ref: '#/components/schemas/DisputeAnswer'
+    DisputeAnswer:
+      type: object
+      description: How this dispute can be answered through PayMesh. Present on a single dispute that needs a response, not in lists or events.
+      required:
+      - evidence
+      - accept
+      - file_types
+      - one_file_per_type
+      - file_required
+      - max_text
+      - max_file_bytes
+      properties:
+        evidence:
+          type: boolean
+          description: PayMesh can send evidence to the provider. If not, answer in the provider's dashboard.
+        accept:
+          type: boolean
+          description: PayMesh can accept the dispute at the provider.
+        file_types:
+          type: array
+          description: File types the provider has a place for.
+          items:
+            $ref: '#/components/schemas/DisputeFileType'
+        one_file_per_type:
+          type: boolean
+        file_required:
+          type: boolean
+          description: Text alone is not enough.
+        max_text:
+          type: integer
+          description: Most characters of text, all fields together.
+        max_file_bytes:
+          type: integer
+          format: int64
+          description: Most bytes of files, all files together.
+    DisputeFileType:
+      type: string
+      description: What an evidence file shows.
+      enum:
+      - receipt
+      - shipping
+      - service
+      - activity_log
+      - customer_communication
+      - refund
+      - refund_policy
+      - cancellation
+      - terms
+      - explanation
+      - withdrawal
+      - duplicate
+      - other
+    DisputeAcceptRequest:
+      type: object
+      properties:
+        handled_externally:
+          type: boolean
+          default: false
+          description: 'The dispute was accepted in the provider''s dashboard: record it and send nothing.'
+      additionalProperties: false
     DisputeEvidenceRequest:
       type: object
       properties:
@@ -14328,13 +14412,22 @@ components:
             pattern: ^file_[0-9A-Za-z]+$
           description: Files uploaded with `POST /v1/admin/files` (purpose `dispute_evidence`).
           maxItems: 20
+        file_types:
+          type: object
+          description: What each file shows, by file ID. Replaces the saved types. A file without a type counts as `other`, which not every provider takes (see the dispute's `answer`).
+          additionalProperties:
+            $ref: '#/components/schemas/DisputeFileType'
+        handled_externally:
+          type: boolean
+          default: false
+          description: 'The dispute was answered in the provider''s dashboard: record it and send nothing.'
         explanation:
           type: string
           description: Shorthand for `evidence.explanation`.
           maxLength: 20000
         submit:
           type: boolean
-          description: '`true` submits everything saved so far to the provider (where an evidence API exists). This cannot be undone, so the default only saves a draft.'
+          description: '`true` submits everything saved so far to the provider. This cannot be undone, so the default only saves a draft.'
           default: false
         evidence:
           type: object
@@ -15478,6 +15571,22 @@ components:
           type: object
         disputes:
           type: object
+          properties:
+            webhooks:
+              type: boolean
+            api:
+              type: boolean
+              description: A dispute's status can be read from the provider.
+            evidence:
+              type: boolean
+            accept:
+              type: boolean
+            list:
+              type: boolean
+              description: Disputes whose webhook never arrived are found.
+            rules:
+              type: object
+              description: The provider's limits for evidence.
         limits:
           type: array
           items:

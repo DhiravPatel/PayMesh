@@ -36,8 +36,10 @@ updated with every release.
   transactions for a payout. PayU does not document the time zone of its payouts (India time is
   assumed) or the sign of refunds.
 - **PayMesh cannot see your bank account.** Whether a payout arrived is something you mark yourself.
-- **Dispute acceptance and dispute listing** are recorded in PayMesh only: no adapter exposes a
-  provider operation for them.
+- **[Disputes](../guides/disputes.md) are answered through PayMesh only at Stripe, Razorpay and
+  Cashfree.** Adyen disputes are shown but answered in the Customer Area: its Disputes API needs a
+  defence reason for each dispute and cannot report a dispute's status. PayU and PhonePe disputes are
+  not shown: PayU's dispute webhooks carry no signature, and PhonePe documents none.
 - **No out-of-process adapter plugins.** The plugin host of spec 05 §5.6 is not built. Every
   adapter is compiled in and runs in the PayMesh process with its privileges; the per-adapter
   egress allowlist is enforced by the HTTP client adapters are given, not by the operating

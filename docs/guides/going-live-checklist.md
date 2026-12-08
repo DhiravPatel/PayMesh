@@ -64,6 +64,7 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
 - [ ] An [alert channel](alerts.md) exists in the live environment, its test message arrived, and
       someone reads it.
 - [ ] Someone checks the [payouts](payouts.md) against your bank statement.
+- [ ] Someone answers [disputes](disputes.md) before their deadline.
 - [ ] Daily reconciliation runs are scheduled for each live connection and someone owns the
       discrepancy queue.
 

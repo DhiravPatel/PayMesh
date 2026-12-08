@@ -2,6 +2,7 @@ package razorpay
 
 import (
 	"testing"
+	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/adapters/sdk/testkit"
@@ -18,3 +19,12 @@ func TestLive(t *testing.T) {
 }
 
 func TestLivePaid(t *testing.T) { testkit.RunLivePaid(t, New()) }
+
+// Razorpay does not document a way to open a test dispute, so only the list is read.
+func TestLiveDisputes(t *testing.T) {
+	a := New()
+	conn := testkit.LiveConn(t, a)
+	if _, err := a.ListDisputes(testkit.LiveContext(t), conn, sdk.DisputeQuery{From: time.Now().AddDate(0, 0, -30)}); err != nil {
+		t.Fatal(err)
+	}
+}

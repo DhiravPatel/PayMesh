@@ -160,6 +160,19 @@ The release with migration 0022 changes the provider adapters. Check each provid
 - **Payouts already read are kept.** Records that older versions wrongly stored as a transaction of a
   Stripe payout are removed.
 
+## Disputes are sent to the provider
+
+- **[Dispute answers](disputes.md) now reach Stripe, Razorpay and Cashfree.** Before, evidence and
+  acceptances were only recorded in PayMesh. Check open disputes in the provider's dashboard: an older
+  answer was never sent.
+- **Other providers refuse an answer** with `capability_not_supported`, where it used to be recorded
+  silently. Answer in the provider's dashboard, then send `handled_externally: true`.
+- **Accepting a dispute under review** works only with `handled_externally: true`.
+- **Stripe:** a restricted key needs write access to Disputes and Files. If you restrict outgoing
+  traffic, allow `files.stripe.com`.
+- **Your proxy:** evidence files may have 4 MiB. Raise the body limit of `/v1/admin/files` to 4200 KiB and
+  the response timeout of `/v1/disputes/{id}/evidence` to 100 seconds, as in `deploy/`.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

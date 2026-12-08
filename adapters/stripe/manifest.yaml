@@ -2,8 +2,8 @@
 # with a Stripe test account before promoting maturity.
 code: stripe
 display_name: Stripe
-version: 0.3.0
-contract: "2.2"
+version: 0.4.0
+contract: "2.5"
 # No Stripe test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
 provider_api_version: "2026-07-29.dahlia"
@@ -12,8 +12,9 @@ docs_reviewed_at: 2026-12-08
 maintainer: core-team
 security_contact: security@paymesh.dev
 egress_hosts:
-  test: [api.stripe.com]
-  live: [api.stripe.com]
+  # files.stripe.com: dispute evidence
+  test: [api.stripe.com, files.stripe.com]
+  live: [api.stripe.com, files.stripe.com]
 credentials:
   - name: secret_key
     label: Secret key (sk_test_/sk_live_ or restricted rk_test_/rk_live_)
@@ -42,6 +43,7 @@ rate_limits:
   capture: { rps: 10, burst: 20 }
   void: { rps: 10, burst: 20 }
   list: { rps: 5, burst: 10 }
+  list_disputes: { rps: 1, burst: 5 }
 deadlines:
   create_payment: 10s
   get_payment: 5s
@@ -50,5 +52,9 @@ deadlines:
   capture: 10s
   void: 10s
   validate_credentials: 10s
+  get_dispute: 20s
+  list_disputes: 30s
+  accept_dispute: 30s
+  submit_evidence: 90s
 pii_fields:
   card: [shipping.name, shipping.address, billing_details.email, billing_details.phone, billing_details.name, receipt_email]

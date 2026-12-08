@@ -25,6 +25,16 @@ func (s *Service) Register(r *jobs.Runner) {
 		}
 		return s.Sync(ctx, sc, id)
 	})
+	r.Handle(JobPoll, time.Minute, func(ctx context.Context, _ *jobs.Job) error { return s.Poll(ctx) })
+	r.Every(jobs.Cron{Kind: JobPoll, Interval: pollEvery})
+	r.Handle(JobList, 5*time.Minute, func(ctx context.Context, j *jobs.Job) error {
+		sc, ok := j.Scope()
+		var p map[string]string
+		if !ok || j.Decode(&p) != nil || p["connection_id"] == "" {
+			return &jobs.Permanent{Err: fmt.Errorf("%s job: bad payload", j.Kind)}
+		}
+		return s.List(ctx, sc, p["connection_id"])
+	})
 	r.Handle(JobReminder, 30*time.Second, func(ctx context.Context, j *jobs.Job) error {
 		sc, ok := j.Scope()
 		var p reminderPayload
@@ -79,7 +89,7 @@ func (s *Service) Sync(ctx context.Context, sc db.Scope, id string) error {
 	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	ref := s.ref(ctx, sc, d)
-	start := time.Now()
+	start, asked := time.Now(), s.now()
 	obs, err := dp.GetDispute(pctx, s.reg.SDKConn(conn), ref)
 	registry.ObserveCall(conn.AdapterCode, "get_dispute", start, err)
 	if err != nil {
@@ -88,10 +98,15 @@ func (s *Service) Sync(ctx context.Context, sc db.Scope, id string) error {
 		case sdk.ErrNotFound, sdk.ErrUnsupported, sdk.ErrAuthentication, sdk.ErrBadRequest:
 			// Not a transient problem: try again at the next daily refresh, not with backoff.
 			s.log.Warn("dispute refresh failed", "dispute_id", id, "class", ae.Class.String())
-			return &jobs.RetryAfter{After: s.sync, Reason: "provider: " + ae.Class.String()}
+			after := s.sync
+			if d.idle() != nil {
+				after = min(after, 10*time.Minute) // the merchant waits for this answer
+			}
+			return &jobs.RetryAfter{After: after, Reason: "provider: " + ae.Class.String()}
 		}
 		return fmt.Errorf("dispute %s refresh: %w", id, err)
 	}
+	obs.ObservedAt = asked // a change made since is newer than this answer
 	if obs.ProviderDisputeID == "" {
 		obs.ProviderDisputeID = d.ProviderDisputeID
 	}
@@ -99,26 +114,21 @@ func (s *Service) Sync(ctx context.Context, sc db.Scope, id string) error {
 		return &jobs.Permanent{Err: fmt.Errorf("%w: unknown dispute status %q", ErrInvalidObservation, obs.Status)}
 	}
 	var cur *Dispute
+	sending := false
 	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		var err error
 		cur, err = s.applyTx(ctx, tx, conn, obs)
-		if err != nil || cur.Evidence == nil || cur.Evidence.SubmissionPending == nil {
+		if err != nil || cur.idle() == nil {
 			return err
 		}
-		// An uncertain evidence submission is settled by the provider's view: a dispute that
-		// moved past the response stage took the evidence; one that still needs a response did
-		// not, so a new submission is allowed.
-		next := *cur
-		ev := *cur.Evidence
-		ev.SubmissionPending = nil
-		next.Evidence = &ev
-		if open(cur.Status) {
-			next.EvidenceSubmittedAt = nil
-			ev.SubmittedBy = ""
+		if sending = cur.claimedAfter(asked.Add(-answerTimeout)); sending {
+			return nil // the request may still be on its way
 		}
+		// The provider's view settles an unconfirmed answer: a dispute that still needs a response
+		// did not take it, so a new one is allowed (update cleared the others).
+		cur.unclaim()
 		_, err = tx.Exec(ctx, `UPDATE disputes SET evidence=$2, evidence_submitted_at=$3 WHERE id=$1 AND tenant_id=$4 AND environment=$5`,
-			id, mustJSON(&ev), next.EvidenceSubmittedAt, sc.TenantID, sc.Environment)
-		*cur = next
+			id, mustJSON(cur.Evidence), cur.EvidenceSubmittedAt, sc.TenantID, sc.Environment)
 		return err
 	})
 	if err != nil {
@@ -126,6 +136,9 @@ func (s *Service) Sync(ctx context.Context, sc db.Scope, id string) error {
 	}
 	if sm.DisputeClosed(sdk.DisputeStatus(cur.Status)) {
 		return nil
+	}
+	if sending {
+		return &jobs.RetryAfter{After: 2 * time.Minute, Reason: "an answer is being sent"}
 	}
 	return &jobs.RetryAfter{After: s.sync, Reason: "next daily dispute refresh"}
 }
@@ -157,4 +170,116 @@ func (s *Service) Remind(ctx context.Context, sc db.Scope, id string, days int, 
 			Sequence: int64(d.version), Object: d.eventObject(), Extra: map[string]any{"days_remaining": days}})
 		return err
 	})
+}
+
+// Provider lists (contract 2.5): a dispute whose webhook never arrived, for example because the
+// merchant did not subscribe to it, must not run into its deadline unseen.
+const (
+	pollEvery = 6 * time.Hour
+	listDays  = 30
+	listPages = 50
+)
+
+// Poll schedules a list job for every connection whose provider can list disputes (JobPoll).
+func (s *Service) Poll(ctx context.Context) error {
+	type target struct{ id, tenant, env string }
+	var targets []target
+	if err := s.db.System(ctx, func(tx db.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT c.id, c.tenant_id, c.environment FROM provider_connections c JOIN tenants t ON t.id = c.tenant_id
+			WHERE t.status = 'active' AND (c.status <> 'disabled' OR c.disabled_at > now() - interval '180 days') ORDER BY c.id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var t target
+			if err := rows.Scan(&t.id, &t.tenant, &t.env); err != nil {
+				return err
+			}
+			targets = append(targets, t)
+		}
+		return rows.Err()
+	}); err != nil {
+		return err
+	}
+	for _, t := range targets {
+		sc := db.Scope{TenantID: t.tenant, Environment: t.env}
+		conn, err := s.reg.Get(ctx, sc, t.id)
+		if err != nil || s.lister(ctx, conn) == nil {
+			continue
+		}
+		if err := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
+			return jobs.EnqueueIfAbsent(ctx, tx, jobs.Spec{Kind: JobList, TenantID: sc.TenantID, Environment: sc.Environment,
+				Payload: map[string]string{"connection_id": t.id}, MaxAttempts: 3, UniqueKey: JobList + ":" + t.id})
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) lister(ctx context.Context, conn *registry.Conn) sdk.DisputeLister {
+	if conn.Adapter == nil {
+		return nil
+	}
+	l, ok := conn.Adapter.Provider.(sdk.DisputeLister)
+	if !ok {
+		return nil
+	}
+	if caps, err := s.reg.Capabilities(ctx, conn); err != nil || caps.Disputes == nil || !caps.Disputes.List {
+		return nil
+	}
+	return l
+}
+
+// List applies the provider's disputes of the last listDays days. Disputes of payments that
+// PayMesh did not make are skipped.
+func (s *Service) List(ctx context.Context, sc db.Scope, connID string) error {
+	conn, err := s.reg.Get(ctx, sc, connID)
+	if errors.Is(err, registry.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	l := s.lister(ctx, conn)
+	if l == nil {
+		return nil
+	}
+	q := sdk.DisputeQuery{From: s.now().AddDate(0, 0, -listDays)}
+	for range listPages {
+		start, asked := time.Now(), s.now()
+		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		page, err := l.ListDisputes(pctx, s.reg.SDKConn(conn), q)
+		cancel()
+		registry.ObserveCall(conn.AdapterCode, "list_disputes", start, err)
+		if err != nil {
+			ae := sdk.AsAdapterError(err)
+			switch ae.Class {
+			case sdk.ErrAuthentication, sdk.ErrUnsupported, sdk.ErrBadRequest, sdk.ErrNotFound:
+				// A key without this permission, for example. The next poll tries again.
+				s.log.Warn("disputes could not be listed", "connection_id", connID, "class", ae.Class.String())
+				return nil
+			}
+			return fmt.Errorf("list disputes of %s: %w", connID, err)
+		}
+		for i := range page.Disputes {
+			o := page.Disputes[i]
+			o.ObservedAt = asked
+			err := s.Apply(ctx, conn, sdk.Observation{Kind: sdk.ObsDispute, Dispute: &o})
+			switch {
+			case err == nil, errors.Is(err, ErrUnmatched):
+			case errors.Is(err, ErrAmbiguous), errors.Is(err, ErrInvalidObservation):
+				s.log.Warn("listed dispute skipped", "connection_id", connID, "provider_dispute_id", o.ProviderDisputeID, "error", err)
+			default:
+				return err
+			}
+		}
+		if page.NextCursor == "" || page.NextCursor == q.Cursor {
+			return nil
+		}
+		q.Cursor = page.NextCursor
+	}
+	s.log.Warn("too many disputes to list: the oldest were left out", "connection_id", connID)
+	return nil
 }

@@ -93,6 +93,7 @@ var (
 	_ sdk.TransactionLister  = (*Adapter)(nil)
 	_ sdk.SettlementReporter = (*Adapter)(nil)
 	_ sdk.DisputeProvider    = (*Adapter)(nil)
+	_ sdk.DisputeAccepter    = (*Adapter)(nil)
 	_ sdk.HealthProber       = (*Adapter)(nil)
 )
 
@@ -292,7 +293,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			ConsistentRead: true, RefundStatus: true},
 		Mandates:   &sdk.MandateCaps{Methods: []sdk.MethodType{sdk.MethodUPI, sdk.MethodCard}, MaxAmountNoAuth: map[string]int64{"INR": 1_500_000}},
 		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
-		Disputes:   &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true},
+		Disputes:   &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true},
 		Sandbox:    true,
 	}, nil
 }

@@ -556,9 +556,38 @@ type Dispute struct {
 	NetworkReasonCode string        `json:"network_reason_code,omitempty"`
 	Status            DisputeStatus `json:"status"`
 	EvidenceDueBy     *time.Time    `json:"evidence_due_by,omitempty"`
-	CreatedAt         time.Time     `json:"created_at"`
-	UpdatedAt         time.Time     `json:"updated_at"`
-	Livemode          bool          `json:"livemode"`
+	// EvidenceSubmittedAt is when the evidence was sent (or the merchant answered elsewhere).
+	EvidenceSubmittedAt *time.Time       `json:"evidence_submitted_at,omitempty"`
+	Evidence            *DisputeEvidence `json:"evidence,omitempty"`
+	// Answer is set on a retrieved dispute that needs a response.
+	Answer    *DisputeAnswer `json:"answer,omitempty"`
+	ClosedAt  *time.Time     `json:"closed_at,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	Livemode  bool           `json:"livemode"`
+}
+
+// DisputeEvidence is the saved or submitted evidence.
+type DisputeEvidence struct {
+	FileIDs   []string          `json:"file_ids"`
+	FileTypes map[string]string `json:"file_types,omitempty"`
+	Evidence  map[string]string `json:"evidence"`
+	// HandledExternally: the merchant answered in the provider's dashboard.
+	HandledExternally bool `json:"handled_externally,omitempty"`
+	// The provider has not confirmed the submission or acceptance yet.
+	SubmissionPendingSince *time.Time `json:"submission_pending_since,omitempty"`
+	AcceptPendingSince     *time.Time `json:"accept_pending_since,omitempty"`
+}
+
+// DisputeAnswer says how a dispute can be answered through PayMesh.
+type DisputeAnswer struct {
+	Evidence       bool     `json:"evidence"`
+	Accept         bool     `json:"accept"`
+	FileTypes      []string `json:"file_types"`
+	OneFilePerType bool     `json:"one_file_per_type"`
+	FileRequired   bool     `json:"file_required"`
+	MaxText        int      `json:"max_text"`
+	MaxFileBytes   int64    `json:"max_file_bytes"`
 }
 
 // ---- event ----

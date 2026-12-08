@@ -207,20 +207,9 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		if !ok {
 			return []sdk.Observation{{Kind: sdk.ObsDispute, EventType: ev.Type, Ignored: true}}, nil
 		}
-		do := &sdk.DisputeObservation{ProviderDisputeID: d.ID, Reason: d.Reason, Status: status, ObservedAt: at,
-			NetworkReasonCode: d.NetworkReasonCode,
-			Payment:           sdk.PaymentRef{ProviderPaymentID: rawID(d.PaymentIntent)}}
-		if do.NetworkReasonCode == "" && d.PaymentMethodDetails != nil && d.PaymentMethodDetails.Card != nil {
-			do.NetworkReasonCode = d.PaymentMethodDetails.Card.NetworkReasonCode
-		}
-		if m, err := fromStripeAmount(d.Amount, d.Currency); err == nil {
-			do.Amount = m
-		}
-		if d.EvidenceDetails != nil && d.EvidenceDetails.DueBy > 0 {
-			do.EvidenceDueBy = time.Unix(d.EvidenceDetails.DueBy, 0).UTC()
-		}
+		do := d.observation(status, at)
 		ref := do.Payment
-		return []sdk.Observation{{Kind: sdk.ObsDispute, EventType: ev.Type, Dispute: do, PaymentRef: &ref}}, nil
+		return []sdk.Observation{{Kind: sdk.ObsDispute, EventType: ev.Type, Dispute: &do, PaymentRef: &ref}}, nil
 	}
 	return ignored, nil
 }

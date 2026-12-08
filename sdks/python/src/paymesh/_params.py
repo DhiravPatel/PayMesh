@@ -10,7 +10,7 @@ fields server-side with ``unknown_field``.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Mapping, Sequence, TypedDict, Union
+from typing import Any, Mapping, Optional, Sequence, TypedDict, Union
 
 Timestamp = Union[str, int, datetime]
 """RFC 3339 string, unix seconds, or ``datetime`` (serialised as RFC 3339 UTC)."""
@@ -257,9 +257,15 @@ class DisputeListParams(ListParams, total=False):
 
 class DisputeEvidenceParams(RequestOptions, total=False):
     file_ids: Sequence[str]
-    text: str
-    evidence: Mapping[str, Any]
+    file_types: Mapping[str, str]
+    explanation: str
+    evidence: Mapping[str, Optional[str]]
     submit: bool
+    handled_externally: bool
+
+
+class DisputeAcceptParams(RequestOptions, total=False):
+    handled_externally: bool
 
 
 class EventListParams(ListParams, total=False):

@@ -601,6 +601,11 @@ func TestRoutesAndBodies(t *testing.T) {
 		}, "POST", "/v1/mandates/mdt_1/executions", `{"amount":100,"order_id":"o1"}`},
 		{func() error { _, e := c.Mandates.Revoke(ctx, "mdt_1"); return e }, "POST", "/v1/mandates/mdt_1/revoke", `{}`},
 		{func() error { _, e := c.Disputes.Accept(ctx, "dp_1"); return e }, "POST", "/v1/disputes/dp_1/accept", `{}`},
+		{func() error { _, e := c.Disputes.RecordAccepted(ctx, "dp_1"); return e }, "POST", "/v1/disputes/dp_1/accept", `{"handled_externally":true}`},
+		{func() error {
+			_, e := c.Disputes.SubmitEvidence(ctx, "dp_1", &DisputeEvidenceParams{FileIDs: []string{"file_1"}, FileTypes: map[string]string{"file_1": "receipt"}, Explanation: "x"})
+			return e
+		}, "POST", "/v1/disputes/dp_1/evidence", `{"file_ids":["file_1"],"file_types":{"file_1":"receipt"},"explanation":"x"}`},
 		{func() error { _, e := c.Events.Retrieve(ctx, "evt_1"); return e }, "GET", "/v1/events/evt_1", ``},
 		{func() error {
 			_, e := c.Admin.RoutingPolicies.Simulate(ctx, &RoutingSimulateParams{Payment: RoutingSimulatePayment{Amount: 1, Currency: "INR"}})

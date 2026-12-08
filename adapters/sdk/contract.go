@@ -26,6 +26,9 @@ import (
 // knowing them (see CanRequestThreeDS).
 //
 // Changelog:
+//   - 2.5: DisputeAccepter and DisputeLister (Disputes.Accept, .List), Disputes.Rules and
+//     EvidenceFile.Type. DisputeObservation.ObservedAt decides whether a dispute may go back from
+//     under review to needing a response, so it must be the provider's time of the event.
 //   - 2.4: Settlement.Items and .ItemsIncluded (a payout listed together with its transactions).
 //     An adapter may declare Settlement.Settlements without Settlement.Transactions.
 //   - 2.3: PaymentObservation.CaptureFailed (an accepted capture that did not go through) and
@@ -36,7 +39,7 @@ import (
 //   - 2.1: CreatePaymentRequest.RequestThreeDS; PaymentCaps.ThreeDS now means "honours
 //     RequestThreeDS" (an adapter that cannot map it must not declare ThreeDS).
 //   - 2.0: initial contract of this major.
-const ContractVersion = "2.4"
+const ContractVersion = "2.5"
 
 // CanRequestThreeDS reports whether the core may set CreatePaymentRequest.RequestThreeDS on a
 // connection of this adapter: the adapter declares Payment.ThreeDS and was built against

@@ -186,7 +186,7 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		}
 		ref := sdk.PaymentRef{ProviderReference: od.OrderID, ProviderPaymentID: string(od.CFPaymentID)}
 		do := &sdk.DisputeObservation{ProviderDisputeID: string(d.DisputeID), Payment: ref, Amount: sdk.Money{Amount: amt, Currency: cur},
-			NetworkReasonCode: string(d.ReasonCode), Status: st, EvidenceDueBy: parseTime(d.RespondBy), ObservedAt: at}
+			NetworkReasonCode: string(d.ReasonCode), Status: st, EvidenceDueBy: disputeDue(d.RespondBy), ObservedAt: at}
 		return []sdk.Observation{{Kind: sdk.ObsDispute, EventType: ev.Type, Dispute: do, PaymentRef: &ref}}, nil
 	}
 	return []sdk.Observation{{EventType: ev.Type, Ignored: true}}, nil

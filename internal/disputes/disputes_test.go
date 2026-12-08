@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -63,12 +64,35 @@ type fakeDisp struct {
 	mu        sync.Mutex
 	submitted []sdk.EvidenceRequest
 	submitErr error
+	accepted  []sdk.DisputeRef
+	acceptErr error
+	rules     sdk.EvidenceRules
 	current   sdk.DisputeObservation
+	listed    []sdk.DisputeObservation
+	queries   []sdk.DisputeQuery
+}
+
+func (f *fakeDisp) AcceptDispute(_ context.Context, _ sdk.Connection, ref sdk.DisputeRef) (sdk.DisputeObservation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accepted = append(f.accepted, ref)
+	return sdk.DisputeObservation{ProviderDisputeID: ref.ProviderDisputeID, Status: sdk.DisputeLost}, f.acceptErr
+}
+
+// ListDisputes returns one dispute per page.
+func (f *fakeDisp) ListDisputes(_ context.Context, _ sdk.Connection, q sdk.DisputeQuery) (sdk.DisputePage, error) {
+	f.queries = append(f.queries, q)
+	i := len(f.queries) - 1
+	p := sdk.DisputePage{Disputes: f.listed[i : i+1]}
+	if i+1 < len(f.listed) {
+		p.NextCursor = strconv.Itoa(i + 1)
+	}
+	return p, nil
 }
 
 func (f *fakeDisp) Capabilities(context.Context, sdk.Connection) (sdk.Capabilities, error) {
 	return sdk.Capabilities{Methods: []sdk.MethodCapability{{Type: sdk.MethodCard, Flows: []string{"hosted"}}}, Currencies: []string{"INR"},
-		Disputes: &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true}}, nil
+		Disputes: &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true, List: true, Rules: &f.rules}}, nil
 }
 func (f *fakeDisp) GetDispute(_ context.Context, _ sdk.Connection, ref sdk.DisputeRef) (sdk.DisputeObservation, error) {
 	f.mu.Lock()
@@ -363,9 +387,12 @@ func TestEvidenceSubmitAndAccept(t *testing.T) {
 	if ev := h.events(id); len(ev) != 2 {
 		t.Fatalf("reminder after submission emitted: %v", ev)
 	}
-	// Accept from under_review closes it.
-	code, d = h.do("POST", "/v1/disputes/"+id+"/accept", nil)
-	if code != 200 || d["status"] != "accepted" || d["closed_at"] == nil {
+	// Under review, only an acceptance made in the provider's dashboard can be recorded.
+	if code, _ := h.do("POST", "/v1/disputes/"+id+"/accept", nil); code != 409 || len(h.disp.accepted) != 0 {
+		t.Fatalf("accept under review: %d", code)
+	}
+	code, d = h.do("POST", "/v1/disputes/"+id+"/accept", map[string]any{"handled_externally": true})
+	if code != 200 || d["status"] != "accepted" || d["closed_at"] == nil || d["answer"] != nil {
 		t.Fatalf("accept: %d %v", code, d)
 	}
 	if code, _ := h.do("POST", "/v1/disputes/"+id+"/accept", nil); code != 409 {
@@ -399,6 +426,21 @@ func TestEvidenceFailuresAndExternal(t *testing.T) {
 	if code, _ := h.do("POST", "/v1/disputes/"+id+"/evidence", map[string]any{"submit": true}); code != 409 {
 		t.Fatalf("resubmission while uncertain: %d", code)
 	}
+	// A refresh while the request may still be on its way keeps the claim; a later one frees it.
+	h.disp.current = sdk.DisputeObservation{Status: sdk.DisputeNeedsResponse}
+	h.now = h.now.Add(30 * time.Second)
+	_ = h.svc.Sync(h.ctx, h.s, id)
+	if _, d := h.do("GET", "/v1/disputes/"+id, nil); d["evidence_submitted_at"] == nil {
+		t.Fatalf("claim freed while the request may be on its way: %v", d)
+	}
+	h.now = h.now.Add(2 * time.Minute)
+	_ = h.svc.Sync(h.ctx, h.s, id)
+	if _, d := h.do("GET", "/v1/disputes/"+id, nil); d["evidence_submitted_at"] != nil || d["evidence"].(map[string]any)["submission_pending_since"] != nil {
+		t.Fatalf("claim kept though the provider took nothing: %v", d)
+	}
+	if code, out := h.do("POST", "/v1/disputes/"+id+"/evidence", map[string]any{"submit": true}); code != 504 {
+		t.Fatalf("second uncertain submission: %d %v", code, out)
+	}
 	h.disp.current = sdk.DisputeObservation{Status: sdk.DisputeUnderReview}
 	err := h.svc.Sync(h.ctx, h.s, id)
 	var ra interface{ Error() string }
@@ -414,7 +456,7 @@ func TestEvidenceFailuresAndExternal(t *testing.T) {
 		t.Fatalf("sync of a closing dispute: %v", err)
 	}
 
-	// Adapter without an evidence API: recorded as handled externally.
+	// Adapter without an evidence API: refused, unless the merchant says it was done elsewhere.
 	plainConn, plainAtt, _ := h.seed("fakeplain")
 	pc := h.conn(plainConn)
 	if err := h.svc.Apply(h.ctx, pc, obs("dp_p", sdk.PaymentRef{AttemptID: plainAtt}, sdk.DisputeNeedsResponse, due)); err != nil {
@@ -424,8 +466,18 @@ func TestEvidenceFailuresAndExternal(t *testing.T) {
 	if k := h.jobKeys(JobSync); len(k) != 1 {
 		t.Fatalf("sync must not be scheduled without a dispute API: %v", k)
 	}
-	code, d := h.do("POST", "/v1/disputes/"+pid+"/evidence", map[string]any{"evidence": map[string]any{"x": "y"}, "submit": true})
-	if code != 200 || d["evidence"].(map[string]any)["handled_externally"] != true || d["status"] != "needs_response" {
+	_, d = h.do("GET", "/v1/disputes/"+pid, nil)
+	if a, _ := d["answer"].(map[string]any); a == nil || a["evidence"] != false || a["accept"] != false {
+		t.Fatalf("answer: %v", d["answer"])
+	}
+	for path, body := range map[string]map[string]any{"/evidence": {"evidence": map[string]any{"x": "y"}, "submit": true}, "/accept": nil} {
+		code, d := h.do("POST", "/v1/disputes/"+pid+path, body)
+		if e, _ := d["error"].(map[string]any); code < 400 || e["code"] != "capability_not_supported" {
+			t.Fatalf("%s without an API: %d %v", path, code, d)
+		}
+	}
+	code, d := h.do("POST", "/v1/disputes/"+pid+"/evidence", map[string]any{"handled_externally": true})
+	if code != 200 || d["evidence_submitted_at"] == nil || d["evidence"].(map[string]any)["handled_externally"] != true || d["status"] != "needs_response" {
 		t.Fatalf("external: %d %v", code, d)
 	}
 }

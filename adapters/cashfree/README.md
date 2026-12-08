@@ -27,7 +27,7 @@ Webhooks of versions 2023-08-01, 2025-01-01 and 2026-01-01 are understood.
 | Capture | Automatic only. Pre-authorisation is not supported, see below |
 | Cancel a pending payment | Yes, by terminating the order |
 | Refunds | Partial, several, instant; within six months |
-| Disputes | Read from webhooks |
+| Disputes | Yes: webhooks, evidence (at least one file, each with a type), accept. No list |
 | Saved cards, mandates | No, see below |
 | Payouts | Yes, with their payments, refunds and fees, see below |
 | Request 3-D Secure | No: the checkout always runs it by itself |
@@ -133,7 +133,8 @@ Below `https://www.cashfree.com/docs/`: `api-reference/payments/previous/v2023-0
 `api-reference/payments/latest/orders/terminate-order`,
 `api-reference/payments/latest/payments/get-payments-for-an-order`,
 `api-reference/payments/latest/payments/webhooks`, `api-reference/payments/latest/refunds/create-refund`,
-`api-reference/payments/latest/refunds/webhooks`, `api-reference/payments/latest/disputes/dispute-webhooks`,
+`api-reference/payments/latest/refunds/webhooks`, `api-reference/payments/latest/disputes/dispute-webhooks`
+(and the pages to read, contest and accept a dispute),
 `api-reference/payments/latest/settlement-reconciliation/get-all-settlements`,
 `api-reference/payments/latest/settlement-reconciliation/settlement-reconciliation`,
 `api-reference/payments/latest/pg-reconciliation/pg-reconciliation`,

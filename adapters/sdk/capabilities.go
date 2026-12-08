@@ -156,6 +156,10 @@ type DisputeCaps struct {
 	Webhooks bool `json:"webhooks"`
 	API      bool `json:"api"`
 	Evidence bool `json:"evidence"`
+	Accept   bool `json:"accept"`
+	List     bool `json:"list"`
+	// Rules are the provider's limits for evidence.
+	Rules *EvidenceRules `json:"rules,omitempty"`
 }
 
 // Limit is a per-method amount range.
@@ -209,6 +213,8 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 	_, settle := p.(SettlementReporter)
 	_, txns := p.(TransactionLister)
 	_, disputes := p.(DisputeProvider)
+	_, accepter := p.(DisputeAccepter)
+	_, lister := p.(DisputeLister)
 	checks := []pair{
 		{"Capturer/manual_capture", c.Payment.ManualCapture, capturer},
 		{"Voider/void", c.Payment.Void, voider},
@@ -217,6 +223,8 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 		{"SettlementReporter/settlement.settlements", c.Settlement != nil && c.Settlement.Settlements, settle},
 		{"TransactionLister/settlement.transactions", c.Settlement != nil && c.Settlement.Transactions, txns},
 		{"DisputeProvider/disputes.api", c.Disputes != nil && c.Disputes.API, disputes},
+		{"DisputeAccepter/disputes.accept", c.Disputes != nil && c.Disputes.Accept, accepter},
+		{"DisputeLister/disputes.list", c.Disputes != nil && c.Disputes.List, lister},
 	}
 	for _, ch := range checks {
 		if ch.declared != ch.has {

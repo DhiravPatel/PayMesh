@@ -556,16 +556,41 @@ export interface Dispute {
   network_reason_code?: string;
   status: DisputeStatus;
   evidence_due_by?: Timestamp;
+  evidence_submitted_at?: Timestamp;
+  evidence?: {
+    file_ids: Id[];
+    file_types?: Record<Id, string>;
+    evidence: Record<string, string>;
+    handled_externally?: boolean;
+    submission_pending_since?: Timestamp;
+    accept_pending_since?: Timestamp;
+  };
+  /** Only on a single dispute that needs a response. */
+  answer?: DisputeAnswer;
+  closed_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
   livemode?: boolean;
 }
 
-/** Body for POST /v1/disputes/{id}/evidence (see report: shape not pinned in notes). */
+/** How a dispute can be answered through PayMesh. */
+export interface DisputeAnswer {
+  evidence: boolean;
+  accept: boolean;
+  file_types: string[];
+  one_file_per_type: boolean;
+  file_required: boolean;
+  max_text: number;
+  max_file_bytes: number;
+}
+
+/** Body for POST /v1/disputes/{id}/evidence. */
 export interface DisputeEvidenceRequest {
-  text?: string;
+  evidence?: Record<string, string | null>;
   file_ids?: Id[];
+  file_types?: Record<Id, string>;
   submit?: boolean;
+  handled_externally?: boolean;
 }
 
 // ---------------------------------------------------------------------------

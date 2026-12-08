@@ -48,9 +48,6 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, method, path st
 		return 0, nil, &sdk.AdapterError{Class: sdk.ErrBadRequest, ReachedProvider: sdk.ReachNo, NotProcessed: true,
 			Err: errors.New("stripe: cannot build request")}
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Stripe-Version", apiVersion(conn))
-	req.Header.Set("Accept", "application/json")
 	if method != http.MethodGet {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if idemKey != "" {
@@ -61,6 +58,15 @@ func (a *Adapter) call(ctx context.Context, conn sdk.Connection, method, path st
 		sdk.LogRedacted(ctx, a.logger, "stripe request", []byte(body),
 			"provider.operation", method+" "+path)
 	}
+	return a.send(ctx, conn, req, path, key, idemKey)
+}
+
+// send performs a built request (see call).
+func (a *Adapter) send(ctx context.Context, conn sdk.Connection, req *http.Request, path, key, idemKey string) (int, []byte, error) {
+	method := req.Method
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Stripe-Version", apiVersion(conn))
+	req.Header.Set("Accept", "application/json")
 	resp, err := sdk.Do(ctx, conn.HTTPClient, req)
 	if err != nil {
 		ae := sdk.AsAdapterError(err)

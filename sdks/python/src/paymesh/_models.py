@@ -480,6 +480,10 @@ class Dispute(PayMeshObject):
     network_reason_code: Optional[str]
     status: str
     evidence_due_by: Optional[str]
+    evidence_submitted_at: Optional[str]
+    evidence: Optional[Dict[str, Any]]
+    answer: Optional[Dict[str, Any]]
+    closed_at: Optional[str]
     created_at: str
     updated_at: str
     livemode: bool

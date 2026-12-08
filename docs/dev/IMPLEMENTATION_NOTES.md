@@ -298,7 +298,8 @@ The server implements these exactly (they were open in §6 and the spec):
   revoked `api_key`; other DELETEs → the deleted object with `deleted: true`.
 - Routing policy create/PUT body `{ name, description, draft }` (draft = policy document);
   activation snapshots the draft as a new immutable version.
-- Dispute evidence body `{ file_ids: [...], evidence: {...}, submit: bool }`.
+- Dispute evidence body `{ file_ids: [...], file_types: {...}, evidence: {...}, explanation, submit: bool,
+  handled_externally: bool }`.
 - `payment_method_token` objects carry `object: "payment_method"`.
 - `GET /v1/admin/adapters` returns a list envelope.
 - Mandate executions: `POST /v1/mandates/{id}/executions`.
@@ -443,10 +444,7 @@ self-contradictory. Each names the module that owns it.
   - `disable` takes an optional `{status}` (default `disabled_for_new_payments`).
   - Health overrides are stored in `connection_health.override`.
 - **Disputes:**
-  - Accept is recorded locally only: no v1 adapter has an accept operation or a dispute list
-    API.
-  - Evidence submission claims the dispute first; an unknown provider answer is settled by the
-    next sync. Providers without an evidence API get `handled_externally`.
+  - Evidence and acceptance: see 10.23.
   - `dispute.evidence_due_soon` (extra field `days_remaining`) fires 7, 3 and 1 days before
     the deadline.
 - **Routing policies:**
@@ -797,7 +795,7 @@ self-contradictory. Each names the module that owns it.
 - **Files:**
   - Files are stored encrypted in 256 KiB chunks, each bound to its position.
   - Identical content with the same purpose is stored once.
-  - The upload limit is 1 MiB; `POST /v1/admin/files` enforces it itself, outside the 256 KiB
+  - The upload limit is 1 MiB (4 MiB for dispute evidence); `POST /v1/admin/files` enforces it itself, outside the 256 KiB
     API body limit.
   - The purpose `reconciliation` is rendered as `reconciliation_report`; both are accepted.
 - **Reconciliation runs and items:**
@@ -1558,3 +1556,21 @@ a payout together with its transactions.
 - **`settlement_days`, `recon_fee_tolerance` and `recon_fee_tolerance_bps`** are core settings. Before,
   the API refused them, so they could not be set.
 - **Stripe** lists the payout itself among its transactions. That entry is skipped.
+
+### 10.23 Dispute answers
+
+No migration: the evidence is the JSON in `disputes.evidence`. Adapter contract 2.5: `DisputeAccepter`,
+`DisputeLister`, `EvidenceFile.Type`, `DisputeCaps.Rules`.
+
+- **Nothing looks sent that was not.** A provider without an API answers `capability_not_supported`;
+  `handled_externally: true` records that the merchant answered in the provider's dashboard.
+- **An answer is claimed before it is sent** (`submission_pending_since`, `accept_pending_since`), so two
+  requests never both reach the provider. A refusal releases the claim. Anything else keeps it until
+  the sync job has asked the provider, at least 90 seconds after the request.
+- **Providers report an accepted dispute as lost.** It becomes `accepted` if PayMesh was accepting it.
+- **`under_review` goes back to `needs_response`** when the provider wants more evidence, but only on news
+  that is newer than the dispute: webhooks arrive out of order. The sent evidence becomes a draft.
+- **A poll job** runs every 6 hours and starts a list job for each connection that can list
+  disputes (30 days back). Disputes of payments PayMesh did not make are skipped.
+- **Cashfree** sends deadlines without a time zone. They are read as India time, which is earlier than
+  UTC. Its dispute is final only once `resolved_at` is set [Unverified].

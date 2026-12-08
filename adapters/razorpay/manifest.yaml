@@ -1,7 +1,7 @@
 code: razorpay
 display_name: Razorpay
-version: 0.2.0
-contract: "2.3"
+version: 0.3.0
+contract: "2.5"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a Razorpay test account.
 maturity: experimental
@@ -49,6 +49,7 @@ rate_limits:
   get_refund: { rps: 20, burst: 40 }
   capture: { rps: 10, burst: 20 }
   list_transactions: { rps: 2, burst: 4 }
+  list_disputes: { rps: 1, burst: 4 }
 deadlines:
   create_payment: 10s
   get_payment: 5s
@@ -56,6 +57,10 @@ deadlines:
   get_refund: 5s
   capture: 10s
   validate_credentials: 10s
+  get_dispute: 20s
+  list_disputes: 30s
+  accept_dispute: 30s
+  submit_evidence: 90s
 pii_fields:
   upi: [vpa, contact, email]
   card: [contact, email]

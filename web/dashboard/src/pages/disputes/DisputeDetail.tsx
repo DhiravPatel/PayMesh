@@ -1,48 +1,49 @@
 import { useState } from 'react';
-import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { disputes } from '../../api/endpoints';
 import { DeadlineBadge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialog';
-import { TextAreaField } from '../../components/Field';
 import { Callout, DescriptionList, Money, Mono, PageHeader, Section } from '../../components/Misc';
 import { ErrorState, Loading } from '../../components/States';
 import { formatDateTime, humanize } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
-import { useApiMutation } from '../../lib/useApiMutation';
+import { useCan } from '../../lib/permissions';
 import { useConnections } from '../../lib/queries';
+import { useApiMutation } from '../../lib/useApiMutation';
 import { OPEN_DISPUTE } from './DisputesList';
+import { EvidenceForm, EvidenceSummary, providerName } from './EvidenceForm';
 
 export default function DisputeDetail() {
   const { id = '' } = useParams();
   const conns = useConnections();
-  const [text, setText] = useState('');
-  const [confirmAccept, setConfirmAccept] = useState(false);
+  const canAnswer = useCan('disputes:answer');
+  const [dialog, setDialog] = useState<'accept' | 'answered' | null>(null);
   const q = useQuery({ queryKey: ['disputes', 'detail', id], queryFn: () => disputes.get(id) });
-  const evidence = useApiMutation({
-    fn: (body: { text: string }, key) => disputes.submitEvidence(id, { text: body.text, submit: true }, key),
-    invalidate: [['disputes']],
-    successMessage: 'Evidence submitted to the provider.',
-    onSuccess: () => setText(''),
-  });
   const accept = useApiMutation({
-    fn: (_: void, key) => disputes.accept(id, key),
+    fn: (external: boolean, key) => disputes.accept(id, external, key),
     invalidate: [['disputes']],
     silentError: true,
     successMessage: 'Dispute accepted.',
+  });
+  const answered = useApiMutation({
+    fn: (_: void, key) => disputes.submitEvidence(id, { handled_externally: true }, key),
+    invalidate: [['disputes']],
+    silentError: true,
+    successMessage: 'Recorded. Reminders for this dispute stop.',
   });
 
   if (q.isPending) return <Loading label="Loading dispute…" />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const d = q.data;
   const open = OPEN_DISPUTE.has(d.status);
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (text.trim()) evidence.mutate({ text: text.trim() });
-  };
+  const provider = providerName(d.provider);
+  const sent = !!d.evidence_submitted_at;
+  const pending = !!(d.evidence?.submission_pending_since || d.evidence?.accept_pending_since);
+  const byHand = !d.answer?.accept; // accepted in the provider's dashboard
+  const hasEvidence = !!d.evidence && (d.evidence.file_ids.length > 0 || Object.keys(d.evidence.evidence).length > 0);
+  const form = open && !sent && !pending && canAnswer && d.answer?.evidence;
 
   return (
     <>
@@ -55,14 +56,20 @@ export default function DisputeDetail() {
         }
         subtitle={<Mono>{d.id}</Mono>}
         actions={
-          open && (
-            <Button variant="danger" onClick={() => setConfirmAccept(true)}>
+          open && !pending && canAnswer && (
+            <Button variant="danger" onClick={() => setDialog('accept')}>
               Accept dispute
             </Button>
           )
         }
       />
-      {open && d.evidence_due_by && (
+      {pending && (
+        <Callout tone="warning">
+          {provider} has not confirmed your answer yet. PayMesh is asking for the dispute’s status; reload this page in a few minutes. If the
+          deadline is close, check the provider’s dashboard.
+        </Callout>
+      )}
+      {open && !sent && d.evidence_due_by && (
         <Callout tone="warning">
           <DeadlineBadge dueBy={d.evidence_due_by} /> Evidence must reach the provider by {formatDateTime(d.evidence_due_by)}.
         </Callout>
@@ -77,42 +84,62 @@ export default function DisputeDetail() {
             ['Reason', humanize(d.reason)],
             ['Network reason code', d.network_reason_code ?? '—'],
             ['Evidence due by', formatDateTime(d.evidence_due_by)],
+            sent && !pending && [d.evidence?.handled_externally ? 'Answered in the provider’s dashboard' : 'Evidence sent', formatDateTime(d.evidence_submitted_at)],
             ['Created', formatDateTime(d.created_at)],
             ['Updated', formatDateTime(d.updated_at)],
           ]}
         />
       </Section>
-      {open && (
-        <Section title="Submit evidence" id="dispute-evidence">
-          <form onSubmit={submit} className="form">
-            <TextAreaField
-              label="Evidence (text)"
-              hint="Describe delivery, customer communication, refund policy, etc. It is forwarded to the provider where an evidence API exists."
-              rows={8}
-              maxLength={20000}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              required
-            />
+      {form && d.answer && (
+        <Section title="Contest the dispute" id="dispute-evidence">
+          <EvidenceForm key={`${d.id}:${d.status}`} dispute={d} answer={d.answer} />
+        </Section>
+      )}
+      {open && !sent && !pending && d.answer && !d.answer.evidence && (
+        <Section title="Contest the dispute" id="dispute-evidence">
+          <p>
+            PayMesh cannot send evidence to {provider}. Answer in {provider}’s own dashboard before the deadline, with the provider dispute ID
+            above. PayMesh shows the result when {provider} reports it.
+          </p>
+          {canAnswer && (
             <div className="form-actions">
-              <Button type="submit" variant="primary" loading={evidence.isPending} disabled={!text.trim()}>
-                Submit evidence
-              </Button>
+              <Button onClick={() => setDialog('answered')}>I answered it there</Button>
             </div>
-          </form>
+          )}
+        </Section>
+      )}
+      {!form && hasEvidence && (
+        <Section title={sent ? 'Your evidence' : 'Saved draft (not sent)'} id="dispute-saved">
+          <EvidenceSummary dispute={d} />
         </Section>
       )}
       <ConfirmDialog
-        open={confirmAccept}
-        onClose={() => setConfirmAccept(false)}
+        open={dialog === 'answered'}
+        onClose={() => setDialog(null)}
+        title="Answered in the provider’s dashboard"
+        tone="primary"
+        confirmLabel="Yes, I answered it there"
+        onConfirm={() => answered.mutateAsync()}
+        effect={<p>PayMesh sends nothing to {provider}. It only records that you answered, and stops the deadline reminders.</p>}
+      />
+      <ConfirmDialog
+        open={dialog === 'accept'}
+        onClose={() => setDialog(null)}
         title="Accept dispute"
-        confirmLabel="Accept and lose dispute"
-        onConfirm={() => accept.mutateAsync()}
+        confirmLabel={byHand ? 'I accepted it there' : 'Accept and lose dispute'}
+        onConfirm={() => accept.mutateAsync(byHand)}
         effect={
-          <p>
-            You concede the dispute. The provider keeps the debited <strong>{formatMoney(d.amount, d.currency)}</strong> (plus any
-            dispute fee) and you can no longer submit evidence. This cannot be undone.
-          </p>
+          <>
+            {byHand && (
+              <p>
+                PayMesh cannot accept disputes at {provider}. Accept it in {provider}’s dashboard first, then record it here.
+              </p>
+            )}
+            <p>
+              You concede the dispute. The customer keeps the disputed <strong>{formatMoney(d.amount, d.currency)}</strong>, any dispute fee stays with you, and
+              you can no longer submit evidence. This cannot be undone.
+            </p>
+          </>
         }
       />
     </>

@@ -20,7 +20,7 @@
 		-Server
 	}
 
-	# Body limits (spec 04 §4.1 and 07 §7.1.2): 1 MiB for provider webhooks, 1 MiB files plus the multipart
+	# Body limits (spec 04 §4.1 and 07 §7.1.2): 1 MiB for provider webhooks, 4 MiB files plus the multipart
 	# envelope for uploads, 256 KiB everywhere else.
 	# PayMesh enforces the same limits itself (413 payload_too_large); the proxy rejects earlier.
 	@hooks path /hooks/*
@@ -29,7 +29,7 @@
 	}
 	@uploads path /v1/admin/files
 	request_body @uploads {
-		max_size 1100KiB
+		max_size 4200KiB
 	}
 	@other_bodies not path /hooks/* /v1/admin/files
 	request_body @other_bodies {

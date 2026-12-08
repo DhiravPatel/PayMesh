@@ -624,9 +624,37 @@ export interface Dispute {
   network_reason_code?: string;
   status: DisputeStatus;
   evidence_due_by?: Timestamp;
+  evidence_submitted_at?: Timestamp;
+  evidence?: DisputeEvidence;
+  /** Only on a retrieved dispute that needs a response. */
+  answer?: DisputeAnswer;
+  closed_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
   livemode?: boolean;
+}
+
+/** Saved or submitted evidence. */
+export interface DisputeEvidence {
+  file_ids: string[];
+  file_types?: Record<string, string>;
+  evidence: Record<string, string>;
+  /** Answered in the provider's dashboard. */
+  handled_externally?: boolean;
+  /** The provider has not confirmed the submission or acceptance yet. */
+  submission_pending_since?: Timestamp;
+  accept_pending_since?: Timestamp;
+}
+
+/** How a dispute can be answered through PayMesh. */
+export interface DisputeAnswer {
+  evidence: boolean;
+  accept: boolean;
+  file_types: string[];
+  one_file_per_type: boolean;
+  file_required: boolean;
+  max_text: number;
+  max_file_bytes: number;
 }
 
 export interface DisputeListParams {
@@ -636,11 +664,17 @@ export interface DisputeListParams {
   status?: DisputeStatus;
 }
 
-/** Evidence submission. Field names beyond `file_ids` are not fixed by the spec; extra keys are passed through. */
 export interface DisputeEvidenceParams {
   file_ids?: string[];
+  /** What each file shows, by file ID (see `DisputeAnswer.file_types`). */
+  file_types?: Record<string, string>;
+  explanation?: string;
+  /** Text fields by name; `null` removes a saved field. */
   evidence?: Record<string, unknown>;
+  /** Sends the evidence to the provider, which is final. The default saves a draft. */
   submit?: boolean;
+  /** Records an answer given in the provider's dashboard. Nothing is sent. */
+  handled_externally?: boolean;
   [k: string]: unknown;
 }
 

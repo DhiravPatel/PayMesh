@@ -2583,3 +2583,12 @@ select.input {
     animation: none;
   }
 }
+
+/* Dispute evidence */
+.evidence-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.evidence-files li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.evidence-files__name { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.evidence-summary { display: grid; gap: 16px; }
+.evidence-summary h3 { margin: 0 0 4px; font-size: 0.875rem; }
+.evidence-summary p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.evidence-summary ul { margin: 0; padding-left: 18px; }

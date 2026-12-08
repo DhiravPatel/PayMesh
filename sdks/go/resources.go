@@ -324,14 +324,19 @@ type DisputeListParams struct {
 }
 
 // DisputeEvidenceParams is the body of POST /v1/disputes/{id}/evidence. Files are
-// uploaded first through the files API and referenced by ID. The evidence
-// schema is not pinned by the specification; Evidence is passed through.
+// uploaded first through the files API and referenced by ID.
 type DisputeEvidenceParams struct {
-	Params   `json:"-"`
-	FileIDs  []string       `json:"file_ids,omitempty"`
+	Params  `json:"-"`
+	FileIDs []string `json:"file_ids,omitempty"`
+	// FileTypes says what each file shows, by file ID (see DisputeAnswer.FileTypes).
+	FileTypes   map[string]string `json:"file_types,omitempty"`
+	Explanation string            `json:"explanation,omitempty"`
+	// Evidence holds text fields by name; nil removes a saved field.
 	Evidence map[string]any `json:"evidence,omitempty"`
-	// Submit finalises the evidence at the provider (where supported).
+	// Submit sends the evidence to the provider, which is final. The default saves a draft.
 	Submit *bool `json:"submit,omitempty"`
+	// HandledExternally records an answer given in the provider's dashboard. Nothing is sent.
+	HandledExternally bool `json:"handled_externally,omitempty"`
 }
 
 // List returns one page of disputes.
@@ -349,14 +354,20 @@ func (s *DisputesService) Retrieve(ctx context.Context, id string, opts ...Reque
 	return doObj[Dispute](ctx, s.c, http.MethodGet, pathf("/v1/disputes/%s", id), nil, nil, opts)
 }
 
-// SubmitEvidence submits dispute evidence (forwarded where the provider supports it).
+// SubmitEvidence saves dispute evidence and, with Submit, sends it to the provider. With many
+// files that can take up to 90 seconds.
 func (s *DisputesService) SubmitEvidence(ctx context.Context, id string, params *DisputeEvidenceParams, opts ...RequestOption) (*Dispute, error) {
 	return doObj[Dispute](ctx, s.c, http.MethodPost, pathf("/v1/disputes/%s/evidence", id), nil, params, opts)
 }
 
-// Accept accepts (concedes) a dispute.
+// Accept concedes a dispute at the provider. This cannot be undone.
 func (s *DisputesService) Accept(ctx context.Context, id string, opts ...RequestOption) (*Dispute, error) {
 	return doObj[Dispute](ctx, s.c, http.MethodPost, pathf("/v1/disputes/%s/accept", id), nil, nil, opts)
+}
+
+// RecordAccepted records a dispute that was accepted in the provider's dashboard. Nothing is sent.
+func (s *DisputesService) RecordAccepted(ctx context.Context, id string, opts ...RequestOption) (*Dispute, error) {
+	return doObj[Dispute](ctx, s.c, http.MethodPost, pathf("/v1/disputes/%s/accept", id), nil, map[string]bool{"handled_externally": true}, opts)
 }
 
 // ===================== Events =====================

@@ -204,20 +204,22 @@ func TestRBACMatrixDashboardMirror(t *testing.T) {
 		}
 		ts[m[1]] = cells
 	}
-	// Not a row of the spec's matrix: the dashboard's payment links follow payments:write.
-	for _, role := range Roles {
-		want := ""
-		switch {
-		case slices.Contains(RoleScopes(role, "live"), ScopePaymentsWrite):
-			want = "true"
-		case slices.Contains(RoleScopes(role, "test"), ScopePaymentsWrite):
-			want = "test_only"
+	// Not rows of the spec's matrix: these follow the scope the server asks for.
+	for key, scope := range map[string]string{"payment_links:manage": ScopePaymentsWrite, "disputes:answer": ScopeDisputesWrite} {
+		for _, role := range Roles {
+			want := ""
+			switch {
+			case slices.Contains(RoleScopes(role, "live"), scope):
+				want = "true"
+			case slices.Contains(RoleScopes(role, "test"), scope):
+				want = "test_only"
+			}
+			if got := ts[key][role]; got != want {
+				t.Errorf("permissions.ts %s.%s = %q, want %q", key, role, got, want)
+			}
 		}
-		if got := ts["payment_links:manage"][role]; got != want {
-			t.Errorf("permissions.ts payment_links:manage.%s = %q, want %q", role, got, want)
-		}
+		delete(ts, key)
 	}
-	delete(ts, "payment_links:manage")
 	_, rows := parseMatrix(t, specRBACMatrix)
 	if len(ts) != len(rows) {
 		t.Errorf("permissions.ts has %d permissions, spec has %d", len(ts), len(rows))
