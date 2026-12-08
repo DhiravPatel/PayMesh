@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -48,7 +49,36 @@ func LiveConn(t *testing.T, p sdk.Provider) sdk.Connection {
 	}
 	// The egress-restricted client the core builds from the manifest.
 	client := sdk.NewHTTPClient(sdk.HTTPClientOptions{AllowedHosts: m.EgressHosts[sdk.EnvTest], UserAgent: "paymesh-adapter-test"})
+	client.Transport = patient{base: client.Transport, wait: 35 * time.Second}
 	return Conn(sdk.EnvTest, creds, settings, client, nil)
+}
+
+// patient sends a request again after a 429: PayU's test server allows only a few calls in half a
+// minute (seen 2026-12-08), which says nothing about the adapter.
+type patient struct {
+	base http.RoundTripper
+	wait time.Duration
+}
+
+func (p patient) RoundTrip(r *http.Request) (*http.Response, error) {
+	for try := 1; ; try++ {
+		resp, err := p.base.RoundTrip(r)
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests || try == 3 || (r.Body != nil && r.GetBody == nil) {
+			return resp, err
+		}
+		_ = resp.Body.Close()
+		select {
+		case <-time.After(p.wait):
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+		r = r.Clone(r.Context())
+		if r.GetBody != nil {
+			if r.Body, err = r.GetBody(); err != nil {
+				return nil, err
+			}
+		}
+	}
 }
 
 func liveConfig(m sdk.Manifest, getenv func(string) string) (creds, settings map[string]string, problem string) {
@@ -90,7 +120,7 @@ func LiveRequest(method sdk.PaymentMethod, amount sdk.Money) sdk.CreatePaymentRe
 // LiveContext bounds one live provider call sequence.
 func LiveContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	t.Cleanup(cancel)
 	return ctx
 }

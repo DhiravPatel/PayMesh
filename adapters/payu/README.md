@@ -100,5 +100,10 @@ On [docs.payu.in](https://docs.payu.in): `docs/hashing-request-and-response`,
   PayMesh's URLs;
 - one table calls the method field `enforced_payment`; every sample uses `enforce_paymethod`;
 - the plan code `EMI` (HDFC, 3 months) differs from the category `emi` only in upper case;
-- the message for a wrong merchant key, how long a new transaction takes to show up in
-  `verify_payment` (60 seconds assumed), and rate limits.
+- how long a new transaction takes to show up in `verify_payment` (60 seconds assumed), and the rate
+  limits of the live server.
+
+Seen on PayU's test server on 2026-12-08, without an account: a wrong key answers `Invalid Hash.`,
+and after a few calls it answers `429` until about 30 seconds without a call. Each payment makes one
+`verify_payment` call first, so quick test payments can fail with `rate_limited`; set
+`preflight_verify` to `false` on a test connection to avoid that.

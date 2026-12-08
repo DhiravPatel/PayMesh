@@ -297,6 +297,9 @@ export PAYMESH_RAZORPAY_WEBHOOK_SECRET=...
 paymesh adapter test --adapter razorpay --suite full --live-test-account --report razorpay.json
 ```
 
+To test several providers at once, `sh scripts/test-providers.sh` creates `.env.providers` (ignored by
+git) for your test keys, then runs these tests for every provider that has keys.
+
 Stripe's test cards pay without a browser, so `TestLiveCharge` also covers charge, decline, refund,
 capture and void. For the other providers a person pays first, and `TestLivePaid` then looks the
 payment up and refunds a small part of it:

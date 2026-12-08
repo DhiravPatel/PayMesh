@@ -1,6 +1,9 @@
 package testkit
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -17,6 +20,28 @@ func TestLiveEnv(t *testing.T) {
 		if got := LiveEnv("razorpay", name); got != want {
 			t.Errorf("%s: got %s, want %s", name, got, want)
 		}
+	}
+}
+
+func TestPatientRepeatsTheRequest(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if b, _ := io.ReadAll(r.Body); string(b) != "key=1" {
+			t.Errorf("call %d sent %q", calls, b)
+		}
+		if calls < 3 {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	defer srv.Close()
+	resp, err := (&http.Client{Transport: patient{base: http.DefaultTransport}}).Post(srv.URL, "text/plain", strings.NewReader("key=1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != 200 || calls != 3 {
+		t.Fatalf("status %d after %d calls", resp.StatusCode, calls)
 	}
 }
 
