@@ -53,6 +53,7 @@ final class Client
     public readonly Service\CustomerService $customers;
     public readonly Service\MandateService $mandates;
     public readonly Service\PlanService $plans;
+    public readonly Service\CouponService $coupons;
     public readonly Service\SubscriptionService $subscriptions;
     public readonly Service\InvoiceService $invoices;
     public readonly Service\DisputeService $disputes;
@@ -114,6 +115,7 @@ final class Client
         $this->customers = new Service\CustomerService($this->requestor);
         $this->mandates = new Service\MandateService($this->requestor);
         $this->plans = new Service\PlanService($this->requestor);
+        $this->coupons = new Service\CouponService($this->requestor);
         $this->subscriptions = new Service\SubscriptionService($this->requestor);
         $this->invoices = new Service\InvoiceService($this->requestor);
         $this->disputes = new Service\DisputeService($this->requestor);

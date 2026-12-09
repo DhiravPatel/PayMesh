@@ -104,3 +104,15 @@ async def test_async_auto_paging() -> None:
     assert ids == ["pay_1", "pay_2", "pay_3"]
     assert server.requests[2].url.params["starting_after"] == "c2"
     await client.aclose()
+
+
+async def test_async_coupons_remove_and_auto_paging() -> None:
+    client, server, _ = make_async_client(
+        [_page(["cpn_1"], True, "cpn_1"), _page(["cpn_2"], False), json_response(200, {"id": "sub_1", "object": "subscription"})]
+    )
+    page = await client.coupons.list(active=False)
+    assert [c.id async for c in page.auto_paging_iter()] == ["cpn_1", "cpn_2"]
+    assert server.requests[1].url.path == "/v1/coupons" and server.requests[1].url.params["active"] == "false"
+    s = await client.subscriptions.update("sub_1", coupon=None)
+    assert s.coupon_id is None and server.requests[2].content == b'{"coupon":null}'
+    await client.aclose()

@@ -293,3 +293,38 @@ def test_subscription_proration() -> None:
     s = client.subscriptions.update("sub_1", plan_id="plan_2", proration="next_payment")
     assert isinstance(s.pending_lines[1], paymesh.SubscriptionLine) and s.pending_amount == 14565
     assert json.loads(server.requests[1].content) == {"plan_id": "plan_2", "proration": "next_payment"}
+
+
+def test_coupons() -> None:
+    coupon = {"id": "cpn_1", "object": "coupon", "code": "WELCOME10", "name": "Welcome", "percent_off": 1000, "duration": "repeating", "duration_periods": 2, "times_redeemed": 0, "active": True}
+    page = {"object": "list", "data": [coupon], "has_more": False, "next_cursor": None}
+    sub = {"id": "sub_1", "object": "subscription", "coupon_id": "cpn_1", "coupon_periods_left": 2}
+    client, server, _ = make_client(
+        [json_response(201, coupon), json_response(200, coupon), json_response(200, page), json_response(200, coupon)]
+        + [json_response(200, sub)] * 3
+    )
+    c = client.coupons.create(code="welcome10", name="Welcome", percent_off=1000, duration="repeating", duration_periods=2)
+    assert isinstance(c, paymesh.Coupon) and c.percent_off == 1000 and c.amount_off is None
+    client.coupons.retrieve("cpn_1")
+    assert [x.id for x in client.coupons.list(active=True, code="welcome10").auto_paging_iter()] == ["cpn_1"]
+    client.coupons.update("cpn_1", active=False)
+    s = client.subscriptions.create(customer_id="cus_1", plan_id="plan_1", mandate_id="mdt_1", coupon="WELCOME10")
+    assert s.coupon_id == "cpn_1" and s.coupon_periods_left == 2
+    client.subscriptions.update("sub_1", coupon="cpn_2")
+    client.subscriptions.update("sub_1", coupon=None, metadata={"k": "v"})
+    r = server.requests
+    assert [(x.method, x.url.path) for x in r] == [
+        ("POST", "/v1/coupons"),
+        ("GET", "/v1/coupons/cpn_1"),
+        ("GET", "/v1/coupons"),
+        ("PATCH", "/v1/coupons/cpn_1"),
+        ("POST", "/v1/subscriptions"),
+        ("PATCH", "/v1/subscriptions/sub_1"),
+        ("PATCH", "/v1/subscriptions/sub_1"),
+    ]
+    assert json.loads(r[0].content) == {"code": "welcome10", "name": "Welcome", "percent_off": 1000, "duration": "repeating", "duration_periods": 2}
+    assert r[2].url.params["active"] == "true" and r[2].url.params["code"] == "welcome10"
+    assert json.loads(r[3].content) == {"active": False}
+    assert json.loads(r[4].content)["coupon"] == "WELCOME10"
+    assert json.loads(r[5].content) == {"coupon": "cpn_2"}
+    assert json.loads(r[6].content) == {"coupon": None, "metadata": {"k": "v"}}

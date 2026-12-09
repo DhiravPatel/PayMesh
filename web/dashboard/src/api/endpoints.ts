@@ -179,12 +179,33 @@ export const plans = {
   setActive: (id: string, active: boolean, key?: string) => api.patch<T.Plan>(`/v1/plans/${enc(id)}`, { active }, k(key)),
 };
 
+export interface CouponInput {
+  name: string;
+  code?: string;
+  percent_off?: number;
+  amount_off?: number;
+  currency?: string;
+  duration: 'once' | 'repeating' | 'forever';
+  duration_periods?: number;
+  max_redemptions?: number;
+  redeem_by?: string;
+}
+
+export const coupons = {
+  list: (q: ListQuery & { active?: boolean }) => list<T.Coupon>('/v1/coupons', q),
+  get: (id: string) => api.get<T.Coupon>(`/v1/coupons/${enc(id)}`),
+  create: (body: CouponInput, key?: string) => api.post<T.Coupon>('/v1/coupons', body, k(key)),
+  setActive: (id: string, active: boolean, key?: string) => api.patch<T.Coupon>(`/v1/coupons/${enc(id)}`, { active }, k(key)),
+};
+
 export interface SubscriptionInput {
   customer_id: string;
   plan_id: string;
   method: MandateInput['method'];
   total_cycles?: number;
   notify_customer?: boolean;
+  /** The id or code of a coupon. */
+  coupon?: string;
 }
 
 export const subscriptions = {
@@ -197,6 +218,8 @@ export const subscriptions = {
   /** `next_payment` adds the price difference for the rest of the period to the next payment. */
   changePlan: (id: string, body: { plan_id: string; proration: 'none' | 'next_payment' }, key?: string) =>
     api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, body, k(key)),
+  /** A coupon's id or code replaces the coupon from the next payment; null takes it away. */
+  setCoupon: (id: string, coupon: string | null, key?: string) => api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, { coupon }, k(key)),
   previewChange: (id: string, planId: string) =>
     api.get<T.PlanChangePreview>(`/v1/subscriptions/${enc(id)}/plan_change_preview`, { query: { plan_id: planId } }),
   charges: (id: string, q: ListQuery) => list<T.SubscriptionCharge>(`/v1/subscriptions/${enc(id)}/charges`, q),

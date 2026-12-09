@@ -365,7 +365,14 @@ func (s *Service) nextCharge(ctx context.Context, tx db.Tx, x *sub, now time.Tim
 	x.NextPeriod++
 	x.PeriodStart, x.PeriodEnd = &start, &end
 	x.schedule()
+	if err := x.loadCoupon(ctx, tx); err != nil {
+		return nil, err
+	}
+	discounted := x.discount(x.Amount) != nil
 	lines, amount, carry := x.chargeLines(start, end)
+	if discounted {
+		x.useCoupon()
+	}
 	paidAt := x.Amount
 	x.PendingAmount, x.PendingLines, x.PeriodAmount, x.PeriodPlan = carry, nil, &paidAt, x.PlanName
 	if carry < 0 {
@@ -377,10 +384,13 @@ func (s *Service) nextCharge(ctx context.Context, tx db.Tx, x *sub, now time.Tim
 	if err != nil {
 		return nil, err
 	}
-	if amount == 0 { // a credit paid it
+	if amount == 0 { // a credit or a discount paid it
 		now := stamp.At(s.now())
 		c.Status, c.PaidAt = ChargePaid, &now
-		return c, s.emitCharge(ctx, tx, x, c, "subscription_charge.paid")
+		if err := s.emitCharge(ctx, tx, x, c, "subscription_charge.paid"); err != nil {
+			return nil, err
+		}
+		return c, s.settle(ctx, tx, x) // it can be the last
 	}
 	return c, s.newDebit(ctx, tx, x, c)
 }
@@ -637,6 +647,12 @@ func (s *Service) resume(ctx context.Context, tx db.Tx, x *sub) error {
 // end cancels or completes a subscription: retries stop, and a mandate created for it is revoked.
 // A debit already sent may still succeed; its charge is then paid.
 func (s *Service) end(ctx context.Context, tx db.Tx, x *sub, status, reason string) error {
+	if x.CouponID != "" && x.Cycles == 0 { // never billed: the coupon's use is given back
+		if _, err := tx.Exec(ctx, `UPDATE coupons SET times_redeemed = times_redeemed - 1 WHERE id=$1 AND tenant_id=$2 AND times_redeemed > 0`,
+			x.CouponID, x.TenantID); err != nil {
+			return err
+		}
+	}
 	open, err := charges(ctx, tx, x, `status = 'retrying'`)
 	if err != nil {
 		return err

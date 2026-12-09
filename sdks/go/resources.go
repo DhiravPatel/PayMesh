@@ -2,6 +2,8 @@ package paymesh
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -454,6 +456,72 @@ func (s *PlansService) List(ctx context.Context, params *PlanListParams, opts ..
 	return getList[Plan](ctx, s.c, "/v1/plans", encodeQuery(params), opts)
 }
 
+// CouponsService accesses /v1/coupons.
+type CouponsService struct{ c *Client }
+
+// CouponCreateParams is the body of POST /v1/coupons. Give PercentOff, or AmountOff with Currency.
+// The terms never change.
+type CouponCreateParams struct {
+	Code string `json:"code,omitempty"` // what a customer types; stored in capitals
+	Name string `json:"name"`
+	// PercentOff is in basis points: 1000 is 10%.
+	PercentOff int    `json:"percent_off,omitempty"`
+	AmountOff  int64  `json:"amount_off,omitempty"`
+	Currency   string `json:"currency,omitempty"`
+	// Duration: CouponOnce, CouponRepeating (DurationPeriods payments) or CouponForever.
+	Duration        string            `json:"duration"`
+	DurationPeriods int               `json:"duration_periods,omitempty"`
+	MaxRedemptions  int               `json:"max_redemptions,omitempty"`
+	RedeemBy        *time.Time        `json:"redeem_by,omitempty"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+}
+
+// Coupon durations.
+const (
+	CouponOnce      = "once"
+	CouponRepeating = "repeating"
+	CouponForever   = "forever"
+)
+
+// CouponUpdateParams is the body of PATCH /v1/coupons/{id}. Active false stops new redemptions.
+type CouponUpdateParams struct {
+	Name     *string           `json:"name,omitempty"`
+	Active   *bool             `json:"active,omitempty"`
+	Metadata map[string]string `json:"metadata,omitempty"`
+}
+
+// CouponListParams filters GET /v1/coupons.
+type CouponListParams struct {
+	ListParams
+	Active *bool  `query:"active"`
+	Code   string `query:"code"`
+}
+
+// Create creates a coupon.
+func (s *CouponsService) Create(ctx context.Context, params *CouponCreateParams, opts ...RequestOption) (*Coupon, error) {
+	return doObj[Coupon](ctx, s.c, http.MethodPost, "/v1/coupons", nil, params, opts)
+}
+
+// Retrieve fetches a coupon.
+func (s *CouponsService) Retrieve(ctx context.Context, id string, opts ...RequestOption) (*Coupon, error) {
+	return doObj[Coupon](ctx, s.c, http.MethodGet, pathf("/v1/coupons/%s", id), nil, nil, opts)
+}
+
+// Update changes the name, active or metadata of a coupon.
+func (s *CouponsService) Update(ctx context.Context, id string, params *CouponUpdateParams, opts ...RequestOption) (*Coupon, error) {
+	return doObj[Coupon](ctx, s.c, http.MethodPatch, pathf("/v1/coupons/%s", id), nil, params, opts)
+}
+
+// List returns one page of coupons.
+func (s *CouponsService) List(ctx context.Context, params *CouponListParams, opts ...RequestOption) (*List[Coupon], error) {
+	return getList[Coupon](ctx, s.c, "/v1/coupons", encodeQuery(params), opts)
+}
+
+// Iter iterates over all coupons.
+func (s *CouponsService) Iter(ctx context.Context, params *CouponListParams, opts ...RequestOption) *Iter[Coupon] {
+	return iterList[Coupon](ctx, s.c, "/v1/coupons", encodeQuery(params), opts)
+}
+
 // SubscriptionsService accesses /v1/subscriptions.
 type SubscriptionsService struct{ c *Client }
 
@@ -471,6 +539,7 @@ type SubscriptionCreateParams struct {
 	TotalCycles    int               `json:"total_cycles,omitempty"`
 	NotifyCustomer bool              `json:"notify_customer,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
+	Coupon         string            `json:"coupon,omitempty"` // id or code
 }
 
 // SubscriptionUpdateParams is the body of PATCH /v1/subscriptions/{id}. A new plan applies from
@@ -484,6 +553,24 @@ type SubscriptionUpdateParams struct {
 	// Proration, only with PlanID: ProrationNone (default) or ProrationNextPayment, which adds the
 	// price difference for the rest of the period to the next payment.
 	Proration Proration `json:"proration,omitempty"`
+	// Coupon (id or code) replaces the coupon from the next payment; RemoveCoupon takes it away.
+	Coupon       string `json:"coupon,omitempty"`
+	RemoveCoupon bool   `json:"-"`
+}
+
+// MarshalJSON sends "coupon": null for RemoveCoupon.
+func (p SubscriptionUpdateParams) MarshalJSON() ([]byte, error) {
+	type plain SubscriptionUpdateParams
+	if !p.RemoveCoupon {
+		return json.Marshal(plain(p))
+	}
+	if p.Coupon != "" {
+		return nil, errors.New("paymesh: give Coupon or RemoveCoupon, not both")
+	}
+	return json.Marshal(struct {
+		plain
+		Coupon *string `json:"coupon"`
+	}{plain: plain(p)})
 }
 
 // Proration says what a change of plan does to the running period.

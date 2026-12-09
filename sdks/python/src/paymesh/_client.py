@@ -17,6 +17,7 @@ from ._async_resources import (
     AsyncEvents,
     AsyncInvoices,
     AsyncMandates,
+    AsyncCoupons,
     AsyncPlans,
     AsyncSubscriptions,
     AsyncPaymentLinks,
@@ -41,6 +42,7 @@ from ._resources import (
     Events,
     Invoices,
     Mandates,
+    Coupons,
     Plans,
     Subscriptions,
     PaymentLinks,
@@ -95,6 +97,7 @@ class Client(BaseClient):
         self.payment_links = PaymentLinks(self)
         self.mandates = Mandates(self)
         self.plans = Plans(self)
+        self.coupons = Coupons(self)
         self.subscriptions = Subscriptions(self)
         self.invoices = Invoices(self)
         self.disputes = Disputes(self)
@@ -211,6 +214,7 @@ class AsyncClient(BaseClient):
         self.payment_links = AsyncPaymentLinks(self)
         self.mandates = AsyncMandates(self)
         self.plans = AsyncPlans(self)
+        self.coupons = AsyncCoupons(self)
         self.subscriptions = AsyncSubscriptions(self)
         self.invoices = AsyncInvoices(self)
         self.disputes = AsyncDisputes(self)

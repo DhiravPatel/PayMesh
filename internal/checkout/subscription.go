@@ -33,6 +33,7 @@ type Subscription struct {
 	Currency, Frequency string
 	NextPayment, EndsAt *time.Time
 	ApproveURL          string
+	Discount            string // the coupon's name, while it reduces payments
 	Cancel              string // CancelNow, CancelLater or "": they cannot cancel
 	CanKeep             bool   // they can take their cancellation back
 	Charges             []SubscriptionCharge
@@ -93,6 +94,9 @@ func (s *Service) handleSubscriptionPage(w http.ResponseWriter, r *http.Request)
 	if l := frequencyLabels[x.Frequency]; l != "" {
 		v.Terms = append(v.Terms, termView{"How often", l})
 	}
+	if x.Discount != "" {
+		v.Terms = append(v.Terms, termView{"Discount", x.Discount})
+	}
 	// page.js keeps the token for the case that the cookie gets lost.
 	v.Root = rootData{Kind: "payment", PaymentID: id, ClientSecret: v.ClientSecret, ReloadURL: page.url(v.ClientSecret, acc.cookie)}
 	sv := &subscriptionView{Subscription: x}
@@ -122,6 +126,8 @@ func (s *Service) handleSubscriptionPage(w http.ResponseWriter, r *http.Request)
 	for _, c := range x.Charges {
 		cv := chargeView{Date: formatDate(c.Date, t), Amount: formatAmount(c.Amount, x.Currency), Status: "Not paid", PayURL: c.PayURL}
 		switch {
+		case c.Status == "paid" && c.Amount == 0:
+			cv.Status = "Paid by a credit or discount"
 		case c.Status == "paid":
 			cv.Status, cv.ReceiptURL = "Paid", c.ReceiptURL
 		case c.Status == "void":

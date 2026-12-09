@@ -55,14 +55,17 @@ type SummaryRow struct {
 
 // Summary is the provider comparison summary.
 type Summary struct {
-	Object      string       `json:"object"`
-	From        stamp.Time   `json:"from"`
-	To          stamp.Time   `json:"to"`
-	Granularity string       `json:"granularity"`
-	Timezone    string       `json:"timezone"`
-	GroupBy     []string     `json:"group_by"`
-	Rows        []SummaryRow `json:"rows"`
-	Label       string       `json:"label"`
+	Object      string     `json:"object"`
+	From        stamp.Time `json:"from"`
+	To          stamp.Time `json:"to"`
+	Granularity string     `json:"granularity"`
+	Timezone    string     `json:"timezone"`
+	// CountedUntil is set while days are still being counted (after an upgrade): later ones are not
+	// complete yet.
+	CountedUntil *stamp.Time  `json:"counted_until,omitempty"`
+	GroupBy      []string     `json:"group_by"`
+	Rows         []SummaryRow `json:"rows"`
+	Label        string       `json:"label"`
 }
 
 // alignRange widens [from, to) to whole buckets of a granularity: the bucket keys and the instants
@@ -75,12 +78,16 @@ func alignRange(from, to time.Time, gran string, loc *time.Location) (keyFrom, k
 	return keyFrom, keyTo, instant(keyFrom, gran, loc), instant(keyTo, gran, loc)
 }
 
-// instant is when a bucket starts.
+// instant is when a bucket starts. Where a clock change skips midnight, a day starts at 01:00.
 func instant(key time.Time, gran string, loc *time.Location) time.Time {
-	if gran == LocalDay {
-		return time.Date(key.Year(), key.Month(), key.Day(), 0, 0, 0, 0, loc).UTC()
+	if gran != LocalDay {
+		return key
 	}
-	return key
+	t := time.Date(key.Year(), key.Month(), key.Day(), 0, 0, 0, 0, loc)
+	for i := 0; i < 4 && t.Day() != key.Day(); i++ {
+		t = t.Add(30 * time.Minute)
+	}
+	return t.UTC()
 }
 
 // localDays reports whether from and to are both midnights in loc.
@@ -91,6 +98,22 @@ func localDays(from, to time.Time, loc *time.Location) bool {
 		}
 	}
 	return true
+}
+
+// countedUntil is how far local days are counted, when that is before end and behind the other
+// granularities: the second pass is still catching up.
+func countedUntil(ctx context.Context, tx db.Tx, end time.Time) (*stamp.Time, error) {
+	var local, main *time.Time
+	err := tx.QueryRow(ctx, `SELECT (SELECT last_event_created_at FROM analytics_cursor WHERE name=$1), (SELECT last_event_created_at FROM analytics_cursor WHERE name=$2)`,
+		passes[1].cursor, passes[0].cursor).Scan(&local, &main)
+	if err != nil || main == nil || local != nil && (!local.Before(end) || !local.Before(main.Add(-time.Hour))) {
+		return nil, err
+	}
+	t := time.Time{}
+	if local != nil {
+		t = *local
+	}
+	return stamp.Ptr(&t), nil
 }
 
 // zone reads the account's time zone.
@@ -139,6 +162,12 @@ func (s *Service) Summary(ctx context.Context, sc db.Scope, p SummaryParams) (*S
 	rows := map[string]*SummaryRow{}
 	hists := map[string][]int64{}
 	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
+		if gran == LocalDay {
+			var err error
+			if out.CountedUntil, err = countedUntil(ctx, tx, end); err != nil {
+				return err
+			}
+		}
 		q, err := tx.Query(ctx, `SELECT `+strings.Join(sel, ", ")+`, sum(total)::bigint, sum(succeeded)::bigint, sum(failed)::bigint,
 				sum(abandoned)::bigint, sum(declined)::bigint, sum(provider_errors)::bigint, sum(failovers)::bigint, sum(unknown)::bigint,
 				sum(amount_succeeded)::bigint, sum(fees_estimated)::bigint
@@ -281,15 +310,17 @@ type Point struct {
 
 // Timeseries is a metric over time (notes §6).
 type Timeseries struct {
-	Object   string     `json:"object"`
-	Metric   string     `json:"metric"`
-	Interval string     `json:"interval"`
-	Timezone string     `json:"timezone"`
-	From     stamp.Time `json:"from"`
-	To       stamp.Time `json:"to"`
-	Currency string     `json:"currency,omitempty"`
-	Points   []Point    `json:"points"`
-	Label    string     `json:"label"`
+	Object   string `json:"object"`
+	Metric   string `json:"metric"`
+	Interval string `json:"interval"`
+	Timezone string `json:"timezone"`
+	// CountedUntil: see Summary.
+	CountedUntil *stamp.Time `json:"counted_until,omitempty"`
+	From         stamp.Time  `json:"from"`
+	To           stamp.Time  `json:"to"`
+	Currency     string      `json:"currency,omitempty"`
+	Points       []Point     `json:"points"`
+	Label        string      `json:"label"`
 }
 
 // step is the next bucket key.
@@ -365,6 +396,12 @@ func (s *Service) Timeseries(ctx context.Context, sc db.Scope, p TimeseriesParam
 			cur = strings.TrimSpace(cur)
 		}
 		out.Currency = cur
+		if gran == LocalDay && p.Metric != "volume" { // volume is counted from payments
+			var err error
+			if out.CountedUntil, err = countedUntil(ctx, tx, end); err != nil {
+				return err
+			}
+		}
 		if p.Metric == "volume" {
 			tz := "UTC" // the bucket keys: UTC minutes and hours, local dates
 			if gran == LocalDay {

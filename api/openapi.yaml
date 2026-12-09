@@ -3084,6 +3084,253 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/coupons:
+    post:
+      operationId: createCoupon
+      summary: Create a coupon
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        A discount on the plan's price of subscriptions: `percent_off` or `amount_off`, for one payment, a number of payments or all of them.
+        The terms never change once created. Give the coupon (its id or `code`) when creating or updating a subscription.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CouponCreateRequest'
+            example:
+              code: WELCOME10
+              name: Welcome
+              percent_off: 1000
+              duration: repeating
+              duration_periods: 3
+              max_redemptions: 100
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Coupon'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listCoupons
+      summary: List coupons
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: active
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: code
+        in: query
+        required: false
+        description: The coupon with this code, in any case.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CouponList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/coupons/{id}:
+    get:
+      operationId: getCoupon
+      summary: Retrieve a coupon
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^cpn_
+        description: Coupon ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Coupon'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updateCoupon
+      summary: Update a coupon
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        Set `active` to `false` to stop new redemptions. Subscriptions that have the coupon keep it. The terms of a coupon never change.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^cpn_
+        description: Coupon ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CouponUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Coupon'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/subscriptions:
     post:
       operationId: createSubscription
@@ -16280,6 +16527,145 @@ components:
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
+    Coupon:
+      type: object
+      description: A discount on the plan's price of subscriptions. Its terms never change.
+      required:
+      - id
+      - object
+      - name
+      - duration
+      - times_redeemed
+      - active
+      - metadata
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^cpn_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: coupon
+        code:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9_-]{2,39}$
+          description: 'What a customer types, in capitals. Absent: use the id.'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 'Shown on payments and invoices as "Discount: <name>".'
+        percent_off:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: 'One of `percent_off` and `amount_off`. Basis points of the price: 1000 is 10%. The discount is rounded half up to a minor unit.'
+        amount_off:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 'In minor units of `currency`. Never more than the price.'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        duration:
+          type: string
+          enum:
+          - once
+          - repeating
+          - forever
+          description: '`once`: the next payment. `repeating`: `duration_periods` payments. `forever`: every payment.'
+        duration_periods:
+          type: integer
+          minimum: 1
+          maximum: 1200
+          description: 'Payments to reduce. Only with `duration` `repeating`.'
+        max_redemptions:
+          type: integer
+          minimum: 1
+          description: 'How many subscriptions can take the coupon. Absent: no limit.'
+        redeem_by:
+          type: string
+          format: date-time
+          description: 'Subscriptions can take the coupon until then.'
+        times_redeemed:
+          type: integer
+          minimum: 0
+          description: 'Subscriptions that took the coupon.'
+        active:
+          type: boolean
+          description: 'Subscriptions can take the coupon.'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    CouponCreateRequest:
+      type: object
+      required:
+      - name
+      - duration
+      properties:
+        code:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$
+          description: 'Optional: what a customer types. Stored in capitals; unique.'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 'Shown on payments and invoices as "Discount: <name>".'
+        percent_off:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: 'Give `percent_off`, or `amount_off` with `currency`. Basis points of the price: 1000 is 10%. The discount is rounded half up to a minor unit.'
+        amount_off:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 'In minor units of `currency`. Never more than the price.'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        duration:
+          type: string
+          enum:
+          - once
+          - repeating
+          - forever
+          description: '`once`: the next payment. `repeating`: `duration_periods` payments. `forever`: every payment.'
+        duration_periods:
+          type: integer
+          minimum: 1
+          maximum: 1200
+          description: 'Payments to reduce. Only with `duration` `repeating`.'
+        max_redemptions:
+          type: integer
+          minimum: 1
+          description: 'How many subscriptions can take the coupon. Absent: no limit.'
+        redeem_by:
+          type: string
+          format: date-time
+          description: 'Subscriptions can take the coupon until then. In the future.'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+      additionalProperties: false
+    CouponUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 'Shown on payments and invoices as "Discount: <name>".'
+        active:
+          type: boolean
+          description: 'Subscriptions can take the coupon.'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+      additionalProperties: false
     Subscription:
       type: object
       description: A customer who is debited for a plan on a schedule.
@@ -16405,6 +16791,14 @@ components:
           description: 'Why: they add up to `pending_amount`.'
           items:
             $ref: '#/components/schemas/SubscriptionLine'
+        coupon_id:
+          type: string
+          pattern: ^cpn_[0-9A-Za-z]+$
+          description: 'The coupon that reduces the next payments. Absent: none.'
+        coupon_periods_left:
+          type: integer
+          minimum: 1
+          description: 'Payments the coupon still reduces. Absent with `coupon_id`: all of them.'
         metadata:
           $ref: '#/components/schemas/Metadata'
         livemode:
@@ -16457,6 +16851,10 @@ components:
         notify_customer:
           type: boolean
           description: 'E-mail the customer the approval link and failed payments. Live mode only.'
+        coupon:
+          type: string
+          minLength: 1
+          description: 'The id or code of a coupon to reduce the payments. Refused when the mandate debits a fixed amount.'
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
@@ -16482,6 +16880,12 @@ components:
           type: boolean
           const: false
           description: Takes back a planned cancellation. To plan one, use `POST /v1/subscriptions/{id}/cancel`.
+        coupon:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          description: 'The id or code of a coupon: it replaces the current one, from the next payment. `null` takes the coupon away. Refused when the mandate debits a fixed amount.'
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
@@ -16536,7 +16940,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: 'The next payment after the change: the new plan, what is already pending and `proration_amount`. 0 when a credit covers it.'
+          description: 'The next payment after the change: the new plan less its coupon discount, what is already pending and `proration_amount`. 0 when a credit covers it.'
         currency:
           $ref: '#/components/schemas/Currency'
         next_billing_at:
@@ -20090,6 +20494,10 @@ components:
         timezone:
           type: string
           description: The account's time zone, in which days start.
+        counted_until:
+          type: string
+          format: date-time
+          description: Only while days are still being counted, after an upgrade. Days after it are not complete yet.
         group_by:
           type: array
           items:
@@ -20116,6 +20524,10 @@ components:
         timezone:
           type: string
           description: The account's time zone.
+        counted_until:
+          type: string
+          format: date-time
+          description: Only while days are still being counted, after an upgrade. Days after it are not complete yet.
         points:
           type: array
           items:
@@ -21749,6 +22161,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Plan'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    CouponList:
+      type: object
+      description: Cursor-paginated list of Coupon objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Coupon'
         has_more:
           type: boolean
         next_cursor:

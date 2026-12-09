@@ -3,11 +3,12 @@ import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { mandates, plans, subscriptions } from '../../api/endpoints';
-import type { Subscription, SubscriptionLine } from '../../api/types';
+import type { Coupon, Subscription, SubscriptionLine } from '../../api/types';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { SelectField } from '../../components/Field';
 import { Callout, Money } from '../../components/Misc';
+import { couponOff } from '../../lib/coupons';
 import { formatDate, humanize } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
 import { useApiMutation } from '../../lib/useApiMutation';
@@ -50,7 +51,7 @@ export function Lines({ lines, currency, caption, total }: { lines: Subscription
 }
 
 /** Moves a subscription to another plan, now with the price difference, or from the next payment. */
-export function ChangePlan({ open, onClose, sub }: { open: boolean; onClose: () => void; sub: Subscription }) {
+export function ChangePlan({ open, onClose, sub, coupon }: { open: boolean; onClose: () => void; sub: Subscription; coupon?: Coupon }) {
   const name = useId();
   const [planId, setPlanId] = useState('');
   const [proration, setProration] = useState<Proration>('next_payment');
@@ -74,7 +75,7 @@ export function ChangePlan({ open, onClose, sub }: { open: boolean; onClose: () 
   });
 
   const p = preview.data;
-  const next = choice === 'none' ? (plan ? Math.max(0, plan.amount + sub.pending_amount) : undefined) : p?.next_payment_amount;
+  const next = choice === 'none' ? (plan ? Math.max(0, plan.amount - (coupon ? couponOff(coupon, plan.amount) : 0) + sub.pending_amount) : undefined) : p?.next_payment_amount;
   const when = sub.next_billing_at ? ` on ${formatDate(sub.next_billing_at)}` : '';
   const submit = (e: FormEvent) => {
     e.preventDefault();

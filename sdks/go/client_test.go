@@ -599,6 +599,60 @@ func TestSubscriptionProration(t *testing.T) {
 	}
 }
 
+func TestCoupons(t *testing.T) {
+	coupon := `{"id":"cpn_1","object":"coupon","code":"WELCOME10","name":"Welcome","percent_off":1000,"duration":"repeating","duration_periods":2,"times_redeemed":0,"active":true,"metadata":{},"livemode":false,"created_at":"2026-12-01T00:00:00Z"}`
+	f := newFake(t, fakeResponse{status: 201, body: coupon},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + coupon + `],"has_more":true,"next_cursor":"cpn_1"}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[{"id":"cpn_2","object":"coupon","name":"Big","amount_off":5000,"currency":"INR","duration":"forever","active":false}],"has_more":false}`},
+		fakeResponse{status: 200, body: `{"id":"cpn_2","object":"coupon","active":false}`},
+		fakeResponse{status: 201, body: `{"id":"sub_1","object":"subscription","coupon_id":"cpn_1","coupon_periods_left":2}`},
+		fakeResponse{status: 200, body: `{"id":"sub_1","object":"subscription"}`},
+		fakeResponse{status: 200, body: `{"id":"sub_1","object":"subscription","coupon_id":"cpn_2"}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	cp, err := c.Coupons.Create(ctx, &CouponCreateParams{Code: "welcome10", Name: "Welcome", PercentOff: 1000, Duration: CouponRepeating, DurationPeriods: 2})
+	if err != nil || *cp.PercentOff != 1000 || cp.AmountOff != nil || *cp.DurationPeriods != 2 {
+		t.Fatalf("%+v %v", cp, err)
+	}
+	all, err := c.Coupons.Iter(ctx, &CouponListParams{Active: Bool(true)}).All()
+	if err != nil || len(all) != 2 || *all[1].AmountOff != 5000 || all[1].Currency != "INR" {
+		t.Fatalf("%+v %v", all, err)
+	}
+	if _, err := c.Coupons.Update(ctx, "cpn_2", &CouponUpdateParams{Active: Bool(false)}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.Subscriptions.Create(ctx, &SubscriptionCreateParams{CustomerID: "cus_1", PlanID: "plan_1", MandateID: "mdt_1", Coupon: "WELCOME10"})
+	if err != nil || s.CouponID != "cpn_1" || *s.CouponPeriodsLeft != 2 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if s, err = c.Subscriptions.Update(ctx, "sub_1", &SubscriptionUpdateParams{RemoveCoupon: true}); err != nil || s.CouponID != "" || s.CouponPeriodsLeft != nil {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if _, err = c.Subscriptions.Update(ctx, "sub_1", &SubscriptionUpdateParams{Coupon: "cpn_2", Metadata: map[string]string{"k": "v"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Subscriptions.Update(ctx, "sub_1", &SubscriptionUpdateParams{Coupon: "cpn_2", RemoveCoupon: true}); err == nil {
+		t.Fatal("both Coupon and RemoveCoupon were sent")
+	}
+	r := f.reqs()
+	for i, want := range []struct{ method, path, query, body string }{
+		{"POST", "/v1/coupons", "", `{"code":"welcome10","name":"Welcome","percent_off":1000,"duration":"repeating","duration_periods":2}`},
+		{"GET", "/v1/coupons", "active=true", ""},
+		{"GET", "/v1/coupons", "active=true&starting_after=cpn_1", ""},
+		{"PATCH", "/v1/coupons/cpn_2", "", `{"active":false}`},
+		{"POST", "/v1/subscriptions", "", `{"customer_id":"cus_1","plan_id":"plan_1","mandate_id":"mdt_1","coupon":"WELCOME10"}`},
+		{"PATCH", "/v1/subscriptions/sub_1", "", `{"coupon":null}`},
+		{"PATCH", "/v1/subscriptions/sub_1", "", `{"metadata":{"k":"v"},"coupon":"cpn_2"}`},
+	} {
+		if len(r) <= i || r[i].Method != want.method || r[i].Path != want.path || r[i].Query != want.query || r[i].Body != want.body {
+			t.Fatalf("request %d: %+v, want %+v", i, r, want)
+		}
+	}
+	if len(r) != 7 {
+		t.Fatalf("%d requests", len(r))
+	}
+}
+
 func TestIteratorStopsOnError(t *testing.T) {
 	f := newFake(t, fakeResponse{status: 401, body: errBody("authentication_error", "authentication_failed")})
 	c, _ := testClient(f.URL)

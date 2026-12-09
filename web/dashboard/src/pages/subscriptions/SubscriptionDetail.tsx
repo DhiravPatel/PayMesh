@@ -1,15 +1,18 @@
 import { useState } from 'react';
+import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { subscriptions } from '../../api/endpoints';
+import { coupons, mandates, subscriptions } from '../../api/endpoints';
 import { useCursorList } from '../../api/pagination';
 import type { Subscription, SubscriptionCharge } from '../../api/types';
 import { StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
-import { ConfirmDialog } from '../../components/Dialog';
+import { ConfirmDialog, Dialog } from '../../components/Dialog';
+import { TextField } from '../../components/Field';
 import { Callout, CopyButton, DescriptionList, Money, Mono, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, ErrorState, Loading, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
+import { couponDuration, couponOff, couponValue, periodsLeft } from '../../lib/coupons';
 import { formatDateTime, humanize } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
@@ -33,6 +36,42 @@ const EFFECTS: Record<Action, string> = {
   cancel_later: 'The customer keeps the period they paid for. Nothing more is debited.',
 };
 
+/** Gives the subscription a coupon from its next payment. A mandate for a fixed amount cannot take one. */
+function ApplyCoupon({ open, onClose, sub }: { open: boolean; onClose: () => void; sub: Subscription }) {
+  const [code, setCode] = useState('');
+  const m = useQuery({ queryKey: ['mandates', 'detail', sub.mandate_id], queryFn: () => mandates.get(sub.mandate_id), enabled: open });
+  const fixed = m.data?.amount_rule === 'fixed';
+  const apply = useApiMutation({
+    fn: (c: string, key) => subscriptions.setCoupon(sub.id, c, key),
+    invalidate: [['subscriptions'], ['coupons']],
+    silentError: true,
+    successMessage: 'Coupon applied.',
+    onSuccess: () => {
+      setCode('');
+      onClose();
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (code.trim() && !fixed) apply.mutate(code.trim());
+  };
+  return (
+    <Dialog open={open} onClose={onClose} title="Apply coupon" busy={apply.isPending} error={apply.error}>
+      <form onSubmit={submit} className="form">
+        {fixed && <Callout tone="warning">Not possible: the mandate debits a fixed amount.</Callout>}
+        <TextField label="Coupon" hint="Its code or ID, e.g. WELCOME10." value={code} onChange={(e) => setCode(e.target.value)} maxLength={64} required autoFocus />
+        <p className="muted">The discount starts with the next payment. It counts as one use of the coupon.</p>
+        <div className="form-actions">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" loading={apply.isPending} disabled={!code.trim() || fixed}>
+            Apply coupon
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 const isEnded = (s: Subscription) => s.status === 'cancelled' || s.status === 'completed';
 
 // Shows the customer's approval, and the result of test debits, without a reload. Live debits take a day.
@@ -43,12 +82,15 @@ export default function SubscriptionDetail() {
   const [pending, setPending] = useState<Action | null>(null);
   const [pendingCharge, setPendingCharge] = useState<ChargeAction | null>(null);
   const [changing, setChanging] = useState(false);
+  const [coupon, setCoupon] = useState<'apply' | 'remove' | null>(null);
   const canManage = useCan('mandates:manage');
   const q = useQuery({
     queryKey: ['subscriptions', 'detail', id],
     queryFn: () => subscriptions.get(id),
     refetchInterval: (s) => refresh(s.state.data),
   });
+  const couponId = q.data?.coupon_id;
+  const cq = useQuery({ queryKey: ['coupons', 'detail', couponId], queryFn: () => coupons.get(couponId!), enabled: Boolean(couponId) });
   const charges = useCursorList<SubscriptionCharge>(['subscriptions', 'charges', id], (c) => subscriptions.charges(id, c), { enabled: q.isSuccess, refetchInterval: refresh(q.data) });
   const invalidate = [['subscriptions'], ['payments'], ['mandates']];
   const act = useApiMutation({
@@ -58,6 +100,7 @@ export default function SubscriptionDetail() {
     successMessage: (_, a) => DONE[a],
   });
   const bill = useApiMutation({ fn: (_: 'bill', key) => subscriptions.action(id, 'bill_now', {}, key), invalidate, successMessage: 'Debit sent.' });
+  const removeCoupon = useApiMutation({ fn: (_: 'remove', key) => subscriptions.setCoupon(id, null, key), invalidate, successMessage: 'Coupon removed.' });
   const keep = useApiMutation({ fn: (_: 'keep', key) => subscriptions.keep(id, key), invalidate, successMessage: 'The subscription continues.' });
   const actCharge = useApiMutation({
     fn: (a: ChargeAction, key) => subscriptions.chargeAction(id, a.charge.id, a.action, key),
@@ -72,6 +115,7 @@ export default function SubscriptionDetail() {
   const billing = s.status === 'active' || s.status === 'past_due';
   const ended = isEnded(s);
   const charge = pendingCharge?.charge;
+  const off = s.coupon_id && cq.data ? couponOff(cq.data, s.amount) : 0;
 
   return (
     <>
@@ -126,7 +170,7 @@ export default function SubscriptionDetail() {
             ['Periods billed', s.total_cycles ? `${s.cycles} of ${s.total_cycles}` : String(s.cycles)],
             s.current_period_start ? ['Current period', `${formatDateTime(s.current_period_start)} to ${formatDateTime(s.current_period_end)}`] : null,
             ended ? null : ['Next billing', formatDateTime(s.next_billing_at)],
-            !ended && s.pending_lines.length > 0 ? ['Next payment', <Money key="n" amount={Math.max(0, s.amount + s.pending_amount)} currency={s.currency} />] : null,
+            !ended && (s.pending_lines.length > 0 || off > 0) ? ['Next payment', <Money key="n" amount={Math.max(0, s.amount - off + s.pending_amount)} currency={s.currency} />] : null,
             s.cancelled_at ? ['Cancelled', formatDateTime(s.cancelled_at)] : null,
             s.cancelled_at && s.cancellation_reason ? ['Reason', humanize(s.cancellation_reason)] : null,
             ['Created', formatDateTime(s.created_at)],
@@ -142,6 +186,31 @@ export default function SubscriptionDetail() {
             <h3>{s.pending_amount < 0 ? 'Credit for the next payments' : 'Added to the next payment'}</h3>
             <Lines lines={s.pending_lines} currency={s.currency} caption="Waiting for the next payment" total={['Total', s.pending_amount]} />
           </>
+        )}
+      </Section>
+      <Section
+        title="Coupon"
+        id="subscription-coupon"
+        actions={
+          canManage &&
+          !ended &&
+          (s.coupon_id ? <Button onClick={() => setCoupon('remove')}>Remove coupon</Button> : <Button onClick={() => setCoupon('apply')}>Apply coupon</Button>)
+        }
+      >
+        {!s.coupon_id ? (
+          <p className="muted">No coupon. Payments are the full price of the plan.</p>
+        ) : cq.data ? (
+          <DescriptionList
+            items={[
+              ['Coupon', <span key="c">{cq.data.name}{cq.data.code && <> <Mono>{cq.data.code}</Mono></>}</span>],
+              ['Discount', `${couponValue(cq.data)} ${couponDuration(cq.data)}`],
+              ['Still reduces', periodsLeft(s.coupon_periods_left)],
+            ]}
+          />
+        ) : cq.isError ? (
+          <ErrorState error={cq.error} onRetry={() => void cq.refetch()} />
+        ) : (
+          <Loading label="Loading coupon…" />
         )}
       </Section>
       <Section title="Charges" id="subscription-charges">
@@ -208,7 +277,16 @@ export default function SubscriptionDetail() {
           <Pagination page={charges.page} hasPrev={charges.hasPrev} hasNext={charges.hasNext} onPrev={charges.prev} onNext={charges.next} isFetching={charges.isFetching} />
         </QueryState>
       </Section>
-      <ChangePlan open={changing} onClose={() => setChanging(false)} sub={s} />
+      <ChangePlan open={changing} onClose={() => setChanging(false)} sub={s} coupon={s.coupon_id ? cq.data : undefined} />
+      <ApplyCoupon open={coupon === 'apply'} onClose={() => setCoupon(null)} sub={s} />
+      <ConfirmDialog
+        open={coupon === 'remove'}
+        onClose={() => setCoupon(null)}
+        title="Remove coupon"
+        confirmLabel="Remove coupon"
+        onConfirm={() => removeCoupon.mutateAsync('remove')}
+        effect={<p>The next payments are the full price of the plan. Giving the coupon again counts as another use.</p>}
+      />
       <ConfirmDialog
         open={pending !== null}
         onClose={() => setPending(null)}

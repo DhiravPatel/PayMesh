@@ -11,6 +11,7 @@ import io.paymesh.service.DisputeService;
 import io.paymesh.service.EventService;
 import io.paymesh.service.InvoiceService;
 import io.paymesh.service.MandateService;
+import io.paymesh.service.CouponService;
 import io.paymesh.service.PlanService;
 import io.paymesh.service.SubscriptionService;
 import io.paymesh.service.PaymentLinkService;
@@ -56,6 +57,7 @@ public final class PayMeshClient {
   private final CustomerService customers;
   private final MandateService mandates;
   private final PlanService plans;
+  private final CouponService coupons;
   private final SubscriptionService subscriptions;
   private final InvoiceService invoices;
   private final DisputeService disputes;
@@ -93,6 +95,7 @@ public final class PayMeshClient {
     this.customers = new CustomerService(requestor);
     this.mandates = new MandateService(requestor);
     this.plans = new PlanService(requestor);
+    this.coupons = new CouponService(requestor);
     this.subscriptions = new SubscriptionService(requestor);
     this.invoices = new InvoiceService(requestor);
     this.disputes = new DisputeService(requestor);
@@ -124,6 +127,10 @@ public final class PayMeshClient {
 
   public PlanService plans() {
     return plans;
+  }
+
+  public CouponService coupons() {
+    return coupons;
   }
 
   public SubscriptionService subscriptions() {

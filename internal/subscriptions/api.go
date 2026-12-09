@@ -2,6 +2,7 @@ package subscriptions
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,6 +39,10 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/plans", s.listPlans)
 	httpx.Route(m, "GET /v1/plans/{id}", s.getPlan)
 	httpx.Route(m, "PATCH /v1/plans/{id}", s.updatePlan)
+	httpx.Route(m, "POST /v1/coupons", s.createCoupon)
+	httpx.Route(m, "GET /v1/coupons", s.listCoupons)
+	httpx.Route(m, "GET /v1/coupons/{id}", s.getCoupon)
+	httpx.Route(m, "PATCH /v1/coupons/{id}", s.updateCoupon)
 	httpx.Route(m, "POST /v1/subscriptions", s.create)
 	httpx.Route(m, "GET /v1/subscriptions", s.list)
 	httpx.Route(m, "GET /v1/subscriptions/{id}", s.get)
@@ -321,6 +326,8 @@ type createRequest struct {
 	TotalCycles    *int               `json:"total_cycles"`
 	NotifyCustomer bool               `json:"notify_customer"`
 	Metadata       map[string]string  `json:"metadata"`
+	// Coupon is the id or code of a coupon (coupons.go).
+	Coupon string `json:"coupon"`
 }
 
 func (q *createRequest) validate(now time.Time) error {
@@ -430,6 +437,11 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		x, err := lockSub(ctx, tx, sc, id)
 		if err != nil {
 			return err
+		}
+		if req.Coupon != "" {
+			if err := s.redeem(ctx, tx, x, m, req.Coupon); err != nil {
+				return err
+			}
 		}
 		if err := s.emit(ctx, tx, x, "subscription.created"); err != nil {
 			return err
@@ -623,6 +635,18 @@ func (s *Service) planChange(ctx context.Context, tx db.Tx, x *sub, m *payments.
 		if m.AmountRule == "fixed" {
 			return nil, nil, apierr.Invalid("proration", "the mandate debits a fixed amount: a change cannot be prorated")
 		}
+		if !x.billing() || x.CancelAtPeriodEnd || x.NextBillingAt == nil {
+			return nil, nil, apierr.Transition("subscription %s has no next payment to add the difference to", x.ID)
+		}
+		// Only time that was paid for can be credited, and only a period that is delivered charged.
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT coalesce(max(status),'') FROM subscription_charges WHERE subscription_id=$1 AND tenant_id=$2 AND cycle=$3`,
+			x.ID, x.TenantID, x.Cycles).Scan(&status); err != nil {
+			return nil, nil, err
+		}
+		if x.Cycles > 0 && status != ChargePaid {
+			return nil, nil, apierr.Transition("the running period of subscription %s is not paid yet: change the plan without proration", x.ID)
+		}
 		lines = x.proration(p.Name, p.Amount, s.now())
 	}
 	// The next payment, whose debit the mandate must allow.
@@ -642,6 +666,8 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 		Metadata    map[string]string `json:"metadata"`
 		// Only false: POST .../cancel plans a cancellation.
 		CancelAtPeriodEnd *bool `json:"cancel_at_period_end"`
+		// Coupon gives a coupon (its id or code); null takes the current one away.
+		Coupon json.RawMessage `json:"coupon"`
 	}
 	return s.change(w, r, &req, "updated", func(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate) error {
 		if x.ended() {
@@ -669,6 +695,10 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
+			if x.PeriodAmount == nil { // billed before 0036, or by a version that did not keep it
+				paid, name := x.Amount, x.PlanName
+				x.PeriodAmount, x.PeriodPlan = &paid, name
+			}
 			changed := x.Amount != p.Amount || len(lines) > 0
 			x.PlanID, x.PlanName, x.Amount = p.ID, p.Name, p.Amount
 			x.PendingAmount += sum(lines)
@@ -677,14 +707,30 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				x.PeriodAmount, x.PeriodPlan = &p.Amount, p.Name
 			}
 			if changed && x.billing() && x.NextBillingAt != nil {
-				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: max(0, p.Amount+x.PendingAmount), NewPrice: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
+				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: p.Amount, NewPrice: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
 					return err
 				}
+			}
+		}
+		switch strings.TrimSpace(string(req.Coupon)) {
+		case "":
+		case "null":
+			x.CouponID, x.CouponLeft, x.coupon = "", nil, nil
+		default:
+			var code string
+			if err := json.Unmarshal(req.Coupon, &code); err != nil || code == "" {
+				return apierr.Invalid("coupon", "coupon must be a coupon id or code, or null")
+			}
+			if err := s.redeem(ctx, tx, x, m, code); err != nil {
+				return err
 			}
 		}
 		if req.TotalCycles != nil {
 			if err := checkCycles(req.TotalCycles, x.Cycles); err != nil {
 				return err
+			}
+			if *req.TotalCycles <= x.Cycles && x.PendingAmount != 0 {
+				return apierr.Invalid("total_cycles", "%d is still to be settled with a next payment", x.PendingAmount)
 			}
 			x.TotalCycles = req.TotalCycles
 			x.schedule()

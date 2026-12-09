@@ -1767,3 +1767,22 @@ Migration 0036, `internal/subscriptions/prorate.go`.
   line.
 - **Invoices take the lines of the charge** (`invoices.Service.Items`). An invoice has no negative lines: a credit is
   shared out over the others in proportion, and the note states it.
+
+### 10.36 Coupons
+
+Migration 0037, `internal/subscriptions/coupons.go`.
+
+- **A discount is a line of the charge**, after the plan line, so payments, receipts and invoices show it; invoices
+  share it out over the other lines as they do credits. Proration lines are not discounted.
+- **A discount only lowers a debit**, so the mandate always allows it; the limit checks of plan changes ignore it, as
+  the coupon may end before the payment. A fixed-amount mandate cannot take one.
+- **Redemptions are counted under the coupon's row lock**, with a CHECK as the last guard, so a limited coupon cannot
+  be over-redeemed by requests arriving together. Giving a subscription another coupon redeems it again; nothing is
+  given back.
+- **The terms never change** once created (only name, active and metadata), because subscriptions were sold with them.
+- **A review of 10.34 and 10.35** found 11 defects. Fixed with tests: a payment paid by credit now settles the
+  subscription (it can be the last); a prorated change needs a paid running period and a next payment; a period billed
+  early is prorated as a whole; subscriptions from before 0036 get their period price (0037 and on the first change);
+  a day whose midnight a clock change skips starts at 01:00; analytics answers carry `counted_until` while local days
+  are still being counted. 0035 and 0036 hold their table's lock while validating: they were released, so this is
+  documented instead of changed.

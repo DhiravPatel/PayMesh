@@ -18,6 +18,7 @@ import io.paymesh.exception.PayMeshException;
 import io.paymesh.exception.PaymentException;
 import io.paymesh.exception.PermissionException;
 import io.paymesh.exception.RateLimitException;
+import io.paymesh.model.Coupon;
 import io.paymesh.model.Invoice;
 import io.paymesh.model.NextAction;
 import io.paymesh.model.NextActionType;
@@ -415,6 +416,55 @@ class PayMeshClientTest {
     assertEquals("GET /v1/subscriptions/sub_1/plan_change_preview", server.request(0).method + " " + server.request(0).path);
     assertEquals("plan_id=plan_2", server.request(0).rawQuery);
     assertEquals("{\"plan_id\":\"plan_2\",\"proration\":\"next_payment\"}", server.request(1).body);
+  }
+
+  @Test
+  void coupons() {
+    String coupon = "{\"id\":\"cpn_1\",\"object\":\"coupon\",\"code\":\"WELCOME10\",\"name\":\"Welcome\",\"percent_off\":1000,"
+        + "\"duration\":\"repeating\",\"duration_periods\":2,\"times_redeemed\":0,\"active\":true}";
+    server.json(201, coupon)
+        .json(200, "{\"object\":\"list\",\"data\":[" + coupon + "],\"has_more\":true,\"next_cursor\":\"cpn_1\"}")
+        .json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"cpn_2\",\"amount_off\":5000,\"currency\":\"INR\",\"duration\":\"forever\"}],"
+            + "\"has_more\":false,\"next_cursor\":null}")
+        .json(200, coupon)
+        .json(200, "{\"id\":\"sub_1\",\"object\":\"subscription\",\"coupon_id\":\"cpn_1\",\"coupon_periods_left\":2}")
+        .json(200, "{\"id\":\"sub_1\",\"object\":\"subscription\"}");
+    Map<String, Object> create = new LinkedHashMap<>();
+    create.put("code", "welcome10");
+    create.put("name", "Welcome");
+    create.put("percent_off", 1000);
+    create.put("duration", "once");
+    Coupon c = client.coupons().create(create);
+    assertEquals(1000, c.getPercentOff());
+    assertNull(c.getAmountOff());
+    assertEquals(2, c.getDurationPeriods());
+    Map<String, Object> filter = new LinkedHashMap<>();
+    filter.put("active", true);
+    List<String> ids = new ArrayList<>();
+    for (Coupon x : client.coupons().list(filter).autoPagingIterable()) {
+      ids.add(x.getId());
+    }
+    assertEquals(Arrays.asList("cpn_1", "cpn_2"), ids);
+    Map<String, Object> off = new LinkedHashMap<>();
+    off.put("active", false);
+    client.coupons().update("cpn_1", off);
+    Map<String, Object> give = new LinkedHashMap<>();
+    give.put("coupon", "WELCOME10");
+    Subscription s = client.subscriptions().update("sub_1", give);
+    assertEquals("cpn_1", s.getCouponId());
+    assertEquals(2, s.getCouponPeriodsLeft());
+    Map<String, Object> remove = new LinkedHashMap<>();
+    remove.put("coupon", null);
+    assertNull(client.subscriptions().update("sub_1", remove).getCouponId());
+
+    assertEquals("POST /v1/coupons", server.request(0).method + " " + server.request(0).path);
+    assertEquals("{\"code\":\"welcome10\",\"name\":\"Welcome\",\"percent_off\":1000,\"duration\":\"once\"}", server.request(0).body);
+    assertEquals("GET /v1/coupons", server.request(1).method + " " + server.request(1).path);
+    assertEquals("active=true&starting_after=cpn_1", server.request(2).rawQuery);
+    assertEquals("PATCH /v1/coupons/cpn_1", server.request(3).method + " " + server.request(3).path);
+    assertEquals("{\"active\":false}", server.request(3).body);
+    assertEquals("{\"coupon\":\"WELCOME10\"}", server.request(4).body);
+    assertEquals("{\"coupon\":null}", server.request(5).body);
   }
 
   @Test

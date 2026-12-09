@@ -18,6 +18,7 @@ const (
 	Refund       = "rfd_"
 	Mandate      = "mdt_"
 	Plan         = "plan_"
+	Coupon       = "cpn_"
 	Subscription = "sub_"
 	// SubscriptionCharge is one billing period of a subscription.
 	SubscriptionCharge = "sch_"

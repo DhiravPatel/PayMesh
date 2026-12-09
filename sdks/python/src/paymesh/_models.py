@@ -34,6 +34,7 @@ __all__ = [
     "PaymentLink",
     "Mandate",
     "Plan",
+    "Coupon",
     "Subscription",
     "SubscriptionLine",
     "SubscriptionCharge",
@@ -499,6 +500,32 @@ class Plan(PayMeshObject):
     created_at: str
 
 
+class Coupon(PayMeshObject):
+    """A discount on the plan's price of subscriptions. Its terms never change.
+
+    ``percent_off`` is in basis points (1000 is 10%); or ``amount_off`` in ``currency``. ``duration``
+    is ``once``, ``repeating`` (``duration_periods`` payments) or ``forever``.
+    """
+
+    OBJECT_NAME = "coupon"
+    id: str
+    object: str
+    code: Optional[str]
+    name: str
+    percent_off: Optional[int]
+    amount_off: Optional[int]
+    currency: Optional[str]
+    duration: str
+    duration_periods: Optional[int]
+    max_redemptions: Optional[int]
+    redeem_by: Optional[str]
+    times_redeemed: int
+    active: bool
+    metadata: PayMeshObject
+    livemode: bool
+    created_at: str
+
+
 class SubscriptionLine(PayMeshObject):
     """One part of a subscription payment. A credit is negative; ``period_end`` is exclusive."""
 
@@ -512,7 +539,8 @@ class Subscription(PayMeshObject):
     """A customer who is billed for a plan on a schedule.
 
     ``pending_amount`` is added to the next payment by prorated plan changes (negative: a credit,
-    which carries over); ``pending_lines`` say why.
+    which carries over); ``pending_lines`` say why. ``coupon_id`` reduces the next
+    ``coupon_periods_left`` payments (``None``: all).
     """
 
     OBJECT_NAME = "subscription"
@@ -542,6 +570,8 @@ class Subscription(PayMeshObject):
     checkout_url: Optional[str]
     pending_amount: int
     pending_lines: List[SubscriptionLine]
+    coupon_id: Optional[str]
+    coupon_periods_left: Optional[int]
     metadata: PayMeshObject
     livemode: bool
     created_at: str

@@ -68,6 +68,12 @@ func (s *Service) Subscription(ctx context.Context, id string) (*checkout.Subscr
 		if err != nil {
 			return err
 		}
+		if err := x.loadCoupon(ctx, tx); err != nil {
+			return err
+		}
+		if x.coupon != nil {
+			out.Discount = x.coupon.Name
+		}
 		if x.CancelAtPeriodEnd && !x.ended() {
 			out.EndsAt = x.NextBillingAt
 		}
@@ -82,7 +88,7 @@ func (s *Service) Subscription(ctx context.Context, id string) (*checkout.Subscr
 			c := s.show(x, list[i])
 			v := checkout.SubscriptionCharge{Date: *c.PeriodStart.Std(), Amount: c.Amount, Status: c.Status,
 				Uncertain: c.FailureCode == codeUncertain, RetryAt: c.NextAttemptAt.Std(), PayURL: c.PayURL}
-			if c.Status == ChargePaid {
+			if c.Status == ChargePaid && c.PaymentID != "" { // one that a credit paid has no payment
 				v.ReceiptURL = s.Engine.ReceiptURL(c.PaymentID)
 			}
 			out.Charges = append(out.Charges, v)

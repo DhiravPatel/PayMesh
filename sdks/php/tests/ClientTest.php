@@ -331,6 +331,40 @@ final class ClientTest extends TestCase
         self::assertSame('{"plan_id":"plan_2","proration":"next_payment"}', (string) $r[1]->getBody());
     }
 
+    public function testCoupons(): void
+    {
+        $client = $this->client();
+        $coupon = ['id' => 'cpn_1', 'object' => 'coupon', 'code' => 'WELCOME10', 'name' => 'Welcome', 'percent_off' => 1000, 'duration' => 'once', 'times_redeemed' => 0, 'active' => true];
+        $this->http->queueJson(201, $coupon);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [$coupon], 'has_more' => true, 'next_cursor' => 'cpn_1']);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [['id' => 'cpn_2', 'amount_off' => 5000, 'currency' => 'INR']], 'has_more' => false, 'next_cursor' => null]);
+        $this->http->queueJson(200, $coupon);
+        $this->http->queueJson(200, ['id' => 'sub_1', 'object' => 'subscription', 'coupon_id' => 'cpn_1', 'coupon_periods_left' => 1]);
+        $this->http->queueJson(200, ['id' => 'sub_1', 'object' => 'subscription']);
+
+        self::assertSame(1000, $client->coupons->create(['code' => 'welcome10', 'name' => 'Welcome', 'percent_off' => 1000, 'duration' => 'once'])->percent_off);
+        $ids = [];
+        foreach ($client->coupons->list(['active' => true])->autoPagingIterator() as $c) {
+            $ids[] = $c->id;
+        }
+        self::assertSame(['cpn_1', 'cpn_2'], $ids);
+        $client->coupons->update('cpn_1', ['active' => false]);
+        $s = $client->subscriptions->create(['customer_id' => 'cus_1', 'plan_id' => 'plan_1', 'mandate_id' => 'mdt_1', 'coupon' => 'WELCOME10']);
+        self::assertSame('cpn_1', $s->coupon_id);
+        self::assertSame(1, $s->coupon_periods_left);
+        $client->subscriptions->update('sub_1', ['coupon' => null]);
+
+        $r = $this->http->requests;
+        self::assertSame('POST /v1/coupons', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('{"code":"welcome10","name":"Welcome","percent_off":1000,"duration":"once"}', (string) $r[0]->getBody());
+        self::assertSame('GET /v1/coupons', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+        self::assertSame('active=true&starting_after=cpn_1', $r[2]->getUri()->getQuery());
+        self::assertSame('PATCH /v1/coupons/cpn_1', $r[3]->getMethod() . ' ' . $r[3]->getUri()->getPath());
+        self::assertSame('{"active":false}', (string) $r[3]->getBody());
+        self::assertSame('{"customer_id":"cus_1","plan_id":"plan_1","mandate_id":"mdt_1","coupon":"WELCOME10"}', (string) $r[4]->getBody());
+        self::assertSame('{"coupon":null}', (string) $r[5]->getBody());
+    }
+
     public function testPathsForSubresourcesAndAdmin(): void
     {
         $client = $this->client();

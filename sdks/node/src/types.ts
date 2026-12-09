@@ -646,6 +646,7 @@ export type PlanFrequency = Loose<"weekly" | "monthly" | "quarterly" | "half_yea
 export type SubscriptionStatus = Loose<"incomplete" | "active" | "past_due" | "unpaid" | "paused" | "cancelled" | "completed">;
 export type SubscriptionChargeStatus = Loose<"processing" | "retrying" | "paid" | "unpaid" | "void">;
 export type SubscriptionProration = "none" | "next_payment";
+export type CouponDuration = Loose<"once" | "repeating" | "forever">;
 
 /** What a subscription costs and how often it is billed. */
 export interface Plan {
@@ -657,6 +658,30 @@ export interface Plan {
   currency: string;
   frequency: PlanFrequency;
   trial_days: number;
+  active: boolean;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+/** A discount on the plan's price of subscriptions. Its terms never change. */
+export interface Coupon {
+  id: string;
+  object: "coupon";
+  /** What a customer types, in capitals. */
+  code?: string;
+  name: string;
+  /** Basis points: 1000 is 10%. Either this or `amount_off`. */
+  percent_off?: number;
+  /** Minor units of `currency`; never more than the price. */
+  amount_off?: number;
+  currency?: string;
+  /** `once`: the next payment; `repeating`: `duration_periods` payments; `forever`: all. */
+  duration: CouponDuration;
+  duration_periods?: number;
+  max_redemptions?: number;
+  redeem_by?: Timestamp;
+  times_redeemed: number;
   active: boolean;
   metadata: Metadata;
   livemode: boolean;
@@ -694,6 +719,10 @@ export interface Subscription {
   pending_amount: number;
   /** Why: they add up to `pending_amount`. */
   pending_lines: SubscriptionLine[];
+  /** The coupon that reduces the next payments. */
+  coupon_id?: string;
+  /** Payments the coupon still reduces; absent with `coupon_id`: all. */
+  coupon_periods_left?: number;
   metadata: Metadata;
   livemode: boolean;
   created_at: Timestamp;
@@ -773,6 +802,35 @@ export interface PlanListParams {
   active?: boolean;
 }
 
+/** Give `percent_off` (basis points), or `amount_off` with `currency`. */
+export interface CouponCreateParams {
+  code?: string;
+  name: string;
+  percent_off?: number;
+  amount_off?: number;
+  currency?: string;
+  duration: "once" | "repeating" | "forever";
+  /** Only with `duration: "repeating"`. */
+  duration_periods?: number;
+  max_redemptions?: number;
+  redeem_by?: Timestamp;
+  metadata?: Metadata;
+}
+
+/** The terms of a coupon never change; `active: false` stops new redemptions. */
+export interface CouponUpdateParams {
+  name?: string;
+  active?: boolean;
+  metadata?: Metadata;
+}
+
+export interface CouponListParams {
+  limit?: number;
+  starting_after?: string;
+  active?: boolean;
+  code?: string;
+}
+
 /** Give `method` to ask the customer for a new mandate, or `mandate_id`. */
 export interface SubscriptionCreateParams {
   customer_id: string;
@@ -786,6 +844,8 @@ export interface SubscriptionCreateParams {
   total_cycles?: number;
   notify_customer?: boolean;
   metadata?: Metadata;
+  /** Id or code of a coupon. */
+  coupon?: string;
 }
 
 /** A new plan applies from the next billing date. */
@@ -797,6 +857,8 @@ export interface SubscriptionUpdateParams {
   proration?: SubscriptionProration;
   total_cycles?: number;
   metadata?: Metadata;
+  /** Id or code of a coupon, which replaces the current one from the next payment; `null` takes it away. */
+  coupon?: string | null;
 }
 
 export interface SubscriptionListParams {

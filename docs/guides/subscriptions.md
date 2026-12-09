@@ -179,9 +179,40 @@ Idempotency-Key: ...
 - Without `proration`, or with `"none"`, the new price simply applies from the next payment.
 - Refused when the mandate debits a fixed amount. Nothing is prorated during a trial.
 
+## Coupons
+
+A coupon takes a percentage or a fixed amount off the plan's price, for the next payment (`once`), for a number of
+payments (`repeating`) or for all of them (`forever`):
+
+```http
+POST /v1/coupons
+Idempotency-Key: ...
+{ "code": "WELCOME10", "name": "Welcome", "percent_off": 1000, "duration": "repeating", "duration_periods": 3 }
+```
+
+`percent_off` is in basis points: 1000 is 10%. Or give `amount_off` with its `currency`, such as
+`"amount_off": 10000, "currency": "INR"`. The terms never change, because subscriptions were sold with them. In the dashboard,
+open **Subscriptions**, then **Coupons**.
+
+- **Give** a coupon with `"coupon"` in `POST /v1/subscriptions`, or later with `PATCH /v1/subscriptions/{id}`. Use its
+  id or its `code` (any case). A new coupon replaces the current one, from the next payment.
+- **Remove** it with `PATCH /v1/subscriptions/{id}` and `{"coupon": null}`.
+- The subscription shows `coupon_id` and `coupon_periods_left`, the payments it still reduces (absent: all). Both
+  disappear after the last one.
+- **On payments** the charge's `lines` have `Discount: Welcome` with a negative amount after the plan line. The
+  discount is never more than the price, and does not apply to [proration](#change-with-proration) lines. The
+  plan change preview includes it. The customer's page shows it.
+- **On invoices** there are no negative lines: the discount is shared out over the other lines, and the note says so.
+- **Limits:** `max_redemptions` is how many subscriptions can take it, `redeem_by` the last moment. Every time a
+  coupon is given counts; removing it gives nothing back. `PATCH /v1/coupons/{id}`
+  with `{"active": false}` stops new redemptions; subscriptions that have it keep it.
+- Refused when the mandate debits a fixed amount, for an `amount_off` in another currency, and when the
+  subscription has that coupon already.
+- A subscription that is never approved gives its coupon's use back.
+
 ## Not possible yet
 
-- Daily plans and coupons. [Invoices](invoices.md) are made per payment.
+- Daily plans. [Invoices](invoices.md) are made per payment.
 - Paying a credit back. It only pays later payments; nothing is refunded when the subscription ends.
 - Changing the frequency or the mandate: cancel, and create a new subscription with `start_at`.
 - Taking the first payment together with the approval. The providers do not document it well enough to do

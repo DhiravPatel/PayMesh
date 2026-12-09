@@ -307,6 +307,15 @@ No migration.
 - **Plan changes can be prorated** (`"proration": "next_payment"`). Without it nothing changes. Subscription charges
   gain `lines`, and a charge can be 0 when a credit pays it.
 
+## Changes with migration 0037
+
+- **Before upgrading from a version older than 0035 on a large database:** migrations 0035 and 0036 check a new
+  rule on every row of `analytics_rollups` and `subscription_charges` while those tables are locked. Upgrade in a
+  quiet period.
+- Subscriptions billed before 0036 get the price their running period is paid at, so a prorated change credits it.
+
+- **[Coupons](subscriptions.md#coupons)** for subscriptions. Nothing changes until you create one.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from ._base_client import NULL as _NULL
 from ._base_client import path_param as _p
 from ._models import (
     Alert,
@@ -25,6 +26,7 @@ from ._models import (
     Event,
     Invoice,
     Mandate,
+    Coupon,
     Plan,
     PlanChangePreview,
     Subscription,
@@ -83,6 +85,9 @@ if TYPE_CHECKING:
         MandateCreateParams,
         MandateExecutionCreateParams,
         MandateListParams,
+        CouponCreateParams,
+        CouponListParams,
+        CouponUpdateParams,
         PlanCreateParams,
         PlanListParams,
         PlanUpdateParams,
@@ -294,6 +299,22 @@ class AsyncPlans(AsyncResource):
         return await self._list("/v1/plans", params, Plan)
 
 
+class AsyncCoupons(AsyncResource):
+    async def create(self, **params: Unpack[CouponCreateParams]) -> Coupon:
+        """Give ``percent_off`` (basis points), or ``amount_off`` with ``currency``."""
+        return await self._request("POST", "/v1/coupons", params, Coupon)
+
+    async def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Coupon:
+        return await self._request("GET", "/v1/coupons/%s" % _p(id), params, Coupon)
+
+    async def update(self, id: str, **params: Unpack[CouponUpdateParams]) -> Coupon:
+        """Only the name, ``active`` and metadata; ``active=False`` stops new redemptions."""
+        return await self._request("PATCH", "/v1/coupons/%s" % _p(id), params, Coupon)
+
+    async def list(self, **params: Unpack[CouponListParams]) -> AsyncPage[Coupon]:
+        return await self._list("/v1/coupons", params, Coupon)
+
+
 class AsyncSubscriptions(AsyncResource):
     async def create(self, **params: Unpack[SubscriptionCreateParams]) -> Subscription:
         """Give ``method`` to ask the customer for a new mandate, or ``mandate_id``."""
@@ -306,9 +327,13 @@ class AsyncSubscriptions(AsyncResource):
         """A new plan applies from the next billing date.
 
         With ``proration="next_payment"``, the price difference for the rest of the period is
-        added to the next payment (a credit when the plan is cheaper).
+        added to the next payment (a credit when the plan is cheaper). ``coupon`` (id or code)
+        replaces the coupon from the next payment; ``coupon=None`` takes it away.
         """
-        return await self._request("PATCH", "/v1/subscriptions/%s" % _p(id), params, Subscription)
+        body: Any = dict(params)
+        if "coupon" in body and body["coupon"] is None:
+            body["coupon"] = _NULL
+        return await self._request("PATCH", "/v1/subscriptions/%s" % _p(id), body, Subscription)
 
     async def preview_plan_change(
         self, id: str, **params: Unpack[PlanChangePreviewParams]

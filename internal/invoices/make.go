@@ -357,7 +357,7 @@ func (f *facts) itemsNote() string {
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("The amounts include a credit of %s %s for unused time, shared out over the lines.", f.p.Currency, amount)
+	return fmt.Sprintf("The amounts are after discounts and credits of %s %s, shared out over the lines.", f.p.Currency, amount)
 }
 
 // goods: one of the lines is not a service (SAC codes start with 99).

@@ -733,6 +733,27 @@ type Plan struct {
 	CreatedAt   time.Time         `json:"created_at"`
 }
 
+// Coupon: a discount on the plan's price of subscriptions. PercentOff (basis points) or AmountOff
+// in Currency, for Duration once, repeating (DurationPeriods payments) or forever.
+type Coupon struct {
+	ID              string            `json:"id"`
+	Object          string            `json:"object"`
+	Code            string            `json:"code,omitempty"`
+	Name            string            `json:"name"`
+	PercentOff      *int              `json:"percent_off,omitempty"`
+	AmountOff       *int64            `json:"amount_off,omitempty"`
+	Currency        string            `json:"currency,omitempty"`
+	Duration        string            `json:"duration"`
+	DurationPeriods *int              `json:"duration_periods,omitempty"`
+	MaxRedemptions  *int              `json:"max_redemptions,omitempty"`
+	RedeemBy        *time.Time        `json:"redeem_by,omitempty"`
+	TimesRedeemed   int               `json:"times_redeemed"`
+	Active          bool              `json:"active"`
+	Metadata        map[string]string `json:"metadata"`
+	Livemode        bool              `json:"livemode"`
+	CreatedAt       time.Time         `json:"created_at"`
+}
+
 // Subscription: a customer who is billed for a plan on a schedule.
 type Subscription struct {
 	ID                 string            `json:"id"`
@@ -766,6 +787,9 @@ type Subscription struct {
 	// PendingAmount is added to the next payment (a credit when negative); PendingLines say why.
 	PendingAmount int64              `json:"pending_amount"`
 	PendingLines  []SubscriptionLine `json:"pending_lines"`
+	// CouponID reduces the next payments: CouponPeriodsLeft of them, or all when it is nil.
+	CouponID          string `json:"coupon_id,omitempty"`
+	CouponPeriodsLeft *int   `json:"coupon_periods_left,omitempty"`
 }
 
 // SubscriptionCharge: one billed period of a subscription. Amount 0: a credit paid it (paid, no

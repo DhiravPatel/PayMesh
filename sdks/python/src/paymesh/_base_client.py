@@ -58,6 +58,16 @@ def _wire_key(key: str) -> str:
     return key
 
 
+class _Null:
+    """Sent as JSON ``null``, for a field the request clears (``None`` values are left out)."""
+
+    def __repr__(self) -> str:
+        return "NULL"
+
+
+NULL: Any = _Null()
+
+
 def format_timestamp(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
@@ -66,6 +76,8 @@ def format_timestamp(value: datetime) -> str:
 
 
 def _json_default(value: Any) -> Any:
+    if value is NULL:
+        return None
     if isinstance(value, datetime):
         return format_timestamp(value)
     if isinstance(value, date):

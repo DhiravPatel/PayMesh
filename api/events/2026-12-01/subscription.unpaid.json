@@ -245,6 +245,16 @@
             "$ref": "#/$defs/SubscriptionLine"
           }
         },
+        "coupon_id": {
+          "type": "string",
+          "pattern": "^cpn_[0-9A-Za-z]+$",
+          "description": "The coupon that reduces the next payments. Absent: none."
+        },
+        "coupon_periods_left": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Payments the coupon still reduces. Absent with `coupon_id`: all of them."
+        },
         "metadata": {
           "$ref": "#/$defs/Metadata"
         },

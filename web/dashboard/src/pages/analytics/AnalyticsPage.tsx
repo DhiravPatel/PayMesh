@@ -8,7 +8,7 @@ import { LineChart } from '../../components/LineChart';
 import { Callout, Money, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
-import { formatCount, formatMs, formatPercent, formatRateWithCi, humanize } from '../../lib/format';
+import { formatCount, formatMs, formatPercent, formatRateWithCi, humanize, formatDateTime } from '../../lib/format';
 import { useConnections, useDays, useTenant } from '../../lib/queries';
 
 const METRICS = [
@@ -83,6 +83,12 @@ export default function AnalyticsPage() {
           ]}
         />
       </div>
+      {(summary.data?.counted_until ?? series.data?.counted_until) && (
+        <Callout tone="warning">
+          PayMesh is still counting earlier payments into days in your time zone, after an update. Figures after{' '}
+          {formatDateTime(summary.data?.counted_until ?? series.data?.counted_until)} are not complete yet.
+        </Callout>
+      )}
 
       <Section title="Provider comparison" id="an-compare">
         <Callout tone="info">

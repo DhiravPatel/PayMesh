@@ -144,6 +144,10 @@ type sub struct {
 	// PeriodAmount and PeriodPlan are what the running period is paid at (nil: x.Amount, x.PlanName).
 	PeriodAmount *int64
 	PeriodPlan   string
+	// CouponID reduces the next payments; CouponLeft is how many (nil: all). See coupons.go.
+	CouponID   string
+	CouponLeft *int
+	coupon     *Coupon // loaded on demand
 
 	hold *time.Time // the billing job does not look at it earlier (not stored)
 }
@@ -158,7 +162,8 @@ func (x *sub) billing() bool { return x.Status == StatusActive || x.Status == St
 const subCols = `s.id, s.tenant_id, s.environment, s.customer_id, s.plan_id, s.mandate_id, s.owns_mandate, s.bank_cycles, s.status, s.amount, s.currency,
 	s.frequency, s.timezone, s.start_at, s.trial_days, s.anchor_at, s.next_period, s.next_billing_at, s.current_period_start, s.current_period_end,
 	s.total_cycles, s.cycles, s.cancel_at_period_end, s.cancelled_at, coalesce(s.cancellation_reason,''), coalesce(s.pause_reason,''),
-	s.notify_customer, s.emailed_at, s.next_run_at, s.metadata, s.version, s.created_at, s.updated_at, p.name, s.pending_amount, s.pending_lines, s.period_amount, coalesce(s.period_plan,'')`
+	s.notify_customer, s.emailed_at, s.next_run_at, s.metadata, s.version, s.created_at, s.updated_at, p.name, s.pending_amount, s.pending_lines, s.period_amount, coalesce(s.period_plan,''),
+	coalesce(s.coupon_id,''), s.coupon_periods_left`
 
 const subFrom = ` FROM subscriptions s JOIN plans p ON p.id = s.plan_id AND p.tenant_id = s.tenant_id `
 
@@ -168,7 +173,7 @@ func scanSub(row pgx.Row) (*sub, error) {
 	if err := row.Scan(&x.ID, &x.TenantID, &x.Environment, &x.CustomerID, &x.PlanID, &x.MandateID, &x.OwnsMandate, &x.BankCycles, &x.Status, &x.Amount, &x.Currency,
 		&x.Frequency, &x.Timezone, &x.StartAt, &x.TrialDays, &x.AnchorAt, &x.NextPeriod, &x.NextBillingAt, &x.PeriodStart, &x.PeriodEnd,
 		&x.TotalCycles, &x.Cycles, &x.CancelAtPeriodEnd, &x.CancelledAt, &x.CancelReason, &x.PauseReason,
-		&x.Notify, &x.EmailedAt, &x.NextRunAt, &meta, &x.Version, &x.CreatedAt, &x.UpdatedAt, &x.PlanName, &x.PendingAmount, &pending, &x.PeriodAmount, &x.PeriodPlan); err != nil {
+		&x.Notify, &x.EmailedAt, &x.NextRunAt, &meta, &x.Version, &x.CreatedAt, &x.UpdatedAt, &x.PlanName, &x.PendingAmount, &pending, &x.PeriodAmount, &x.PeriodPlan, &x.CouponID, &x.CouponLeft); err != nil {
 		return nil, db.NotFound(err)
 	}
 	if err := json.Unmarshal(pending, &x.PendingLines); err != nil {
@@ -220,10 +225,11 @@ func (s *Service) save(ctx context.Context, tx db.Tx, x *sub) error {
 	tag, err := tx.Exec(ctx, `UPDATE subscriptions SET plan_id=$3, status=$4, amount=$5, anchor_at=$6, next_period=$7, next_billing_at=$8,
 		current_period_start=$9, current_period_end=$10, cycles=$11, cancel_at_period_end=$12, cancelled_at=$13, cancellation_reason=NULLIF($14,''),
 		pause_reason=NULLIF($15,''), emailed_at=$16, next_run_at=$17, metadata=$18, version=$19, total_cycles=$20, pending_amount=$21, pending_lines=$22, period_amount=$23,
-		period_plan=NULLIF($24,'')
+		period_plan=NULLIF($24,''), coupon_id=NULLIF($25,''), coupon_periods_left=$26
 		WHERE id=$1 AND tenant_id=$2`, x.ID, x.TenantID, x.PlanID, x.Status, x.Amount, x.AnchorAt, x.NextPeriod, x.NextBillingAt, x.PeriodStart,
 		x.PeriodEnd, x.Cycles, x.CancelAtPeriodEnd, x.CancelledAt, x.CancelReason, x.PauseReason, x.EmailedAt, x.NextRunAt,
-		mustJSON(x.Metadata), x.Version, x.TotalCycles, x.PendingAmount, mustJSON(nonNilLines(x.PendingLines)), x.PeriodAmount, x.PeriodPlan)
+		mustJSON(x.Metadata), x.Version, x.TotalCycles, x.PendingAmount, mustJSON(nonNilLines(x.PendingLines)), x.PeriodAmount, x.PeriodPlan,
+		x.CouponID, x.CouponLeft)
 	if err == nil && tag.RowsAffected() != 1 {
 		err = errors.New("subscription row not found")
 	}
@@ -286,11 +292,14 @@ type Object struct {
 	ManageURL          string            `json:"manage_url,omitempty"`   // the customer's page
 	Metadata           map[string]string `json:"metadata"`
 	// PendingAmount is added to the next payment (a credit when negative); PendingLines say why.
-	PendingAmount int64      `json:"pending_amount"`
-	PendingLines  []Line     `json:"pending_lines"`
-	Livemode      bool       `json:"livemode"`
-	CreatedAt     stamp.Time `json:"created_at"`
-	UpdatedAt     stamp.Time `json:"updated_at"`
+	PendingAmount int64  `json:"pending_amount"`
+	PendingLines  []Line `json:"pending_lines"`
+	// CouponID reduces the next payments: CouponPeriodsLeft of them, or all when it is absent.
+	CouponID          string     `json:"coupon_id,omitempty"`
+	CouponPeriodsLeft *int       `json:"coupon_periods_left,omitempty"`
+	Livemode          bool       `json:"livemode"`
+	CreatedAt         stamp.Time `json:"created_at"`
+	UpdatedAt         stamp.Time `json:"updated_at"`
 }
 
 func nonNilLines(l []Line) []Line {
@@ -306,7 +315,7 @@ func (x *sub) object(checkoutURL string) Object {
 		TrialDays: x.TrialDays, CurrentPeriodStart: stamp.Ptr(x.PeriodStart), CurrentPeriodEnd: stamp.Ptr(x.PeriodEnd),
 		TotalCycles: x.TotalCycles, Cycles: x.Cycles, CancelAtPeriodEnd: x.CancelAtPeriodEnd, CancelledAt: stamp.Ptr(x.CancelledAt),
 		CancellationReason: x.CancelReason, PauseReason: x.PauseReason, NotifyCustomer: x.Notify, CheckoutURL: checkoutURL,
-		Metadata: x.Metadata, PendingAmount: x.PendingAmount, PendingLines: nonNilLines(x.PendingLines), Livemode: x.Environment == "live",
+		Metadata: x.Metadata, PendingAmount: x.PendingAmount, PendingLines: nonNilLines(x.PendingLines), CouponID: x.CouponID, CouponPeriodsLeft: x.CouponLeft, Livemode: x.Environment == "live",
 		CreatedAt: stamp.At(x.CreatedAt), UpdatedAt: stamp.At(x.UpdatedAt)}
 	if x.billing() && !x.CancelAtPeriodEnd {
 		o.NextBillingAt = stamp.Ptr(x.NextBillingAt)

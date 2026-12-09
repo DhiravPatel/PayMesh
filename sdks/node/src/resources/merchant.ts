@@ -12,6 +12,10 @@ import type {
   DisputeEvidenceParams,
   DisputeListParams,
   CreditNoteCreateParams,
+  Coupon,
+  CouponCreateParams,
+  CouponListParams,
+  CouponUpdateParams,
   Event,
   EventListParams,
   ExpandParams,
@@ -203,6 +207,26 @@ export class Plans extends APIResource {
 
   list(params?: PlanListParams, options?: RequestOptions): PagePromise<Plan> {
     return this._list<Plan>("/v1/plans", params, options);
+  }
+}
+
+/** `/v1/coupons`: discounts on subscriptions. */
+export class Coupons extends APIResource {
+  create(params: CouponCreateParams, options?: RequestOptions): Promise<WithResponse<Coupon>> {
+    return this._post<Coupon>("/v1/coupons", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<Coupon>> {
+    return this._get<Coupon>(`/v1/coupons/${seg(id)}`, undefined, options);
+  }
+
+  /** Only the name, `active` and metadata; `active: false` stops new redemptions. */
+  update(id: string, params: CouponUpdateParams, options?: RequestOptions): Promise<WithResponse<Coupon>> {
+    return this._send<Coupon>("PATCH", `/v1/coupons/${seg(id)}`, params, options);
+  }
+
+  list(params?: CouponListParams, options?: RequestOptions): PagePromise<Coupon> {
+    return this._list<Coupon>("/v1/coupons", params, options);
   }
 }
 

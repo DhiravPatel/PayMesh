@@ -35,6 +35,7 @@ const MandateDetail = lazy(() => import('./pages/mandates/MandateDetail'));
 const SubscriptionsList = lazy(() => import('./pages/subscriptions/SubscriptionsList'));
 const SubscriptionDetail = lazy(() => import('./pages/subscriptions/SubscriptionDetail'));
 const PlansList = lazy(() => import('./pages/subscriptions/PlansList'));
+const CouponsList = lazy(() => import('./pages/subscriptions/CouponsList'));
 const ConnectionsList = lazy(() => import('./pages/providers/ConnectionsList'));
 const AddConnectionWizard = lazy(() => import('./pages/providers/AddConnectionWizard'));
 const ConnectionDetail = lazy(() => import('./pages/providers/ConnectionDetail'));
@@ -152,6 +153,7 @@ export function AppRoutes() {
           <Route path="customers/:id" element={<CustomerDetail />} />
           <Route path="subscriptions" element={<SubscriptionsList />} />
           <Route path="subscriptions/plans" element={<PlansList />} />
+          <Route path="subscriptions/coupons" element={<CouponsList />} />
           <Route path="subscriptions/:id" element={<SubscriptionDetail />} />
           <Route path="mandates" element={<MandatesList />} />
           <Route path="mandates/:id" element={<MandateDetail />} />

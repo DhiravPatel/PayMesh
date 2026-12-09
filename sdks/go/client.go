@@ -37,6 +37,7 @@ type Client struct {
 	PaymentLinks  *PaymentLinksService
 	Mandates      *MandatesService
 	Plans         *PlansService
+	Coupons       *CouponsService
 	Subscriptions *SubscriptionsService
 	Invoices      *InvoicesService
 	Disputes      *DisputesService
@@ -81,6 +82,7 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 	c.PaymentLinks = &PaymentLinksService{c}
 	c.Mandates = &MandatesService{c}
 	c.Plans = &PlansService{c}
+	c.Coupons = &CouponsService{c}
 	c.Subscriptions = &SubscriptionsService{c}
 	c.Invoices = &InvoicesService{c}
 	c.Disputes = &DisputesService{c}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/payments"
 )
 
@@ -91,5 +92,71 @@ func TestShare(t *testing.T) {
 		if got := share(49900, start, end, c.now); got != c.want {
 			t.Errorf("share at %v = %d, want %d", c.now, got, c.want)
 		}
+	}
+}
+
+// Found by the review of proration, December 2026.
+
+// A credit that pays the last payment ends the subscription.
+func TestCreditPaysLastPayment(t *testing.T) {
+	h := newHarness(t)
+	id := h.subscribe(`,"max_amount":100000,"total_cycles":2`)
+	h.run()
+	cheap := h.newPlan(1000, "monthly")
+	h.goTo("2027-01-12T10:00:00+05:30")
+	h.call(200, "PATCH", "/v1/subscriptions/"+id, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, cheap))
+	h.goTo("2027-02-11T10:00:00+05:30")
+	h.run()
+	if o := h.get(id); o["status"] != StatusCompleted || h.p.revoked != 1 {
+		t.Fatalf("status %v, revoked %d", o["status"], h.p.revoked)
+	}
+}
+
+// A subscription billed before the period's price was kept: the credit is still at the price paid.
+func TestPeriodPriceOfOlderSubscriptions(t *testing.T) {
+	h := newHarness(t)
+	id := h.subscribe(`,"max_amount":200000`)
+	h.run()
+	h.system(`UPDATE subscriptions SET period_amount=NULL, period_plan=NULL WHERE id=$1`, id)
+	cheap, dearer := h.newPlan(1000, "monthly"), h.newPlan(80000, "monthly")
+	h.goTo("2027-01-27T10:00:00+05:30")
+	h.call(200, "PATCH", "/v1/subscriptions/"+id, fmt.Sprintf(`{"plan_id":%q}`, cheap))
+	if o := h.call(200, "PATCH", "/v1/subscriptions/"+id, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, dearer)); o["pending_amount"] != 14565.0 {
+		t.Fatalf("%v", o)
+	}
+}
+
+// Nothing is prorated without a next payment, or for a period that was not paid; and a pending
+// difference keeps the next payment.
+func TestProrationRefused(t *testing.T) {
+	h := newHarness(t)
+	id := h.subscribe(`,"max_amount":200000`)
+	h.run()
+	dearer := h.newPlan(80000, "monthly")
+	path := "/v1/subscriptions/" + id
+	h.goTo("2027-01-12T10:00:00+05:30")
+	h.call(200, "POST", path+"/cancel", `{"at_period_end":true}`)
+	h.call(409, "PATCH", path, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, dearer))
+	h.call(200, "PATCH", path, `{"cancel_at_period_end":false}`)
+	h.call(200, "PATCH", path, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, dearer))
+	h.call(400, "PATCH", path, `{"total_cycles":1}`)
+
+	h.p.result = declined(sdk.FailExpiredCard)
+	id2 := h.subscribe(`,"max_amount":200000`)
+	h.run()
+	h.status(id2, StatusUnpaid)
+	h.call(409, "PATCH", "/v1/subscriptions/"+id2, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, dearer))
+}
+
+// A UPI period billed a day early is prorated as a whole.
+func TestProrationOfPeriodBilledEarly(t *testing.T) {
+	h := newHarness(t)
+	h.now.Store(at("2027-01-30T10:00:00+05:30").UnixNano())
+	id := h.subscribe(`,"max_amount":200000`)
+	h.run()
+	dearer := h.newPlan(80000, "monthly")
+	h.goTo("2027-02-27T10:00:00+05:30")
+	if o := h.call(200, "PATCH", "/v1/subscriptions/"+id, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, dearer)); o["pending_amount"] != 30100.0 {
+		t.Fatalf("%v", o)
 	}
 }

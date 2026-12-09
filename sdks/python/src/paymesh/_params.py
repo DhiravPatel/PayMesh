@@ -278,6 +278,35 @@ class PlanListParams(ListParams, total=False):
     active: bool
 
 
+class _CouponCreateRequired(TypedDict):
+    name: str
+    #: ``"once"``, ``"repeating"`` (with ``duration_periods``) or ``"forever"``.
+    duration: str
+
+
+class CouponCreateParams(_CouponCreateRequired, RequestOptions, total=False):
+    code: str
+    #: Basis points: 1000 is 10%. Or ``amount_off`` with ``currency``.
+    percent_off: int
+    amount_off: int
+    currency: str
+    duration_periods: int
+    max_redemptions: int
+    redeem_by: Timestamp
+    metadata: Mapping[str, str]
+
+
+class CouponUpdateParams(RequestOptions, total=False):
+    name: str
+    active: bool
+    metadata: Mapping[str, str]
+
+
+class CouponListParams(ListParams, total=False):
+    active: bool
+    code: str
+
+
 class _SubscriptionCreateRequired(TypedDict):
     customer_id: str
     plan_id: str
@@ -293,6 +322,8 @@ class SubscriptionCreateParams(_SubscriptionCreateRequired, RequestOptions, tota
     total_cycles: int
     notify_customer: bool
     metadata: Mapping[str, str]
+    #: Id or code of a coupon.
+    coupon: str
 
 
 class SubscriptionUpdateParams(RequestOptions, total=False):
@@ -302,6 +333,8 @@ class SubscriptionUpdateParams(RequestOptions, total=False):
     proration: str
     total_cycles: int
     metadata: Mapping[str, str]
+    #: Id or code of a coupon; ``None`` takes the current one away.
+    coupon: Optional[str]
 
 
 class _PlanChangePreviewRequired(TypedDict):

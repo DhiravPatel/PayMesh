@@ -13,7 +13,7 @@ import { formatMoney } from '../../lib/money';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
 
-const EMPTY = { customer: '', plan: '', method: '', cycles: '' };
+const EMPTY = { customer: '', plan: '', method: '', cycles: '', coupon: '' };
 
 /** Subscribes a customer, who approves the payments with the link on the subscription's page. */
 export function CreateSubscription({ open, onClose, customerId }: { open: boolean; onClose: () => void; customerId?: string }) {
@@ -54,6 +54,7 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
       plan_id: plan.id,
       method: choice.method,
       ...(cycles ? { total_cycles: cycles } : {}),
+      ...(f.coupon.trim() ? { coupon: f.coupon.trim() } : {}),
       ...(notify ? { notify_customer: true } : {}),
     });
   };
@@ -77,6 +78,7 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
           />
           <SelectField label="Method" value={method} onChange={set('method')} options={methods.map(([value, m]) => ({ value, label: m.label }))} />
           <TextField label="Number of payments (optional)" hint="Leave empty to bill until you cancel." inputMode="numeric" value={f.cycles} onChange={set('cycles')} error={cyclesError} />
+          <TextField label="Coupon (optional)" hint="Its code or ID, e.g. WELCOME10." value={f.coupon} onChange={set('coupon')} maxLength={64} />
           {environment === 'live' && (
             <CheckboxField
               label="E-mail the customer"

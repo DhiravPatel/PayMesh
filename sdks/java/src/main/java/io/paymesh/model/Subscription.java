@@ -31,6 +31,8 @@ public class Subscription extends ApiResource {
   private String manageUrl;
   private Long pendingAmount;
   private List<SubscriptionLine> pendingLines;
+  private String couponId;
+  private Integer couponPeriodsLeft;
   private Map<String, String> metadata;
   private boolean livemode;
   private String createdAt;
@@ -141,6 +143,16 @@ public class Subscription extends ApiResource {
   /** Why: they add up to the pending amount. */
   public List<SubscriptionLine> getPendingLines() {
     return pendingLines;
+  }
+
+  /** The coupon that reduces the next payments, or null. */
+  public String getCouponId() {
+    return couponId;
+  }
+
+  /** Payments the coupon still reduces; null with a coupon: all of them. */
+  public Integer getCouponPeriodsLeft() {
+    return couponPeriodsLeft;
   }
 
   public Map<String, String> getMetadata() {

@@ -396,7 +396,7 @@ func TestItemizedCharge(t *testing.T) {
 	inv, err := h.svc.Make(h.ctx, h.s, p.ID, nil, false, "system")
 	h.must(err)
 	if len(inv.Lines) != 2 || inv.Lines[0].Amount != 63729 || inv.Lines[1].Amount != 30836 || inv.Lines[0].Description != "Gold (11 Feb – 11 Mar 2027)" ||
-		!strings.Contains(inv.Note, "credit of INR 241.45") {
+		!strings.Contains(inv.Note, "credits of INR 241.45") {
 		t.Fatalf("%+v %q", inv.Lines, inv.Note)
 	}
 	// Parts that do not add up to the payment are not used.

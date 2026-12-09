@@ -673,6 +673,26 @@ export interface Plan {
   created_at: Timestamp;
 }
 
+/** A discount on the plan's price of subscriptions. Its terms never change. */
+export interface Coupon {
+  id: Id;
+  object: 'coupon';
+  /** What a customer types, in capitals. */
+  code?: string;
+  name: string;
+  /** Basis points: 1000 is 10%. Or `amount_off` in `currency`. */
+  percent_off?: number;
+  amount_off?: number;
+  currency?: string;
+  duration: Open<'once' | 'repeating' | 'forever'>;
+  duration_periods?: number;
+  max_redemptions?: number;
+  redeem_by?: Timestamp;
+  times_redeemed: number;
+  active: boolean;
+  created_at: Timestamp;
+}
+
 export interface Subscription {
   id: Id;
   object: 'subscription';
@@ -701,6 +721,9 @@ export interface Subscription {
   /** Added to the next payment by prorated plan changes. Negative: a credit, which carries over. */
   pending_amount: number;
   pending_lines: SubscriptionLine[];
+  /** The coupon that reduces the next payments: `coupon_periods_left` of them, or all when absent. */
+  coupon_id?: Id;
+  coupon_periods_left?: number;
   livemode: boolean;
   created_at: Timestamp;
 }
@@ -1380,6 +1403,8 @@ export interface AnalyticsSummary {
   from: Timestamp;
   to: Timestamp;
   rows: AnalyticsSummaryRow[];
+  /** Set while days are still being counted after an upgrade: later days are not complete. */
+  counted_until?: Timestamp;
 }
 
 export interface TimeseriesPoint {
@@ -1392,6 +1417,7 @@ export interface Timeseries {
   metric: string;
   interval: string;
   points: TimeseriesPoint[];
+  counted_until?: Timestamp;
 }
 
 export interface Overview {

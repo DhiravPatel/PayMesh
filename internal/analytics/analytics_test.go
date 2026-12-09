@@ -282,12 +282,22 @@ func TestLocalDays(t *testing.T) {
 	e.attempt("succeeded", "", 10000, 100, day.Add(-time.Minute)) // 4 December in India, 5 December in UTC
 	e.attempt("succeeded", "", 20000, 100, day.Add(time.Minute))
 	e.attempt("failed", "declined", 30000, 100, day.Add(23*time.Hour+59*time.Minute))
+	// Before the second pass catches up, the answer says so.
+	e.exec(`INSERT INTO analytics_cursor (name, last_event_created_at, last_event_id) VALUES ('rollup:attempts', now(), 'x')`)
+	if ts, err := e.s.Timeseries(e.ctx, e.sc, TimeseriesParams{Metric: "amount", Interval: "day", From: day.AddDate(0, 0, -1), To: day.AddDate(0, 0, 1)}); err != nil ||
+		ts.CountedUntil == nil {
+		t.Fatalf("%+v %v", ts, err)
+	}
+	e.exec(`DELETE FROM analytics_cursor`)
 	if _, err := e.s.Rollup(e.ctx); err != nil {
 		t.Fatal(err)
 	}
 	ts, err := e.s.Timeseries(e.ctx, e.sc, TimeseriesParams{Metric: "amount", Interval: "day", From: day.AddDate(0, 0, -1), To: day.AddDate(0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if ts.CountedUntil != nil {
+		t.Fatalf("counted: %v", ts.CountedUntil)
 	}
 	if ts.Timezone != "Asia/Kolkata" || len(ts.Points) != 2 || !ts.Points[1].T.Equal(day) || ts.Points[0].Value != 10000 || ts.Points[1].Value != 20000 {
 		t.Fatalf("%+v", ts)
@@ -309,5 +319,20 @@ func TestLocalDays(t *testing.T) {
 	if ts, err = e.s.Timeseries(e.ctx, e.sc, TimeseriesParams{Metric: "amount", Interval: "day", From: utc.AddDate(0, 0, -1), To: utc.AddDate(0, 0, 1)}); err != nil ||
 		len(ts.Points) != 2 || ts.Points[0].Value != 10000 || ts.Points[1].Value != 20000 || !ts.Points[1].T.Equal(utc) {
 		t.Fatalf("after the change %+v %v", ts, err)
+	}
+}
+
+// In Santiago the clocks jump from 00:00 to 01:00 on 6 September 2026: that day starts at 01:00.
+func TestDayWithoutMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Skip(err)
+	}
+	key := time.Date(2026, 9, 6, 0, 0, 0, 0, time.UTC)
+	if got := instant(key, LocalDay, loc).In(loc); got.Day() != 6 || got.Hour() != 1 {
+		t.Fatalf("%v", got)
+	}
+	if !localDays(instant(key, LocalDay, loc), instant(key.AddDate(0, 0, 1), LocalDay, loc), loc) {
+		t.Fatal("not a whole day")
 	}
 }

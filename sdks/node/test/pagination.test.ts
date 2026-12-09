@@ -38,6 +38,16 @@ describe("pagination", () => {
     }
   });
 
+  it("auto-pages coupons with their filters", async () => {
+    const { paymesh, calls } = client([list(["cpn_1"], true, "cpn_1"), list(["cpn_2"], false, null)]);
+    const all = await paymesh.coupons.list({ active: true, code: "welcome10" }).toArray();
+    expect(all.map((c) => c.id)).toEqual(["cpn_1", "cpn_2"]);
+    expect(calls[1]!.url.pathname).toBe("/v1/coupons");
+    expect(calls[1]!.url.searchParams.get("starting_after")).toBe("cpn_1");
+    expect(calls[1]!.url.searchParams.get("active")).toBe("true");
+    expect(calls[1]!.url.searchParams.get("code")).toBe("welcome10");
+  });
+
   it("falls back to the last item id when next_cursor is missing", async () => {
     const { paymesh, calls } = client([list(["rfd_1", "rfd_2"], true, null), list(["rfd_3"], false, null)]);
     const all = await paymesh.refunds.list({ payment_id: "pay_1" }).toArray();

@@ -59,10 +59,14 @@ func (x *sub) paidAt() (int64, string) {
 }
 
 // proration is what changing x to the price of newPlan owes now: the lines, empty when nothing is
-// running (a trial, or before the first period).
+// running (a trial, or before the first period). A period billed early (UPI: a day before a bank cycle
+// ends) counts as a whole.
 func (x *sub) proration(newName string, newAmount int64, now time.Time) []Line {
-	if x.Cycles == 0 || x.PeriodStart == nil || x.PeriodEnd == nil || !now.Before(*x.PeriodEnd) || now.Before(*x.PeriodStart) {
+	if x.Cycles == 0 || x.PeriodStart == nil || x.PeriodEnd == nil || !now.Before(*x.PeriodEnd) {
 		return nil
+	}
+	if now.Before(*x.PeriodStart) {
+		now = *x.PeriodStart
 	}
 	oldAmount, oldName := x.paidAt()
 	from, to := stamp.At(now), stamp.At(*x.PeriodEnd)
@@ -94,8 +98,13 @@ func sum(lines []Line) (n int64) {
 // left for later.
 func (x *sub) chargeLines(start, end time.Time) (lines []Line, amount, carry int64) {
 	s, e := stamp.At(start), stamp.At(end)
-	lines = append([]Line{{Description: fmt.Sprintf("%s (%s)", x.PlanName, x.dates(start, end)), Amount: x.Amount, PeriodStart: &s, PeriodEnd: &e}}, x.PendingLines...)
-	if amount = x.Amount + x.PendingAmount; amount < 0 {
+	lines = []Line{{Description: fmt.Sprintf("%s (%s)", x.PlanName, x.dates(start, end)), Amount: x.Amount, PeriodStart: &s, PeriodEnd: &e}}
+	amount = x.Amount + x.PendingAmount
+	if d := x.discount(x.Amount); d != nil {
+		lines, amount = append(lines, *d), amount+d.Amount
+	}
+	lines = append(lines, x.PendingLines...)
+	if amount < 0 {
 		lines = append(lines, Line{Description: "Credit carried to the next payment", Amount: -amount})
 		amount, carry = 0, amount
 	}
@@ -169,8 +178,15 @@ func (s *Service) previewChange(w http.ResponseWriter, r *http.Request) error {
 			}
 			lines = nonNilLines(lines)
 		}
+		if err := x.loadCoupon(ctx, tx); err != nil {
+			return err
+		}
+		next := p.Amount + x.PendingAmount + sum(lines)
+		if d := x.discount(p.Amount); d != nil {
+			next += d.Amount
+		}
 		out = Preview{Object: "plan_change_preview", PlanID: p.ID, Proration: lines, ProrationAmount: sum(lines), Currency: p.Currency,
-			NextPaymentAmount: max(0, p.Amount+x.PendingAmount+sum(lines))}
+			NextPaymentAmount: max(0, next)}
 		if x.billing() && !x.CancelAtPeriodEnd {
 			out.NextBillingAt = stamp.Ptr(x.NextBillingAt)
 		}
