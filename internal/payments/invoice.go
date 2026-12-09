@@ -20,7 +20,8 @@ func (e *Engine) queueInvoice(ctx context.Context, tx db.Tx, p *Payment, refundI
 	if err != nil {
 		return err
 	}
-	if t.Settings.Invoicing == nil || refundID == "" && !t.Settings.Invoicing.Automatic {
+	// A refund's job always runs: it does nothing for a payment without an invoice.
+	if refundID == "" && (t.Settings.Invoicing == nil || !t.Settings.Invoicing.Automatic) {
 		return nil
 	}
 	return jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobInvoice, TenantID: p.TenantID, Environment: p.Environment, RunAt: e.now(),

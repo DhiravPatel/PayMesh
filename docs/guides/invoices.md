@@ -63,13 +63,18 @@ Indian invoices for online services must show the customer's state. If it is not
 Drafts have no number. Complete them in one of these ways:
 
 - The customer opens the invoice link (`url`) and chooses their state. With `email`, they get the
-  link by e-mail. The GSTIN a customer enters is not verified: check it before you rely on it.
+  link by e-mail. They only fill in what PayMesh does not know. A customer who says they are outside
+  India is taxed as at home: only you can make a sale an export. The GSTIN a customer enters is not
+  verified: check it before you rely on it.
 - You issue it in the dashboard, or with `POST /v1/payments/{id}/invoice` and `buyer.address.state`
   or `place_of_supply`.
 - Avoid drafts: send `billing.state` with payments, or set customers' `address`.
 
 From INR 50,000 an invoice to a buyer without a GSTIN also needs their name and address
 (`buyer_details_required`). A draft of a payment that is refunded in full is deleted.
+
+Invoicing cannot be removed once set up, because its numbers and credit notes go on. To stop new
+invoices, set `automatic` to false.
 
 ## 4. One invoice at a time
 
@@ -106,7 +111,8 @@ POST /v1/invoices/{id}/credit_notes
   `expand[]=customer_pii` with the scope `customers:read_pii`. Only then is `url`, the customer's page, included:
   anyone with it sees the buyer's details. Events never carry it.
 - Webhooks: `invoice.issued`, `credit_note.issued`.
-- **Exports** of `invoices` list every document with its taxes and place of supply, for your returns.
+- **Exports** of `invoices` list every issued document of the period, by when it was issued, with its
+  taxes and place of supply, for your returns. Drafts are left out.
 - The receipt page of a payment links to its invoice.
 
 ## Not possible yet
@@ -115,3 +121,5 @@ POST /v1/invoices/{id}/credit_notes
 - Invoices in INR for payments in other currencies.
 - Debit notes, and invoices for payments made before invoicing was turned on (issue those one by one).
 - Taxes that do not split into one rate per line, such as US sales tax.
+- A delivery address on goods invoices when it differs from the place of supply. **[Legal review]**
+- A credit note of a refund that the provider reverses later stays: there are no debit notes.

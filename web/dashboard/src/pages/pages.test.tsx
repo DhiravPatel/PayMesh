@@ -436,6 +436,18 @@ describe('Analytics', () => {
     expect(screen.getByText('720')).toBeInTheDocument();
   });
 
+  it('asks for the account’s days (Asia/Kolkata here)', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/admin/analytics/summary': { body: { from: '2026-11-27T00:00:00.000Z', to: '2026-12-04T23:59:59.999Z', rows: [] } },
+      'GET /v1/admin/analytics/timeseries': { body: { metric: 'success_rate', interval: 'day', points: [] } },
+    });
+    renderApp('/analytics');
+    await waitFor(() => expect(calls.some((c) => c.url.pathname === '/v1/admin/analytics/summary')).toBe(true));
+    const q = calls.find((c) => c.url.pathname === '/v1/admin/analytics/summary')!.url.searchParams;
+    expect(q.get('created[gte]') ?? q.get('from')).toMatch(/T18:30:00\.000Z$/);
+  });
+
   it('asks for trend metrics by the names the API serves', async () => {
     const user = userEvent.setup();
     const { calls } = mockFetch({

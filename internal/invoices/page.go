@@ -3,10 +3,12 @@ package invoices
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/checkout"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/tax"
@@ -90,6 +92,7 @@ func (s *Service) InvoicePage(ctx context.Context, id string) (*checkout.Invoice
 	}
 	if out.Draft {
 		out.States = tax.States()
+		out.NeedsBuyer = i.DraftReason == ReasonBuyer || india && i.Currency == "INR" && i.Amount >= buyerDetailsFrom
 	}
 	return out, nil
 }
@@ -103,18 +106,29 @@ func (s *Service) CompleteInvoice(ctx context.Context, id string, d checkout.Inv
 	if i.Status != StatusDraft {
 		return nil // issued meanwhile: the page shows it
 	}
-	b := &Party{Name: d.Name, TaxID: d.TaxID, Address: &tax.Address{Line1: d.Line1, City: d.City, PostalCode: d.PostalCode, Country: "IN"}}
+	name, taxID := d.Name, d.TaxID
+	q := &Request{Buyer: &BuyerInput{Name: &name, TaxID: &taxID, Address: &tax.Address{Line1: d.Line1, City: d.City, PostalCode: d.PostalCode}}, customer: true}
 	if d.State == tax.Abroad {
-		b.Address.Country = ""
+		q.PlaceOfSupply = tax.Abroad // taxed as at home: the customer's word does not make an export
 	} else {
-		b.Address.State = d.State
-	}
-	q := &Request{Buyer: b}
-	if d.State == tax.Abroad {
-		q.PlaceOfSupply = tax.Abroad
+		q.Buyer.Address.State, q.Buyer.Address.Country = d.State, "IN"
 	}
 	_, err = s.Make(ctx, i.scope(), i.PaymentID, q, true, "customer")
+	var ae *apierr.Error
+	switch {
+	case errors.As(err, &ae) && ae.Code == "state_transition_invalid":
+		return nil // issued meanwhile: the page shows it
+	case errors.As(err, &ae) && ae.Code == "invoice_details_missing":
+		return apierr.Invalid("details", "%s", customerText[fmt.Sprint(ae.Details["draft_reason"])])
+	}
 	return err
+}
+
+// customerText says on the invoice page what is missing.
+var customerText = map[string]string{
+	ReasonState:      "Please choose your state.",
+	ReasonBuyer:      "Please enter your name and address: an invoice of INR 50,000 or more needs them.",
+	ReasonBuyerTaxID: "This GSTIN is not valid. Leave it empty if your business is not registered for GST.",
 }
 
 // PaymentInvoice implements checkout.Invoices.

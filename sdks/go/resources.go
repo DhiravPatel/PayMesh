@@ -594,10 +594,12 @@ type InvoiceListParams struct {
 	PaymentID  string `query:"payment_id"`
 	CustomerID string `query:"customer_id"`
 	// InvoiceID lists the credit notes of an invoice.
-	InvoiceID string     `query:"invoice_id"`
-	Kind      string     `query:"kind"`
-	Status    string     `query:"status"`
-	Created   *TimeRange `query:"created"`
+	InvoiceID string `query:"invoice_id"`
+	// Number finds the document with this number, such as INV-2627-00012.
+	Number  string     `query:"number"`
+	Kind    string     `query:"kind"`
+	Status  string     `query:"status"`
+	Created *TimeRange `query:"created"`
 	// Expand, e.g. []string{"customer_pii"} (scope customers:read_pii) unmasks the buyer.
 	Expand []string `query:"expand"`
 }

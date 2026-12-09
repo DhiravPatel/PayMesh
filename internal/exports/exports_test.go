@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -286,3 +287,70 @@ func jsonNum(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+// Invoices are exported by the time they were issued, drafts not at all, and the buyer is masked for
+// those who may not see personal data.
+func TestInvoiceExport(t *testing.T) {
+	d := testdb.New(t)
+	key, err := vault.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kek, err := vault.NewLocalKEK(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vault.New(d, kek)
+	e := &env{t: t, ctx: context.Background(), d: d, v: v, sc: db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_expi"), Environment: "test"}}
+	e.s = New(d, v, files.New(d, v), nil)
+	e.mux = http.NewServeMux()
+	e.s.Routes(e.mux)
+	now := time.Now().UTC()
+	// Made long ago and issued now; issued long ago; a draft.
+	for n, x := range []struct {
+		status string
+		issued *time.Time
+	}{{"issued", &now}, {"issued", ptr(now.AddDate(0, -2, 0))}, {"draft", nil}} {
+		id := ids.New(ids.Invoice)
+		if err := d.Tenant(e.ctx, e.sc, func(tx db.Tx) error {
+			name, err := v.EncryptField(e.ctx, tx, e.sc, "invoices", id, "buyer_name_enc", []byte("Ravi Kumar"))
+			if err != nil {
+				return err
+			}
+			gstin, err := v.EncryptField(e.ctx, tx, e.sc, "invoices", id, "buyer_tax_id_enc", []byte("27AAPFU0939F1ZV"))
+			if err != nil {
+				return err
+			}
+			var number, date any
+			if x.issued != nil {
+				number, date = fmt.Sprintf("INV-2627-%05d", n+1), x.issued.Format(time.DateOnly)
+			}
+			_, err = tx.Exec(e.ctx, `INSERT INTO invoices (id, tenant_id, environment, kind, status, number, issued_at, issue_date, payment_id, currency, amount,
+					taxable_amount, tax_amount, buyer_name_enc, buyer_tax_id_enc, created_at)
+				VALUES ($1,$2,$3,'invoice',$4,$5,$6,$7::date,$8,'INR',11800,10000,1800,$9,$10,$11)`, id, e.sc.TenantID, e.sc.Environment, x.status, number,
+				x.issued, date, ids.New(ids.Payment), name, gstin, now.AddDate(0, -3, 0))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, format := range []string{"csv", "jsonl"} {
+		ex, err := e.s.Create(e.ctx, e.sc, CreateParams{Objects: []string{"invoices"}, Format: format, From: now.Add(-time.Hour), To: now.Add(time.Hour), IncludePII: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.s.Build(e.ctx, e.sc, ex.ID); err != nil {
+			t.Fatal(err)
+		}
+		for role, want := range map[string]string{auth.RoleFinance: "Ravi Kumar", auth.RoleAuditor: "R. K."} {
+			rec := e.call(user(e.sc, role), http.MethodGet, "/v1/admin/exports/"+ex.ID+"/download", "")
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || strings.Count(body, "INV-2627-") != 1 || !strings.Contains(body, "INV-2627-00001") || !strings.Contains(body, want) ||
+				role == auth.RoleAuditor && strings.Contains(body, "27AAPFU0939F1ZV") {
+				t.Errorf("%s as %s: %d %s", format, role, rec.Code, body)
+			}
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

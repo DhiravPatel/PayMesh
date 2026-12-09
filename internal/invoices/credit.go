@@ -15,8 +15,8 @@ import (
 // payment's refunded amount, so a refund that was reversed and made again is credited once. The
 // invoice row is locked while one is made.
 
-// credit makes the credit notes of the payment's refunds that have none; refundID names one (job).
-func (s *Service) credit(ctx context.Context, tx db.Tx, f *facts, inv *Invoice, refundID string) error {
+// credit makes the credit notes of the payment's refunds that have none.
+func (s *Service) credit(ctx context.Context, tx db.Tx, f *facts, inv *Invoice) error {
 	sc := inv.scope()
 	refunds, err := payments.SucceededRefunds(ctx, tx, sc, inv.PaymentID)
 	if err != nil {
@@ -42,7 +42,7 @@ func (s *Service) credit(ctx context.Context, tx db.Tx, f *facts, inv *Invoice, 
 		return err
 	}
 	for _, r := range refunds {
-		if have[r.ID] || refundID != "" && r.ID != refundID {
+		if have[r.ID] {
 			continue
 		}
 		amount := min(r.Amount, f.p.AmountRefunded-byRefunds, inv.Amount-inv.Credited)
@@ -109,13 +109,13 @@ func (s *Service) creditNote(ctx context.Context, tx db.Tx, f *facts, inv *Invoi
 	}
 	r := regimeOf(inv)
 	taxable, total, parts := taxes(lines, before, r)
-	at := s.now()
-	date := at.In(s.location(f.t))
 	_, prefix := f.cfg.Numbers()
-	num, err := number(ctx, tx, sc, prefix, r.india, date)
+	num, err := number(ctx, tx, sc, prefix, r.india, s.now().In(s.location(f.t)))
 	if err != nil {
 		return nil, err
 	}
+	at := s.now()
+	date := at.In(s.location(f.t))
 	id := ids.New(ids.Invoice)
 	if _, err := tx.Exec(ctx, `INSERT INTO invoices (id, tenant_id, environment, kind, status, payment_id, order_id, customer_id, invoice_id, refund_id,
 			currency, amount, reason, created_by)
@@ -148,13 +148,8 @@ func regimeOf(inv *Invoice) regime {
 	if a := inv.Seller.Address; a != nil {
 		r.india = a.Country == "IN"
 	}
-	for _, p := range inv.Taxes {
-		switch {
-		case p.Name == "CGST":
-			r.intra = true
-		case !strings.HasSuffix(p.Name, "GST"):
-			r.name = p.Name
-		}
+	if !r.india && len(inv.Taxes) > 0 {
+		r.name = inv.Taxes[0].Name
 	}
 	if r.india && r.registered {
 		r.home = inv.Seller.TaxID[:2]
@@ -163,8 +158,8 @@ func regimeOf(inv *Invoice) regime {
 	return r
 }
 
-// Credit makes the credit note of a refund (job).
-func (s *Service) Credit(ctx context.Context, sc db.Scope, paymentID, refundID string) error {
+// Credit makes the credit notes of a payment's refunds (job), and removes a draft of a payment refunded in full.
+func (s *Service) Credit(ctx context.Context, sc db.Scope, paymentID string) error {
 	return s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
 		inv, err := s.read(ctx, tx, sc, `i.payment_id=$3 AND i.kind='invoice' FOR UPDATE OF i`, paymentID)
 		if err != nil {
@@ -173,14 +168,18 @@ func (s *Service) Credit(ctx context.Context, sc db.Scope, paymentID, refundID s
 			}
 			return err
 		}
-		if inv.Status != StatusIssued {
-			return nil // issuing it credits the refunds made so far
-		}
 		f, err := s.facts(ctx, tx, sc, paymentID, true)
 		if err != nil {
 			return err
 		}
-		return s.credit(ctx, tx, f, inv, refundID)
+		if inv.Status != StatusIssued {
+			if f.p.AmountRefunded >= f.p.AmountCaptured { // nothing is left to invoice
+				_, err := tx.Exec(ctx, `DELETE FROM invoices WHERE id=$1 AND tenant_id=$2 AND status='draft'`, inv.ID, sc.TenantID)
+				return err
+			}
+			return nil // issuing it credits the refunds made so far
+		}
+		return s.credit(ctx, tx, f, inv)
 	})
 }
 

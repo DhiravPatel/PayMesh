@@ -19,13 +19,22 @@ import (
 // JobRollup is the cron job that folds ended attempts into analytics_rollups.
 const JobRollup = "analytics.rollup"
 
-// cursorName is the analytics_cursor row of the attempt rollup. Its (last_event_created_at,
+// A pass folds attempts into some granularities. Its analytics_cursor row's (last_event_created_at,
 // last_event_id) pair is the (completed_at, id) of the last attempt folded in.
-const cursorName = "rollup:attempts"
+type pass struct {
+	cursor string
+	grans  []string
+}
 
-// Granularities written by the rollup. Minute rows serve short-range time series and are kept
-// briefly (retention); hour rows serve summaries; day rows serve long ranges.
-var granularities = []string{"minute", "hour", "day"}
+// Minute rows serve short-range time series and are kept briefly (retention); hour rows serve
+// summaries; day rows are UTC days. Local days are days in the account's time zone, which is what
+// people mean by a day. They have a cursor of their own, so that an upgrade counts them for the
+// attempts already folded into the others.
+var passes = []pass{{"rollup:attempts", []string{"minute", "hour", "day"}}, {"rollup:attempts:local_day", []string{LocalDay}}}
+
+// LocalDay is the granularity of days in the account's time zone. The bucket is the date (at 00:00
+// UTC), not an instant: a day counted before the account changed its time zone keeps its date.
+const LocalDay = "local_day"
 
 // Register installs the rollup job (every minute).
 func (s *Service) Register(r *jobs.Runner) {
@@ -59,8 +68,12 @@ type endedAttempt struct {
 	network, cardType, country                                string
 }
 
-// truncate returns the bucket start of t for a granularity (UTC).
-func truncate(t time.Time, gran string) time.Time {
+// truncate returns the bucket start of t for a granularity; loc is the account's time zone.
+func truncate(t time.Time, gran string, loc *time.Location) time.Time {
+	if gran == LocalDay {
+		l := t.In(loc)
+		return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, time.UTC)
+	}
 	t = t.UTC()
 	switch gran {
 	case "minute":
@@ -72,7 +85,7 @@ func truncate(t time.Time, gran string) time.Time {
 }
 
 // fold adds one ended attempt to the aggregates of every granularity.
-func fold(aggs map[rollupKey]*agg, a endedAttempt, fees map[string][]routing.FeeRule) {
+func fold(aggs map[rollupKey]*agg, a endedAttempt, fees map[string][]routing.FeeRule, grans []string, loc *time.Location) {
 	var fee int64
 	feeOK := false
 	if a.status == string(sdk.AttemptSucceeded) {
@@ -83,8 +96,8 @@ func fold(aggs map[rollupKey]*agg, a endedAttempt, fees map[string][]routing.Fee
 		fee, feeOK = routing.EstimateFee(fees[a.conn], routing.Context{Amount: amt, Currency: a.currency,
 			MethodType: sdk.MethodType(a.method), CardNetwork: a.network, CardType: a.cardType, CardCountry: a.country})
 	}
-	for _, g := range granularities {
-		k := rollupKey{tenant: a.tenant, env: a.env, gran: g, bucket: truncate(a.completed, g), conn: a.conn, method: a.method, cur: a.currency}
+	for _, g := range grans {
+		k := rollupKey{tenant: a.tenant, env: a.env, gran: g, bucket: truncate(a.completed, g, loc), conn: a.conn, method: a.method, cur: a.currency}
 		x := aggs[k]
 		if x == nil {
 			x = &agg{hist: make([]int64, HistBuckets)}
@@ -149,7 +162,7 @@ const upsertRollup = `INSERT INTO analytics_rollups (tenant_id, environment, gra
 			FROM unnest(analytics_rollups.latency_hist, EXCLUDED.latency_hist) WITH ORDINALITY AS u(x, y, i))`
 
 // Rollup folds attempts that ended since the cursor into analytics_rollups and returns how
-// many were processed. Each batch updates the rollups and advances the cursor in one
+// many were processed (by the first pass). Each batch updates the rollups and advances the cursor in one
 // transaction, so every attempt is counted exactly once even across crashes.
 //
 // Attempts are read in (completed_at, id) order and only once they are older than Lag: an
@@ -159,16 +172,25 @@ const upsertRollup = `INSERT INTO analytics_rollups (tenant_id, environment, gra
 func (s *Service) Rollup(ctx context.Context) (int, error) {
 	total := 0
 	deadline := time.Now().Add(s.RollupBudget)
-	for {
-		n, err := s.rollupBatch(ctx)
-		total += n
-		if err != nil || n < s.BatchSize || time.Now().After(deadline) {
-			return total, err
+	for i, p := range passes {
+		for {
+			n, err := s.rollupBatch(ctx, p)
+			if i == 0 { // the others count the same attempts again
+				total += n
+			}
+			if err != nil {
+				return total, err
+			}
+			if n < s.BatchSize || time.Now().After(deadline) {
+				break
+			}
 		}
 	}
+	return total, nil
 }
 
-func (s *Service) rollupBatch(ctx context.Context) (int, error) {
+func (s *Service) rollupBatch(ctx context.Context, p pass) (int, error) {
+	cursorName := p.cursor
 	n := 0
 	err := s.DB.System(ctx, func(tx db.Tx) error {
 		var curAt time.Time
@@ -226,9 +248,13 @@ func (s *Service) rollupBatch(ctx context.Context) (int, error) {
 		if err != nil {
 			return err
 		}
+		zones, err := loadZones(ctx, tx, batch)
+		if err != nil {
+			return err
+		}
 		aggs := map[rollupKey]*agg{}
 		for _, a := range batch {
-			fold(aggs, a, fees)
+			fold(aggs, a, fees, p.grans, zones[a.tenant])
 		}
 		b := &pgx.Batch{}
 		for k, x := range aggs {
@@ -247,6 +273,40 @@ func (s *Service) rollupBatch(ctx context.Context) (int, error) {
 		return nil
 	})
 	return n, err
+}
+
+// loadZones returns the time zone of each tenant of the batch.
+func loadZones(ctx context.Context, tx db.Tx, batch []endedAttempt) (map[string]*time.Location, error) {
+	var tenants []string
+	seen := map[string]bool{}
+	for _, a := range batch {
+		if !seen[a.tenant] {
+			seen[a.tenant] = true
+			tenants = append(tenants, a.tenant)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT id, timezone FROM tenants WHERE id = ANY($1)`, tenants)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]*time.Location{}
+	for rows.Next() {
+		var id, tz string
+		if err := rows.Scan(&id, &tz); err != nil {
+			return nil, err
+		}
+		out[id] = location(tz)
+	}
+	return out, rows.Err()
+}
+
+// location loads a time zone; UTC when it is unknown.
+func location(tz string) *time.Location {
+	if l, err := time.LoadLocation(tz); err == nil {
+		return l
+	}
+	return time.UTC
 }
 
 func loadFees(ctx context.Context, tx db.Tx, batch []endedAttempt) (map[string][]routing.FeeRule, error) {

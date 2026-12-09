@@ -331,6 +331,7 @@ class InvoiceListParams(ListParams, total=False):
     payment_id: str
     customer_id: str
     invoice_id: str
+    number: str
     kind: str
     status: str
     expand: Sequence[str]

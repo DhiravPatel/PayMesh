@@ -1736,3 +1736,19 @@ Migration 0034, packages `internal/invoices` and `internal/tax`, guide `docs/gui
 - **Drafts** wait for what Indian law needs (the customer's state; from INR 50,000 the name and address of a buyer
   without a GSTIN). The customer completes them on the invoice page, whose token opens nothing else.
 - **Not done:** e-invoices (IRN), cess, reverse charge, SEZ, currency conversion, debit notes.
+
+### 10.34 Analytics in the account's time zone
+
+Migration 0035 (granularity `local_day`).
+
+- **Local days are a granularity of their own**, folded by a second rollup pass with its own cursor. On upgrade that
+  cursor starts at the beginning, so earlier attempts are counted again for local days only.
+- **The bucket is the local date at 00:00 UTC**, not an instant. A day counted before the account changed its time
+  zone keeps its date; an instant would no longer be a midnight and the day would disappear from charts.
+- **Days are used** for `interval=day` and for summaries of whole local days or of more than 31 days. Hours stay UTC:
+  India's half-hour offset does not divide them.
+- **A review of 10.33** found 16 defects; the fixed ones have tests in `internal/invoices/found_test.go`. The customer's
+  page only fills in what is unknown and cannot make an export; every refund is credited, also those made while
+  invoicing was off (the refund job always runs); invoicing cannot be removed once set up; a draft of a payment
+  refunded in full is deleted; the `invoices` export reads issued documents by `issued_at` and masks the buyer on
+  download.

@@ -416,8 +416,15 @@ func (s *Service) dump(ctx context.Context, sc db.Scope, e *Export, def *objectD
 	// One minute of slack on the id bounds covers ids minted just before created_at was set.
 	lo := def.prefix + ulidPrefix(e.From.Add(-time.Minute)) + "0000000000000000"
 	hi := def.prefix + ulidPrefix(e.To.Add(time.Minute)) + "ZZZZZZZZZZZZZZZZ"
+	when := "t.created_at"
+	if def.when != "" {
+		lo, hi, when = def.prefix, def.prefix+strings.Repeat("Z", 26), def.when // every id of the type
+	}
 	args := []any{"", hi, sc.TenantID, sc.Environment, e.From, e.To}
-	where := []string{"t.id > $1", "t.id <= $2", "t.tenant_id = $3", "t.environment = $4", "t.created_at >= $5", "t.created_at < $6"}
+	where := []string{"t.id > $1", "t.id <= $2", "t.tenant_id = $3", "t.environment = $4", when + " >= $5", when + " < $6"}
+	if def.where != "" {
+		where = append(where, def.where)
+	}
 	for key, val := range map[string]string{"connection_id": e.Filters.ConnectionID, "status": e.Filters.Status, "currency": e.Filters.Currency} {
 		if expr, ok := def.filters[key]; ok && val != "" {
 			args = append(args, val)

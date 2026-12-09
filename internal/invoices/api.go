@@ -40,7 +40,7 @@ func (s *Service) Register(r *jobs.Runner) {
 		}
 		var err error
 		if p.RefundID != "" {
-			err = s.Credit(ctx, sc, p.PaymentID, p.RefundID)
+			err = s.Credit(ctx, sc, p.PaymentID)
 		} else {
 			_, err = s.Make(ctx, sc, p.PaymentID, nil, false, "system")
 		}

@@ -209,15 +209,20 @@ describe('Invoicing setting', () => {
     });
   });
 
-  it('turns invoicing off with null', async () => {
+  it('stops automatic invoices, but keeps invoicing: its numbers go on', async () => {
     const user = userEvent.setup();
-    const { calls } = mockFetch({ ...base, 'GET /v1/admin/users': { body: EMPTY_LIST }, 'PATCH /v1/admin/tenant': tenant({}) });
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/admin/tenant': tenant({ invoicing: { ...INVOICING, automatic: true } }),
+      'GET /v1/admin/users': { body: EMPTY_LIST },
+      'PATCH /v1/admin/tenant': tenant(),
+    });
     renderApp('/settings/tenant');
     const form = await screen.findByRole('form', { name: 'Invoicing' });
     expect(within(form).getByLabelText('Tax rate (%)')).toHaveValue('18');
-    await user.click(within(form).getByRole('button', { name: 'Turn off invoicing' }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Turn off invoicing' }));
-    await waitFor(() => expect(posts(calls)[0]?.body).toEqual({ settings: { invoicing: null } }));
+    await user.click(within(form).getByRole('button', { name: 'Stop automatic invoices' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop automatic invoices' }));
+    await waitFor(() => expect(posts(calls)[0]?.body).toEqual({ settings: { invoicing: { ...INVOICING, automatic: false } } }));
   });
 });
 

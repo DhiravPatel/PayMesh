@@ -155,6 +155,9 @@ func (p *Params) Validate() error {
 	if msg := p.Address.Problem(); msg != "" {
 		return apierr.Invalid("address", "%s", msg)
 	}
+	if p.TaxID != nil && *p.TaxID != "" && p.Address != nil && p.Address.Country == "IN" && !tax.ValidGSTIN(strings.ToUpper(strings.TrimSpace(*p.TaxID))) {
+		return apierr.Invalid("tax_id", "tax_id is not a valid GSTIN")
+	}
 	fields := []struct {
 		name string
 		v    *string

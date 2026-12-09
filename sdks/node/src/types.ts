@@ -875,6 +875,8 @@ export interface InvoiceListParams {
   customer_id?: string;
   /** The credit notes of this invoice. */
   invoice_id?: string;
+  /** The document with this number, such as INV-2627-00012. */
+  number?: string;
   kind?: InvoiceKind;
   status?: InvoiceStatus;
   created?: RangeFilter<string>;

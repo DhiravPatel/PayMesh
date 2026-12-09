@@ -222,10 +222,10 @@
 <select id="pm-inv-state" class="pm-select" name="state" required><option value="">Select your state</option>{{range .States}}<option value="{{index . 0}}">{{index . 1}}</option>{{end}}<option value="96">Outside India</option></select></div>
 <div class="pm-field"><label for="pm-inv-gstin">GSTIN <span class="pm-help-inline">(only for a registered business)</span></label>
 <input id="pm-inv-gstin" class="pm-input" name="tax_id" maxlength="15" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
-<div class="pm-field"><label for="pm-inv-name">Name{{if ne .DraftReason "buyer_details_required"}} <span class="pm-help-inline">(optional)</span>{{end}}</label>
-<input id="pm-inv-name" class="pm-input" name="name" maxlength="200" autocomplete="name"{{if eq .DraftReason "buyer_details_required"}} required{{end}}></div>
-<div class="pm-field"><label for="pm-inv-line1">Address{{if ne .DraftReason "buyer_details_required"}} <span class="pm-help-inline">(optional)</span>{{end}}</label>
-<input id="pm-inv-line1" class="pm-input" name="line1" maxlength="200" autocomplete="street-address"{{if eq .DraftReason "buyer_details_required"}} required{{end}}></div>
+<div class="pm-field"><label for="pm-inv-name">Name{{if not .NeedsBuyer}} <span class="pm-help-inline">(optional)</span>{{end}}</label>
+<input id="pm-inv-name" class="pm-input" name="name" maxlength="200" autocomplete="name"{{if .NeedsBuyer}} required{{end}}></div>
+<div class="pm-field"><label for="pm-inv-line1">Address{{if not .NeedsBuyer}} <span class="pm-help-inline">(optional)</span>{{end}}</label>
+<input id="pm-inv-line1" class="pm-input" name="line1" maxlength="200" autocomplete="street-address"{{if .NeedsBuyer}} required{{end}}></div>
 <div class="pm-field"><label for="pm-inv-city">City <span class="pm-help-inline">(optional)</span></label><input id="pm-inv-city" class="pm-input" name="city" maxlength="200" autocomplete="address-level2"></div>
 <div class="pm-field"><label for="pm-inv-pin">PIN code <span class="pm-help-inline">(optional)</span></label><input id="pm-inv-pin" class="pm-input" name="postal_code" maxlength="16" inputmode="numeric" autocomplete="postal-code"></div>
 <button type="submit" class="pm-btn pm-btn-block">Get my invoice</button>

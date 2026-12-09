@@ -84,7 +84,7 @@ export function InvoicingSetting() {
   const [error, setError] = useState<{ field?: string; message?: string }>({});
   const [removing, setRemoving] = useState(false);
   const save = useApiMutation({
-    fn: (value: InvoicingSettings | null, key) => tenantApi.update({ settings: { invoicing: value } }, key),
+    fn: (value: InvoicingSettings, key) => tenantApi.update({ settings: { invoicing: value } }, key),
     invalidate: [['tenant']],
     silentError: true,
     successMessage: (_r, v) => (v ? 'Invoicing saved.' : 'Invoicing removed. Issued invoices stay as they are.'),
@@ -166,9 +166,9 @@ export function InvoicingSetting() {
           <TextAreaField label="Note on every invoice (optional)" rows={2} value={f.note} onChange={(e) => set('note', e.target.value)} error={err('text')} maxLength={500} />
           {canEdit && (
             <div className="form-actions">
-              {saved && (
+              {saved?.automatic && (
                 <Button variant="danger" onClick={() => setRemoving(true)}>
-                  Turn off invoicing
+                  Stop automatic invoices
                 </Button>
               )}
               {edit && <Button onClick={() => { setEdit(null); setError({}); }}>Discard changes</Button>}
@@ -188,10 +188,15 @@ export function InvoicingSetting() {
       <ConfirmDialog
         open={removing}
         onClose={() => setRemoving(false)}
-        title="Turn off invoicing"
-        confirmLabel="Turn off invoicing"
-        onConfirm={() => save.mutateAsync(null)}
-        effect={<p>No new invoices or credit notes are made, and drafts cannot be completed. Refunds of invoiced payments get no credit note while invoicing is off. Issued documents stay, with their numbers.</p>}
+        title="Stop automatic invoices"
+        confirmLabel="Stop automatic invoices"
+        onConfirm={() => save.mutateAsync({ ...saved!, automatic: false })}
+        effect={
+          <p>
+            New payments get no invoice unless you make one on the payment page. Refunds of invoiced payments still get their credit notes, and
+            drafts can still be completed. Invoicing cannot be removed once set up: its numbers go on.
+          </p>
+        }
       />
     </Section>
   );

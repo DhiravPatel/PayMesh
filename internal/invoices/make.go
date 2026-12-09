@@ -1,6 +1,7 @@
 package invoices
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +26,7 @@ const buyerDetailsFrom = 5_000_000 // INR 50,000.00
 
 // Request is what the merchant (or, for a draft, the customer) adds to an invoice.
 type Request struct {
-	Buyer *Party `json:"buyer"`
+	Buyer *BuyerInput `json:"buyer"`
 	Lines []struct {
 		Description string `json:"description"`
 		Code        string `json:"code"`
@@ -36,19 +37,35 @@ type Request struct {
 	} `json:"lines"`
 	PlaceOfSupply string `json:"place_of_supply"`
 	Note          string `json:"note"`
+	// customer: sent by the customer on the invoice page. They only fill in what is not known, and
+	// cannot make a sale an export.
+	customer bool
+}
+
+// BuyerInput changes the buyer. A field that is sent replaces what PayMesh knows; an empty tax_id
+// removes it. Address fields are taken one by one.
+type BuyerInput struct {
+	Name    *string      `json:"name"`
+	TaxID   *string      `json:"tax_id"`
+	Address *tax.Address `json:"address"`
 }
 
 func (q *Request) validate() error {
 	if b := q.Buyer; b != nil {
 		switch {
-		case len(b.Name) > 200:
+		case b.Name != nil && len(*b.Name) > 200:
 			return apierr.Invalid("buyer.name", "name must be at most 200 characters")
-		case len(b.TaxID) > 30:
+		case b.TaxID != nil && len(*b.TaxID) > 30:
 			return apierr.Invalid("buyer.tax_id", "tax_id must be at most 30 characters")
 		case b.Address.Problem() != "":
 			return apierr.Invalid("buyer.address", "%s", b.Address.Problem())
 		}
-		b.Name, b.TaxID = strings.TrimSpace(b.Name), strings.ToUpper(strings.TrimSpace(b.TaxID))
+		if b.Name != nil {
+			*b.Name = strings.TrimSpace(*b.Name)
+		}
+		if b.TaxID != nil {
+			*b.TaxID = strings.ToUpper(strings.TrimSpace(*b.TaxID))
+		}
 	}
 	if len(q.Lines) > 100 {
 		return apierr.Invalid("lines", "at most 100 lines")
@@ -131,20 +148,44 @@ func (f *facts) buyer(q *Request) Party {
 	if d := f.d; d.Customer != nil && b.Name == "" {
 		b.Name = d.Customer.Name
 	}
-	if b.Address == nil && f.d.Billing != nil {
-		a := tax.Address(*f.d.Billing)
-		b.Address = &a
+	// The customer's address; where it has no state, that of the payment's billing address.
+	if f.d.Billing != nil {
+		bill := tax.Address(*f.d.Billing)
+		switch a := b.Address; {
+		case a == nil:
+			b.Address = &bill
+		case a.State == "" && (a.Country == "" || a.Country == bill.Country):
+			c := *a
+			c.State, c.Country = bill.State, cmp.Or(c.Country, bill.Country)
+			b.Address = &c
+		}
 	}
-	if q != nil && q.Buyer != nil {
-		if q.Buyer.Name != "" {
-			b.Name = q.Buyer.Name
+	if q == nil || q.Buyer == nil {
+		return b
+	}
+	in := q.Buyer
+	// The customer fills in what is missing. A tax number they can replace only when it is not a valid GSTIN.
+	if in.Name != nil && (!q.customer || b.Name == "") {
+		b.Name = *in.Name
+	}
+	if in.TaxID != nil && (!q.customer || b.TaxID == "" || !tax.ValidGSTIN(b.TaxID)) {
+		b.TaxID = *in.TaxID
+	}
+	if in.Address != nil {
+		var a tax.Address
+		if b.Address != nil {
+			a = *b.Address
 		}
-		if q.Buyer.TaxID != "" {
-			b.TaxID = q.Buyer.TaxID
+		for _, f := range []struct {
+			dst *string
+			v   string
+		}{{&a.Line1, in.Address.Line1}, {&a.Line2, in.Address.Line2}, {&a.City, in.Address.City},
+			{&a.State, in.Address.State}, {&a.PostalCode, in.Address.PostalCode}, {&a.Country, in.Address.Country}} {
+			if f.v != "" && (!q.customer || *f.dst == "") {
+				*f.dst = f.v
+			}
 		}
-		if q.Buyer.Address != nil {
-			b.Address = q.Buyer.Address
-		}
+		b.Address = &a
 	}
 	return b
 }
@@ -155,6 +196,7 @@ type regime struct {
 	place             string // GST place of supply
 	intra             bool   // CGST and SGST rather than IGST
 	foreign           bool
+	claimed           bool   // abroad as the customer says: taxed as at home
 	name              string // outside India
 	home              string // seller's state code
 }
@@ -163,7 +205,7 @@ func (r regime) rate(cfg *tenant.Invoicing) int {
 	if !r.registered {
 		return 0
 	}
-	if r.foreign && cfg.ForeignTaxRate != nil {
+	if r.foreign && !r.claimed && cfg.ForeignTaxRate != nil {
 		return *cfg.ForeignTaxRate
 	}
 	return cfg.TaxRate
@@ -197,7 +239,7 @@ func (f *facts) regime(q *Request, b Party, goods bool) (r regime, reason string
 		return r, ReasonBuyerTaxID
 	default:
 		addr := b.Address
-		if goods && f.d.Shipping != nil && (f.d.Shipping.State != "" || f.d.Shipping.Country != "") {
+		if s := f.d.Shipping; goods && s != nil && (tax.State(s.State) != "" || s.Country != "" && s.Country != "IN") {
 			a := tax.Address(*f.d.Shipping) // goods: where they are delivered
 			addr = &a
 		}
@@ -208,10 +250,11 @@ func (f *facts) regime(q *Request, b Party, goods bool) (r regime, reason string
 			r.place = tax.State(addr.State)
 		}
 	}
-	if q != nil && q.PlaceOfSupply != "" {
+	if q != nil && q.PlaceOfSupply != "" && (!q.customer || r.place == "") {
 		if r.place = tax.Abroad; q.PlaceOfSupply != tax.Abroad {
 			r.place = tax.State(q.PlaceOfSupply)
 		}
+		r.claimed = q.customer
 	}
 	if r.place == "" {
 		if !cfg.AssumeHomeState {
@@ -393,7 +436,7 @@ func (s *Service) Make(ctx context.Context, sc db.Scope, paymentID string, q *Re
 			if manual {
 				return apierr.Transition("payment %s already has invoice %s", paymentID, inv.Number)
 			}
-			return s.credit(ctx, tx, f, inv, "")
+			return s.credit(ctx, tx, f, inv)
 		}
 		if p.AmountRefunded >= p.AmountCaptured {
 			if manual {
@@ -432,13 +475,13 @@ func (s *Service) Make(ctx context.Context, sc db.Scope, paymentID string, q *Re
 			}
 			return nil
 		}
-		at := s.now()
-		date := at.In(s.location(f.t))
 		prefix, _ := f.cfg.Numbers()
-		num, err := number(ctx, tx, sc, prefix, r.india, date)
+		num, err := number(ctx, tx, sc, prefix, r.india, s.now().In(s.location(f.t)))
 		if err != nil {
 			return err
 		}
+		at := s.now() // after the number: a later number never has an earlier date
+		date := at.In(s.location(f.t))
 		note := strings.Join(append(r.notes(total), f.cfg.Note, noteOf(q)), "\n")
 		if err := s.issue(ctx, tx, sc, inv.ID, b, issued{number: num, title: r.title(KindInvoice, total), at: at, date: date, lines: lines,
 			parts: parts, taxable: taxable, tax: total, seller: seller(f.cfg, r), place: r.place, note: strings.TrimSpace(note)}); err != nil {
@@ -451,7 +494,7 @@ func (s *Service) Make(ctx context.Context, sc db.Scope, paymentID string, q *Re
 			return err
 		}
 		s.mail(ctx, tx, f, out)
-		return s.credit(ctx, tx, f, out, "")
+		return s.credit(ctx, tx, f, out)
 	})
 	return out, err
 }

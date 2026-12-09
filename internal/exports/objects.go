@@ -18,7 +18,7 @@ import (
 var Objects = []string{"payments", "refunds", "attempts", "events", "disputes", "customers", "reconciliation_items", "invoices"}
 
 // PIIColumns are masked unless the downloader holds customers:read_pii (09 §9.6).
-var PIIColumns = []string{"name", "email", "phone"}
+var PIIColumns = []string{"name", "email", "phone", "buyer_name", "buyer_tax_id"}
 
 type column struct {
 	name string
@@ -34,6 +34,11 @@ type objectDef struct {
 	table   string
 	cols    []column
 	filters map[string]string // filter key → SQL expression
+	// when is the time the period applies to (default t.created_at). With another one the scan is not
+	// bounded by ids, which are created_at ordered.
+	when string
+	// where is an extra condition.
+	where string
 	// post rewrites a row in place (decryption of personal data).
 	post func(ctx context.Context, tx db.Tx, sc db.Scope, v *vault.Vault, includePII bool, vals []any) error
 }
@@ -81,7 +86,7 @@ var defs = map[string]*objectDef{
 			{"name", "t.name_enc"}, {"email", "t.email_enc"}, {"phone", "t.phone_enc"},
 			{"anonymised", "t.anonymised_at IS NOT NULL"}, {"metadata", "t.metadata"}},
 		filters: map[string]string{}, post: decryptCustomer},
-	// For tax returns: one row per invoice or credit note. The buyer's name and tax number are personal data.
+	// For tax returns: one row per issued invoice or credit note, by the time it was issued. The buyer's name and tax number are personal data.
 	"invoices": {name: "invoices", single: "invoice", prefix: ids.Invoice, table: "invoices",
 		cols: []column{{"id", "t.id"}, {"created_at", "t.created_at"}, {"kind", "t.kind"}, {"status", "t.status"}, {"number", "t.number"},
 			{"issue_date", "to_char(t.issue_date, 'YYYY-MM-DD')"}, {"title", "t.title"}, {"payment_id", "t.payment_id"}, {"order_id", "t.order_id"},
@@ -89,7 +94,9 @@ var defs = map[string]*objectDef{
 			{"invoice_number", "(SELECT o.number FROM invoices o WHERE o.id = t.invoice_id)"}, {"refund_id", "t.refund_id"},
 			{"currency", "t.currency"}, {"amount", "t.amount"}, {"taxable_amount", "t.taxable_amount"}, {"tax_amount", "t.tax_amount"},
 			{"taxes", "t.taxes"}, {"place_of_supply", "t.place_of_supply"}, {"buyer_name", "t.buyer_name_enc"}, {"buyer_tax_id", "t.buyer_tax_id_enc"}},
-		filters: map[string]string{"status": "t.status", "currency": "t.currency"}, post: decryptBuyer},
+		filters: map[string]string{"currency": "t.currency"}, post: decryptBuyer,
+		// A return counts documents by their date, and a draft is not one yet.
+		when: "t.issued_at", where: "t.status = 'issued'"},
 	"reconciliation_items": {name: "reconciliation_items", single: "reconciliation_item", prefix: ids.ReconItem, table: "reconciliation_items",
 		cols: []column{{"id", "t.id"}, {"created_at", "t.created_at"}, {"run_id", "t.run_id"},
 			{"connection_id", "(SELECT r.connection_id FROM reconciliation_runs r WHERE r.id = t.run_id)"}, {"outcome", "t.outcome"},
@@ -139,7 +146,7 @@ func decryptBuyer(ctx context.Context, tx db.Tx, sc db.Scope, v *vault.Vault, in
 		}
 		s := string(pt)
 		if !includePII {
-			s = MaskPII([]string{"name", "phone"}[i], s)
+			s = MaskPII([]string{"buyer_name", "buyer_tax_id"}[i], s)
 		}
 		vals[n-2+i] = s
 	}
@@ -149,11 +156,11 @@ func decryptBuyer(ctx context.Context, tx db.Tx, sc db.Scope, v *vault.Vault, in
 // MaskPII masks one personal data column value the way the customers API does.
 func MaskPII(col, v string) string {
 	switch col {
-	case "name":
+	case "name", "buyer_name":
 		return customers.MaskName(v)
 	case "email":
 		return customers.MaskEmail(v)
-	case "phone":
+	case "phone", "buyer_tax_id":
 		return customers.MaskPhone(v)
 	}
 	return v

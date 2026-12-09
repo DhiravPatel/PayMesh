@@ -295,6 +295,13 @@ No migration.
 
 - **[Invoices](invoices.md):** nothing changes until you set up `invoicing`. Customers gain `tax_id` and `address`.
 
+## Changes with migration 0035
+
+- **Analytics days are your account's days.** Daily charts and summaries of whole days start at midnight in the
+  account's time zone (they were UTC days). After the upgrade PayMesh counts the days of earlier payments again in
+  the background, a few thousand attempts a minute; until then older days look empty. If you change the time
+  zone later, days counted before keep their dates. Hourly figures stay in UTC hours.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

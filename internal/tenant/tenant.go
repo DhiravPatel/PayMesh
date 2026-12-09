@@ -329,7 +329,11 @@ func (s Settings) Check(changed []string) error {
 				}
 			}
 		case "invoicing":
-			err = s.Invoicing.check()
+			if s.Invoicing == nil {
+				err = errors.New("cannot be removed once set up: its numbers and credit notes go on. Set automatic to false to stop new invoices")
+			} else {
+				err = s.Invoicing.check()
+			}
 		case "request_log_bodies":
 			if s.RequestLogBodies {
 				err = errors.New("is not supported: request logs never store bodies")

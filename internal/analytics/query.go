@@ -59,26 +59,47 @@ type Summary struct {
 	From        stamp.Time   `json:"from"`
 	To          stamp.Time   `json:"to"`
 	Granularity string       `json:"granularity"`
+	Timezone    string       `json:"timezone"`
 	GroupBy     []string     `json:"group_by"`
 	Rows        []SummaryRow `json:"rows"`
 	Label       string       `json:"label"`
 }
 
-// alignRange widens [from, to) to whole buckets of a granularity.
-func alignRange(from, to time.Time, gran string) (time.Time, time.Time) {
-	f := truncate(from, gran)
-	t := truncate(to, gran)
-	if t.Before(to.UTC()) {
-		switch gran {
-		case "minute":
-			t = t.Add(time.Minute)
-		case "hour":
-			t = t.Add(time.Hour)
-		default:
-			t = t.AddDate(0, 0, 1)
+// alignRange widens [from, to) to whole buckets of a granularity: the bucket keys and the instants
+// they cover. They differ for local days, whose keys are dates.
+func alignRange(from, to time.Time, gran string, loc *time.Location) (keyFrom, keyTo, start, end time.Time) {
+	keyFrom, keyTo = truncate(from, gran, loc), truncate(to, gran, loc)
+	if instant(keyTo, gran, loc).Before(to) {
+		keyTo = step(keyTo, gran)
+	}
+	return keyFrom, keyTo, instant(keyFrom, gran, loc), instant(keyTo, gran, loc)
+}
+
+// instant is when a bucket starts.
+func instant(key time.Time, gran string, loc *time.Location) time.Time {
+	if gran == LocalDay {
+		return time.Date(key.Year(), key.Month(), key.Day(), 0, 0, 0, 0, loc).UTC()
+	}
+	return key
+}
+
+// localDays reports whether from and to are both midnights in loc.
+func localDays(from, to time.Time, loc *time.Location) bool {
+	for _, t := range []time.Time{from, to} {
+		if !instant(truncate(t, LocalDay, loc), LocalDay, loc).Equal(t) {
+			return false
 		}
 	}
-	return f, t
+	return true
+}
+
+// zone reads the account's time zone.
+func zone(ctx context.Context, tx db.Tx, sc db.Scope) (*time.Location, error) {
+	var tz string
+	if err := tx.QueryRow(ctx, `SELECT timezone FROM tenants WHERE id=$1`, sc.TenantID).Scan(&tz); err != nil {
+		return nil, err
+	}
+	return location(tz), nil
 }
 
 func rowKey(conn, method, cur string) string { return conn + "\x00" + method + "\x00" + cur }
@@ -87,11 +108,16 @@ func rowKey(conn, method, cur string) string { return conn + "\x00" + method + "
 // succeeded / (ended − customer-abandoned) with a 95% Wilson interval; enough_data requires
 // n ≥ 100 (14 §14.3.2). Latency percentiles are estimated from the rollup histograms.
 func (s *Service) Summary(ctx context.Context, sc db.Scope, p SummaryParams) (*Summary, error) {
-	gran := "hour"
-	if p.To.Sub(p.From) > 31*24*time.Hour {
-		gran = "day"
+	var loc *time.Location
+	if err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) (err error) { loc, err = zone(ctx, tx, sc); return err }); err != nil {
+		return nil, err
 	}
-	from, to := alignRange(p.From, p.To, gran)
+	// Whole days in the account's time zone are counted by local days; so are long ranges.
+	gran := "hour"
+	if p.To.Sub(p.From) > 31*24*time.Hour || localDays(p.From, p.To, loc) {
+		gran = LocalDay
+	}
+	from, to, start, end := alignRange(p.From, p.To, gran, loc)
 	grouped := map[string]bool{"currency": true}
 	for _, g := range p.GroupBy {
 		grouped[g] = true
@@ -108,7 +134,7 @@ func (s *Service) Summary(ctx context.Context, sc db.Scope, p SummaryParams) (*S
 	where := `r.tenant_id=$1 AND r.environment=$2 AND r.granularity=$3 AND r.kind='attempt' AND r.bucket >= $4 AND r.bucket < $5
 		AND ($6 = '' OR r.connection_id=$6) AND ($7 = '' OR r.method=$7) AND ($8 = '' OR r.currency=$8)`
 	args := []any{sc.TenantID, sc.Environment, gran, from, to, p.ConnectionID, p.Method, p.Currency}
-	out := &Summary{Object: "analytics_summary", From: stamp.At(from), To: stamp.At(to), Granularity: gran, GroupBy: groupByList(grouped), Rows: []SummaryRow{},
+	out := &Summary{Object: "analytics_summary", From: stamp.At(start), To: stamp.At(end), Granularity: granName(gran), Timezone: loc.String(), GroupBy: groupByList(grouped), Rows: []SummaryRow{},
 		Label: RecordsLabel}
 	rows := map[string]*SummaryRow{}
 	hists := map[string][]int64{}
@@ -258,6 +284,7 @@ type Timeseries struct {
 	Object   string     `json:"object"`
 	Metric   string     `json:"metric"`
 	Interval string     `json:"interval"`
+	Timezone string     `json:"timezone"`
 	From     stamp.Time `json:"from"`
 	To       stamp.Time `json:"to"`
 	Currency string     `json:"currency,omitempty"`
@@ -265,6 +292,7 @@ type Timeseries struct {
 	Label    string     `json:"label"`
 }
 
+// step is the next bucket key.
 func step(t time.Time, interval string) time.Time {
 	switch interval {
 	case "minute":
@@ -273,6 +301,14 @@ func step(t time.Time, interval string) time.Time {
 		return t.Add(time.Hour)
 	}
 	return t.AddDate(0, 0, 1)
+}
+
+// granName is the granularity as the API names it: days are the account's days.
+func granName(gran string) string {
+	if gran == LocalDay {
+		return "day"
+	}
+	return gran
 }
 
 // DefaultRange returns the default window ending at now for an interval.
@@ -304,11 +340,20 @@ func (s *Service) Timeseries(ctx context.Context, sc db.Scope, p TimeseriesParam
 	if !ok {
 		return nil, apierr.Invalid("interval", "interval must be minute, hour or day")
 	}
-	from, to := alignRange(p.From, p.To, p.Interval)
-	if to.Sub(from) > maxRange {
+	var loc *time.Location
+	if err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) (err error) { loc, err = zone(ctx, tx, sc); return err }); err != nil {
+		return nil, err
+	}
+	gran := p.Interval
+	if gran == "day" {
+		gran = LocalDay // the account's days
+	}
+	from, to, start, end := alignRange(p.From, p.To, gran, loc)
+	if end.Sub(start) > maxRange {
 		return nil, apierr.Invalid("from", "the %s interval covers at most %s", p.Interval, maxRange)
 	}
-	out := &Timeseries{Object: "analytics_timeseries", Metric: p.Metric, Interval: p.Interval, From: stamp.At(from), To: stamp.At(to), Points: []Point{}, Label: RecordsLabel}
+	out := &Timeseries{Object: "analytics_timeseries", Metric: p.Metric, Interval: p.Interval, Timezone: loc.String(), From: stamp.At(start), To: stamp.At(end),
+		Points: []Point{}, Label: RecordsLabel}
 	buckets := map[time.Time]*bucketAgg{}
 	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
 		cur := p.Currency
@@ -321,10 +366,14 @@ func (s *Service) Timeseries(ctx context.Context, sc db.Scope, p TimeseriesParam
 		}
 		out.Currency = cur
 		if p.Metric == "volume" {
-			q, err := tx.Query(ctx, `SELECT date_trunc($3, created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', count(*) FROM payments
+			tz := "UTC" // the bucket keys: UTC minutes and hours, local dates
+			if gran == LocalDay {
+				tz = loc.String()
+			}
+			q, err := tx.Query(ctx, `SELECT date_trunc($3, created_at AT TIME ZONE $9) AT TIME ZONE 'UTC', count(*) FROM payments
 				WHERE tenant_id=$1 AND environment=$2 AND created_at >= $4 AND created_at < $5
 				  AND ($6 = '' OR selected_connection_id=$6) AND ($7 = '' OR method_type=$7) AND ($8 = '' OR currency=$8)
-				GROUP BY 1`, sc.TenantID, sc.Environment, p.Interval, from, to, p.ConnectionID, p.Method, cur)
+				GROUP BY 1`, sc.TenantID, sc.Environment, p.Interval, start, end, p.ConnectionID, p.Method, cur, tz)
 			if err != nil {
 				return err
 			}
@@ -341,7 +390,7 @@ func (s *Service) Timeseries(ctx context.Context, sc db.Scope, p TimeseriesParam
 		}
 		where := `tenant_id=$1 AND environment=$2 AND granularity=$3 AND kind='attempt' AND bucket >= $4 AND bucket < $5
 			AND ($6 = '' OR connection_id=$6) AND ($7 = '' OR method=$7) AND ($8 = '' OR currency=$8)`
-		args := []any{sc.TenantID, sc.Environment, p.Interval, from, to, p.ConnectionID, p.Method, cur}
+		args := []any{sc.TenantID, sc.Environment, gran, from, to, p.ConnectionID, p.Method, cur}
 		q, err := tx.Query(ctx, `SELECT bucket, sum(total)::bigint, sum(succeeded)::bigint, sum(abandoned)::bigint, sum(unknown)::bigint,
 				sum(amount_succeeded)::bigint, sum(fees_estimated)::bigint, sum(latency_count)::bigint
 			FROM analytics_rollups WHERE `+where+` GROUP BY bucket`, args...)
@@ -393,9 +442,9 @@ func (s *Service) Timeseries(ctx context.Context, sc db.Scope, p TimeseriesParam
 	if err != nil {
 		return nil, err
 	}
-	for t := from; t.Before(to); t = step(t, p.Interval) {
+	for t := from; t.Before(to); t = step(t, gran) {
 		b := buckets[t]
-		pt := Point{T: stamp.At(t)}
+		pt := Point{T: stamp.At(instant(t, gran, loc))}
 		if b != nil {
 			pt.Value, pt.N = metricValue(p.Metric, b)
 		}

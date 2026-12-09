@@ -21,6 +21,7 @@ type InvoicePage struct {
 	Scope                        db.Scope
 	Draft                        bool
 	DraftReason                  string // see internal/invoices
+	NeedsBuyer                   bool   // the draft needs the buyer's name and address
 	Title, Number, Date          string
 	OrderID, Currency            string
 	OriginalNumber, OriginalDate string // of the invoice a credit note belongs to

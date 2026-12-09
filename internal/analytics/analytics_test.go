@@ -254,6 +254,11 @@ func TestRollupAndQueries(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Rows) != 1 || body.Rows[0].ConnectionID != "" {
 		t.Fatalf("summary body %s", rec.Body)
 	}
+	// The range the contract names: from and to.
+	rec = get(ro, "/v1/admin/analytics/summary?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z")
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Rows) != 0 || !body.From.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("from and to ignored: %s", rec.Body)
+	}
 	if rec := get(ro, "/v1/admin/analytics/summary?group_by=network"); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad group_by: %d", rec.Code)
 	}
@@ -261,5 +266,48 @@ func TestRollupAndQueries(t *testing.T) {
 		KeyID: "key_r", Scopes: []string{auth.ScopePaymentsRead}}
 	if rec := get(restricted, "/v1/admin/analytics/overview"); rec.Code != http.StatusForbidden {
 		t.Fatalf("restricted key: %d", rec.Code)
+	}
+}
+
+// Days are the account's: in India a day starts at 18:30 UTC the day before.
+func TestLocalDays(t *testing.T) {
+	d := testdb.New(t)
+	e := &env{t: t, ctx: context.Background(), d: d, sc: db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_ld"), Environment: "test"},
+		s: New(d, nil), conn: ids.New(ids.Connection)}
+	e.exec(`UPDATE tenants SET timezone = 'Asia/Kolkata' WHERE id = $1`, e.sc.TenantID)
+	e.exec(`INSERT INTO provider_connections (id, tenant_id, environment, adapter_code, display_name, status, enabled_methods, currencies)
+		VALUES ($1,$2,$3,'sandbox','Sandbox','active','{"upi":["intent"]}','{INR}')`, e.conn, e.sc.TenantID, e.sc.Environment)
+	ist := time.FixedZone("IST", 5*3600+1800)
+	day := time.Date(2026, 12, 5, 0, 0, 0, 0, ist)
+	e.attempt("succeeded", "", 10000, 100, day.Add(-time.Minute)) // 4 December in India, 5 December in UTC
+	e.attempt("succeeded", "", 20000, 100, day.Add(time.Minute))
+	e.attempt("failed", "declined", 30000, 100, day.Add(23*time.Hour+59*time.Minute))
+	if _, err := e.s.Rollup(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := e.s.Timeseries(e.ctx, e.sc, TimeseriesParams{Metric: "amount", Interval: "day", From: day.AddDate(0, 0, -1), To: day.AddDate(0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ts.Timezone != "Asia/Kolkata" || len(ts.Points) != 2 || !ts.Points[1].T.Equal(day) || ts.Points[0].Value != 10000 || ts.Points[1].Value != 20000 {
+		t.Fatalf("%+v", ts)
+	}
+	sum, err := e.s.Summary(e.ctx, e.sc, SummaryParams{From: day, To: day.AddDate(0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Granularity != "day" || len(sum.Rows) != 1 || sum.Rows[0].Attempts != 2 || sum.Rows[0].Succeeded != 1 {
+		t.Fatalf("%+v", sum)
+	}
+	vol, err := e.s.Timeseries(e.ctx, e.sc, TimeseriesParams{Metric: "volume", Interval: "day", From: day, To: day.AddDate(0, 0, 1)})
+	if err != nil || len(vol.Points) != 1 || vol.Points[0].Value != 2 {
+		t.Fatalf("volume %+v %v", vol, err)
+	}
+	// After a change of time zone the days counted before keep their dates.
+	e.exec(`UPDATE tenants SET timezone = 'UTC' WHERE id = $1`, e.sc.TenantID)
+	utc := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	if ts, err = e.s.Timeseries(e.ctx, e.sc, TimeseriesParams{Metric: "amount", Interval: "day", From: utc.AddDate(0, 0, -1), To: utc.AddDate(0, 0, 1)}); err != nil ||
+		len(ts.Points) != 2 || ts.Points[0].Value != 10000 || ts.Points[1].Value != 20000 || !ts.Points[1].T.Equal(utc) {
+		t.Fatalf("after the change %+v %v", ts, err)
 	}
 }

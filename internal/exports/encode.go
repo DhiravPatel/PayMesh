@@ -160,16 +160,15 @@ func maskCSV(dst io.Writer, src io.Reader) error {
 	return w.Error()
 }
 
-// maskJSONL copies a JSON Lines export, masking personal data in customer lines.
+// maskJSONL copies a JSON Lines export, masking personal data in customer and invoice lines.
 func maskJSONL(dst io.Writer, src io.Reader) error {
 	br := bufio.NewReaderSize(src, 64<<10)
 	bw := bufio.NewWriterSize(dst, 64<<10)
-	marker := []byte(`{"object":"customer"`)
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			if bytes.HasPrefix(line, marker) {
-				masked, merr := maskCustomerLine(line)
+			if def := personal(line); def != nil {
+				masked, merr := maskLine(line, def)
 				if merr != nil {
 					return merr
 				}
@@ -189,7 +188,17 @@ func maskJSONL(dst io.Writer, src io.Reader) error {
 	return bw.Flush()
 }
 
-func maskCustomerLine(line []byte) ([]byte, error) {
+// personal is the object of a line with personal data, or nil.
+func personal(line []byte) *objectDef {
+	for _, name := range []string{"customers", "invoices"} {
+		if bytes.HasPrefix(line, []byte(`{"object":"`+defs[name].single+`"`)) {
+			return defs[name]
+		}
+	}
+	return nil
+}
+
+func maskLine(line []byte, def *objectDef) ([]byte, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(line, &m); err != nil {
 		return nil, err
@@ -201,8 +210,8 @@ func maskCustomerLine(line []byte) ([]byte, error) {
 		}
 	}
 	var b bytes.Buffer
-	b.WriteString(`{"object":"customer"`)
-	for _, c := range defs["customers"].cols {
+	b.WriteString(`{"object":"` + def.single + `"`)
+	for _, c := range def.cols {
 		if raw, ok := m[c.name]; ok {
 			k, _ := json.Marshal(c.name)
 			b.WriteByte(',')

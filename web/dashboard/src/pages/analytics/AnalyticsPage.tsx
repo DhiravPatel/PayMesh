@@ -8,8 +8,8 @@ import { LineChart } from '../../components/LineChart';
 import { Callout, Money, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
-import { dayStart, formatCount, formatMs, formatPercent, formatRateWithCi, humanize } from '../../lib/format';
-import { useConnections, useTenant } from '../../lib/queries';
+import { formatCount, formatMs, formatPercent, formatRateWithCi, humanize } from '../../lib/format';
+import { useConnections, useDays, useTenant } from '../../lib/queries';
 
 const METRICS = [
   { value: 'success_rate', label: 'Attempt success rate', format: (v: number) => formatPercent(v), yMin: 0, yMax: 1 },
@@ -18,8 +18,9 @@ const METRICS = [
   { value: 'unknown_rate', label: 'Unknown outcome rate', format: (v: number) => formatPercent(v, 2), yMin: 0 },
 ];
 
-function isoDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
+/** The date in a time zone, as YYYY-MM-DD. */
+function isoDate(d: Date, tz: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
 
 /** "x% (lo–hi)" with the 95% Wilson interval, or "Not enough data" (spec 14.3.2). */
@@ -37,23 +38,29 @@ export function SuccessRateCell({ row }: { row: AnalyticsSummaryRow }) {
 export default function AnalyticsPage() {
   const conns = useConnections();
   const tenant = useTenant();
+  const days = useDays();
   const today = new Date();
-  const [from, setFrom] = useState(isoDate(new Date(today.getTime() - 7 * 86_400_000)));
-  const [to, setTo] = useState(isoDate(today));
+  const [picked, setPicked] = useState<{ from?: string; to?: string }>({});
+  const from = picked.from ?? isoDate(new Date(today.getTime() - 7 * 86_400_000), days.tz);
+  const to = picked.to ?? isoDate(today, days.tz);
+  const setFrom = (v: string) => setPicked({ ...picked, from: v });
+  const setTo = (v: string) => setPicked({ ...picked, to: v });
   const [groupBy, setGroupBy] = useState('connection,method');
   const [metric, setMetric] = useState('success_rate');
   const [interval, setBucket] = useState('day');
   const [seriesConn, setSeriesConn] = useState('');
-  // UTC days, like the daily figures of the API: other days would take in a day too many.
-  const range = { from: dayStart(from, 'UTC'), to: dayStart(to, 'UTC', 1) };
+  // The account's days, as the API counts them.
+  const range = { from: days.start(from), to: days.end(to) };
 
   const summary = useQuery({
     queryKey: ['analytics', 'summary', range, groupBy],
     queryFn: () => analytics.summary({ ...range, group_by: groupBy }),
+    enabled: days.ready,
   });
   const series = useQuery({
     queryKey: ['analytics', 'timeseries', range, metric, interval, seriesConn],
     queryFn: () => analytics.timeseries({ metric, interval, ...range, connection_id: seriesConn || undefined }),
+    enabled: days.ready,
   });
   const m = METRICS.find((x) => x.value === metric)!;
   const fallbackCurrency = tenant.data?.default_currency;
@@ -63,8 +70,8 @@ export default function AnalyticsPage() {
     <>
       <PageHeader title="Analytics" subtitle="Provider comparison, success rates, latency and estimated cost — PayMesh records, not bank settlement." />
       <div className="filters__form filters__form--inline" aria-label="Analytics period">
-        <TextField label="From" hint="Days in UTC" type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
-        <TextField label="To" hint="Days in UTC" type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+        <TextField label="From" hint={days.hint} type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+        <TextField label="To" hint={days.hint} type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
         <SelectField
           label="Group by"
           value={groupBy}
@@ -128,7 +135,7 @@ export default function AnalyticsPage() {
             points={series.data?.points ?? []}
             formatValue={m.format}
             formatTime={(t) =>
-              new Date(t).toLocaleString(undefined, interval === 'hour' ? { month: 'short', day: '2-digit', hour: '2-digit' } : { month: 'short', day: '2-digit', timeZone: 'UTC' })
+              new Date(t).toLocaleString(undefined, interval === 'hour' ? { month: 'short', day: '2-digit', hour: '2-digit' } : { month: 'short', day: '2-digit', timeZone: days.tz })
             }
             yMin={m.yMin}
             yMax={m.yMax}

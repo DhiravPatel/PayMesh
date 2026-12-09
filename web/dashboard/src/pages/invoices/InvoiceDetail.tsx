@@ -202,9 +202,15 @@ export default function InvoiceDetail() {
           )}
         </Section>
       )}
-      {!i.url && canPii && i.buyer && (
+      {!i.url && canPii && (
         <Section title="Customer’s page" id="invoice-link">
-          <p className="muted">The customer’s page shows the buyer’s details, so its link appears when you show them (Buyer, below).</p>
+          <p className="muted">
+            The customer’s page shows the buyer’s details{issued ? '' : ' and lets them complete the draft'}, so its link is shown only on request,
+            which is recorded in the audit log.
+          </p>
+          <Button size="sm" loading={q.isPlaceholderData} onClick={() => setShowPii(true)}>
+            Show the link
+          </Button>
         </Section>
       )}
 

@@ -16725,7 +16725,8 @@ components:
       properties:
         buyer:
           type: object
-          description: Who the invoice is for, over the customer's `name`, `tax_id` and `address`.
+          description: Who the invoice is for, over the customer's `name`, `tax_id` and `address`. A field that is sent
+            replaces what PayMesh knows; address fields are taken one by one.
           properties:
             name:
               type: string
@@ -16733,7 +16734,7 @@ components:
             tax_id:
               type: string
               maxLength: 30
-              description: In India a GSTIN; it sets the place of supply.
+              description: In India a GSTIN; it sets the place of supply. An empty string removes the customer's.
             address:
               $ref: '#/components/schemas/TaxAddress'
           additionalProperties: false
@@ -19925,10 +19926,14 @@ components:
           type: string
         granularity:
           type: string
+          description: '`day`: days in `timezone`. Whole days in it, and ranges over 31 days, are counted by day; others by UTC hour.'
           enum:
           - minute
           - hour
           - day
+        timezone:
+          type: string
+          description: The account's time zone, in which days start.
         group_by:
           type: array
           items:
@@ -19947,10 +19952,14 @@ components:
           type: string
         interval:
           type: string
+          description: '`day`: days in `timezone`; each point is the start of a day there. Hours and minutes are UTC.'
           enum:
           - minute
           - hour
           - day
+        timezone:
+          type: string
+          description: The account's time zone.
         points:
           type: array
           items:

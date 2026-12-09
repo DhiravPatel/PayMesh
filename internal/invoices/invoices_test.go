@@ -210,12 +210,12 @@ func TestIntraStateWithCreditNotes(t *testing.T) {
 	}
 
 	r1 := h.refund(p.ID, 33333)
-	h.must(h.svc.Credit(h.ctx, h.s, p.ID, r1))
-	h.must(h.svc.Credit(h.ctx, h.s, p.ID, r1))
+	h.must(h.svc.Credit(h.ctx, h.s, p.ID))
+	h.must(h.svc.Credit(h.ctx, h.s, p.ID))
 	// Switching invoicing off later does not stop credit notes of the invoices made before.
 	h.sql(`UPDATE tenants SET settings = settings - 'invoicing' WHERE id = $1`, h.s.TenantID)
-	r2 := h.refund(p.ID, 118000-33333)
-	h.must(h.svc.Credit(h.ctx, h.s, p.ID, r2))
+	h.refund(p.ID, 118000-33333)
+	h.must(h.svc.Credit(h.ctx, h.s, p.ID))
 	cns := h.credits(inv.ID)
 	if len(cns) != 2 || cns[0].Number != "CN-2627-00001" || cns[0].RefundID != r1 || cns[0].Amount != 33333 || cns[1].Amount != 84667 {
 		t.Fatalf("credit notes %+v", cns)
@@ -260,11 +260,12 @@ func TestDraftCompletedByCustomer(t *testing.T) {
 	}
 	// A GSTIN decides the place of supply; a wrong one is refused.
 	p2 := h.paid(59000, nil)
-	q := &Request{Buyer: &Party{TaxID: "27AAPFU0939F1ZW"}}
+	wrong, right := "27AAPFU0939F1ZW", "27AAPFU0939F1ZV"
+	q := &Request{Buyer: &BuyerInput{TaxID: &wrong}}
 	if _, err := h.svc.Make(h.ctx, h.s, p2.ID, q, true, "key_1"); !errors.As(err, &ae) || ae.Param != "buyer.tax_id" {
 		t.Fatalf("wrong GSTIN: %v", err)
 	}
-	q.Buyer.TaxID = "27AAPFU0939F1ZV"
+	q.Buyer.TaxID = &right
 	if inv, err = h.svc.Make(h.ctx, h.s, p2.ID, q, true, "key_1"); err != nil || inv.Place != "27" || inv.Number != "INV-2627-00002" {
 		t.Fatalf("%+v %v", inv, err)
 	}

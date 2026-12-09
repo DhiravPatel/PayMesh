@@ -188,7 +188,7 @@ func (s *Service) tasks() []task {
 			WHERE granularity = 'minute' AND bucket < $1 LIMIT $2))`, c.MinuteRollups)})
 	add(c.Rollups, task{name: "analytics_rollups", step: s.deleteOlder(
 		`DELETE FROM analytics_rollups WHERE ctid = ANY(ARRAY(SELECT ctid FROM analytics_rollups
-			WHERE granularity IN ('hour','day') AND bucket < $1 LIMIT $2))`, c.Rollups)})
+			WHERE granularity IN ('hour','day','local_day') AND bucket < $1 LIMIT $2))`, c.Rollups)})
 	for _, t := range []string{"routing_currency_counters", "routing_counter_shards", "routing_counters"} {
 		add(c.RoutingCounters, task{name: t, step: s.deleteOlder(
 			`DELETE FROM `+t+` WHERE ctid = ANY(ARRAY(SELECT ctid FROM `+t+` WHERE day < $1::timestamptz::date LIMIT $2))`, c.RoutingCounters)})
