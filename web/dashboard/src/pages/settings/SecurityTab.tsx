@@ -127,24 +127,32 @@ function TwoStepVerification() {
           </p>
           {required && <p className="muted small">This account requires two-step verification for {tenantRequireMfa === 'all' ? 'everyone' : 'owners and admins'}.</p>}
           <h3 className="subhead">Authenticator app</h3>
-          {s.totp_enabled ? (
+          {setup ? (
+            <>
+              {s.totp_enabled && <p>Your current app keeps working until you enter a code from the new one. Remove the old PayMesh entry afterwards.</p>}
+              <TotpEnableForm
+                setup={setup}
+                onCancel={() => setSetup(null)}
+                onEnabled={(c) => {
+                  setSetup(null);
+                  enabled(c, s.totp_enabled ? 'Authenticator app replaced.' : 'Authenticator app turned on.');
+                }}
+              />
+            </>
+          ) : s.totp_enabled ? (
             <div className="row-between">
               <span>
                 <Badge tone="success">Turned on</Badge> Enter a 6-digit code at each sign-in.
               </span>
-              <Button size="sm" variant="danger" onClick={() => setTurningOff(true)}>
-                Turn off
-              </Button>
+              <span className="btn-group">
+                <Button size="sm" onClick={() => startSetup.mutate()} loading={startSetup.isPending}>
+                  Replace app
+                </Button>
+                <Button size="sm" variant="danger" onClick={() => setTurningOff(true)}>
+                  Turn off
+                </Button>
+              </span>
             </div>
-          ) : setup ? (
-            <TotpEnableForm
-              setup={setup}
-              onCancel={() => setSetup(null)}
-              onEnabled={(c) => {
-                setSetup(null);
-                enabled(c, 'Authenticator app turned on.');
-              }}
-            />
           ) : (
             <div className="row-between">
               <span className="muted">Get 6-digit codes from an app such as 1Password or Google Authenticator.</span>

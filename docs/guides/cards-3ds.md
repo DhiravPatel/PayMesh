@@ -56,7 +56,8 @@ Response: `status: requires_customer_action` with either
 
 `client_payload` is opaque and contains only values the provider documents as safe for browsers.
 checkout.js handles both: it redirects, or loads the provider's official script in its own iframe
-or container. Pass `browser_info` when you can; providers use it for 3DS and risk.
+or container. A customer who closes the provider's form or comes back from the bank's page can
+continue or choose another method. Pass `browser_info` when you can; providers use it for 3DS and risk.
 
 The customer returns to `return_url` through `/checkout/return/{attempt_id}/done`, which triggers a
 status inquiry and then redirects with `payment_id` and a **non-authoritative** status hint. Fulfil

@@ -79,10 +79,26 @@ export function localInputToIso(value: string): string | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 }
 
-/** Converts a date input (YYYY-MM-DD) to an RFC 3339 UTC start-of-day. */
-export function dateInputToIso(value: string, endOfDay = false): string | undefined {
-  if (!value) return undefined;
-  return endOfDay ? `${value}T23:59:59.999Z` : `${value}T00:00:00.000Z`;
+/** The day (YYYY-MM-DD) of a time in a time zone. */
+export function dayIn(tz: string, at: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
+/** When a date input's day (YYYY-MM-DD) starts in a time zone; `plusDays` 1 is when it ends. */
+export function dayStart(value: string, tz: string, plusDays = 0): string | undefined {
+  const wall = Date.parse(`${value}T00:00:00Z`) + plusDays * 86_400_000;
+  if (Number.isNaN(wall)) return undefined;
+  const clock = new Intl.DateTimeFormat('sv-SE', { timeZone: tz, dateStyle: 'short', timeStyle: 'medium' });
+  const ahead = (t: number) => Date.parse(`${clock.format(t).replace(' ', 'T')}Z`) - t;
+  // Twice: the first guess can be on the other side of a clock change.
+  return new Date(wall - ahead(wall - ahead(wall))).toISOString();
+}
+
+/** "Dec 05, 2026 – Dec 07, 2026" for [from, to), or one date for one day. */
+export function formatPeriod(from: string, to: string, tz: string): string {
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { timeZone: tz, year: 'numeric', month: 'short', day: '2-digit' });
+  const [a, b] = [day(Date.parse(from)), day(Math.max(Date.parse(from), Date.parse(to) - 1))];
+  return a === b ? a : `${a} – ${b}`;
 }
 
 export function isoDaysAgo(days: number, now: Date = new Date()): string {

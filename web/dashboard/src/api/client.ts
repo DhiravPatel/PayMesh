@@ -65,8 +65,8 @@ export function buildQueryString(query?: Query): string {
  * - `PayMesh-Tenant` / `PayMesh-Environment` select the context.
  * - `Idempotency-Key` on every mutating request.
  * - 403 reauthentication_required → re-auth dialog → retry with the same key.
- * - 403 csrf_token_invalid → refresh session → retry once.
- * - 401 → global unauthorized handler (redirect to login).
+ * - 403 csrf_token_invalid → refresh session → retry once, unless somebody else is signed in now.
+ * - 401 → global unauthorized handler (sign in again over the page) → retry with the same key.
  * - 403 password_change_required / mfa_enrollment_required → session gate handler (re-reads the
  *   session so the gate screen appears).
  */
@@ -74,7 +74,12 @@ export class ApiClient {
   csrfToken: string | null = null;
   tenantId: string | null = null;
   environment: Environment = 'test';
-  onUnauthorized: (() => void) | null = null;
+  /** The signed-in user the page belongs to. */
+  userId: string | null = null;
+  /** The session ended. Resolves true once the same user has signed in again. */
+  onUnauthorized: (() => Promise<boolean> | void) | null = null;
+  /** Another user signed in in this browser (in another tab). */
+  onUserChanged: ((s: SessionResponse) => void) | null = null;
   /** Called when a request is refused because the session must pass a gate first. */
   onSessionGate: ((code: string) => void) | null = null;
   reauthHandler: ReauthHandler | null = null;
@@ -91,6 +96,7 @@ export class ApiClient {
 
   reset(): void {
     this.csrfToken = null;
+    this.userId = null;
     this.tenantId = null;
     this.environment = 'test';
   }
@@ -118,6 +124,7 @@ export class ApiClient {
     const idempotencyKey = mutating ? (opts.idempotencyKey ?? createIdempotencyKey()) : undefined;
 
     let csrfRetried = false;
+    let signedInAgain = false;
     let reauthRetried = false;
     for (;;) {
       const res = await this.send(upper, path, opts, idempotencyKey);
@@ -131,7 +138,10 @@ export class ApiClient {
       const err = await toApiError(res);
 
       if (err.status === 401) {
-        if (!opts.skipAuthRedirect && this.onUnauthorized) this.onUnauthorized();
+        if (!opts.skipAuthRedirect && !signedInAgain && (await this.onUnauthorized?.())) {
+          signedInAgain = true;
+          continue;
+        }
         throw err;
       }
       if (err.status === 403 && err.code === 'csrf_token_invalid' && !csrfRetried && mutating) {
@@ -192,6 +202,10 @@ export class ApiClient {
   async refreshCsrf(): Promise<boolean> {
     try {
       const s = await this.get<SessionResponse>('/v1/auth/session', { skipAuthRedirect: true });
+      if (this.userId && s.user.id !== this.userId) {
+        this.onUserChanged?.(s); // never act as somebody else
+        return false;
+      }
       this.csrfToken = s.csrf_token;
       return true;
     } catch {

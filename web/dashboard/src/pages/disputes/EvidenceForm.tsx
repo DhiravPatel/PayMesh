@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
-import { describeError } from '../../api/errors';
+import { ApiError, describeError } from '../../api/errors';
 import { disputes, files as filesApi } from '../../api/endpoints';
 import type { Dispute, DisputeAnswer, DisputeEvidenceRequest } from '../../api/types';
 import { Button } from '../../components/Button';
@@ -47,13 +47,37 @@ export function EvidenceForm({ dispute: d, answer }: { dispute: Dispute; answer:
   );
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [base, setBase] = useState(d.evidence); // what this form started from
   const upload = useApiMutation({ fn: (f: File, key) => filesApi.upload(f, 'dispute_evidence', key), silentError: true });
   const send = useApiMutation({
-    fn: (body: DisputeEvidenceRequest, key) => disputes.submitEvidence(d.id, body, key),
+    fn: async (body: DisputeEvidenceRequest, key) => {
+      const now = (await disputes.get(d.id)).evidence;
+      const note = colleague(now, body);
+      if (note) throw new ApiError(422, { message: note });
+      const saved = await disputes.submitEvidence(d.id, body, key);
+      setBase(saved.evidence);
+      return saved;
+    },
     invalidate: [['disputes']],
     silentError: true,
     successMessage: (_, body) => (body.submit ? 'Evidence sent to the provider.' : 'Draft saved. Nothing was sent yet.'),
   });
+
+  /** Saving replaces the files and the explanation: take over what somebody else saved meanwhile, and let the user look at it first. */
+  const colleague = (now: Dispute['evidence'], body: DisputeEvidenceRequest): string | null => {
+    const [was, is] = [base?.file_ids ?? [], now?.file_ids ?? []];
+    const [oldText, newText] = [base?.evidence.explanation ?? '', now?.evidence.explanation ?? ''];
+    const same = (explanation: string, files: string[]) => explanation === newText && files.length === is.length && files.every((id) => is.includes(id));
+    // The same as this form: an earlier save whose answer got lost.
+    if (same(oldText, was) || same(text.trim(), body.file_ids ?? [])) return null;
+    setBase(now);
+    setAttached((list) => [
+      ...list.filter((f) => is.includes(f.id) || !was.includes(f.id)),
+      ...is.filter((id) => !was.includes(id) && !list.some((f) => f.id === id)).map((id) => ({ id, type: now?.file_types?.[id] ?? '' })),
+    ]);
+    const other = newText !== oldText && newText !== text.trim() ? ` Their explanation, which yours replaces: “${newText || 'none'}”.` : '';
+    return `Somebody else changed this evidence. Their files are now in the list.${other} Check it, then try again.`;
+  };
 
   const otherFields = Object.entries(d.evidence?.evidence ?? {}).filter(([k]) => k !== 'explanation');
   const body = (submit: boolean): DisputeEvidenceRequest => ({

@@ -46,6 +46,17 @@ describe("pagination", () => {
     expect(calls[1]!.url.searchParams.get("payment_id")).toBe("pay_1");
   });
 
+  it("lists invoices with filters across pages", async () => {
+    const { paymesh, calls } = client([list(["inv_1"], true, "inv_1"), list(["inv_2"], false, null)]);
+    const all = await paymesh.invoices.list({ kind: "credit_note", invoice_id: "inv_0", expand: ["customer_pii"] }).toArray();
+    expect(all.map((i) => i.id)).toEqual(["inv_1", "inv_2"]);
+    expect(calls[1]!.url.pathname).toBe("/v1/invoices");
+    expect(calls[1]!.url.searchParams.get("kind")).toBe("credit_note");
+    expect(calls[1]!.url.searchParams.get("invoice_id")).toBe("inv_0");
+    expect(calls[1]!.url.searchParams.getAll("expand[]")).toEqual(["customer_pii"]);
+    expect(calls[1]!.url.searchParams.get("starting_after")).toBe("inv_1");
+  });
+
   it("toArray respects a limit and stops fetching", async () => {
     const { paymesh, calls } = client([list(["a", "b"], true, "b"), list(["c", "d"], true, "d"), list(["e"], false, null)]);
     const items = await paymesh.events.list().toArray({ limit: 3 });

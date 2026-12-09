@@ -6,8 +6,8 @@ import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { SelectField, TextField } from '../../components/Field';
 import { Callout } from '../../components/Misc';
 import { describeError } from '../../api/errors';
-import { formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
-import { useApiMutation } from '../../lib/useApiMutation';
+import { amountHelp, formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
+import { isUnclear, useApiMutation } from '../../lib/useApiMutation';
 import { useCan } from '../../lib/permissions';
 import { useConnections } from '../../lib/queries';
 
@@ -56,6 +56,7 @@ const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'expired']);
 export function PaymentActions({ payment }: { payment: Payment }) {
   const [open, setOpen] = useState<null | 'refund' | 'capture' | 'cancel' | 'approve' | 'reject'>(null);
   const canRefund = useCan('refunds:create');
+  const canManage = useCan('payments:manage');
   const invalidate = [['payments'], ['refunds']];
   const refundable = refundableAmount(payment) + duplicateCharges(payment).reduce((sum, c) => sum + c.refundable, 0);
   const fmt = (v: number) => formatMoney(v, payment.currency);
@@ -104,12 +105,12 @@ export function PaymentActions({ payment }: { payment: Payment }) {
           Refund
         </Button>
       )}
-      {payment.status === 'authorized' && (
+      {canManage && payment.status === 'authorized' && (
         <Button variant="primary" onClick={() => setOpen('capture')}>
           Capture
         </Button>
       )}
-      {payment.status === 'requires_review' && (
+      {canManage && payment.status === 'requires_review' && (
         <>
           <Button variant="primary" onClick={() => setOpen('approve')}>
             Approve
@@ -119,7 +120,7 @@ export function PaymentActions({ payment }: { payment: Payment }) {
           </Button>
         </>
       )}
-      {CANCELLABLE.has(payment.status) && (
+      {canManage && CANCELLABLE.has(payment.status) && (
         <Button variant="danger" onClick={() => setOpen('cancel')}>
           Cancel payment
         </Button>
@@ -226,17 +227,20 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
   const [reason, setReason] = useState('requested_by_customer');
   const [speed, setSpeed] = useState<'normal' | 'instant'>('normal');
   const [error, setError] = useState<string | null>(null);
+  // A refund without an answer may exist. The form keeps it: sent again unchanged, it has the same
+  // Idempotency-Key and is made only once.
+  const [unclear, setUnclear] = useState(false);
   useEffect(() => {
-    if (open) {
+    if (open && !unclear) {
       setAmountInput(minorToDecimalString(refundable, payment.currency));
       setStep('form');
       setError(null);
     }
-  }, [open, refundable, payment.currency]);
+  }, [open, unclear, refundable, payment.currency]);
   const amount = parseMajorToMinor(amountInput, payment.currency);
   const amountError =
     amount === null
-      ? `Enter an amount in ${payment.currency} with at most the currency’s decimal places`
+      ? amountHelp(payment.currency)
       : amount <= 0
         ? 'Amount must be greater than zero'
         : amount > refundable
@@ -250,11 +254,14 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
     successMessage: (r: Refund) => `Refund ${r.id} created (${r.status}).`,
   });
 
-  const close = () => {
-    setStep('form');
-    setCharge('');
-    setReason('requested_by_customer');
-    setError(null);
+  const close = (done = !unclear) => {
+    if (done) {
+      setUnclear(false);
+      setStep('form');
+      setCharge('');
+      setReason('requested_by_customer');
+      setError(null);
+    }
     onClose();
   };
 
@@ -267,8 +274,9 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
         speed,
         ...(charge ? { provider_payment_id: charge } : {}),
       });
-      close();
+      close(true);
     } catch (e) {
+      if (isUnclear(e)) setUnclear(true);
       setError(describeError(e));
     }
   };
@@ -277,13 +285,13 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
   return (
     <Dialog
       open={open}
-      onClose={close}
+      onClose={() => close()}
       title={step === 'form' ? 'Refund payment' : 'Confirm refund'}
       busy={refund.isPending}
       footer={
         step === 'form' ? (
           <>
-            <Button onClick={close}>Cancel</Button>
+            <Button onClick={() => close()}>Cancel</Button>
             <Button variant="primary" disabled={Boolean(amountError)} onClick={() => setStep('confirm')}>
               Review refund
             </Button>
@@ -300,6 +308,12 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
         )
       }
     >
+      {unclear && (
+        <Callout tone="warning">
+          The last refund got no answer, so it may have been made. Check the payment’s Refunds tab. “Refund” without changes is safe: it is made only
+          once. With another amount or reason it is a second refund.
+        </Callout>
+      )}
       {step === 'form' ? (
         <div className="form">
           {duplicates.length > 0 && (
@@ -347,10 +361,12 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
             {payment.order_id}) through <strong>{payment.connection_id ? conns.name(payment.connection_id) : payment.provider}</strong>
             {speed === 'instant' ? ' as an instant refund' : ''}.
           </p>
-          <p>
-            After this refund, <strong>{fmt(refundable - (amount ?? 0))}</strong> remains refundable.{' '}
-            {amount === refundable ? 'This is a full refund of the remaining amount.' : 'This is a partial refund.'}
-          </p>
+          {!unclear && (
+            <p>
+              After this refund, <strong>{fmt(refundable - (amount ?? 0))}</strong> remains refundable.{' '}
+              {amount === refundable ? 'This is a full refund of the remaining amount.' : 'This is a partial refund.'}
+            </p>
+          )}
           <Callout tone="warning">Refunds are sent to the provider and cannot be reversed from PayMesh.</Callout>
           {error && (
             <p className="form-error" role="alert">

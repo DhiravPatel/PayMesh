@@ -112,6 +112,8 @@ type pageView struct {
 	Mandate                           bool   // approving recurring payments (mandate.go)
 	Terms                             []termView
 	Subscription                      *subscriptionView // subscription.go
+	Invoice                           *invoiceView      // invoice.go
+	Wide                              bool              // a page with a table
 	Root                              rootData
 	Alert                             string
 	State                             string // methods | action | start | subscription | receipt | waiting | link | error | success | failure | closed

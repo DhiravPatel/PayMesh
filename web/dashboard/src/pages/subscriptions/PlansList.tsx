@@ -12,7 +12,7 @@ import { Money, PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime, humanize } from '../../lib/format';
-import { parseMajorToMinor } from '../../lib/money';
+import { amountHelp, formatMoney, parseMajorToMinor } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { CURRENCIES, useTenant } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
@@ -37,6 +37,7 @@ function CreatePlan({ open, onClose }: { open: boolean; onClose: () => void }) {
   const create = useApiMutation({
     fn: (body: PlanInput, key) => plans.create(body, key),
     invalidate: [['plans']],
+    silentError: true,
     successMessage: 'Plan created.',
     onSuccess: () => {
       setF(EMPTY);
@@ -50,16 +51,16 @@ function CreatePlan({ open, onClose }: { open: boolean; onClose: () => void }) {
     create.mutate({ name: f.name.trim(), amount, currency, frequency: f.frequency, ...(trial ? { trial_days: trial } : {}) });
   };
   return (
-    <Dialog open={open} onClose={onClose} title="Create plan" busy={create.isPending}>
+    <Dialog open={open} onClose={onClose} title="Create plan" busy={create.isPending} error={create.error}>
       <form onSubmit={submit} className="form">
         <TextField label="Name" hint="Customers see it, e.g. Gold membership" value={f.name} onChange={set('name')} maxLength={100} required autoFocus />
         <TextField
           label="Amount"
-          hint="It cannot change later. For a new price, create a new plan."
+          hint={`${amount ? `${formatMoney(amount, currency)}. ` : ''}It cannot change later. For a new price, create a new plan.`}
           inputMode="decimal"
           value={f.amount}
           onChange={set('amount')}
-          error={f.amount && !amount ? `Enter an amount in ${currency}, e.g. 499` : null}
+          error={f.amount && !amount ? amountHelp(currency) : null}
           required
         />
         <SelectField label="Currency" value={currency} onChange={set('currency')} options={CURRENCIES.includes(currency) ? CURRENCIES : [currency, ...CURRENCIES]} />

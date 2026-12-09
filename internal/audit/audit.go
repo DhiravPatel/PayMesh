@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/netip"
 	"sort"
 	"time"
@@ -144,6 +145,7 @@ func (r *keyring) write(ctx context.Context, tx db.Tx, e Event) (string, error) 
 	var ip *netip.Addr
 	ipStr := ""
 	if a, perr := netip.ParseAddr(e.IP); perr == nil {
+		a = a.WithZone("") // the column has no zones, and the hash covers what it holds
 		ip = &a
 		ipStr = a.String()
 	}
@@ -221,6 +223,9 @@ type VerifyResult struct {
 
 const maxProblems = 100
 
+// verifyPage is the number of rows verify reads at a time (a variable for tests).
+var verifyPage = 10000
+
 func (res *VerifyResult) problem(seq int64, reason string) {
 	if len(res.Problems) >= maxProblems {
 		res.ProblemsOmitted++
@@ -266,13 +271,11 @@ func (r *keyring) verify(ctx context.Context, d *db.DB, o VerifyOptions) (Verify
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT seq, id, coalesce(tenant_id,''), coalesce(environment,''), actor_type, coalesce(actor_id,''), action,
-			coalesce(object_type,''), coalesce(object_id,''), details::text, coalesce(host(ip),''), coalesce(request_id,''), prev_hash, hash, mac, created_at
-			FROM audit_events ORDER BY seq`)
-		if err != nil {
+		// The scan must not end with the API's statement timeout: pages are short whatever the size
+		// of the log.
+		if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '2min'`); err != nil {
 			return err
 		}
-		defer rows.Close()
 		var (
 			prev       = make([]byte, 32)
 			prevSeq    int64
@@ -280,8 +283,9 @@ func (r *keyring) verify(ctx context.Context, d *db.DB, o VerifyOptions) (Verify
 			tailFrom   int64 // first unsigned row after the newest signed row
 			anchorSeen bool
 			badKey     = map[uint32]bool{}
+			zones      zoneFinder
 		)
-		for rows.Next() {
+		row := func(rows pgx.Rows) error {
 			var seq int64
 			var id, tenant, env, at, aid, action, ot, oid, details, ip, rid string
 			var ph, hh, mac []byte
@@ -313,11 +317,18 @@ func (r *keyring) verify(ctx context.Context, d *db.DB, o VerifyOptions) (Verify
 				res.problem(seq, "details not JSON")
 			} else {
 				canon, _ := json.Marshal(dv)
-				h := sha256.New()
-				h.Write(ph)
-				h.Write(canonical(id, tenant, env, at, aid, action, ot, oid, canon, ip, rid, created))
-				if !bytes.Equal(h.Sum(nil), hh) {
+				matches := func(ip string) bool {
+					h := sha256.New()
+					h.Write(ph)
+					h.Write(canonical(id, tenant, env, at, aid, action, ot, oid, canon, ip, rid, created))
+					return bytes.Equal(h.Sum(nil), hh)
+				}
+				switch {
+				case matches(ip):
+				case !linkLocal(ip):
 					res.problem(seq, "row hash mismatch (row modified)")
+				case !zones.find(ip, matches):
+					res.problem(seq, "row hash mismatch: written by an older version over a network interface this machine does not know (check again on the server that wrote it), or row modified")
 				}
 			}
 			switch {
@@ -356,9 +367,24 @@ func (r *keyring) verify(ctx context.Context, d *db.DB, o VerifyOptions) (Verify
 				anchorReason = a.mismatch(hh, mac, created)
 			}
 			prev, prevSeq = hh, seq
+			return nil
 		}
-		if err := rows.Err(); err != nil {
-			return err
+		for after, n := int64(math.MinInt64), verifyPage; n == verifyPage; after = prevSeq {
+			rows, err := tx.Query(ctx, `SELECT seq, id, coalesce(tenant_id,''), coalesce(environment,''), actor_type, coalesce(actor_id,''), action,
+				coalesce(object_type,''), coalesce(object_id,''), details::text, coalesce(host(ip),''), coalesce(request_id,''), prev_hash, hash, mac, created_at
+				FROM audit_events WHERE seq > $1 ORDER BY seq LIMIT $2`, after, verifyPage)
+			if err != nil {
+				return err
+			}
+			for n = 0; rows.Next(); n++ {
+				if err := row(rows); err != nil {
+					rows.Close()
+					return err
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
 		}
 		res.HeadSeq = prevSeq
 		if prevSeq > 0 {

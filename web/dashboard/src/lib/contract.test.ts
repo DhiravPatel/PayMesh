@@ -1,0 +1,39 @@
+import { readFileSync } from 'node:fs';
+import { expect, it } from 'vitest';
+import { SCOPES } from '../pages/developers/ApiKeysTab';
+import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
+import { currencyExponent } from './money';
+import { METHODS } from './queries';
+
+// Vitest runs in web/dashboard.
+const openapi = readFileSync('../../api/openapi.yaml', 'utf8');
+
+/** The enum of a schema in components.schemas. */
+function enumOf(schema: string): string[] {
+  const block = new RegExp(`\\n    ${schema}:\\n((?: {6}.*\\n)+)`).exec(openapi)?.[1] ?? '';
+  return Array.from(block.split('enum:')[1]?.matchAll(/^ {6}- '?([a-z_.:*]+)'?$/gm) ?? [], (m) => m[1]!);
+}
+
+it('offers every event type of the API', () => {
+  expect([...ALL_EVENT_TYPES].sort()).toEqual(enumOf('EventType').sort());
+});
+
+it('offers every scope a restricted key can have', () => {
+  // Restricted keys never manage keys, users or the account.
+  const never = ['platform:act_as', 'tenant:dangerous', 'tenant:write', 'users:write', 'api_keys:write'];
+  const scopes = enumOf('Scope');
+  expect(scopes.length).toBeGreaterThan(20);
+  const granted = (want: string) => SCOPES.some((s) => s === want || s === `${want.split(':')[0]}:*` || (want.endsWith(':read') && s === want.replace('read', 'write')));
+  expect(scopes.filter((s) => !never.includes(s) && !granted(s))).toEqual([]);
+  expect(SCOPES.filter((s) => !s.endsWith(':*') && !scopes.includes(s))).toEqual([]);
+});
+
+it('knows every payment method', () => {
+  expect([...METHODS].sort()).toEqual(enumOf('PaymentMethodType').sort());
+});
+
+it('has the decimals of the server for every currency', () => {
+  const table = Array.from(readFileSync('../../adapters/sdk/money.go', 'utf8').matchAll(/"([A-Z]{3})": (\d)/g), (m) => [m[1]!, Number(m[2])] as const);
+  expect(table.length).toBeGreaterThan(140);
+  for (const [cur, digits] of table) expect([cur, currencyExponent(cur)]).toEqual([cur, digits]);
+});

@@ -50,10 +50,11 @@ func APIKeyPepperCounts(ctx context.Context, d *db.DB) (pepper.Counts, error) {
 }
 
 // PasswordPepperCounts counts dashboard password hashes by the pepper that keyed them; users
-// without a password (invited, not yet accepted) are not counted.
+// without a password (invited, not yet accepted) and disabled ones, who cannot sign in, are not
+// counted: one enabled again later resets the password.
 func PasswordPepperCounts(ctx context.Context, d *db.DB) (pepper.Counts, error) {
 	return pepperCounts(ctx, d, `SELECT password_pepper_id, password_hash NOT LIKE '$`+pepperedID+`$%', count(*) FROM users
-		WHERE password_hash IS NOT NULL GROUP BY 1, 2`)
+		WHERE password_hash IS NOT NULL AND status = 'active' GROUP BY 1, 2`)
 }
 
 // pepperCounts runs q, which returns (pepper id or NULL, unpeppered, count) rows.

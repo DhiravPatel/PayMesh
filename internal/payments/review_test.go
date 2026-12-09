@@ -9,6 +9,7 @@ import (
 
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/internal/db"
 )
 
 // Found by the code review of one-time payments, December 2026.
@@ -230,6 +231,81 @@ func TestRefundFoundLater(t *testing.T) {
 	}
 	if _, err := h.e.CreateRefund(h.ctx, h.s, RefundParams{PaymentID: o.ID}); err == nil {
 		t.Fatal("refunded twice")
+	}
+	if n := h.incidents(actionRefundedTwice, o.ID); n != 0 {
+		t.Fatalf("%d incidents for a refund made once", n)
+	}
+}
+
+func (h *harness) incidents(action, paymentID string) (n int) {
+	h.t.Helper()
+	if err := h.d.System(h.ctx, func(tx db.Tx) error {
+		return tx.QueryRow(h.ctx, `SELECT count(*) FROM audit_events WHERE tenant_id = $1 AND action = $2 AND object_id = $3`, h.s.TenantID, action, paymentID).Scan(&n)
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+	return n
+}
+
+// The same, but the merchant had made the refund again: they are told. Also when part was refunded,
+// which the amounts of the payment do not give away.
+func TestRefundFoundAfterRepeat(t *testing.T) {
+	for _, amount := range []int64{50000, 10000} {
+		h, p := answersHarness(t)
+		conn := h.addConn(0, nil)
+		h.deliverOff.Store(true)
+		o := h.succeededCard(50000)
+		p.refund = func() (sdk.RefundObservation, error) { return sdk.RefundObservation{}, lostAnswer }
+		p.lookup = func() (sdk.RefundObservation, error) { return sdk.RefundObservation{NotFound: true}, nil }
+		r, err := h.e.CreateRefund(h.ctx, h.s, RefundParams{PaymentID: o.ID, Amount: &amount})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 3 {
+			h.later(time.Duration(i+1) * 2 * time.Minute)
+			_ = h.e.inquireRefund(h.ctx, h.s, r.ID)
+		}
+		p.refund = func() (sdk.RefundObservation, error) {
+			return sdk.RefundObservation{State: sdk.RefundSucceeded, ProviderRefundID: "rf_2"}, nil
+		}
+		if _, err := h.e.CreateRefund(h.ctx, h.s, RefundParams{PaymentID: o.ID, Amount: &amount}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := h.reg.GetAny(h.ctx, conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // webhooks repeat
+			if err := h.e.ApplyObservation(h.ctx, c, sdk.Observation{Kind: sdk.ObsRefund, RefundRef: &sdk.RefundRef{RefundID: r.ID}, Refund: &sdk.RefundObservation{
+				State: sdk.RefundSucceeded, ProviderRefundID: "rf_1", Amount: sdk.Money{Amount: amount, Currency: "INR"}, ObservedAt: time.Now()}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, n := h.get(o.ID), h.incidents(actionRefundedTwice, o.ID); n != 1 || got.AmountRefunded != min(2*amount, 50000) {
+			t.Fatalf("%d incidents, refunded %d", n, got.AmountRefunded)
+		}
+	}
+}
+
+// The provider refuses to release an authorization that nobody wants: the merchant is told.
+func TestLateAuthorizationNotVoided(t *testing.T) {
+	h, p := answersHarness(t)
+	conn := h.addConn(0, nil)
+	h.deliverOff.Store(true)
+	o := h.create(50016, card(), func(p *CreateParams) { p.CaptureMethod = "manual" })
+	p.cancel = func() (sdk.PaymentObservation, error) {
+		return sdk.PaymentObservation{State: sdk.AttemptRequiresAction}, nil
+	}
+	if _, err := h.e.Cancel(h.ctx, h.s, o.ID, "requested_by_customer"); err != nil {
+		t.Fatal(err)
+	}
+	p.void = func() (sdk.PaymentObservation, error) {
+		return sdk.PaymentObservation{State: sdk.AttemptFailed}, nil
+	}
+	h.webhook(conn, h.attempts(o.ID)[0].ID, sdk.PaymentObservation{State: sdk.AttemptAuthorized, AmountAuthorized: 50016})
+	h.drainJobs()
+	if n := h.incidents(actionMoneyHeld, o.ID); p.voids == 0 || n != 1 {
+		t.Fatalf("%d voids, %d incidents", p.voids, n)
 	}
 }
 

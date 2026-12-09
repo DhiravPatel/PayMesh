@@ -32,12 +32,12 @@ const (
 var ist = time.FixedZone("IST", 5*3600+1800)
 
 type payuSettlement struct {
-	ID           flex             `json:"settlementId"`
-	CompletedAt  flex             `json:"settlementCompletedDate"`
-	Amount       flex             `json:"settlementAmount"`
-	UTR          flex             `json:"utrNumber"`
-	Currency     flex             `json:"settlementCurrency"`
-	Transactions []payuSettledTxn `json:"transaction"`
+	ID           flex              `json:"settlementId"`
+	CompletedAt  flex              `json:"settlementCompletedDate"`
+	Amount       flex              `json:"settlementAmount"`
+	UTR          flex              `json:"utrNumber"`
+	Currency     flex              `json:"settlementCurrency"`
+	Transactions []json.RawMessage `json:"transaction"`
 }
 
 type payuSettledTxn struct {
@@ -90,9 +90,11 @@ func (a *Adapter) ListSettlements(ctx context.Context, conn sdk.Connection, q sd
 	}
 	var page sdk.SettlementPage
 	for _, s := range items {
-		st, err := s.settlement()
+		st, unreadable, err := s.settlement()
+		page.Unreadable += unreadable
 		if err != nil {
-			return sdk.SettlementPage{}, sdk.ProtocolError(200, fmt.Errorf("payu list_settlements: %w", err))
+			page.Unreadable++
+			continue
 		}
 		page.Items = append(page.Items, st)
 	}
@@ -187,9 +189,10 @@ func (a *Adapter) settlementRange(ctx context.Context, conn sdk.Connection, from
 	return res.Data, len(res.Data) > 0 && pageNo*settlementPageSize < total, nil
 }
 
-func (s payuSettlement) settlement() (sdk.Settlement, error) {
+// settlement maps a payout. Transactions that cannot be read are counted and left out.
+func (s payuSettlement) settlement() (st sdk.Settlement, unreadable int, err error) {
 	if s.ID.String() == "" {
-		return sdk.Settlement{}, errors.New("settlementId missing")
+		return sdk.Settlement{}, 0, errors.New("settlementId missing")
 	}
 	cur := strings.ToUpper(s.Currency.String())
 	if !sdk.ValidCurrency(cur) {
@@ -197,23 +200,29 @@ func (s payuSettlement) settlement() (sdk.Settlement, error) {
 	}
 	net, err := decimal(s.Amount, cur)
 	if err != nil {
-		return sdk.Settlement{}, fmt.Errorf("settlementAmount: %w", err)
+		return sdk.Settlement{}, 0, fmt.Errorf("settlementAmount: %w", err)
 	}
 	at := istTime(s.CompletedAt)
-	st := sdk.Settlement{ProviderSettlementID: s.ID.String(), Amount: sdk.Money{Amount: net, Currency: cur}, Net: net, UTR: s.UTR.String(),
+	st = sdk.Settlement{ProviderSettlementID: s.ID.String(), Amount: sdk.Money{Amount: net, Currency: cur}, Net: net, UTR: s.UTR.String(),
 		Status: "completed", SettledAt: at, ItemsIncluded: true}
 	if at.IsZero() && st.UTR == "" {
 		st.Status = "pending"
 	}
-	for i, t := range s.Transactions {
+	for _, raw := range s.Transactions {
+		var t payuSettledTxn
+		if json.Unmarshal(raw, &t) != nil {
+			unreadable++
+			continue
+		}
 		rec, err := t.record(cur)
 		if err != nil {
-			return sdk.Settlement{}, fmt.Errorf("transaction %d: %w", i+1, err)
+			unreadable++
+			continue
 		}
 		rec.SettlementID, rec.SettledAt = s.ID.String(), at
 		st.Items = append(st.Items, rec)
 	}
-	return st, nil
+	return st, unreadable, nil
 }
 
 // record maps one transaction of a payout. Documented actions are capture, refund and chargeback;

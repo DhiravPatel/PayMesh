@@ -71,6 +71,7 @@ func Validate(p *Policy, in ValidationInput) []Issue {
 			if r.When.depth() > 5 { // depth counts leaves as 1: max nesting 4 combinators
 				add(path+".when", "too_deep", "maximum condition nesting depth is 4")
 			}
+			r.When.checkNodes(path+".when", add)
 			r.When.leaves(path+".when", func(lp string, leaf *Condition) {
 				validateLeaf(lp, leaf, add, false)
 			})
@@ -133,13 +134,28 @@ func validateLeaf(path string, leaf *Condition, add func(string, string, string,
 		add(path+".op", "unknown_operator", "unknown operator %q", leaf.Op)
 	}
 	switch leaf.Op {
+	case "eq", "neq":
+		if !canEqual(leaf.Field, leaf.Value) {
+			add(path+".value", "invalid_value", "%s can never equal this value", leaf.Field)
+		}
 	case "in", "not_in":
 		if asList(leaf.Value) == nil {
 			add(path+".value", "invalid_value", "%s needs a list value", leaf.Op)
 		}
+		for i, v := range asList(leaf.Value) {
+			if !canEqual(leaf.Field, v) {
+				add(fmt.Sprintf("%s.value[%d]", path, i), "invalid_value", "%s can never equal this value", leaf.Field)
+			}
+		}
 	case "between":
-		if len(asList(leaf.Value)) != 2 {
+		if b := asList(leaf.Value); len(b) != 2 {
 			add(path+".value", "invalid_value", "between needs [low, high]")
+		} else if cmp, ok := compare(b[0], b[1]); !ok || cmp > 0 || !canEqual(leaf.Field, b[0]) || !canEqual(leaf.Field, b[1]) {
+			add(path+".value", "invalid_value", "between needs [low, high] with low not above high")
+		}
+	case "prefix":
+		if s, ok := leaf.Value.(string); !ok || s == "" || numericField(leaf.Field) || boolField[leaf.Field] {
+			add(path+".value", "invalid_value", "prefix needs a text field and a text value")
 		}
 	case "gt", "gte", "lt", "lte":
 		if _, ok := number(leaf.Value); !ok {
@@ -150,6 +166,25 @@ func validateLeaf(path string, leaf *Condition, add func(string, string, string,
 			add(path+".value", "invalid_value", "in_list needs a list name")
 		}
 	}
+}
+
+var boolField = map[string]bool{"is_recurring": true, "is_mandate_execution": true, "geo_mismatch": true}
+
+func numericField(f string) bool {
+	return f == "amount" || strings.HasPrefix(f, "time.") || strings.HasPrefix(f, "velocity.")
+}
+
+// canEqual reports whether a field can equal v.
+func canEqual(field string, v any) bool {
+	if boolField[field] {
+		_, ok := v.(bool)
+		return ok
+	}
+	if _, ok := number(v); ok {
+		return true
+	}
+	_, ok := v.(string)
+	return ok && !numericField(field)
 }
 
 // riskFields are additional fields available to risk rules (06 §6.10).
@@ -311,6 +346,7 @@ func ValidateRiskCondition(path string, c *Condition) []Issue {
 	if c.depth() > 5 {
 		add(path, "too_deep", "maximum condition nesting depth is 4")
 	}
+	c.checkNodes(path, add)
 	c.leaves(path, func(lp string, leaf *Condition) { validateLeaf(lp, leaf, add, true) })
 	return issues
 }

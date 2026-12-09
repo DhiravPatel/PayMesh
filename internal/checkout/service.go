@@ -61,6 +61,8 @@ type Service struct {
 	Charges Charges
 	// Subscriptions serves the customer's subscription page (set after New; may be nil).
 	Subscriptions Subscriptions
+	// Invoices serves invoice pages (set after New; may be nil).
+	Invoices Invoices
 
 	eligTTL time.Duration
 	eligMu  sync.Mutex
@@ -145,6 +147,8 @@ func (s *Service) Routes(m httpx.Mux) {
 	m.Handle("GET /checkout/{cs_id}/provider/open", s.pageHandler(s.handleSessionProvider))
 	m.Handle("GET /checkout/pay/{payment_id}/provider/open", s.pageHandler(s.handlePaymentProvider))
 	m.Handle("GET /checkout/receipt/{payment_id}", s.pageHandler(s.handleReceipt))
+	m.Handle("GET /checkout/invoice/{invoice_id}", s.pageHandler(s.handleInvoicePage))
+	m.Handle("POST /checkout/invoice/{invoice_id}/details", s.pageHandler(s.handleInvoiceDetails))
 	m.Handle("GET /checkout/subscription/{sub_id}", s.pageHandler(s.handleSubscriptionPage))
 	m.Handle("POST /checkout/subscription/{sub_id}/{action}", s.pageHandler(s.handleSubscriptionChange))
 	m.Handle("GET /checkout/mandate/{mandate_id}", s.pageHandler(s.handleMandatePage))

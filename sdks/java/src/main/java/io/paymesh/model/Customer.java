@@ -10,6 +10,8 @@ public class Customer extends ApiResource {
   private String name;
   private String email;
   private String phone;
+  private String taxId;
+  private Address address;
   private Map<String, String> metadata;
   private boolean anonymised;
   private String createdAt;
@@ -37,6 +39,16 @@ public class Customer extends ApiResource {
 
   public String getPhone() {
     return phone;
+  }
+
+  /** Tax number for invoices (in India the GSTIN). */
+  public String getTaxId() {
+    return taxId;
+  }
+
+  /** Address for invoices; only state and country unless PII is expanded. */
+  public Address getAddress() {
+    return address;
   }
 
   public Map<String, String> getMetadata() {

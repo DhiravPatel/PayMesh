@@ -73,6 +73,8 @@ func TestPurge(t *testing.T) {
 	for slot, at := range []time.Time{now, now.AddDate(0, 0, -9), now.AddDate(0, 0, -10)} {
 		exec(`INSERT INTO routing_counter_shards (tenant_id, environment, day, connection_id, slot) VALUES ($1,'test',$2::timestamptz::date,$3,$4)`,
 			tenant, at, conn, slot)
+		exec(`INSERT INTO routing_currency_counters (tenant_id, environment, day, connection_id, currency, slot) VALUES ($1,'test',$2::timestamptz::date,$3,'INR',$4)`,
+			tenant, at, conn, slot)
 		exec(`INSERT INTO routing_counters (tenant_id, environment, day, connection_id) VALUES ($1,'test',$2::timestamptz::date,$3)`, tenant, at, conn)
 	}
 	// Velocity counters: the longest rule window is 24 hours.
@@ -93,7 +95,7 @@ func TestPurge(t *testing.T) {
 	}
 	want := map[string]int64{"request_logs": 7, "analytics_rollups_minute": 1, "analytics_rollups": 2, "recon_records": 1,
 		"reconciliation_items": 1, "reconciliation_runs": 1, "sandbox_webhooks": 1,
-		"routing_counter_shards": 2, "routing_counters": 2, "velocity_events": 4}
+		"routing_currency_counters": 2, "routing_counter_shards": 2, "routing_counters": 2, "velocity_events": 4}
 	for k, v := range want {
 		if rep[k] != v {
 			t.Errorf("%s purged %d, want %d (report %v)", k, rep[k], v, rep)

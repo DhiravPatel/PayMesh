@@ -1,15 +1,23 @@
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"runtime"
 	"strings"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/argon2"
+
+	"github.com/paymesh/paymesh/internal/apierr"
+	"github.com/paymesh/paymesh/internal/db"
 )
 
 // Peppered password hashes (ASVS V2.4.5). The stored value is
@@ -158,3 +166,89 @@ func (u *Users) verifyPassword(stored, pw string) (ok bool, upgraded string) {
 
 // dummyVerify costs what a real verification does, for failure paths without a stored hash.
 func (u *Users) dummyVerify(pw string) { u.verifyPassword(dummyHash, pw) }
+
+// Argon2id takes tens of milliseconds and 64 MiB. It runs before the transaction that needs its
+// result, never in it, and only a few times at once: a flood of sign-ins must not take the database
+// connections, the memory and the processor that payments need.
+var (
+	hashing = make(chan struct{}, max(2, runtime.GOMAXPROCS(0)/int(argonThreads)))
+
+	// ErrBusy: too many passwords are being checked.
+	ErrBusy = &apierr.Error{Code: "service_unavailable", Message: "too many sign-ins at the moment; try again shortly", RetryAfter: 5}
+	// errHashChanged: the stored hash is no longer the one that was checked.
+	errHashChanged = errors.New("the password changed during the check")
+)
+
+const hashWait = 5 * time.Second
+
+// limited runs an Argon2id computation when one of the places is free.
+func limited(ctx context.Context, f func()) error {
+	t := time.NewTimer(hashWait)
+	defer t.Stop()
+	select {
+	case hashing <- struct{}{}:
+	case <-t.C:
+		return ErrBusy
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-hashing }()
+	f()
+	return nil
+}
+
+// newHash is HashPassword within the limit.
+func (u *Users) newHash(ctx context.Context, pw string) (hash string, err error) {
+	if lerr := limited(ctx, func() { hash, err = u.HashPassword(pw) }); lerr != nil {
+		return "", lerr
+	}
+	return hash, err
+}
+
+// passwordCheck is a password compared with the hash an account had before the transaction.
+type passwordCheck struct {
+	hash, upgraded string
+	ok             bool
+}
+
+// checkPassword compares pw with the hash of the account where (a condition on $1). It always costs
+// one Argon2id, so its time does not tell whether the account exists or has a password.
+func (u *Users) checkPassword(ctx context.Context, where string, arg any, pw string) (c passwordCheck, err error) {
+	var stored *string
+	err = u.DB.System(ctx, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT password_hash FROM users WHERE `+where, arg).Scan(&stored)
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return c, err
+	}
+	err = limited(ctx, func() {
+		if stored == nil {
+			u.dummyVerify(pw)
+			return
+		}
+		c.hash = *stored
+		c.ok, c.upgraded = u.verifyPassword(c.hash, pw)
+	})
+	return c, err
+}
+
+// result is the outcome for the hash read under the account's lock.
+func (c passwordCheck) result(stored *string) (ok bool, upgraded string, err error) {
+	switch {
+	case stored == nil:
+		return false, "", nil
+	case *stored != c.hash:
+		return false, "", errHashChanged
+	}
+	return c.ok, c.upgraded, nil
+}
+
+// again runs f once more when the hash changed in between (a sign-in at the same moment that moved
+// it to a new pepper).
+func again(f func() error) error {
+	err := f()
+	for i := 0; i < 3 && errors.Is(err, errHashChanged); i++ {
+		err = f()
+	}
+	return err
+}

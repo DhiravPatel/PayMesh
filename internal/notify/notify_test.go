@@ -231,7 +231,7 @@ func TestSMTPRefusesMissingSTARTTLS(t *testing.T) {
 	s := &SMTP{Addr: r.ln.Addr().String(), Username: "mailer", Password: "s3cret", TLS: "starttls",
 		TLSConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
 	err := s.Send(context.Background(), "x@example.com", "a@example.com", []byte("x"))
-	if !errors.Is(err, ErrPermanent) || !strings.Contains(err.Error(), "STARTTLS") {
+	if err == nil || errors.Is(err, ErrPermanent) || !strings.Contains(err.Error(), "STARTTLS") { // a setting the operator can fix: retried
 		t.Fatalf("err %v", err)
 	}
 	r.mu.Lock()

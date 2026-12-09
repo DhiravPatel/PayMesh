@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/paymesh/paymesh/internal/db"
@@ -116,11 +117,18 @@ type Object struct {
 }
 
 func (s *Service) render(a *alert) Object {
-	o := Object{ID: a.ID, Object: "alert", Kind: a.Kind, Severity: a.Severity, Status: "open", Summary: a.Summary, Details: a.Details,
-		URL: s.BaseURL + "/dashboard/alerts", OpenedAt: stamp.At(a.OpenedAt.UTC()), Livemode: a.Scope.Environment == "live"}
+	path := "/alerts"
 	if r := ruleOf(a.Kind); r != nil {
-		o.URL = s.BaseURL + "/dashboard" + r.path(a)
+		path = r.path(a)
 	}
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	// The dashboard starts in test mode and the first account: the link says where its object is.
+	o := Object{ID: a.ID, Object: "alert", Kind: a.Kind, Severity: a.Severity, Status: "open", Summary: a.Summary, Details: a.Details,
+		URL:      s.BaseURL + "/dashboard" + path + sep + "mode=" + a.Scope.Environment + "&account=" + a.Scope.TenantID,
+		OpenedAt: stamp.At(a.OpenedAt.UTC()), Livemode: a.Scope.Environment == "live"}
 	if a.EndedAt != nil {
 		t := a.EndedAt.UTC()
 		o.Status, o.EndedAt = "ended", stamp.Ptr(&t)

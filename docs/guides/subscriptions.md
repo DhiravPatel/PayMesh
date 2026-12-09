@@ -138,7 +138,7 @@ a cancellation.
 
 ## Not possible yet
 
-- Daily plans, partial periods (proration), coupons, taxes and invoices.
+- Daily plans, partial periods (proration) and coupons. [Invoices](invoices.md) are made per payment.
 - Changing the frequency or the mandate: cancel, and create a new subscription with `start_at`.
 - Taking the first payment together with the approval. The providers do not document it well enough to do
   it safely.

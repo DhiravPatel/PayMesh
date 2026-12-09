@@ -42,7 +42,7 @@ func (s *Store) Erase(ctx context.Context, tx db.Tx, sc db.Scope, id string) (be
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE customers SET name_enc=NULL, email_enc=NULL, phone_enc=NULL, email_hash=NULL, phone_hash=NULL,
+	if _, err := tx.Exec(ctx, `UPDATE customers SET name_enc=NULL, email_enc=NULL, phone_enc=NULL, billing_enc=NULL, email_hash=NULL, phone_hash=NULL,
 		reference=NULL, metadata='{}', anonymised_at=coalesce(anonymised_at, now()) WHERE id=$1 AND tenant_id=$2 AND environment=$3`,
 		id, sc.TenantID, sc.Environment); err != nil {
 		return nil, nil, err

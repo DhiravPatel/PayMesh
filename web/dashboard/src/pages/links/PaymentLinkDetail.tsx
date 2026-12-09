@@ -40,7 +40,7 @@ export default function PaymentLinkDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading payment link…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const l = q.data;
   const active = l.status === 'active';
   const email = l.customer_notify?.email;

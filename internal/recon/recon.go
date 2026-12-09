@@ -106,8 +106,10 @@ type Summary struct {
 	AutoResolved  int64            `json:"auto_resolved"`
 	Open          int64            `json:"open"`
 	// PendingReport counts PayMesh successes too recent to be reported missing at the provider.
-	PendingReport int64         `json:"pending_report"`
-	Import        *ImportReport `json:"import,omitempty"`
+	PendingReport int64 `json:"pending_report"`
+	// Unreadable counts provider records that could not be read and were left out.
+	Unreadable int64         `json:"unreadable"`
+	Import     *ImportReport `json:"import,omitempty"`
 }
 
 // checkpoint is the resumable progress of a run (reconciliation_runs.checkpoint).
@@ -117,6 +119,7 @@ type checkpoint struct {
 	TxnPages         int           `json:"txn_pages,omitempty"`
 	SettlementCursor string        `json:"settlement_cursor,omitempty"`
 	SettlementPages  int           `json:"settlement_pages,omitempty"`
+	Unreadable       int           `json:"unreadable,omitempty"`
 	Import           *ImportReport `json:"import,omitempty"`
 }
 

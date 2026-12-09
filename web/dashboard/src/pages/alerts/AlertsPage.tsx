@@ -28,6 +28,8 @@ const KINDS = [
   { value: 'unknown_outcomes', label: 'Unknown payment outcomes' },
   { value: 'capture_failed', label: 'Capture failed' },
   { value: 'duplicate_charge', label: 'Customer charged twice' },
+  { value: 'refunded_twice', label: 'Customer refunded twice' },
+  { value: 'money_held', label: 'Money still held' },
   { value: 'refund_burst', label: 'Unusual refunds' },
   { value: 'dispute_deadline', label: 'Dispute deadline' },
   { value: 'webhook_delivery_failed', label: 'Webhooks not delivered' },
@@ -83,9 +85,10 @@ function Channels() {
     invalidate,
     silentError: true,
     successMessage: 'Alert channel saved.',
-    onSuccess: (c) => {
+    onSuccess: (c, d) => {
       setDraft(null);
       if (c.secret) setSecret(c.secret);
+      else if (!d.id && d.type === 'webhook') toast.error('The connection dropped before the signing secret arrived, and it cannot be shown again. Delete this channel and add it again.');
     },
   });
   const setStatus = useApiMutation({

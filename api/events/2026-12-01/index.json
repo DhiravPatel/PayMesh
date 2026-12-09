@@ -206,6 +206,18 @@
       "schema": "subscription_charge.duplicate_payment.json"
     },
     {
+      "type": "invoice.issued",
+      "object": "Invoice",
+      "when": "Invoice issued",
+      "schema": "invoice.issued.json"
+    },
+    {
+      "type": "credit_note.issued",
+      "object": "Invoice",
+      "when": "Credit note issued, for a refund automatically",
+      "schema": "credit_note.issued.json"
+    },
+    {
       "type": "dispute.created",
       "object": "Dispute",
       "when": "Dispute opened",

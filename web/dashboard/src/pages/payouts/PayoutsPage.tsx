@@ -7,7 +7,7 @@ import type { Settlement, SettlementSummaryRow } from '../../api/types';
 import { StatusBadge } from '../../components/Badge';
 import { SelectField } from '../../components/Field';
 import { Callout, Money, PageHeader, Section } from '../../components/Misc';
-import { EmptyState, Pagination, QueryState } from '../../components/States';
+import { EmptyState, ErrorState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatCount, formatDate } from '../../lib/format';
 import { useConnections } from '../../lib/queries';
@@ -78,6 +78,7 @@ export default function PayoutsPage() {
   return (
     <>
       <PageHeader title="Payouts" subtitle="What your providers sent to your bank account, and what is still missing." />
+      {summary.isError && !summary.data && <ErrorState error={summary.error} onRetry={() => void summary.refetch()} title="Could not load failed, missing and late payouts" />}
       {(summary.data?.rows.length ?? 0) > 0 && <Summary rows={summary.data!.rows} />}
       <div className="filters__form filters__form--inline" role="search" aria-label="Payout filters">
         <SelectField label="Connection" value={f.connection_id} onChange={(e) => setF({ ...f, connection_id: e.target.value })} placeholder="All connections" options={conns.options} />

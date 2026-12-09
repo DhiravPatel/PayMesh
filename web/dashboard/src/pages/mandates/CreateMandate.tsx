@@ -8,7 +8,7 @@ import { Dialog } from '../../components/Dialog';
 import { SelectField, TextField } from '../../components/Field';
 import { localInputToIso } from '../../lib/format';
 import { MANDATE_METHODS } from '../../lib/mandateMethods';
-import { parseMajorToMinor } from '../../lib/money';
+import { amountHelp, formatMoney, parseMajorToMinor } from '../../lib/money';
 import { CURRENCIES, useTenant } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
 
@@ -40,6 +40,7 @@ export function CreateMandate({ open, onClose, customerId }: { open: boolean; on
   const create = useApiMutation({
     fn: (body: MandateInput, key) => mandates.create(body, key),
     invalidate: [['mandates']],
+    silentError: true,
     successMessage: 'Mandate created.',
     onSuccess: (m) => {
       setF(EMPTY);
@@ -63,7 +64,7 @@ export function CreateMandate({ open, onClose, customerId }: { open: boolean; on
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title="Set up recurring payments" busy={create.isPending}>
+    <Dialog open={open} onClose={onClose} title="Set up recurring payments" busy={create.isPending} error={create.error}>
       <form onSubmit={submit} className="form">
         {!customerId && (
           <TextField label="Customer ID" hint="From the Customers page, e.g. cus_01J…" value={f.customer} onChange={set('customer')} error={customerError} required autoFocus />
@@ -80,10 +81,11 @@ export function CreateMandate({ open, onClose, customerId }: { open: boolean; on
         />
         <TextField
           label={f.rule === 'max' ? 'Limit for each debit' : 'Amount'}
+          hint={amount ? formatMoney(amount, currency) : undefined}
           inputMode="decimal"
           value={f.amount}
           onChange={set('amount')}
-          error={f.amount && !amount ? `Enter an amount in ${currency}, e.g. 499` : null}
+          error={f.amount && !amount ? amountHelp(currency) : null}
           required
         />
         <SelectField

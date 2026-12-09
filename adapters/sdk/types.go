@@ -833,12 +833,16 @@ type Settlement struct {
 type SettlementPage struct {
 	Items      []Settlement
 	NextCursor string
+	// Unreadable counts records (payouts or their transactions) that were left out because they
+	// could not be read (contract 2.9).
+	Unreadable int
 }
 
 // SettlementItemPage is a page of transactions belonging to one settlement.
 type SettlementItemPage struct {
 	Items      []TxnRecord
 	NextCursor string
+	Unreadable int // see SettlementPage
 }
 
 // TxnQuery filters transaction listings.
@@ -851,6 +855,7 @@ type TxnQuery struct {
 type TxnPage struct {
 	Items      []TxnRecord
 	NextCursor string
+	Unreadable int // see SettlementPage
 }
 
 // TxnKind classifies reconciliation records (08 §8.6).

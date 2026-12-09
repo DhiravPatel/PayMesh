@@ -19,6 +19,7 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/stamp"
+	"github.com/paymesh/paymesh/internal/tax"
 )
 
 // Settings are the per-tenant knobs used by the engines. Zero values mean "default".
@@ -79,6 +80,88 @@ type Settings struct {
 	SubscriptionSelfCancel *bool `json:"subscription_self_cancel,omitempty"`
 	// EmailReceipts e-mails customers a receipt for every live payment (default off).
 	EmailReceipts bool `json:"email_receipts,omitempty"`
+	// Invoicing is the seller's side of tax invoices (internal/invoices). Absent: none can be made.
+	Invoicing *Invoicing `json:"invoicing,omitempty"`
+}
+
+// Invoicing is what invoices say about the seller, and how they are taxed. Prices include tax.
+type Invoicing struct {
+	// Automatic makes an invoice for every payment that succeeds. Without it they are made one by one.
+	Automatic bool        `json:"automatic,omitempty"`
+	LegalName string      `json:"legal_name"`
+	Address   tax.Address `json:"address"`
+	// TaxID is the seller's tax number (in India the GSTIN). Without one, no tax can be charged.
+	TaxID string `json:"tax_id,omitempty"`
+	// TaxName is what the tax is called outside India, e.g. VAT.
+	TaxName string `json:"tax_name,omitempty"`
+	// TaxRate in basis points: 1800 is 18%. ForeignTaxRate is that of buyers in other countries
+	// (default: the same).
+	TaxRate        int  `json:"tax_rate,omitempty"`
+	ForeignTaxRate *int `json:"foreign_tax_rate,omitempty"`
+	// Code is the HSN or SAC code of what is sold.
+	Code string `json:"code,omitempty"`
+	// Prefix starts the numbers of invoices, e.g. INV-2627-00001. Credit notes use CreditPrefix.
+	Prefix       string `json:"prefix,omitempty"`
+	CreditPrefix string `json:"credit_prefix,omitempty"`
+	// AssumeHomeState takes the seller's own state when the buyer's is not known (India). Otherwise the
+	// invoice waits as a draft.
+	AssumeHomeState bool `json:"assume_home_state,omitempty"`
+	// Email sends live invoices to customers.
+	Email bool   `json:"email,omitempty"`
+	Note  string `json:"note,omitempty"`
+}
+
+var (
+	invoicePrefixRe = regexp.MustCompile(`^[A-Z0-9]{1,3}$`)
+	taxCodeRe       = regexp.MustCompile(`^[0-9]{4,8}$`)
+)
+
+// Numbers returns the prefixes of invoices and credit notes.
+func (v *Invoicing) Numbers() (invoice, credit string) {
+	invoice, credit = v.Prefix, v.CreditPrefix
+	if invoice == "" {
+		invoice = "INV"
+	}
+	if credit == "" {
+		credit = "CN"
+	}
+	return invoice, credit
+}
+
+func (v *Invoicing) check() error {
+	if v == nil {
+		return nil
+	}
+	india := v.Address.Country == "IN"
+	invoice, credit := v.Numbers()
+	msg := v.Address.Problem()
+	switch {
+	case msg != "":
+	case strings.TrimSpace(v.LegalName) == "" || len(v.LegalName) > 200:
+		msg = "legal_name must be 1 to 200 characters"
+	case v.Address.Line1 == "" || v.Address.Country == "":
+		msg = "address needs line1 and country"
+	case v.TaxRate < 0 || v.TaxRate > tax.MaxRate || v.ForeignTaxRate != nil && (*v.ForeignTaxRate < 0 || *v.ForeignTaxRate > tax.MaxRate):
+		msg = "tax rates are basis points from 0 to 10000 (1800 is 18%)"
+	case india && v.TaxID != "" && !tax.ValidGSTIN(v.TaxID):
+		msg = "tax_id is not a valid GSTIN"
+	case india && v.TaxID == "" && tax.State(v.Address.State) == "":
+		msg = "address.state must be an Indian state"
+	case v.TaxID == "" && (v.TaxRate > 0 || v.ForeignTaxRate != nil && *v.ForeignTaxRate > 0):
+		msg = "without a tax_id you cannot charge tax: set tax_rate to 0"
+	case india && v.TaxID != "" && v.Code == "":
+		msg = "code (HSN or SAC) is required"
+	case india && v.Code != "" && !taxCodeRe.MatchString(v.Code):
+		msg = "code must be an HSN or SAC code of 4 to 8 digits"
+	case !invoicePrefixRe.MatchString(invoice) || !invoicePrefixRe.MatchString(credit) || invoice == credit:
+		msg = "prefix and credit_prefix must be 1 to 3 capital letters or digits, and differ"
+	case len(v.TaxID) > 30 || len(v.TaxName) > 20 || len(v.Code) > 20 || len(v.Note) > 500:
+		msg = "tax_id, tax_name, code or note is too long"
+	}
+	if msg != "" {
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // SelfCancelOn reports whether customers can cancel their own subscriptions.
@@ -245,6 +328,8 @@ func (s Settings) Check(changed []string) error {
 					err = fmt.Errorf("%q is not a supported ISO 4217 code such as INR", c)
 				}
 			}
+		case "invoicing":
+			err = s.Invoicing.check()
 		case "request_log_bodies":
 			if s.RequestLogBodies {
 				err = errors.New("is not supported: request logs never store bodies")

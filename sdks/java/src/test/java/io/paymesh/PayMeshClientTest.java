@@ -18,6 +18,7 @@ import io.paymesh.exception.PayMeshException;
 import io.paymesh.exception.PaymentException;
 import io.paymesh.exception.PermissionException;
 import io.paymesh.exception.RateLimitException;
+import io.paymesh.model.Invoice;
 import io.paymesh.model.NextAction;
 import io.paymesh.model.NextActionType;
 import io.paymesh.model.PayMeshObject;
@@ -340,6 +341,48 @@ class PayMeshClientTest {
     }
     assertEquals(Arrays.asList("pay_3", "pay_2", "pay_1"), ids);
     assertEquals("limit=2&starting_after=pay_2", server.request(1).rawQuery);
+  }
+
+  @Test
+  void invoicesCreateListAndCreditNote() {
+    String inv = "{\"id\":\"inv_1\",\"object\":\"invoice\",\"kind\":\"invoice\",\"status\":\"issued\",\"number\":\"INV-2627-00001\","
+        + "\"amount\":118000,\"taxable_amount\":100000,\"tax_amount\":18000,\"lines\":[{\"description\":\"Plan\",\"quantity\":1,"
+        + "\"amount\":118000,\"tax_rate\":1800}],\"taxes\":[{\"name\":\"CGST\",\"rate\":\"9\",\"amount\":9000}],"
+        + "\"seller\":{\"name\":\"Shop\",\"address\":{\"state\":\"Karnataka\",\"country\":\"IN\"}},"
+        + "\"place_of_supply\":{\"code\":\"29\",\"name\":\"Karnataka\"},\"livemode\":false}";
+    server.json(201, inv)
+        .json(200, "{\"object\":\"list\",\"data\":[" + inv + "],\"has_more\":true,\"next_cursor\":\"inv_1\"}")
+        .json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"inv_2\",\"kind\":\"credit_note\"}],\"has_more\":false,\"next_cursor\":null}")
+        .json(201, "{\"id\":\"inv_3\",\"kind\":\"credit_note\",\"invoice_id\":\"inv_1\"}")
+        .json(200, inv);
+    Invoice i = client.invoices().create("pay_01", null);
+    assertEquals("INV-2627-00001", i.getNumber());
+    assertEquals(18000L, i.getTaxAmount());
+    assertEquals(Integer.valueOf(1800), i.getLines().get(0).getTaxRate());
+    assertEquals("9", i.getTaxes().get(0).getRate());
+    assertEquals("IN", i.getSeller().getAddress().getCountry());
+    assertEquals("29", i.getPlaceOfSupply().getCode());
+    assertNull(i.getBuyer());
+
+    Map<String, Object> filters = new LinkedHashMap<>();
+    filters.put("kind", "credit_note");
+    List<String> ids = new ArrayList<>();
+    for (Invoice x : client.invoices().list(filters).autoPagingIterable()) {
+      ids.add(x.getId());
+    }
+    assertEquals(Arrays.asList("inv_1", "inv_2"), ids);
+    Map<String, Object> credit = new LinkedHashMap<>();
+    credit.put("amount", 500);
+    credit.put("reason", "Discount");
+    assertEquals("inv_1", client.invoices().createCreditNote("inv_1", credit).getInvoiceId());
+    client.invoices().retrieve("inv_1", RequestOptions.builder().expand("customer_pii").build());
+
+    assertEquals("/v1/payments/pay_01/invoice", server.request(0).path);
+    assertEquals("{}", server.request(0).body);
+    assertEquals("kind=credit_note&starting_after=inv_1", server.request(2).rawQuery);
+    assertEquals("POST /v1/invoices/inv_1/credit_notes", server.request(3).method + " " + server.request(3).path);
+    assertEquals("{\"amount\":500,\"reason\":\"Discount\"}", server.request(3).body);
+    assertEquals("expand%5B%5D=customer_pii", server.request(4).rawQuery);
   }
 
   @Test

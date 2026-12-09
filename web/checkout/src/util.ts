@@ -33,14 +33,22 @@ export function detectPlatform(nav: Navigator = navigator): Platform {
   return { android, ios, mobile: android || ios || /Mobi/i.test(ua) };
 }
 
-/** Formats minor units using the currency's exponent as reported by Intl. */
+/**
+ * Decimals of a currency's minor unit (ISO 4217, the server's table in adapters/sdk/money.go). Never from Intl: browsers
+ * write RSD, ALL, IQD and others without decimals, so the amount would look 100 or 1000 times too high.
+ */
+export function currencyDecimals(currency: string): number {
+  if (/^(BIF|CLP|DJF|GNF|ISK|JPY|KMF|KRW|PYG|RWF|UGX|UYI|VND|VUV|XAF|XOF|XPF)$/.test(currency)) return 0;
+  return /^(BHD|IQD|JOD|KWD|LYD|OMR|TND)$/.test(currency) ? 3 : 2;
+}
+
 export function formatAmount(amount: number, currency: string, locale: string): string {
+  const digits = currencyDecimals(currency);
+  const major = amount / Math.pow(10, digits);
   try {
-    const fmt = new Intl.NumberFormat(locale, { style: "currency", currency });
-    const exp = fmt.resolvedOptions().maximumFractionDigits ?? 2;
-    return fmt.format(amount / Math.pow(10, exp));
+    return new Intl.NumberFormat(locale, { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(major);
   } catch {
-    return `${(amount / 100).toFixed(2)} ${currency}`;
+    return `${major.toFixed(digits)} ${currency}`;
   }
 }
 

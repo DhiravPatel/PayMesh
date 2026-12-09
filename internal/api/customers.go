@@ -12,6 +12,7 @@ import (
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/retention"
+	"github.com/paymesh/paymesh/internal/tax"
 )
 
 func (s *Server) customerRoutes(m httpx.Mux) {
@@ -28,12 +29,14 @@ type customerRequest struct {
 	Name      *string           `json:"name"`
 	Email     *string           `json:"email"`
 	Phone     *string           `json:"phone"`
+	TaxID     *string           `json:"tax_id"`
+	Address   *tax.Address      `json:"address"`
 	Reference *string           `json:"reference"`
 	Metadata  map[string]string `json:"metadata"`
 }
 
 func (c customerRequest) params() customers.Params {
-	return customers.Params{Name: c.Name, Email: c.Email, Phone: c.Phone, Reference: c.Reference, Metadata: c.Metadata}
+	return customers.Params{Name: c.Name, Email: c.Email, Phone: c.Phone, Reference: c.Reference, Metadata: c.Metadata, TaxID: c.TaxID, Address: c.Address}
 }
 
 // showPII reports whether unmasked personal data is returned: expand[]=customer_pii with the
@@ -201,7 +204,7 @@ func (s *Server) updateCustomer(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
 	}
-	if req.Name == nil && req.Email == nil && req.Phone == nil && req.Reference == nil && req.Metadata == nil {
+	if req.Name == nil && req.Email == nil && req.Phone == nil && req.Reference == nil && req.Metadata == nil && req.TaxID == nil && req.Address == nil {
 		return apierr.New("invalid_request", "send at least one field to update")
 	}
 	full, err := showPII(r)
@@ -218,7 +221,7 @@ func (s *Server) updateCustomer(w http.ResponseWriter, r *http.Request) error {
 		// Field names only: the audit log never holds the personal data itself.
 		var fields []string
 		for name, set := range map[string]bool{"name": req.Name != nil, "email": req.Email != nil, "phone": req.Phone != nil,
-			"reference": req.Reference != nil, "metadata": req.Metadata != nil} {
+			"reference": req.Reference != nil, "metadata": req.Metadata != nil, "tax_id": req.TaxID != nil, "address": req.Address != nil} {
 			if set {
 				fields = append(fields, name)
 			}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SESSION, mockFetch, renderApp } from '../../test/utils';
 import { parseDomains } from './ReturnDomainsSetting';
@@ -111,4 +111,23 @@ it.each(['admin', 'developer'])('the owner-only account settings are read-only f
   expect(screen.getByLabelText(/^Days without activity/)).toHaveValue(365);
   expect(screen.queryByRole('button', { name: 'Save domains' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save retention' })).not.toBeInTheDocument();
+});
+
+describe('Settings → Account', () => {
+  it('sends only what changed, null for a removed setting, and keeps edits when another setting is saved', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockTenant({ email_receipts: false, decline_as_error: true, return_url_domains: ['shop.example.com'] });
+    renderApp('/settings/tenant');
+    const name = await screen.findByLabelText(/Account name/);
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, 'Acme');
+    fireEvent.change(screen.getByLabelText(/Advanced settings/), { target: { value: '{"email_receipts": false, "return_url_domains": ["shop.example.com"]}' } });
+    await user.click(screen.getByRole('button', { name: 'Turn on: Receipts by e-mail' }));
+    await screen.findByRole('button', { name: 'Turn off: Receipts by e-mail' });
+    expect(name).toHaveValue('Acme');
+    await user.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(patches(calls)).toHaveLength(2));
+    expect(patches(calls)[1]).toEqual({ name: 'Acme', settings: { decline_as_error: null } });
+  });
 });

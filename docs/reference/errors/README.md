@@ -77,6 +77,8 @@ implementation itself; the others are defined in spec 04 §4.12.
 | [`routing_policy_invalid`](routing_policy_invalid.md) (impl.) | 422 | `invalid_request_error` | no | A routing policy failed validation on activation or inline simulation; `details.issues` lists every problem |
 | [`provider_rejected`](provider_rejected.md) (impl.) | 422 | `provider_error` | no | The provider definitively refused a synchronous request; today only a mandate revocation |
 | [`checkout_session_closed`](checkout_session_closed.md) (impl.) | 409 | `invalid_request_error` | no | The checkout session completed or expired; the browser can no longer pay with it |
+| [`invoicing_not_set_up`](invoicing_not_set_up.md) (impl.) | 409 | `invalid_request_error` | no | Invoices are not set up for the account |
+| [`invoice_details_missing`](invoice_details_missing.md) (impl.) | 422 | `invalid_request_error` | no | An Indian invoice still needs the customer's state, name or a valid GSTIN |
 | [`method_not_allowed`](method_not_allowed.md) (impl.) | 405 | `invalid_request_error` | no | The URL exists but not with this HTTP method (see the `Allow` header) |
 | [`unsupported_media_type`](unsupported_media_type.md) (impl.) | 415 | `invalid_request_error` | no | The body's content type is not accepted (file uploads need `multipart/form-data`) |
 | [`request_cancelled`](request_cancelled.md) (impl.) | 400 | `invalid_request_error` | yes | The client closed the connection first; seen only in request and server logs |

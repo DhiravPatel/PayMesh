@@ -76,6 +76,24 @@ def test_nested_list_resources() -> None:
     assert server.requests[1].url.path == "/v1/admin/webhook_endpoints/we_1/deliveries"
 
 
+def test_invoices_list_filters_and_typed_items() -> None:
+    def page(ids, has_more):  # type: ignore[no-untyped-def]
+        data = [{"id": i, "object": "invoice", "kind": "credit_note", "status": "issued", "lines": [], "taxes": []} for i in ids]
+        return json_response(200, {"object": "list", "data": data, "has_more": has_more, "next_cursor": ids[-1] if has_more else None})
+
+    client, server, _ = make_client([page(["inv_1"], True), page(["inv_2"], False)])
+    items = list(client.invoices.list(invoice_id="inv_0", kind="credit_note", expand=["customer_pii"]).auto_paging_iter())
+    assert [i.id for i in items] == ["inv_1", "inv_2"]
+    assert all(isinstance(i, paymesh.Invoice) for i in items)
+    assert items[0].buyer is None and items[0].kind == "credit_note"
+    req = server.requests[1]
+    assert req.url.path == "/v1/invoices"
+    assert req.url.params["invoice_id"] == "inv_0"
+    assert req.url.params["kind"] == "credit_note"
+    assert req.url.params.get_list("expand[]") == ["customer_pii"]
+    assert req.url.params["starting_after"] == "inv_1"
+
+
 async def test_async_auto_paging() -> None:
     client, server, _ = make_async_client(
         [_page(["pay_1"], True, "c1"), _page(["pay_2"], True, "c2"), _page(["pay_3"], False)]

@@ -152,6 +152,7 @@ func (m *Mailer) Security(ctx context.Context, tx db.Tx, n SecurityNotice) error
 
 // WebhookEndpointDisabled tells a tenant owner that an endpoint was disabled automatically.
 type WebhookEndpointDisabled struct {
+	TenantID    string
 	To          string
 	Tenant      string
 	Environment string
@@ -172,7 +173,7 @@ Events are no longer sent to it, and its pending deliveries were moved to the de
 Fix the endpoint, enable it again and redeliver the failed events:
 %s
 `, cleanLine(in.Environment, 10), cleanLine(in.URL, 500), cleanLine(in.Tenant, 100), cleanLine(in.Reason, 200),
-		m.Link("/dashboard/webhooks/"+in.EndpointID))
+		m.linkIn("/dashboard/webhooks/"+in.EndpointID, in.Environment, in.TenantID))
 	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "webhook_endpoint_disabled",
 		Subject: "Webhook endpoint disabled for " + cleanLine(in.Tenant, 100), Text: text})
 }
@@ -180,6 +181,7 @@ Fix the endpoint, enable it again and redeliver the failed events:
 // RefundBurst tells a tenant owner about an unusual number or value of live refunds
 // (internal/anomaly).
 type RefundBurst struct {
+	TenantID        string
 	To              string
 	Tenant          string
 	Since, Until    time.Time
@@ -208,12 +210,13 @@ Nothing was blocked. If you expected these refunds, there is nothing to do. If n
 %s
 
 Revoke the API key or remove the user that created them, and cancel the refunds that are still pending.
-`, m.Link("/dashboard/refunds"))
+`, m.linkIn("/dashboard/refunds", "live", in.TenantID))
 	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "refund_burst", Subject: "Unusual refund activity for " + tenant, Text: b.String()})
 }
 
 // Alert tells someone on the merchant's team about a problem (internal/alerts).
 type Alert struct {
+	TenantID    string
 	To          string
 	Tenant      string
 	Environment string
@@ -225,7 +228,7 @@ type Alert struct {
 func (m *Mailer) Alert(ctx context.Context, tx db.Tx, in Alert) error {
 	tenant := cleanLine(in.Tenant, 100)
 	text := fmt.Sprintf("Hello,\n\n%s\n\nAccount: %s (%s)\nAll alerts, and who receives them:\n%s\n", strings.Join(in.Lines, "\n\n"), tenant,
-		cleanLine(in.Environment, 10), m.Link("/dashboard/alerts"))
+		cleanLine(in.Environment, 10), m.linkIn("/dashboard/alerts", in.Environment, in.TenantID))
 	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "alert", Subject: fmt.Sprintf("PayMesh %s: %s (%s)", cleanLine(in.Environment, 10),
 		cleanLine(in.Title, 100), tenant), Text: text})
 }
@@ -367,4 +370,31 @@ func (m *Mailer) Receipt(ctx context.Context, tx db.Tx, in Receipt) error {
 	}
 	text += "Order: " + cleanLine(in.OrderID, 100) + "\n\nYour receipt:\n" + in.URL + "\n"
 	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "receipt", Subject: "Your payment to " + tenant, Text: text})
+}
+
+// Invoice sends a customer their invoice or credit note, or asks for what a draft needs.
+type Invoice struct {
+	To, Tenant, Title, Number string
+	Amount                    int64
+	Currency                  string
+	Draft                     bool
+	URL                       string
+}
+
+// Invoice queues the message.
+func (m *Mailer) Invoice(ctx context.Context, tx db.Tx, in Invoice) error {
+	tenant := cleanLine(in.Tenant, 100)
+	amount, err := sdk.FormatDecimal(in.Amount, in.Currency)
+	if err != nil {
+		return err
+	}
+	msg := Message{To: in.To, Kind: "invoice", Subject: fmt.Sprintf("%s %s from %s", cleanLine(in.Title, 40), cleanLine(in.Number, 20), tenant),
+		Text: fmt.Sprintf("Hello,\n\nhere is your %s %s from %s for %s %s:\n%s\n", strings.ToLower(cleanLine(in.Title, 40)), cleanLine(in.Number, 20),
+			tenant, in.Currency, amount, in.URL)}
+	if in.Draft {
+		msg.Subject = "Your invoice from " + tenant
+		msg.Text = fmt.Sprintf("Hello,\n\n%s needs a few details for the invoice of your payment of %s %s, such as your state. Add them here:\n%s\n",
+			tenant, in.Currency, amount, in.URL)
+	}
+	return m.Enqueue(ctx, tx, msg)
 }

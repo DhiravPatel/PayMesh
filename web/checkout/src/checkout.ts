@@ -22,7 +22,7 @@ import type {
 import { detectPlatform, formatAmount, sessionIdFromSecret, uuidv4, type Platform } from "./util";
 
 /** Default method order for INR (spec 10.9); merchants override with `method_order`. */
-export const DEFAULT_METHOD_ORDER = ["upi", "card", "netbanking", "wallet", "emi", "bnpl"];
+export const DEFAULT_METHOD_ORDER = ["upi", "card", "netbanking", "wallet", "emi", "bnpl", "paylater"];
 
 const SUCCESS_STATUSES = ["succeeded", "authorized"];
 const FAILURE_STATUSES = ["failed", "cancelled", "expired"];
@@ -121,6 +121,8 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
   let destroyed = false;
   let completed = false;
   let pending: { methodKey: string; key: string } | null = null;
+  let passed: string | null = null; // the open next action the customer left to choose another method
+  let clicked = false; // the next action answers a click on Pay
 
   const announce = (msg: string) => {
     live.textContent = msg;
@@ -238,6 +240,17 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
     if (!session) return;
     actionKey = null;
     const methods = orderMethods(session.eligible_methods || [], session.method_order);
+    if (!methods.length) {
+      const msg = t("noMethods");
+      const retry = h("button", { type: "button", class: "pm-btn" }, t("retry"));
+      retry.addEventListener("click", () => {
+        showLoading();
+        load();
+      });
+      setView("methods", h("p", { class: "pm-error", role: "alert" }, msg), h("div", { class: "pm-actions" }, retry));
+      announce(msg);
+      return reportError(new CheckoutApiError("no eligible payment method", 200, "no_eligible_methods"));
+    }
     const form = h("form", { class: "pm-methods", novalidate: true });
     const legend = h("legend", null, t("chooseMethod"));
     const fieldset = h("fieldset", { class: "pm-fieldset" }, legend);
@@ -392,8 +405,31 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
     return s === key ? flow : s;
   };
 
-  const showAction = (na: NextAction, isFailover: boolean) => {
+  /** Whether this tab has not opened the action yet, so a page reached with Back does not leave again. */
+  const firstTime = (key: string): boolean => {
+    let n = 0;
+    for (let i = 0; i < key.length; i++) n = (n * 31 + key.charCodeAt(i)) | 0;
+    const name = `pm_cont:${session?.payment?.id}:${n}`;
+    try {
+      const first = !sessionStorage.getItem(name);
+      sessionStorage.setItem(name, "1");
+      return first;
+    } catch {
+      return true; // storage disabled
+    }
+  };
+
+  const chooseAnother = () => {
+    passed = actionKey;
+    pending = null;
+    showMethods();
+    panel.querySelector<HTMLInputElement>("input[type=radio]")?.focus();
+    ensurePolling(); // the open payment can still succeed
+  };
+
+  const showAction = (na: NextAction, isFailover: boolean, note?: StringKey) => {
     actionKey = JSON.stringify(na);
+    passed = null;
     const head = h("h2", { class: "pm-heading", tabindex: -1, "data-focus": true }, isFailover ? t("newAction") : t("waiting"));
     // The new view's disposers are collected separately: setView() disposes the previous view.
     const fresh: Array<() => void> = [];
@@ -406,10 +442,12 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
       submitOtp: (otp) => otpCall({ otp }),
       resendOtp: () => otpCall({ resend: true }),
       simulatorBase: session?.livemode === false ? opts.baseUrl || window.location.origin : undefined,
+      auto: na.type === "redirect" && !note && (firstTime(actionKey) || clicked),
+      another: (session?.eligible_methods || []).length > 1 ? chooseAnother : undefined,
     });
-    setView("action", head, node);
+    setView("action", head, note ? h("p", { class: "pm-error" }, t(note)) : null, node);
     disposers = fresh;
-    announce(isFailover ? t("newAction") : t("waiting"));
+    announce(t(note || (isFailover ? "newAction" : "waiting")));
     if (isFailover) focusHeading();
   };
 
@@ -468,7 +506,7 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
   };
 
   // ---- state application ----
-  const apply = (s: PublicSession) => {
+  const apply = (s: PublicSession, note?: StringKey) => {
     if (destroyed) return;
     const first = !session;
     session = s;
@@ -494,13 +532,14 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
       return;
     }
     if (FAILURE_STATUSES.includes(p.status)) {
-      if (view !== "failure") showFailure(p);
+      if (passed && view === "methods") stopPolling(); // already choosing another method
+      else if (view !== "failure") showFailure(p);
       return;
     }
     if (p.status === "requires_customer_action" && p.next_action && p.next_action.type) {
       const key = JSON.stringify(p.next_action);
       // Interactive failover: same payment, new next_action → re-render.
-      if (key !== actionKey) showAction(p.next_action, actionKey !== null || view === "processing");
+      if (key !== actionKey && key !== passed) showAction(p.next_action, actionKey !== null || view === "processing", note);
     } else if (view !== "processing") {
       showProcessing(p.outcome_uncertain ? "processing" : "waiting");
     }
@@ -532,9 +571,11 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
     for (let attempt = 0; ; attempt++) {
       try {
         const res = await api.pay(pm, key);
-        pending = null;
+        pending = passed = null;
+        clicked = true;
         if (!destroyed) handlePayResponse(res);
-        return null;
+        clicked = false;
+        return view === "methods" ? t("errorGeneric") : null;
       } catch (e) {
         if (destroyed) return null;
         const err = e instanceof CheckoutApiError ? e : null;
@@ -549,6 +590,19 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
           return null;
         }
         if (err && err.status === 0) return t("errorNetwork");
+        if (err && err.status === 409 && !err.transient) {
+          // Paid or closed in another tab, or the open payment cannot be replaced: show what is true now.
+          const s = await api.getSession().catch(() => null);
+          if (destroyed) return null;
+          passed = null;
+          if (s) apply(s, "stillOpen");
+          if (view !== "methods" && view !== "failure") return null;
+          if (err.code === "checkout_session_closed") {
+            reportError(err);
+            showClosed("closed");
+            return null;
+          }
+        }
         const fk = failureKey(err?.code);
         return fk ? t(fk) : t("errorGeneric");
       }
@@ -556,7 +610,7 @@ export function mountCheckout(opts: CheckoutOptions): CheckoutHandle {
   };
 
   const load = () => {
-    api.getSession().then(apply, (e) => {
+    api.getSession().then((s) => apply(s), (e) => {
       if (!destroyed) fatal(e);
     });
   };

@@ -103,7 +103,9 @@ attempt inside an open checkout session after the customer saw a `next_action`) 
 | `channel` | `web` / `app` / `pos` / `api` | Request |
 
 Operators: `eq`, `neq`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`, `between`, `prefix`, `exists`.
-Combinators: `all`, `any`, `not`. Maximum nesting depth 4; maximum 200 rules per policy.
+Combinators: `all`, `any`, `not`. Maximum nesting depth 4; maximum 200 rules per policy. A condition is
+one combinator or one field: to combine `all` with `any`, nest them. Conditions that can never match,
+such as `prefix` with a number, are refused when you activate the policy.
 
 Routing decisions never store personal data: customer fields used in conditions are recorded as
 matched / not matched, not as values.
@@ -127,9 +129,15 @@ Optional controls per connection: caps (`cap: { daily_amount, daily_count }`, ex
 `cap_reached` when hit), stickiness (`sticky_by: customer.id` with `sticky_ttl`), and gradual ramps
 (`weighted` with a `ramp` schedule; see [switching providers](switching-providers.md)).
 
+- `daily_amount` is counted for each currency separately, in minor units. A cap of 100000 lets through
+  INR 1,000.00 and JPY 100,000. `daily_count` counts the payments of all currencies.
+- The day is the UTC day. In India it starts at 05:30.
+- `min_amount` and `max_amount` of a connection's `limits` apply to every currency, in its minor units.
+
 ### Cost
 
-Fees are what you enter per connection; PayMesh never assumes them:
+Fees are what you enter per connection; PayMesh never assumes them. The rule that names the most
+properties of the payment (method, currency, network and so on) applies:
 
 ```
 estimated_fee          = floor(amount × percent_bps / 10000) + fixed
@@ -220,8 +228,8 @@ declines and abandonment never do.
 | Window | 60 s rolling (10 × 6 s buckets), at least 20 requests to evaluate |
 | Open | provider-failure ratio ≥ 0.5, or 5 consecutive connect errors |
 | Open duration | 30 s, doubling on each re-open up to 5 min |
-| Half-open | max 5% of eligible traffic (1–10 requests per window); closes after 5 consecutive successes |
-| Degraded | p95 latency > 3 × the 1-hour baseline for 2 windows: deprioritised, not excluded |
+| Half-open | max 5% of eligible traffic, at least 1 and at most 10 requests per window; closes after 5 consecutive successes |
+| Degraded | p95 latency > 3 × the 1-hour baseline for 2 windows: deprioritised, not excluded. A payment a minute still tries it, and it recovers when that is fast again |
 
 `GET /v1/admin/connections/{id}/health` shows the state per method. Operators can force a state
 with `POST /v1/admin/connections/{id}/health/override`

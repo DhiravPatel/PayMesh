@@ -97,12 +97,44 @@ export const refunds = {
   cancel: (id: string, key?: string) => api.post<T.Refund>(`/v1/refunds/${enc(id)}/cancel`, {}, k(key)),
 };
 
+/** Unmasked personal data (customers:read_pii); every such read is audited. */
+const pii = (on: boolean): Query | undefined => (on ? { 'expand[]': ['customer_pii'] } : undefined);
+
+export interface InvoiceFilters {
+  payment_id?: string;
+  customer_id?: string;
+  invoice_id?: string;
+  number?: string;
+  kind?: string;
+  status?: string;
+  'created[gte]'?: string;
+  'created[lt]'?: string;
+}
+
+/** Tax invoices and credit notes: payments:read to see, payments:write to create and to credit. */
+export const invoices = {
+  list: (q: InvoiceFilters & ListQuery) => list<T.Invoice>('/v1/invoices', q),
+  get: (id: string, showPii = false) => api.get<T.Invoice>(`/v1/invoices/${enc(id)}`, { query: pii(showPii) }),
+  /** Makes the invoice of a succeeded payment, or completes its draft. */
+  create: (paymentId: string, body: T.InvoiceRequest, key?: string) =>
+    api.post<T.Invoice>(`/v1/payments/${enc(paymentId)}/invoice`, body, k(key)),
+  creditNote: (id: string, body: { amount: number; reason: string }, key?: string) =>
+    api.post<T.Invoice>(`/v1/invoices/${enc(id)}/credit_notes`, body, k(key)),
+};
+
 // ---------------------------------------------------------------------------
 // Customers, mandates, disputes, events
 // ---------------------------------------------------------------------------
+export interface CustomerUpdate {
+  tax_id?: string;
+  /** An empty address removes it. */
+  address?: T.Address;
+}
+
 export const customers = {
   list: (q: ListQuery & { email?: string; reference?: string }) => list<T.Customer>('/v1/customers', q),
-  get: (id: string) => api.get<T.Customer>(`/v1/customers/${enc(id)}`),
+  get: (id: string, showPii = false) => api.get<T.Customer>(`/v1/customers/${enc(id)}`, { query: pii(showPii) }),
+  update: (id: string, body: CustomerUpdate, key?: string) => api.patch<T.Customer>(`/v1/customers/${enc(id)}`, body, k(key)),
   paymentMethods: (id: string) => list<T.PaymentMethodToken>(`/v1/customers/${enc(id)}/payment_methods`),
   deletePaymentMethod: (id: string, pmtId: string, key?: string) =>
     api.delete<void>(`/v1/customers/${enc(id)}/payment_methods/${enc(pmtId)}`, k(key)),
@@ -229,12 +261,13 @@ export const routing = {
   get: (id: string) => api.get<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}`),
   create: (doc: T.PolicyDocument, key?: string) =>
     api.post<T.RoutingPolicy>('/v1/admin/routing_policies', doc, k(key)),
-  saveDraft: (id: string, doc: T.PolicyDocument, key?: string) =>
-    api.put<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}`, doc, k(key)),
+  /** draftVersion is the draft the change is based on; the server refuses it with 409 when there is a newer one. */
+  saveDraft: (id: string, doc: T.PolicyDocument, draftVersion?: number, key?: string) =>
+    api.put<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}`, { ...doc, draft_version: draftVersion }, k(key)),
   validate: (id: string, doc?: T.PolicyDocument, key?: string) =>
     api.post<T.ValidationResult>(`/v1/admin/routing_policies/${enc(id)}/validate`, doc ?? {}, k(key)),
-  activate: (id: string, key?: string) =>
-    api.post<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}/activate`, {}, k(key)),
+  activate: (id: string, document: T.PolicyDocument, draftVersion?: number, key?: string) =>
+    api.post<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}/activate`, { document, draft_version: draftVersion }, k(key)),
   rollback: (id: string, version: number, key?: string) =>
     api.post<T.RoutingPolicy>(`/v1/admin/routing_policies/${enc(id)}/rollback`, { version }, k(key)),
   versions: (id: string) =>

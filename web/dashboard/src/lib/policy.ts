@@ -36,7 +36,7 @@ export const CONDITION_FIELDS: FieldDef[] = [
     field: 'payment_method.type',
     label: 'Payment method type',
     type: 'enum',
-    options: ['upi', 'card', 'netbanking', 'wallet', 'emi', 'bnpl', 'bank_transfer'],
+    options: ['upi', 'card', 'netbanking', 'wallet', 'emi', 'bnpl', 'paylater', 'bank_transfer', 'international_apm'],
   },
   { field: 'payment_method.flow', label: 'Payment method flow', type: 'enum', options: ['intent', 'qr', 'collect', 'redirect', 'seamless'] },
   { field: 'card.network', label: 'Card network', type: 'enum', options: ['visa', 'mastercard', 'rupay', 'amex', 'diners', 'discover', 'jcb'] },

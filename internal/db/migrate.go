@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // migrationLockID is the advisory lock key held while migrating ("paymesh" in ASCII).
@@ -106,6 +108,13 @@ func (d *DB) ensureMigrationsTable(ctx context.Context) error {
 	return err
 }
 
+// A migration waits at most migrationLockTimeout for a table: the payments that come after it wait
+// behind it. It is then rolled back and tried again. Variables for tests.
+var (
+	migrationLockTimeout = 5 * time.Second
+	migrationTries       = 10
+)
+
 // Migrate applies pending migrations, each in its own transaction, under a session advisory
 // lock so concurrent replicas cannot race. It returns the versions applied.
 func (d *DB) Migrate(ctx context.Context, fsys fs.FS, logf func(format string, args ...any)) ([]string, error) {
@@ -117,6 +126,11 @@ func (d *DB) Migrate(ctx context.Context, fsys fs.FS, logf func(format string, a
 		return nil, err
 	}
 	defer conn.Release()
+	// Building an index on a large table takes minutes.
+	if _, err := conn.Exec(ctx, `SET statement_timeout = 0`); err != nil {
+		return nil, err
+	}
+	defer func() { _, _ = conn.Exec(context.Background(), `RESET statement_timeout`) }()
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationLockID); err != nil {
 		return nil, fmt.Errorf("acquire migration lock: %w", err)
 	}
@@ -130,16 +144,16 @@ func (d *DB) Migrate(ctx context.Context, fsys fs.FS, logf func(format string, a
 	var applied []string
 	for _, m := range pending {
 		start := time.Now()
-		err := pgx.BeginTxFunc(ctx, conn.Conn(), pgx.TxOptions{}, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `SELECT set_config('app.bypass_rls', 'on', true)`); err != nil {
-				return err
+		err := applyMigration(ctx, conn.Conn(), m)
+		for try := 1; try < migrationTries && isLockTimeout(err); try++ {
+			logf("migration %s: a table it changes is in use; trying again", m.Version)
+			select {
+			case <-ctx.Done():
+				return applied, ctx.Err()
+			case <-time.After(migrationLockTimeout):
 			}
-			if _, err := tx.Exec(ctx, m.SQL); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)`, m.Version, m.Checksum)
-			return err
-		})
+			err = applyMigration(ctx, conn.Conn(), m)
+		}
 		if err != nil {
 			return applied, fmt.Errorf("migration %s: %w", m.Version, err)
 		}
@@ -147,6 +161,25 @@ func (d *DB) Migrate(ctx context.Context, fsys fs.FS, logf func(format string, a
 		applied = append(applied, m.Version)
 	}
 	return applied, nil
+}
+
+func applyMigration(ctx context.Context, conn *pgx.Conn, m Migration) error {
+	return pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.bypass_rls', 'on', true), set_config('lock_timeout', $1::bigint::text, true)`,
+			migrationLockTimeout.Milliseconds()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, m.SQL); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)`, m.Version, m.Checksum)
+		return err
+	})
+}
+
+func isLockTimeout(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "55P03" // lock_not_available
 }
 
 // EnsurePartitions creates the missing monthly partitions of payments, from this month to

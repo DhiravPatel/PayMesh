@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/paymesh/paymesh/adapters/all"
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -369,18 +370,12 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 	return strings.EqualFold(o.Host, r.Host)
 }
 
-// zeroDecimal lists ISO 4217 currencies without minor units.
-var zeroDecimal = map[string]bool{"JPY": true, "KRW": true, "VND": true, "CLP": true, "ISK": true, "UGX": true, "XAF": true, "XOF": true, "PYG": true}
-
-// formatMinor renders an amount in minor units ("INR 1,234.50" style without grouping).
+// formatMinor renders an amount in minor units ("INR 1234.50").
 func formatMinor(amount int64, currency string) string {
 	cur := strings.ToUpper(currency)
-	if zeroDecimal[cur] {
+	dec, err := sdk.FormatDecimal(amount, cur)
+	if err != nil {
 		return fmt.Sprintf("%s %d", cur, amount)
 	}
-	sign := ""
-	if amount < 0 {
-		sign, amount = "-", -amount
-	}
-	return fmt.Sprintf("%s %s%d.%02d", cur, sign, amount/100, amount%100)
+	return cur + " " + dec
 }

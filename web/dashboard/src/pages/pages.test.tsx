@@ -354,6 +354,46 @@ describe('Payment detail', () => {
     expect(reauth.body).toEqual({ password: 'hunter22' });
     expect(await screen.findByText(/Refund rfd_1 created/)).toBeInTheDocument();
   });
+
+  it('keeps a refund that got no answer, so sending it again cannot make a second one', async () => {
+    const user = userEvent.setup();
+    let answers = false;
+    const { calls } = mockFetch({
+      ...base,
+      [`GET /v1/payments/${PAYMENT.id}`]: () => ({ body: PAYMENT }),
+      [`POST /v1/payments/${PAYMENT.id}/refunds`]: () => (answers ? { status: 201, body: { id: 'rfd_1', object: 'refund', status: 'processing' } } : { status: 504 }),
+    });
+    const sent = () => calls.filter((c) => c.url.pathname.endsWith('/refunds') && c.method === 'POST');
+    renderApp(`/payments/${PAYMENT.id}`);
+    await user.click(await screen.findByRole('button', { name: 'Refund' }));
+    const amount = await screen.findByLabelText(/Refund amount/);
+    await user.clear(amount);
+    await user.type(amount, '100');
+    await user.selectOptions(screen.getByLabelText('Reason'), 'order_cancelled');
+    await user.click(screen.getByRole('button', { name: 'Review refund' }));
+    await user.click(screen.getByRole('button', { name: 'Refund ₹100.00' }));
+    expect(await screen.findByText(/it may have been made/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    answers = true;
+    await user.click(screen.getByRole('button', { name: 'Refund' }));
+    await user.click(await screen.findByRole('button', { name: 'Refund ₹100.00' }));
+    expect(await screen.findByText(/Refund rfd_1 created/)).toBeInTheDocument();
+    expect(sent()).toHaveLength(2);
+    expect(sent()[1]!.body).toEqual(sent()[0]!.body);
+    expect(sent()[1]!.headers.get('Idempotency-Key')).toBe(sent()[0]!.headers.get('Idempotency-Key'));
+  });
+
+  it('shows money actions only to roles that have them', async () => {
+    mockFetch({
+      ...base,
+      'GET /v1/auth/session': { body: { ...SESSION, memberships: [{ tenant_id: 'ten_A', tenant_name: 'Acme India', role: 'support' }] } },
+      [`GET /v1/payments/${PAYMENT.id}`]: { body: { ...PAYMENT, status: 'authorized', amount_capturable: 250000 } },
+    });
+    renderApp(`/payments/${PAYMENT.id}`);
+    expect(await screen.findByRole('button', { name: 'Sync with provider' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Capture' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel payment' })).not.toBeInTheDocument();
+  });
 });
 
 describe('Analytics', () => {
@@ -468,6 +508,26 @@ describe('Dispute answers', () => {
     await user.click(await screen.findByRole('button', { name: 'Send evidence' }));
     await waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0]!.body).toEqual({ evidence: { explanation: 'Delivered.' }, file_ids: ['file_1'], file_types: { file_1: 'shipping' }, submit: true });
+  });
+
+  it('takes over a file a colleague added before it saves', async () => {
+    const user = userEvent.setup();
+    const now: { evidence?: object } = {};
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/disputes/dsp_1': () => ({ body: dispute({}, now) }),
+      'POST /v1/disputes/dsp_1/evidence': (r) => ({ body: dispute({}, { evidence: { ...(r.body as object), evidence: { explanation: 'Mine.' } } }) }),
+    });
+    const sent = () => calls.filter((c) => c.url.pathname.endsWith('/evidence'));
+    renderApp('/disputes/dsp_1');
+    await user.type(await screen.findByLabelText('Explanation'), 'Mine.');
+    now.evidence = { file_ids: ['file_9'], file_types: { file_9: 'receipt' }, evidence: { explanation: 'Theirs.' } };
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText(/Their explanation, which yours replaces: “Theirs.”/)).toBeInTheDocument();
+    expect(sent()).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]!.body).toMatchObject({ evidence: { explanation: 'Mine.' }, file_ids: ['file_9'], file_types: { file_9: 'receipt' } });
   });
 
   it('sends nothing for a provider without an API, and says so', async () => {
@@ -720,5 +780,62 @@ describe('Routing policy activation', () => {
     expect(within(dialog).getByText(/Customers may be charged twice and refunded/)).toBeInTheDocument();
     // The session's role in ten_A is owner: the owner sees that the change is audited.
     expect(within(dialog).getByText(/recorded in the audit log/)).toBeInTheDocument();
+  });
+
+  it('activates the draft on the screen and says which version it is', async () => {
+    const user = userEvent.setup();
+    const draft = { name: 'P', rules: [], fallback: { type: 'priority', connections: ['conn_cf'] } };
+    const body = () => ({ body: { id: 'rp_1', object: 'routing_policy', name: 'P', active_version: 1, draft, draft_version: 7, versions: [], created_at: '2026-11-01T00:00:00.000Z' } });
+    const { calls } = mockFetch({ ...base, 'GET /v1/admin/routing_policies/rp_1': body, 'POST /v1/admin/routing_policies/rp_1/activate': body });
+    const sent = () => calls.filter((c) => c.method === 'POST');
+    renderApp('/routing/rp_1');
+    await user.click(await screen.findByRole('button', { name: 'Activate' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Activate' }));
+    await waitFor(() => expect(sent()[0]?.body).toEqual({ document: draft, draft_version: 7 }));
+  });
+});
+
+describe('Reconciliation run', () => {
+  it('shows its items and UTC days once it is done', async () => {
+    let status = 'queued';
+    const items = () => ({ body: { ...EMPTY_LIST, data: status === 'queued' ? [] : [{ id: 'rci_1', outcome: 'missing_at_provider', details: {} }] } });
+    mockFetch({
+      ...base,
+      'GET /v1/admin/reconciliation/runs/rcn_1': () => {
+        const body = { id: 'rcn_1', connection_id: 'conn_cf', source: 'provider_api', status, period_start: '2026-12-05T00:00:00.000Z', period_end: '2026-12-05T00:00:00.000Z' };
+        status = 'completed';
+        return { body };
+      },
+      'GET /v1/admin/reconciliation/runs/rcn_1/items': items,
+    });
+    renderApp('/reconciliation/rcn_1');
+    expect(await screen.findByText('rci_1', {}, { timeout: 7000 })).toBeInTheDocument();
+    expect(screen.getByText(/Dec 0?5, 2026|0?5 Dec 2026/)).not.toHaveTextContent('–');
+  }, 10_000);
+});
+
+describe('A lost answer', () => {
+  it('says that the secret of a new key cannot be shown', async () => {
+    const user = userEvent.setup();
+    mockFetch({ ...base, 'GET /v1/admin/api_keys': { body: EMPTY_LIST }, 'POST /v1/admin/api_keys': { status: 201, body: { id: 'key_1', name: 'Shop' } } });
+    renderApp('/developers/api-keys');
+    await user.click(await screen.findByRole('button', { name: 'Create API key' }));
+    await user.type(await screen.findByLabelText(/^Name/), 'Shop');
+    await user.click(screen.getByRole('button', { name: 'Create key' }));
+    expect(await screen.findByText(/secret of “Shop” arrived/)).toBeInTheDocument();
+  });
+
+  it('shows the error of a dialog inside the dialog', async () => {
+    const user = userEvent.setup();
+    mockFetch({ ...base, 'GET /v1/payment_links': { body: EMPTY_LIST }, 'POST /v1/payment_links': { status: 400, body: { error: { code: 'amount_invalid', message: 'amount is too small' } } } });
+    renderApp('/payment-links');
+    await user.click(await screen.findByRole('button', { name: 'Create link' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText(/^Amount/), '12,50');
+    expect(within(dialog).getByText('Enter an amount in INR, such as 12.50')).toBeInTheDocument();
+    await user.clear(within(dialog).getByLabelText(/^Amount/));
+    await user.type(within(dialog).getByLabelText(/^Amount/), '1');
+    await user.click(within(dialog).getByRole('button', { name: 'Create payment link' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('amount is too small');
   });
 });

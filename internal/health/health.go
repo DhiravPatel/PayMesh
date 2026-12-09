@@ -149,6 +149,9 @@ type breaker struct {
 	baseline       []float64 // per-window p95 history
 	buckets        []bucket
 	lastTraffic    time.Time
+	lastLatency    time.Time // when the latency was last measured
+	p95            float64   // for RoutingSnapshot, as of p95At
+	p95At          time.Time
 	// Decayed success-rate counters (06 §6.8).
 	succ, fail  float64
 	decayedAt   time.Time
@@ -211,18 +214,26 @@ func (m *Monitor) bucketFor(b *breaker, now time.Time) *bucket {
 	return bk
 }
 
-func (m *Monitor) windowCounts(b *breaker, now time.Time) (total, failures int, lat []float64) {
+func (m *Monitor) windowCounts(b *breaker, now time.Time) (total, failures int) {
 	cutoff := now.Add(-m.cfg.Window())
 	for i := range b.buckets {
-		bk := &b.buckets[i]
-		if bk.start.IsZero() || !bk.start.After(cutoff) {
-			continue
+		if bk := &b.buckets[i]; bk.start.After(cutoff) {
+			total += bk.total
+			failures += bk.failures
 		}
-		total += bk.total
-		failures += bk.failures
-		lat = append(lat, bk.latencies...)
 	}
 	return
+}
+
+func (m *Monitor) windowP95(b *breaker, now time.Time) float64 {
+	cutoff := now.Add(-m.cfg.Window())
+	var lat []float64
+	for i := range b.buckets {
+		if bk := &b.buckets[i]; bk.start.After(cutoff) {
+			lat = append(lat, bk.latencies...)
+		}
+	}
+	return percentile(lat, 0.95)
 }
 
 func (m *Monitor) transition(k Key, b *breaker, to, why string, now time.Time) *Transition {
@@ -263,8 +274,7 @@ func (m *Monitor) advance(k Key, b *breaker, now time.Time) *Transition {
 	}
 	// Latency degrade: evaluate at every full window boundary.
 	for now.Sub(b.windowStart) >= m.cfg.Window() {
-		_, _, lat := m.windowCounts(b, b.windowStart.Add(m.cfg.Window()))
-		if p := percentile(lat, 0.95); p > 0 {
+		if p := m.windowP95(b, b.windowStart.Add(m.cfg.Window())); p > 0 {
 			base := median(b.baseline)
 			if len(b.baseline) >= 10 && base > 0 && p > m.cfg.DegradeFactor*base {
 				b.overWindows++
@@ -288,7 +298,7 @@ func (m *Monitor) advance(k Key, b *breaker, now time.Time) *Transition {
 		}
 		b.windowStart = b.windowStart.Add(m.cfg.Window())
 		if now.Sub(b.windowStart) > 10*m.cfg.Window() { // long idle: skip ahead
-			b.windowStart = now.Truncate(m.cfg.BucketWidth)
+			b.windowStart = now.Truncate(m.cfg.BucketWidth).Add(-m.cfg.BucketWidth) // the current bucket belongs to it
 		}
 	}
 	return t
@@ -331,6 +341,9 @@ func (m *Monitor) Record(o Outcome) {
 		if o.Latency > 0 && len(bk.latencies) < maxLatencySamples {
 			bk.latencies = append(bk.latencies, float64(o.Latency)/float64(time.Millisecond))
 		}
+		if o.Latency > 0 {
+			b.lastLatency = now
+		}
 	}
 	if o.Kind == ProviderFailure && o.ConnectError {
 		b.consecConnect++
@@ -339,7 +352,7 @@ func (m *Monitor) Record(o Outcome) {
 	}
 	switch b.state {
 	case routing.HealthClosed:
-		total, failures, _ := m.windowCounts(b, now)
+		total, failures := m.windowCounts(b, now)
 		if b.consecConnect >= m.cfg.ConsecutiveConnect {
 			ts = append(ts, m.open(k, b, "consecutive_connect_errors", now))
 		} else if total >= m.cfg.MinRequests && float64(failures)/float64(total) >= m.cfg.FailureRatio {
@@ -453,10 +466,10 @@ type State struct {
 }
 
 func (m *Monitor) export(k Key, b *breaker, now time.Time) State {
-	total, failures, lat := m.windowCounts(b, now)
+	total, failures := m.windowCounts(b, now)
 	s := State{ConnectionID: k.ConnectionID, Method: k.Method, State: m.effective(b), Since: b.since,
 		Override: b.override, WindowRequests: total, WindowFailures: failures,
-		LatencyP95Ms: percentile(lat, 0.95), BaselineP95Ms: median(b.baseline),
+		LatencyP95Ms: m.windowP95(b, now), BaselineP95Ms: median(b.baseline),
 		DecayedSuccesses: b.succ, DecayedFailures: b.fail,
 		Transitions: append([]Transition(nil), b.transitions...)}
 	if b.state == routing.HealthOpen {
@@ -474,11 +487,10 @@ func (m *Monitor) export(k Key, b *breaker, now time.Time) State {
 	return s
 }
 
-// States returns all breaker states, sorted.
-func (m *Monitor) States() []State {
+// each brings every breaker up to date and passes it to fn, under the lock.
+func (m *Monitor) each(fn func(k Key, b *breaker, now time.Time)) {
 	now := m.now()
 	m.mu.Lock()
-	out := make([]State, 0, len(m.breakers))
 	var ts []struct {
 		k Key
 		t *Transition
@@ -491,12 +503,18 @@ func (m *Monitor) States() []State {
 			}{k, t})
 		}
 		m.decay(b, now)
-		out = append(out, m.export(k, b, now))
+		fn(k, b, now)
 	}
 	m.mu.Unlock()
 	for _, x := range ts {
 		m.emit(x.k, x.t)
 	}
+}
+
+// States returns all breaker states, sorted.
+func (m *Monitor) States() []State {
+	var out []State
+	m.each(func(k Key, b *breaker, now time.Time) { out = append(out, m.export(k, b, now)) })
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].ConnectionID != out[j].ConnectionID {
 			return out[i].ConnectionID < out[j].ConnectionID
@@ -517,18 +535,34 @@ func (m *Monitor) For(connID string) []State {
 	return out
 }
 
-// RoutingSnapshot returns health and success stats in the routing package's shape.
+// probeDue reports that the next payment should try a connection that others are preferred to:
+// without any traffic it could never prove that it has recovered. Half-open: nothing was admitted in
+// this window (the minimum of 06 §6.7). Degraded: no latency was measured for a window.
+func (m *Monitor) probeDue(b *breaker, now time.Time) bool {
+	switch m.effective(b) {
+	case routing.HealthHalfOpen:
+		return b.halfAdmitted == 0 || now.Sub(b.halfWindow) >= m.cfg.Window()
+	case routing.HealthDegraded:
+		return now.Sub(b.lastLatency) >= m.cfg.Window()
+	}
+	return false
+}
+
+// RoutingSnapshot returns health and success stats in the routing package's shape. Every payment
+// calls it, so the latency is only measured again for each new bucket.
 func (m *Monitor) RoutingSnapshot() (map[string]map[sdk.MethodType]routing.HealthEntry, map[string]routing.SegmentStats) {
 	health := map[string]map[sdk.MethodType]routing.HealthEntry{}
 	stats := map[string]routing.SegmentStats{}
-	for _, s := range m.States() {
-		if health[s.ConnectionID] == nil {
-			health[s.ConnectionID] = map[sdk.MethodType]routing.HealthEntry{}
+	m.each(func(k Key, b *breaker, now time.Time) {
+		if at := now.Truncate(m.cfg.BucketWidth); !at.Equal(b.p95At) {
+			b.p95, b.p95At = m.windowP95(b, now), at
 		}
-		health[s.ConnectionID][s.Method] = routing.HealthEntry{State: s.State, Since: s.Since}
-		stats[s.ConnectionID+"|"+string(s.Method)] = routing.SegmentStats{Successes: s.DecayedSuccesses,
-			Failures: s.DecayedFailures, LatencyP95: s.LatencyP95Ms}
-	}
+		if health[k.ConnectionID] == nil {
+			health[k.ConnectionID] = map[sdk.MethodType]routing.HealthEntry{}
+		}
+		health[k.ConnectionID][k.Method] = routing.HealthEntry{State: m.effective(b), Since: b.since, Probe: m.probeDue(b, now)}
+		stats[k.ConnectionID+"|"+string(k.Method)] = routing.SegmentStats{Successes: b.succ, Failures: b.fail, LatencyP95: b.p95}
+	})
 	return health, stats
 }
 

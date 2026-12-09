@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { mandates, payments } from '../../api/endpoints';
+import { useCursorList } from '../../api/pagination';
+import type { Payment } from '../../api/types';
 import { StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialog';
 import { Callout, CopyButton, DescriptionList, Money, Mono, PageHeader, Section } from '../../components/Misc';
-import { EmptyState, ErrorState, Loading, QueryState } from '../../components/States';
+import { EmptyState, ErrorState, Loading, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime, humanize } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
@@ -29,11 +31,7 @@ export default function MandateDetail() {
     // Shows the customer's approval without a reload.
     refetchInterval: (s) => (['requires_customer_action', 'pending_confirmation'].includes(s.state.data?.status ?? '') ? 5000 : false),
   });
-  const execs = useQuery({
-    queryKey: ['payments', 'by-mandate', id],
-    queryFn: () => payments.list({ limit: 20, mandate_id: id }),
-    enabled: q.isSuccess,
-  });
+  const execs = useCursorList<Payment>(['payments', 'by-mandate', id], (c) => payments.list({ ...c, mandate_id: id }), { enabled: q.isSuccess });
   const act = useApiMutation({
     fn: (a: Action, key) => mandates.action(id, a, key),
     invalidate: [['mandates']],
@@ -43,7 +41,7 @@ export default function MandateDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading mandate…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const m = q.data;
   const limit = formatMoney(m.max_amount, m.currency);
   const usable = ['active', 'paused'].includes(m.status) && !m.revoke_requested_at;
@@ -113,11 +111,11 @@ export default function MandateDetail() {
         />
       </Section>
       <Section title="Debits" id="mandate-executions">
-        <QueryState query={execs} isEmpty={(execs.data?.data.length ?? 0) === 0} empty={<EmptyState title="No debits yet" />}>
+        <QueryState query={execs} isEmpty={execs.items.length === 0} empty={<EmptyState title="No debits yet" />}>
           <Table
             caption="Debits of this mandate"
             captionHidden
-            rows={execs.data?.data ?? []}
+            rows={execs.items}
             rowKey={(p) => p.id}
             columns={[
               { header: 'Payment', cell: (p) => <Link to={`/payments/${p.id}`} className="mono">{p.id}</Link> },
@@ -126,6 +124,7 @@ export default function MandateDetail() {
               { header: 'Created', cell: (p) => formatDateTime(p.created_at) },
             ]}
           />
+          <Pagination page={execs.page} hasPrev={execs.hasPrev} hasNext={execs.hasNext} onPrev={execs.prev} onNext={execs.next} isFetching={execs.isFetching} />
         </QueryState>
       </Section>
       <DebitMandate mandate={m} open={debiting} onClose={() => setDebiting(false)} />

@@ -13,7 +13,8 @@ import { Callout, DescriptionList, Mono, PageHeader, Section } from '../../compo
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
-import { dateInputToIso, formatDateTime, formatMs } from '../../lib/format';
+import { formatDateTime, formatMs } from '../../lib/format';
+import { useDays } from '../../lib/queries';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { ALL_EVENT_TYPES } from '../webhooks/EventPicker';
@@ -25,14 +26,15 @@ function EventsTab() {
   const [type, setType] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const filters = { type: type || undefined, 'created[gte]': dateInputToIso(from), 'created[lt]': to ? dateInputToIso(to, true) : undefined };
+  const days = useDays();
+  const filters = { type: type || undefined, 'created[gte]': days.start(from), 'created[lt]': days.end(to) };
   const list = useCursorList<PayMeshEvent>(['events', 'list', filters], (c) => events.list({ ...filters, ...c }));
   return (
     <>
       <div className="filters__form filters__form--inline" role="search" aria-label="Event filters">
         <SelectField label="Type" value={type} onChange={(e) => setType(e.target.value)} placeholder="All types" options={ALL_EVENT_TYPES} />
-        <TextField label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <TextField label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <TextField label="From" hint={days.hint} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <TextField label="To" hint={days.hint} type="date" value={to} onChange={(e) => setTo(e.target.value)} />
       </div>
       <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No events">Events are retained for 30 days.</EmptyState>}>
         <Table

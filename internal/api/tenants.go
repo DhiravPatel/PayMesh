@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/db"
@@ -97,7 +98,6 @@ type tenantUpdateRequest struct {
 	Settings        json.RawMessage `json:"settings"`
 }
 
-var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 var countryRe = regexp.MustCompile(`^[A-Z]{2}$`)
 
 // dangerousSettings may only be changed by owners (tenant:dangerous), REQ-SM-003.
@@ -176,7 +176,7 @@ func (s *Server) updateTenant(w http.ResponseWriter, r *http.Request) error {
 		}
 		req.Name = &n
 	}
-	if req.DefaultCurrency != nil && !currencyRe.MatchString(*req.DefaultCurrency) {
+	if req.DefaultCurrency != nil && !sdk.ValidCurrency(*req.DefaultCurrency) {
 		return apierr.Invalid("default_currency", "default_currency must be an ISO 4217 code such as INR")
 	}
 	if req.Timezone != nil {
@@ -317,7 +317,7 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) error {
 	if !countryRe.MatchString(req.Country) {
 		return apierr.Invalid("country", "country must be an ISO 3166-1 alpha-2 code such as IN")
 	}
-	if !currencyRe.MatchString(req.DefaultCurrency) {
+	if !sdk.ValidCurrency(req.DefaultCurrency) {
 		return apierr.Invalid("default_currency", "default_currency must be an ISO 4217 code such as INR")
 	}
 	if req.Timezone == "" {

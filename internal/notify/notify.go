@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -84,6 +85,11 @@ func (m *Mailer) log() *slog.Logger {
 // Link returns an absolute dashboard link (path starts with /).
 func (m *Mailer) Link(path string) string { return strings.TrimRight(m.BaseURL, "/") + path }
 
+// linkIn is Link for an object of an account and mode: the dashboard starts in test mode.
+func (m *Mailer) linkIn(path, env, tenantID string) string {
+	return m.Link(path + "?" + url.Values{"mode": {env}, "account": {tenantID}}.Encode())
+}
+
 type sealedMessage struct {
 	To      string `json:"to"`
 	Subject string `json:"subject"`
@@ -96,7 +102,8 @@ type jobPayload struct {
 	Sealed string `json:"sealed"`
 }
 
-func purpose(id string) string { return "notify-email:" + id }
+// Purpose is what the sealed message of job id is bound to.
+func Purpose(id string) string { return "notify-email:" + id }
 
 // Enqueue queues msg inside tx. The recipient is validated now, so a bad address fails the
 // caller's request instead of a background job.
@@ -117,7 +124,7 @@ func (m *Mailer) Enqueue(ctx context.Context, tx db.Tx, msg Message) error {
 		return err
 	}
 	id := hex.EncodeToString(idb)
-	sealed, err := m.Sealer.SealGlobal(ctx, purpose(id), raw)
+	sealed, err := m.Sealer.SealGlobal(ctx, Purpose(id), raw)
 	if err != nil {
 		return fmt.Errorf("notify: seal message: %w", err)
 	}
@@ -145,7 +152,7 @@ func (m *Mailer) deliver(ctx context.Context, j *jobs.Job) error {
 	if err != nil {
 		return &jobs.Permanent{Err: fmt.Errorf("notify: payload: %w", err)}
 	}
-	raw, err := m.Sealer.OpenGlobal(ctx, purpose(p.ID), blob)
+	raw, err := m.Sealer.OpenGlobal(ctx, Purpose(p.ID), blob)
 	if err != nil {
 		return fmt.Errorf("notify: open queued message: %w", err) // KEK unavailable: retry
 	}

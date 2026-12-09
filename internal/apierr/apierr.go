@@ -68,6 +68,8 @@ var Catalogue = map[string]Spec{
 	"credentials_invalid":              {422, TypeInvalidRequest, false},
 	"webhook_endpoint_invalid":         {422, TypeInvalidRequest, false},
 	"checkout_session_closed":          {409, TypeInvalidRequest, false},
+	"invoicing_not_set_up":             {409, TypeInvalidRequest, false},
+	"invoice_details_missing":          {422, TypeInvalidRequest, false},
 	"provider_unavailable":             {503, TypeProvider, true},
 	"provider_timeout":                 {504, TypeProvider, true},
 	"provider_rejected":                {422, TypeProvider, false},

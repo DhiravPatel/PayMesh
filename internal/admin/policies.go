@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -77,6 +78,37 @@ func parsePolicyBody(body []byte) (policyInput, error) {
 		in.Description = &pol.Description
 	}
 	return in, nil
+}
+
+// takeDraftVersion removes the optional draft_version from a body: the version the caller edited.
+func takeDraftVersion(body []byte) ([]byte, *int, error) {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(body, &keys) != nil || keys["draft_version"] == nil {
+		return body, nil, nil // what is wrong with the body is reported later
+	}
+	var n *int
+	if err := json.Unmarshal(keys["draft_version"], &n); err != nil {
+		return nil, nil, apierr.Invalid("draft_version", "draft_version must be the version of the draft that was read")
+	}
+	delete(keys, "draft_version")
+	body, err := json.Marshal(keys)
+	return body, n, err
+}
+
+// checkDraftVersion locks the policy and refuses a change that is based on an older draft.
+func checkDraftVersion(ctx context.Context, tx db.Tx, sc db.Scope, id string, base *int) error {
+	if base == nil {
+		return nil
+	}
+	if err := policies.Lock(ctx, tx, sc, id); err != nil {
+		return err
+	}
+	cur, err := policies.Get(ctx, tx, sc, id)
+	if err == nil && cur.DraftVersion != *base {
+		return apierr.Transition("the draft changed since version %d (now version %d); reload and reapply your change", *base, cur.DraftVersion).
+			WithDetails(map[string]any{"current_version": cur.DraftVersion})
+	}
+	return err
 }
 
 func checkName(name *string) error {
@@ -218,6 +250,10 @@ func (s *Service) updatePolicy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	body, base, err := takeDraftVersion(body)
+	if err != nil {
+		return err
+	}
 	in, err := parsePolicyBody(body)
 	if err != nil {
 		return err
@@ -228,7 +264,10 @@ func (s *Service) updatePolicy(w http.ResponseWriter, r *http.Request) error {
 	sc := httpx.Scope(r)
 	var rec *policies.Record
 	err = s.db.Tenant(r.Context(), sc, func(tx db.Tx) error {
-		var err error
+		err := checkDraftVersion(r.Context(), tx, sc, id, base)
+		if err != nil {
+			return err
+		}
 		if rec, err = policies.Update(r.Context(), tx, sc, id, in.Name, in.Description, in.Draft); err != nil {
 			return err
 		}
@@ -254,28 +293,31 @@ func (s *Service) updatePolicy(w http.ResponseWriter, r *http.Request) error {
 
 // documentBody reads an optional policy document from a validate/activate body: empty or {}
 // means "the stored draft", {"document": {...}} or a bare document means that document.
-func documentBody(w http.ResponseWriter, r *http.Request) (json.RawMessage, error) {
+func documentBody(w http.ResponseWriter, r *http.Request) (doc json.RawMessage, base *int, err error) {
 	body, err := httpx.ReadBody(w, r, maxPolicyBody)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if body, base, err = takeDraftVersion(body); err != nil {
+		return nil, nil, err
 	}
 	var keys map[string]json.RawMessage
 	if len(bytes.TrimSpace(body)) == 0 {
-		return nil, nil
+		return nil, base, nil
 	}
 	if err := json.Unmarshal(body, &keys); err != nil {
-		return nil, httpx.DecodeBytes(body, &struct{}{})
+		return nil, nil, httpx.DecodeBytes(body, &struct{}{})
 	}
 	if len(keys) == 0 {
-		return nil, nil
+		return nil, base, nil
 	}
 	if doc, ok := keys["document"]; ok && len(keys) == 1 {
 		if isNull(doc) {
-			return nil, nil
+			return nil, base, nil
 		}
-		return doc, nil
+		return doc, base, nil
 	}
-	return body, nil
+	return body, base, nil
 }
 
 func (s *Service) validatePolicy(w http.ResponseWriter, r *http.Request) error {
@@ -286,7 +328,7 @@ func (s *Service) validatePolicy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	doc, err := documentBody(w, r)
+	doc, _, err := documentBody(w, r)
 	if err != nil {
 		return err
 	}
@@ -341,7 +383,7 @@ func (s *Service) activatePolicy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	doc, err := documentBody(w, r)
+	doc, base, err := documentBody(w, r)
 	if err != nil {
 		return err
 	}
@@ -349,6 +391,9 @@ func (s *Service) activatePolicy(w http.ResponseWriter, r *http.Request) error {
 	by := httpx.Principal(r).ActorID()
 	var rec *policies.Record
 	err = s.db.Tenant(r.Context(), sc, func(tx db.Tx) error {
+		if err := checkDraftVersion(r.Context(), tx, sc, id, base); err != nil {
+			return err
+		}
 		cur, err := policies.Get(r.Context(), tx, sc, id)
 		if err != nil {
 			return err

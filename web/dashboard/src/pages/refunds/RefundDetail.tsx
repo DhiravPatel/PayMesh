@@ -9,11 +9,13 @@ import { DescriptionList, JsonViewer, Money, Mono, PageHeader, Section } from '.
 import { ErrorState, Loading } from '../../components/States';
 import { formatDateTime, humanize } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
+import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 
 export default function RefundDetail() {
   const { id = '' } = useParams();
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const canCancel = useCan('refunds:create');
   const q = useQuery({ queryKey: ['refunds', 'detail', id], queryFn: () => refunds.get(id) });
   const sync = useApiMutation({
     fn: (_: void, key) => refunds.sync(id, key),
@@ -28,7 +30,7 @@ export default function RefundDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading refund…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const r = q.data;
   return (
     <>
@@ -47,7 +49,7 @@ export default function RefundDetail() {
                 Sync with provider
               </Button>
             )}
-            {r.status === 'pending' && (
+            {r.status === 'pending' && canCancel && (
               <Button variant="danger" onClick={() => setConfirmCancel(true)}>
                 Cancel refund
               </Button>

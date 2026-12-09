@@ -27,6 +27,7 @@ import (
 //
 // Changelog:
 //   - 2.8: TxnRecord.BalanceCurrency.
+//   - 2.9: Unreadable of TxnPage, SettlementPage and SettlementItemPage.
 //   - 2.7: MandateCaps.MaxAmount.
 //   - 2.6: mandates at real providers. MandateCaps.Flows, .Currencies, .Frequencies, .NeedsContact, .FirstPayment,
 //     .SetupWithPayment, .ScheduleAhead and .DebitWindow; MandateRef.Method and .ProviderCustomerID;
@@ -46,7 +47,7 @@ import (
 //   - 2.1: CreatePaymentRequest.RequestThreeDS; PaymentCaps.ThreeDS now means "honours
 //     RequestThreeDS" (an adapter that cannot map it must not declare ThreeDS).
 //   - 2.0: initial contract of this major.
-const ContractVersion = "2.8"
+const ContractVersion = "2.9"
 
 // CanRequestThreeDS reports whether the core may set CreatePaymentRequest.RequestThreeDS on a
 // connection of this adapter: the adapter declares Payment.ThreeDS and was built against

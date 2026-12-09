@@ -13,16 +13,21 @@ export interface DialogProps {
   size?: 'sm' | 'md' | 'lg';
   /** Prevent closing with Escape (e.g. while a request is in flight). */
   busy?: boolean;
+  /** Error of the dialog's request, shown under its content. Toasts are behind an open dialog, where nobody can read them. */
+  error?: unknown;
 }
 
 /**
  * Modal built on native <dialog>: focus trap, Escape and inert background come from the
  * platform. Focus returns to the previously focused element on close.
  */
-export function Dialog({ open, onClose, title, children, footer, size = 'md', busy = false }: DialogProps) {
+export function Dialog({ open, onClose, title, children, footer, size = 'md', busy = false, error }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const restoreFocus = useRef<Element | null>(null);
+  // An error from before the dialog was opened again is old news.
+  const oldError = useRef<unknown>(null);
+  if (!open) oldError.current = error;
 
   useEffect(() => {
     const el = ref.current;
@@ -46,9 +51,19 @@ export function Dialog({ open, onClose, title, children, footer, size = 'md', bu
       e.preventDefault();
       if (!busy) onClose();
     };
+    // Chrome closes a dialog on the second Escape without asking.
+    const onClosed = () => {
+      if (!open || el.open) return;
+      if (busy) el.showModal();
+      else onClose();
+    };
     el.addEventListener('cancel', onCancel);
-    return () => el.removeEventListener('cancel', onCancel);
-  }, [onClose, busy]);
+    el.addEventListener('close', onClosed);
+    return () => {
+      el.removeEventListener('cancel', onCancel);
+      el.removeEventListener('close', onClosed);
+    };
+  }, [open, onClose, busy]);
 
   return (
     <dialog ref={ref} className={`dialog dialog--${size}`} aria-labelledby={titleId} aria-modal="true">
@@ -60,13 +75,22 @@ export function Dialog({ open, onClose, title, children, footer, size = 'md', bu
               ×
             </button>
           </header>
-          <div className="dialog__body">{children}</div>
+          <div className="dialog__body">
+            {children}
+            {Boolean(error) && error !== oldError.current && (
+              <p className="form-error" role="alert">
+                {errorText(error)}
+              </p>
+            )}
+          </div>
           {footer && <footer className="dialog__footer">{footer}</footer>}
         </div>
       )}
     </dialog>
   );
 }
+
+const errorText = (e: unknown) => describeError(e) + (isApiError(e) && e.requestId ? ` (request ${e.requestId})` : '');
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -108,7 +132,7 @@ export function ConfirmDialog({
       await onConfirm();
       onClose();
     } catch (e) {
-      setError(describeError(e) + (isApiError(e) && e.requestId ? ` (request ${e.requestId})` : ''));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

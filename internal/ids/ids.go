@@ -40,6 +40,7 @@ const (
 	File               = "file_"
 	Export             = "exp_"
 	PaymentLink        = "plink_"
+	Invoice            = "inv_"
 	Alert              = "alr_"
 	AlertChannel       = "alc_"
 	Request            = "req_"

@@ -65,7 +65,7 @@ export default function SubscriptionDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading subscription…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const s = q.data;
   const billing = s.status === 'active' || s.status === 'past_due';
   const ended = isEnded(s);

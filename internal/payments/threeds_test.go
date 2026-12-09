@@ -186,7 +186,7 @@ func TestThreeDSReattemptAfterSoftDecline(t *testing.T) {
 	}
 	wantFlags(t, "A", tp.calls(a), false, true)
 	wantFlags(t, "B", tp.calls(b))
-	if n := h.num(`SELECT coalesce(sum(count),0)::int FROM routing_counter_shards WHERE connection_id=$1`, a); n != 1 {
+	if n := h.num(`SELECT coalesce(sum(count),0)::int FROM routing_currency_counters WHERE connection_id=$1`, a); n != 1 {
 		t.Fatalf("routing counter of A = %d, want 1 (a re-attempt is the same payment)", n)
 	}
 	if n := h.num(`SELECT count(*) FROM payment_attempts WHERE payment_id=$1 AND failover_reason IS NOT NULL`, o.ID); n != 0 {

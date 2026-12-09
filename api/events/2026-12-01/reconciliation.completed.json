@@ -158,6 +158,10 @@
               "type": "integer",
               "description": "Waiting for a later provider report."
             },
+            "unreadable": {
+              "type": "integer",
+              "description": "Provider records that could not be read and were left out."
+            },
             "import": {
               "type": "object",
               "description": "For `file` runs: how the file was read.",

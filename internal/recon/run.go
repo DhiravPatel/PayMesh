@@ -310,6 +310,9 @@ func (s *Service) ingestAPI(ctx context.Context, run *Run, conn *registry.Conn, 
 		}
 		next := *cp
 		next.TxnCursor, next.TxnPages = page.NextCursor, cp.TxnPages+1
+		if next.Unreadable, err = s.unreadable(run, cp.Unreadable, page.Unreadable, len(page.Items)); err != nil {
+			return err
+		}
 		switch page.NextCursor {
 		case "":
 			next.Phase = phaseSettlements
@@ -365,6 +368,7 @@ func (s *Service) ingestPayouts(ctx context.Context, run *Run, conn *registry.Co
 	yield := &jobs.RetryAfter{After: time.Second, Reason: "reconciliation run continues from its checkpoint"}
 	for cp.Phase == phase {
 		q.Cursor = cp.SettlementCursor
+		unreadable := cp.Unreadable
 		start := time.Now()
 		page, err := reporter.ListSettlements(ctx, sconn, q)
 		registry.ObserveCall(conn.AdapterCode, "list_settlements", start, err)
@@ -378,6 +382,12 @@ func (s *Service) ingestPayouts(ctx context.Context, run *Run, conn *registry.Co
 		onlyRun := run.ID
 		if phase == phaseRefresh {
 			onlyRun = ""
+		}
+		// The second look at old payouts does not count again.
+		if n, err := s.unreadable(run, cp.Unreadable, page.Unreadable, len(page.Items)); err != nil {
+			return err
+		} else if phase != phaseRefresh {
+			unreadable = n
 		}
 		known, err := s.knownSettlements(ctx, run, ids, onlyRun)
 		if err != nil {
@@ -401,6 +411,9 @@ func (s *Service) ingestPayouts(ctx context.Context, run *Run, conn *registry.Co
 				if err != nil {
 					return classifyAdapterError(err)
 				}
+				if unreadable, err = s.unreadable(run, unreadable, items.Unreadable, len(items.Items)); err != nil {
+					return err
+				}
 				recs = append(recs, recordsFromTxns(items.Items, SourceProviderSettlement, st.ProviderSettlementID)...)
 				if items.NextCursor == "" || items.NextCursor == cursor {
 					break
@@ -415,7 +428,7 @@ func (s *Service) ingestPayouts(ctx context.Context, run *Run, conn *registry.Co
 			}
 		}
 		next := *cp
-		next.SettlementCursor, next.SettlementPages = page.NextCursor, cp.SettlementPages+1
+		next.SettlementCursor, next.SettlementPages, next.Unreadable = page.NextCursor, cp.SettlementPages+1, unreadable
 		switch page.NextCursor {
 		case "":
 			next.Phase = after
@@ -431,6 +444,19 @@ func (s *Service) ingestPayouts(ctx context.Context, run *Run, conn *registry.Co
 		}
 	}
 	return nil
+}
+
+// unreadable adds a page's unreadable records to the run's count. When nothing on a page of some
+// length can be read, the provider changed its format: going on would report every payment missing.
+func (s *Service) unreadable(run *Run, total, page, read int) (int, error) {
+	if page == 0 {
+		return total, nil
+	}
+	if read == 0 && page >= 10 {
+		return total, &jobs.Permanent{Err: errors.New("the records of the provider cannot be read")}
+	}
+	s.Log.Warn("reconciliation: records of the provider could not be read and were left out", "run_id", run.ID, "connection_id", run.ConnectionID, "records", page)
+	return total + page, nil
 }
 
 func (s *Service) ingestFile(ctx context.Context, run *Run, conn *registry.Conn) error {
@@ -850,6 +876,7 @@ func (s *Service) matchAndFinish(ctx context.Context, run *Run, conn *registry.C
 		}
 	}
 	sum := summarize(results, txns, payouts, int64(pending), run.Checkpoint.Import, run.Source == "file")
+	sum.Unreadable = int64(run.Checkpoint.Unreadable)
 	sum.Records = int64(len(recs))
 	if err := s.writeItems(ctx, run, results); err != nil {
 		return err

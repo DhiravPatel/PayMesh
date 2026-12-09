@@ -95,7 +95,7 @@ func factorRemoved(ctx context.Context, tx db.Tx, userID string) error {
 func (u *Users) DisableTOTP(ctx context.Context, p *Principal) error {
 	return u.DB.System(ctx, func(tx db.Tx) error {
 		// mfa_last_step restarts with the next secret: codes of the deleted one verify nothing.
-		tag, err := tx.Exec(ctx, `UPDATE users SET totp_enabled = false, mfa_secret_enc = NULL, mfa_last_step = 0 WHERE id = $1 AND totp_enabled`, p.UserID)
+		tag, err := tx.Exec(ctx, `UPDATE users SET totp_enabled = false, mfa_secret_enc = NULL, mfa_pending_enc = NULL, mfa_last_step = 0 WHERE id = $1 AND totp_enabled`, p.UserID)
 		if err != nil {
 			return err
 		}
@@ -295,7 +295,7 @@ func (u *Users) ResetMFA(ctx context.Context, tx db.Tx, email string) (userID, t
 		`DELETE FROM webauthn_challenges WHERE user_id = $1`,
 		`DELETE FROM mfa_recovery_codes WHERE user_id = $1`,
 		`DELETE FROM user_known_devices WHERE user_id = $1`,
-		`UPDATE users SET totp_enabled = false, mfa_enabled = false, mfa_secret_enc = NULL, mfa_last_step = 0 WHERE id = $1`,
+		`UPDATE users SET totp_enabled = false, mfa_enabled = false, mfa_secret_enc = NULL, mfa_pending_enc = NULL, mfa_last_step = 0 WHERE id = $1`,
 		`UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 	} {
 		if _, err := tx.Exec(ctx, q, userID); err != nil {

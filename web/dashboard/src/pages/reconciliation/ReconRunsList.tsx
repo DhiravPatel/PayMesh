@@ -14,14 +14,17 @@ import { Callout, Money, PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
-import { dateInputToIso, formatDate, formatDateTime, formatCount } from '../../lib/format';
+import { formatDateTime, formatCount, formatPeriod } from '../../lib/format';
 import { useCan } from '../../lib/permissions';
-import { useConnections } from '../../lib/queries';
+import { useConnections, useDays } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { describeError } from '../../api/errors';
 
 const DISCREPANCY = (r: ReconciliationRun) =>
   Object.entries(r.summary?.counts ?? {}).reduce((s, [k, v]) => (k === 'matched' ? s : s + v), 0);
+
+/** A run covers whole UTC days; the last one is included. */
+export const runPeriod = (r: ReconciliationRun) => formatPeriod(r.period_start, new Date(Date.parse(r.period_end) + 86_400_000).toISOString(), 'UTC');
 
 function RunsTab() {
   const conns = useConnections();
@@ -56,8 +59,8 @@ function RunsTab() {
       await create.mutateAsync({
         connection_id: form.connection_id,
         source: form.source,
-        period_start: dateInputToIso(form.start)!,
-        period_end: dateInputToIso(form.end, true)!,
+        period_start: `${form.start}T00:00:00Z`,
+        period_end: `${form.end}T00:00:00Z`,
         ...(fileId ? { file_id: fileId } : {}),
       });
       setOpen(false);
@@ -85,7 +88,7 @@ function RunsTab() {
           columns={[
             { header: 'Run', cell: (r) => <Link to={`/reconciliation/${r.id}`} className="mono">{r.id}</Link> },
             { header: 'Connection', cell: (r) => conns.name(r.connection_id) },
-            { header: 'Period', cell: (r) => `${formatDate(r.period_start)} – ${formatDate(r.period_end)}` },
+            { header: 'Period', cell: (r) => runPeriod(r) },
             { header: 'Source', cell: (r) => (r.source === 'file' ? 'File upload' : 'Provider API') },
             { header: 'Status', cell: (r) => <StatusBadge status={r.status} /> },
             { header: 'Discrepancies', align: 'right', cell: (r) => (r.summary ? formatCount(DISCREPANCY(r)) : '—') },
@@ -117,8 +120,8 @@ function RunsTab() {
             </div>
           )}
           <div className="grid-2">
-            <TextField label="Period start" type="date" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} required />
-            <TextField label="Period end (inclusive)" type="date" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} required />
+            <TextField label="Period start" hint="Days in UTC" type="date" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} required />
+            <TextField label="Period end (inclusive)" hint="Days in UTC" type="date" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} required />
           </div>
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="form-actions">
@@ -134,17 +137,18 @@ function RunsTab() {
 }
 
 function FeeAuditTab() {
+  const days = useDays();
   const conns = useConnections();
   const [f, setF] = useState({ connection_id: '', from: '', to: '' });
-  const params = { connection_id: f.connection_id || undefined, from: dateInputToIso(f.from), to: dateInputToIso(f.to, true) };
+  const params = { connection_id: f.connection_id || undefined, from: days.start(f.from), to: days.end(f.to) };
   const q = useQuery({ queryKey: ['recon', 'fee_audit', params], queryFn: () => reconciliation.feeAudit(params) });
   return (
     <>
       <Callout tone="info">Estimated fees come from your configured fee schedules; actual fees come from provider reports after reconciliation.</Callout>
       <div className="filters__form filters__form--inline">
         <SelectField label="Connection" value={f.connection_id} onChange={(e) => setF({ ...f, connection_id: e.target.value })} placeholder="All connections" options={conns.options} />
-        <TextField label="From" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
-        <TextField label="To" type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />
+        <TextField label="From" hint={days.hint} type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
+        <TextField label="To" hint={days.hint} type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} />
       </div>
       <QueryState query={q} isEmpty={(q.data?.rows.length ?? 0) === 0} empty={<EmptyState title="No reconciled fees in this period" />}>
         <Table

@@ -402,6 +402,7 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `subscription_charge.paid` | A period was paid: give access until `period_end` | subscription_charge |
 | `subscription_charge.failed` | A debit failed. `next_attempt_at` is set if it is tried again, `pay_url` if the customer can pay it themselves | subscription_charge |
 | `subscription_charge.duplicate_payment` | A period was paid twice: refund `duplicate_payment_id` | subscription_charge |
+| `invoice.issued`, `credit_note.issued` | An [invoice](invoices.md) or credit note was issued. The buyer is masked | invoice |
 | `dispute.created`, `dispute.updated`, `dispute.closed` | Dispute lifecycle | dispute |
 | `dispute.evidence_due_soon` | Evidence is due in 7, 3 or 1 days (`data.days_remaining`) and none was submitted | dispute |
 | `checkout_session.completed`, `checkout_session.expired` | Session lifecycle | checkout_session |

@@ -93,6 +93,20 @@ func (rs *RuleSet) Mode() string {
 	return FailOpen
 }
 
+// WithDefaultMode returns rs with the tenant's risk_fail_mode when rs names none of its own
+// (02 §2.3.1).
+func (rs *RuleSet) WithDefaultMode(mode string) *RuleSet {
+	if mode == "" || (rs != nil && rs.FailMode != "") {
+		return rs
+	}
+	out := RuleSet{}
+	if rs != nil {
+		out = *rs
+	}
+	out.FailMode = mode
+	return &out
+}
+
 // Validate lists every problem in a rule set.
 func Validate(rs *RuleSet) []routing.Issue {
 	var issues []routing.Issue

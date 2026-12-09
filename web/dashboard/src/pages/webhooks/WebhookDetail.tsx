@@ -11,6 +11,7 @@ import { SelectField, TextField } from '../../components/Field';
 import { Callout, DescriptionList, Mono, PageHeader, SecretOnceDialog, Section } from '../../components/Misc';
 import { EmptyState, ErrorState, Loading, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
+import { useToast } from '../../components/Toasts';
 import { formatDateTime, humanize } from '../../lib/format';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
@@ -21,6 +22,7 @@ const DELIVERY_STATUSES = ['pending', 'succeeded', 'failed', 'dead'];
 export default function WebhookDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const toast = useToast();
   const canManage = useCan('webhooks:manage');
   const q = useQuery({ queryKey: ['webhooks', 'detail', id], queryFn: () => webhooks.get(id) });
   const [dialog, setDialog] = useState<null | 'rotate' | 'delete' | 'pause' | 'test' | 'events'>(null);
@@ -47,7 +49,8 @@ export default function WebhookDetail() {
     invalidate: inv,
     silentError: true,
     successMessage: 'Secret rotated.',
-    onSuccess: (ep: WebhookEndpoint) => ep.secret && setSecret(ep.secret),
+    onSuccess: (ep: WebhookEndpoint) =>
+      ep.secret ? setSecret(ep.secret) : toast.error('The connection dropped before the new secret arrived, and it cannot be shown again. Rotate the secret once more.'),
   });
   const remove = useApiMutation({
     fn: (_: void, key) => webhooks.remove(id, key),
@@ -82,7 +85,7 @@ export default function WebhookDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading endpoint…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const ep = q.data;
   const paused = ep.status === 'paused';
   // 'disabled' is set only by PayMesh (07 §7.2.3); resume re-enables it like a paused endpoint.

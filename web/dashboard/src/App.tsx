@@ -1,10 +1,11 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { isApiError } from './api/errors';
 import { SessionProvider, useSession } from './lib/session';
-import { ToastProvider } from './components/Toasts';
+import { SignInAgain } from './components/SignInAgain';
+import { ToastProvider, useToast } from './components/Toasts';
 import { ReauthProvider } from './components/Reauth';
 import { ErrorState, Loading } from './components/States';
 import { AppShell } from './layout/AppShell';
@@ -20,6 +21,8 @@ const PaymentsList = lazy(() => import('./pages/payments/PaymentsList'));
 const PaymentDetail = lazy(() => import('./pages/payments/PaymentDetail'));
 const RefundsList = lazy(() => import('./pages/refunds/RefundsList'));
 const RefundDetail = lazy(() => import('./pages/refunds/RefundDetail'));
+const InvoicesList = lazy(() => import('./pages/invoices/InvoicesList'));
+const InvoiceDetail = lazy(() => import('./pages/invoices/InvoiceDetail'));
 const PaymentLinksList = lazy(() => import('./pages/links/PaymentLinksList'));
 const PaymentLinkDetail = lazy(() => import('./pages/links/PaymentLinkDetail'));
 const AlertsPage = lazy(() => import('./pages/alerts/AlertsPage'));
@@ -81,14 +84,39 @@ function RequireAuth({ children }: { children: ReactNode }) {
  * two-step verification) the gate screen replaces the dashboard on every route.
  */
 function AuthedShell() {
-  const { passwordChangeRequired, mfaEnrollmentRequired } = useSession();
+  const { user, passwordChangeRequired, mfaEnrollmentRequired } = useSession();
   return (
     <RequireAuth>
-      <ReauthProvider>
-        {passwordChangeRequired ? <PasswordChangeGate /> : mfaEnrollmentRequired ? <MfaGate /> : <AppShell />}
-      </ReauthProvider>
+      <LinkedPlace>
+        <ReauthProvider key={user?.id}>
+          {passwordChangeRequired ? <PasswordChangeGate /> : mfaEnrollmentRequired ? <MfaGate /> : <AppShell />}
+        </ReauthProvider>
+      </LinkedPlace>
+      <SignInAgain />
     </RequireAuth>
   );
+}
+
+/** Links in alerts say where their object is (?mode=live&account=ten_…): go there before the page asks for it. */
+function LinkedPlace({ children }: { children: ReactNode }) {
+  const { memberships, switchTenant, setEnvironment } = useSession();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const { pathname, search } = useLocation();
+  const params = new URLSearchParams(search);
+  const [mode, account] = [params.get('mode'), params.get('account')];
+  const linked = mode !== null || account !== null;
+  useEffect(() => {
+    if (!linked) return;
+    if (account && !memberships.some((m) => m.tenant_id === account)) toast.error('This link belongs to an account you are not a member of.');
+    else if (account) switchTenant(account);
+    if (mode === 'live' || mode === 'test') setEnvironment(mode);
+    const rest = new URLSearchParams(search);
+    rest.delete('mode');
+    rest.delete('account');
+    navigate({ pathname, search: rest.toString() }, { replace: true });
+  }, [linked, mode, account, memberships, switchTenant, setEnvironment, navigate, toast, pathname, search]);
+  return linked ? <Loading /> : children;
 }
 
 export function AppRoutes() {
@@ -116,6 +144,8 @@ export function AppRoutes() {
           <Route path="payment-links/:id" element={<PaymentLinkDetail />} />
           <Route path="refunds" element={<RefundsList />} />
           <Route path="refunds/:id" element={<RefundDetail />} />
+          <Route path="invoices" element={<InvoicesList />} />
+          <Route path="invoices/:id" element={<InvoiceDetail />} />
           <Route path="disputes" element={<DisputesList />} />
           <Route path="disputes/:id" element={<DisputeDetail />} />
           <Route path="customers" element={<CustomersList />} />

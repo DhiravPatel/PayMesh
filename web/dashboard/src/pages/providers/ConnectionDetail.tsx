@@ -59,7 +59,7 @@ export default function ConnectionDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading connection…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const c = q.data;
   const currency = c.currencies[0] ?? 'INR';
   const enabled = c.status === 'active';
@@ -80,11 +80,11 @@ export default function ConnectionDetail() {
         }
         actions={
           <>
-            <Button onClick={() => validate.mutate()} loading={validate.isPending}>
-              Validate credentials
-            </Button>
             {canManage && (
               <>
+                <Button onClick={() => validate.mutate()} loading={validate.isPending}>
+                  Validate credentials
+                </Button>
                 <Button onClick={() => setRotateOpen(true)}>Rotate credentials</Button>
                 <Button variant={enabled ? 'danger' : 'primary'} onClick={() => setToggle(true)}>
                   {enabled ? 'Disable' : 'Enable'}

@@ -98,7 +98,8 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "GET", "/health/live", "")
 	a.call(200, "GET", "/v1/admin/license", "")
 	cus := str(a.call(201, "POST", "/v1/customers", `{"name":"Asha Rao","email":"asha@example.com","phone":"+919876543210","reference":"c-1","metadata":{"segment":"vip"}}`), "id")
-	a.call(200, "PATCH", "/v1/customers/"+cus, `{"name":"Asha R","email":"asha.r@example.com","phone":"+919876543211","reference":"c-2","metadata":{"segment":"gold"}}`)
+	a.call(200, "PATCH", "/v1/customers/"+cus, `{"name":"Asha R","email":"asha.r@example.com","phone":"+919876543211","reference":"c-2","metadata":{"segment":"gold"},
+		"tax_id":"27AAPFU0939F1ZV","address":{"line1":"1 MG Road","city":"Pune","state":"MH","postal_code":"411001","country":"IN"}}`)
 	a.call(200, "GET", "/v1/customers?limit=5&created%5Bgte%5D=2026-01-01T00:00:00Z", "")
 
 	// Payments.
@@ -140,6 +141,21 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 		t.Errorf("a sandbox refund is not marked simulated: %v", got)
 	}
 	a.call(200, "POST", "/v1/payments/"+paid+"/sync", "")
+
+	// Invoices.
+	if err := d.System(ctx, func(tx db.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE tenants SET settings = settings || '{"invoicing": {"legal_name": "Acme Pvt Ltd", "address": {"line1": "1 MG Road",
+			"state": "KA", "country": "IN"}, "tax_id": "29AAGCB7383J1Z4", "tax_rate": 1800, "code": "998314"}}' WHERE id = $1`, tenantID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inv := str(a.call(201, "POST", "/v1/payments/"+str(saved, "id")+"/invoice?expand%5B%5D=customer_pii", `{"buyer":{"name":"Asha R","tax_id":"27AAPFU0939F1ZV",
+		"address":`+address+`},"lines":[{"description":"Shoes","code":"6403","quantity":1,"unit":"pair","amount":3000,"tax_rate":1200},
+		{"description":"Delivery","amount":2000}],"place_of_supply":"MH","note":"PO 7"}`), "id")
+	a.call(200, "GET", "/v1/invoices/"+inv+"?expand%5B%5D=customer_pii", "")
+	a.call(201, "POST", "/v1/invoices/"+inv+"/credit_notes", `{"amount":500,"reason":"Goodwill"}`)
+	a.call(200, "GET", "/v1/invoices?limit=5&kind=credit_note&invoice_id="+inv, "")
 	a.call(200, "GET", "/v1/payments/"+paid+"/timeline", "")
 
 	// Review.

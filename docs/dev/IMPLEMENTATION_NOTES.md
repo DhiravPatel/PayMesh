@@ -1691,6 +1691,48 @@ and reconciliation.
   later while it runs, also by itself, runs again (`rerun_at`).
 - **Authorizations** (`internal/payments/authorization.go`): the payment ends with its authorization. One that arrives
   after the payment has ended, or beside another, is voided. An open capture or void is asked about for 7 days.
-- **A refund given up as not found** can still succeed later. If it was repeated meanwhile, the log says so.
+- **A refund given up as not found** can still succeed later. If it was repeated meanwhile, the alert `refunded_twice` says so (10.32).
 - **"In progress" answers are never stored** for an Idempotency-Key.
 - **Adapter contract 2.8:** `TxnRecord.BalanceCurrency`, for payments the provider converted.
+
+### 10.32 A review of accounts, administration and the dashboard
+
+Migrations 0032 (accounts) and 0033 (audit index, caps per currency, `draft_version`). Three independent reviews; most
+findings have a test (`internal/api/accounts_review_test.go` for accounts).
+
+- **Argon2id never runs in a transaction** and only a few times at once (`internal/auth/password.go`). The result counts
+  under the account's lock, so guesses sent together cannot get past the lockout.
+- **Nobody gets a key that can do more than they can**, by creating or rolling (`mayHandOut`). No wildcard grants
+  `platform:act_as` or `tenant:dangerous`.
+- **Sign-in limits:** a browser known to the account has its own budget; IPv6 clients count by /64.
+- **An invitation may choose the password** of an account that was never activated once no other tenant's can.
+- **Incidents** that only the merchant can solve go to the audit log (`incident` in `internal/payments`), which
+  raises the alerts `refunded_twice` and `money_held`.
+- **Adapter contract 2.9:** pages count unreadable records instead of failing. Ten or more with nothing readable on the
+  page still fail the run: the provider changed its format.
+- **Migrations** have no statement timeout and a 5 s lock timeout with retries. A replica is ready when the database is
+  ahead of it.
+- **Half-open and degraded connections** get about one payment per window (`Probe`), or they could never recover.
+- **The dashboard** keeps the page when the session ends (hidden behind the sign-in dialog) and repeats the request with
+  the same key. Links carry `?mode=…&account=…`.
+
+### 10.33 Tax invoices
+
+Migration 0034, packages `internal/invoices` and `internal/tax`, guide `docs/guides/invoices.md`.
+
+- **Made by a job** (`payments.JobInvoice`), queued in the transaction that records the money: the payment's success
+  (with `invoicing.automatic`) or a refund's. A refund of a payment without an issued invoice does nothing; issuing
+  the invoice later credits the refunds made so far.
+- **One invoice per payment.** The row is inserted as a draft with `ON CONFLICT DO NOTHING` and then locked, so two
+  workers or a worker and the API cannot make two. Credit notes are made under the invoice's row lock.
+- **Numbers without gaps.** `invoice_counters` gives out the next number in the transaction that issues the
+  document; a rollback gives it back. The series holds the financial year (India: April to March) of the issue date
+  in the account's time zone.
+- **Issued documents never change**: a trigger refuses any change except `amount_credited` and the re-encryption of
+  the buyer's details. They are kept when a customer is erased: tax law needs them. **[Legal review]**
+- **Tax is inside the amounts.** CGST and SGST are computed as one rounded half and doubled, so they are always equal.
+  Credit notes compute the tax of what was credited so far minus what was credited before, so all credit notes of an
+  invoice add up to its tax exactly.
+- **Drafts** wait for what Indian law needs (the customer's state; from INR 50,000 the name and address of a buyer
+  without a GSTIN). The customer completes them on the invoice page, whose token opens nothing else.
+- **Not done:** e-invoices (IRN), cess, reverse charge, SEZ, currency conversion, debit notes.

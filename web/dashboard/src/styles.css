@@ -1622,6 +1622,13 @@ select.input {
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
+/* The session has ended: whoever is at the screen must not read the page behind. */
+.dialog:has(.sign-in-again)::backdrop {
+  background: #f6f6f6;
+}
+.dialog:has(.sign-in-again) .dialog__header button {
+  display: none;
+}
 .dialog__header {
   display: flex;
   justify-content: space-between;

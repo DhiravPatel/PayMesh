@@ -486,10 +486,126 @@ export interface Customer {
   name?: string;
   email?: string;
   phone?: string;
+  /** For invoices; masked like the other details unless expand[]=customer_pii. */
+  tax_id?: string;
+  address?: Address;
   metadata: Metadata;
   anonymised: boolean;
   created_at: Timestamp;
   livemode?: boolean;
+}
+
+export interface Address {
+  line1?: string;
+  line2?: string;
+  city?: string;
+  state?: string;
+  postal_code?: string;
+  /** ISO 3166 code, such as IN. */
+  country?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Tax invoices and credit notes (internal/invoices). Amounts include tax.
+// ---------------------------------------------------------------------------
+
+export interface InvoiceParty {
+  name?: string;
+  tax_id?: string;
+  address?: Address;
+}
+
+export interface InvoiceLine {
+  description: string;
+  code?: string;
+  quantity: number;
+  unit?: string;
+  /** Tax included. */
+  amount: number;
+  /** Basis points: 1800 is 18%. */
+  tax_rate: number;
+  taxable_amount: number;
+  tax_amount: number;
+}
+
+export interface TaxPart {
+  name: string;
+  /** Percent, such as "9" or "2.5". */
+  rate: string;
+  amount: number;
+}
+
+export type DraftReason = Open<'buyer_state_unknown' | 'buyer_details_required' | 'buyer_tax_id_invalid'>;
+
+export interface Invoice {
+  id: Id;
+  object: 'invoice';
+  kind: Open<'invoice' | 'credit_note'>;
+  status: Open<'draft' | 'issued'>;
+  draft_reason?: DraftReason;
+  number?: string;
+  /** Tax invoice, Bill of supply, Invoice or Credit note. */
+  title?: string;
+  issued_at?: Timestamp;
+  /** YYYY-MM-DD in the account's time zone. */
+  issue_date?: string;
+  payment_id: Id;
+  order_id?: string;
+  customer_id?: Id;
+  /** The invoice a credit note belongs to. */
+  invoice_id?: Id;
+  refund_id?: Id;
+  currency: string;
+  amount: number;
+  taxable_amount: number;
+  tax_amount: number;
+  amount_credited: number;
+  lines: InvoiceLine[];
+  taxes: TaxPart[];
+  seller: InvoiceParty;
+  /** Masked unless expand[]=customer_pii. */
+  buyer?: InvoiceParty;
+  place_of_supply?: { code: string; name: string };
+  reason?: string;
+  note?: string;
+  /** The customer's printable page. Anyone with the link can open it. */
+  url?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+export interface InvoiceLineInput {
+  description: string;
+  code?: string;
+  quantity?: number;
+  unit?: string;
+  amount: number;
+  tax_rate?: number;
+}
+
+export interface InvoiceRequest {
+  buyer?: InvoiceParty;
+  lines?: InvoiceLineInput[];
+  /** GST state code, or 96 for other countries. */
+  place_of_supply?: string;
+  note?: string;
+}
+
+/** tenant.settings.invoicing (internal/tenant Invoicing). Rates in basis points. */
+export interface InvoicingSettings {
+  automatic?: boolean;
+  legal_name: string;
+  address: Address;
+  tax_id?: string;
+  tax_name?: string;
+  tax_rate?: number;
+  foreign_tax_rate?: number | null;
+  code?: string;
+  prefix?: string;
+  credit_prefix?: string;
+  assume_home_state?: boolean;
+  email?: boolean;
+  note?: string;
 }
 
 export interface PaymentMethodToken {
@@ -883,6 +999,7 @@ export interface RoutingPolicy {
   description?: string;
   active_version?: number;
   draft: PolicyDocument;
+  draft_version?: number;
   versions: PolicyVersion[];
   created_at: Timestamp;
 }
@@ -923,6 +1040,9 @@ export interface SimulationPayment {
   amount: number;
   currency: string;
   payment_method: PaymentMethod;
+  /** What is known about the card. */
+  card?: { network?: string; issuer_country?: string; type?: string };
+  ip?: string;
   customer?: Record<string, unknown>;
   metadata?: Metadata;
   channel?: string;
@@ -948,7 +1068,9 @@ export interface RiskRule {
 
 export interface RiskRules {
   rules: RiskRule[];
-  fail_mode: Open<'open' | 'closed'>;
+  /** Absent: the account setting risk_fail_mode applies. */
+  fail_mode?: Open<'open' | 'closed'>;
+  effective_fail_mode?: Open<'open' | 'closed'>;
   [key: string]: unknown;
 }
 
@@ -1096,6 +1218,7 @@ export interface ReconciliationRun {
     fees_actual: number;
     fees_estimated: number;
     net_settled: number;
+    unreadable?: number;
     currency?: string;
   };
   created_at: Timestamp;

@@ -13,7 +13,7 @@ import { Money, PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime, localInputToIso } from '../../lib/format';
-import { parseMajorToMinor } from '../../lib/money';
+import { amountHelp, formatMoney, parseMajorToMinor } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { CURRENCIES, useTenant } from '../../lib/queries';
 import { useSession } from '../../lib/session';
@@ -36,7 +36,7 @@ export default function PaymentLinksList() {
   const base = tenant.data?.default_currency ?? 'INR';
   const currency = f.currency || base;
   const amount = parseMajorToMinor(f.amount, currency);
-  const amountError = f.amount && !amount ? `Enter an amount in ${currency}, e.g. 499` : null;
+  const amountError = f.amount && !amount ? amountHelp(currency) : null;
   const usesError = f.maxUses && !/^[1-9]\d{0,8}$/.test(f.maxUses) ? 'Enter a whole number, or leave it empty for no limit' : null;
   const expires = localInputToIso(f.expires);
   const expiresError = expires && new Date(expires).getTime() <= Date.now() ? 'Choose a time in the future' : null;
@@ -44,6 +44,7 @@ export default function PaymentLinksList() {
   const create = useApiMutation({
     fn: (body: PaymentLinkInput, key) => paymentLinks.create(body, key),
     invalidate: [['payment_links']],
+    silentError: true,
     successMessage: 'Payment link created.',
     onSuccess: (l) => navigate(`/payment-links/${l.id}`),
   });
@@ -98,9 +99,9 @@ export default function PaymentLinksList() {
         <Pagination page={list.page} hasPrev={list.hasPrev} hasNext={list.hasNext} onPrev={list.prev} onNext={list.next} isFetching={list.isFetching} />
       </QueryState>
 
-      <Dialog open={creating} onClose={() => setCreating(false)} title="Create payment link" busy={create.isPending}>
+      <Dialog open={creating} onClose={() => setCreating(false)} title="Create payment link" busy={create.isPending} error={create.error}>
         <form onSubmit={submit} className="form">
-          <TextField label="Amount" inputMode="decimal" value={f.amount} onChange={set('amount')} error={amountError} required autoFocus />
+          <TextField label="Amount" inputMode="decimal" value={f.amount} onChange={set('amount')} error={amountError} hint={amount ? formatMoney(amount, currency) : undefined} required autoFocus />
           <SelectField label="Currency" value={currency} onChange={set('currency')} options={CURRENCIES.includes(base) ? CURRENCIES : [base, ...CURRENCIES]} />
           <TextField label="Description (optional)" hint="The customer sees this on the payment page." value={f.description} onChange={set('description')} maxLength={500} />
           <TextField

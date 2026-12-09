@@ -189,8 +189,10 @@ func TestInvitationAnswersAlikeAndAdoptsAbandonedAccounts(t *testing.T) {
 			t.Fatalf("second invitation by %s: %v", tenant, err)
 		}
 	}
-	// Tenant A withdraws its invitation (DELETE /v1/admin/users/{id}). B's pending one still
-	// cannot choose the password: it was issued while A's could.
+	if err := u.AcceptInvite(ctx, pending.Token, "any password at all"); !errors.Is(err, ErrInvitationInvalid) {
+		t.Fatalf("another tenant's invitation can still choose the password: %v", err)
+	}
+	// Tenant A withdraws its invitation (DELETE /v1/admin/users/{id}): now B's may.
 	invTx(t, d, func(ctx context.Context, tx db.Tx) (any, error) {
 		for _, q := range []string{`DELETE FROM memberships WHERE user_id = $1 AND tenant_id = $2`,
 			`DELETE FROM user_invitations WHERE user_id = $1 AND tenant_id = $2`} {
@@ -200,22 +202,14 @@ func TestInvitationAnswersAlikeAndAdoptsAbandonedAccounts(t *testing.T) {
 		}
 		return nil, nil
 	})
-	if err := u.AcceptInvite(ctx, pending.Token, "any password at all"); !errors.Is(err, ErrInvitationInvalid) {
-		t.Fatalf("token issued while another tenant's could choose the password: %v", err)
-	}
-	// A new invitation of the abandoned, never-activated account may.
-	invTx(t, d, func(ctx context.Context, tx db.Tx) (any, error) {
-		_, err := tx.Exec(ctx, `DELETE FROM user_invitations WHERE user_id = $1 AND tenant_id = $2`, inv.UserID, b)
-		return nil, err
-	})
-	adopted := inviteEmail(t, d, email, b, RoleDeveloper)
+	adopted := pending
 	if adopted.PublicID == adopted.UserID {
 		t.Fatal("an account that existed gets a fresh public id")
 	}
 	if err := u.AcceptInvite(ctx, adopted.Token, "chosen by the invitee"); err != nil {
 		t.Fatalf("abandoned account: %v", err)
 	}
-	if invMembership(t, d, adopted.UserID, b) != RoleDeveloper || !canLogin(u, email, "chosen by the invitee") {
+	if invMembership(t, d, adopted.UserID, b) != RoleAdmin || !canLogin(u, email, "chosen by the invitee") {
 		t.Fatal("after accepting the adopting invitation")
 	}
 }

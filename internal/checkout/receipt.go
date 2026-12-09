@@ -65,6 +65,9 @@ func (s *Service) handleReceipt(w http.ResponseWriter, r *http.Request) error {
 	add("Order", p.OrderID)
 	add("Paid with", methodText(p.PaymentMethod))
 	add("Payment", p.ID)
+	if s.Invoices != nil {
+		v.ReceiptURL = s.Invoices.PaymentInvoice(ctx, sc, id)
+	}
 	if p.AmountRefunded > 0 {
 		add("Refunded", formatAmount(p.AmountRefunded, p.Currency))
 	}

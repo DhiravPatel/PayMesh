@@ -321,6 +321,9 @@ func (e *Engine) commit(ctx context.Context, tx db.Tx, c *change) error {
 	}
 	if c.prevStatus != p.Status && p.Status == sm.PaymentSucceeded {
 		e.mailReceipt(ctx, tx, p)
+		if err := e.queueInvoice(ctx, tx, p, ""); err != nil {
+			return err
+		}
 	}
 	if len(c.events) == 0 {
 		return nil

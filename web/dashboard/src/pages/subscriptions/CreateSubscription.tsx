@@ -37,6 +37,7 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
   const create = useApiMutation({
     fn: (body: SubscriptionInput, key) => subscriptions.create(body, key),
     invalidate: [['subscriptions'], ['mandates']],
+    silentError: true,
     successMessage: 'Subscription created.',
     onSuccess: (s) => {
       setF(EMPTY);
@@ -58,7 +59,7 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title="Create subscription" busy={create.isPending}>
+    <Dialog open={open} onClose={onClose} title="Create subscription" busy={create.isPending} error={create.error ?? (list.length ? null : q.error)}>
       {q.isSuccess && list.length === 0 ? (
         <p>
           You need a plan first. <Link to="/subscriptions/plans">Create a plan</Link>

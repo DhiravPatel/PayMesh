@@ -180,6 +180,9 @@ class CustomerCreateParams(RequestOptions, total=False):
     name: str
     email: str
     phone: str
+    tax_id: str
+    address: Mapping[str, Any]
+    """For invoices. An empty mapping removes it."""
     reference: str
     metadata: Mapping[str, str]
 
@@ -309,6 +312,37 @@ class SubscriptionListParams(ListParams, total=False):
 class SubscriptionCancelParams(RequestOptions, total=False):
     at_period_end: bool
     reason: str
+
+
+# ---------------------------------------------------------------------------- invoices
+
+
+class InvoiceCreateParams(RequestOptions, total=False):
+    """Everything is optional: what is not sent comes from the customer and the payment."""
+
+    buyer: Mapping[str, Any]
+    lines: Sequence[Mapping[str, Any]]
+    """Must add up to the amount captured; amounts include tax."""
+    place_of_supply: str
+    note: str
+
+
+class InvoiceListParams(ListParams, total=False):
+    payment_id: str
+    customer_id: str
+    invoice_id: str
+    kind: str
+    status: str
+    expand: Sequence[str]
+
+
+class _CreditNoteCreateRequired(TypedDict):
+    amount: int
+    reason: str
+
+
+class CreditNoteCreateParams(_CreditNoteCreateRequired, RequestOptions, total=False):
+    pass
 
 
 # ---------------------------------------------------------------------------- disputes / events

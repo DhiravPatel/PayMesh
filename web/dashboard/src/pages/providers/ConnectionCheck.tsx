@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { connections, payments } from '../../api/endpoints';
+import { ApiError } from '../../api/errors';
 import type { Connection, ConnectionCheckStep } from '../../api/types';
 import { Badge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
@@ -12,7 +13,7 @@ import { Callout, Section } from '../../components/Misc';
 import { QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime } from '../../lib/format';
-import { currencyExponent, parseMajorToMinor } from '../../lib/money';
+import { amountHelp, currencyExponent, formatMoney, parseMajorToMinor } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { TEST_DATA } from './testData';
@@ -112,7 +113,15 @@ function TestPaymentDialog({ connection: c, open, onClose }: { connection: Conne
   const [currency, setCurrency] = useState(currencies.includes('INR') ? 'INR' : currencies[0]!);
   const [amount, setAmount] = useState(defaultAmount(currency));
   const minor = parseMajorToMinor(amount, currency);
-  const create = useApiMutation({ fn: (v: { amount: number; currency: string }, key) => connections.testPayment(c.id, v, key) });
+  const create = useApiMutation({
+    fn: async (v: { amount: number; currency: string }, key) => {
+      const r = await connections.testPayment(c.id, v, key);
+      // A repeated request is answered without the secret of the page. 422: the next try gets a new key.
+      if (!r.url.includes('client_secret=')) throw new ApiError(422, { message: 'The connection dropped before the payment page arrived. Press Continue again for a new one.' });
+      return r;
+    },
+    silentError: true,
+  });
   const data = live ? undefined : TEST_DATA[c.provider];
   const close = () => {
     create.reset();
@@ -124,7 +133,7 @@ function TestPaymentDialog({ connection: c, open, onClose }: { connection: Conne
   };
 
   return (
-    <Dialog open={open} onClose={close} title="Make a test payment" busy={create.isPending}>
+    <Dialog open={open} onClose={close} title="Make a test payment" busy={create.isPending} error={create.error}>
       <form className="form" onSubmit={submit}>
         {live && <Callout tone="warning">This takes real money. Pay with your own card or UPI, then refund it. The provider may keep its fee.</Callout>}
         {create.data ? (
@@ -132,7 +141,7 @@ function TestPaymentDialog({ connection: c, open, onClose }: { connection: Conne
         ) : (
           <>
             <p>The payment goes through {c.display_name} only, whatever your routing policy says.</p>
-            <TextField label="Amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} error={minor ? null : `Enter an amount in ${currency}`} required />
+            <TextField label="Amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} error={minor ? null : amountHelp(currency)} hint={minor ? formatMoney(minor, currency) : undefined} required />
             <SelectField
               label="Currency"
               value={currency}

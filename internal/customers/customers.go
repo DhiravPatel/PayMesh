@@ -16,6 +16,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/stamp"
+	"github.com/paymesh/paymesh/internal/tax"
 	"github.com/paymesh/paymesh/internal/vault"
 )
 
@@ -28,10 +29,13 @@ type Customer struct {
 	Name        string
 	Email       string
 	Phone       string
-	Metadata    map[string]string
-	Anonymised  bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// TaxID and Address are for invoices.
+	TaxID      string
+	Address    *tax.Address
+	Metadata   map[string]string
+	Anonymised bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // Object is the API representation. PII is masked unless full is requested with
@@ -43,6 +47,8 @@ type Object struct {
 	Name       string            `json:"name,omitempty"`
 	Email      string            `json:"email,omitempty"`
 	Phone      string            `json:"phone,omitempty"`
+	TaxID      string            `json:"tax_id,omitempty"`
+	Address    *tax.Address      `json:"address,omitempty"`
 	Metadata   map[string]string `json:"metadata"`
 	Anonymised bool              `json:"anonymised"`
 	Livemode   bool              `json:"livemode"`
@@ -58,11 +64,19 @@ func (c *Customer) Render(full bool) Object {
 		o.Metadata = map[string]string{}
 	}
 	if full {
-		o.Name, o.Email, o.Phone = c.Name, c.Email, c.Phone
+		o.Name, o.Email, o.Phone, o.TaxID, o.Address = c.Name, c.Email, c.Phone, c.TaxID, c.Address
 	} else {
-		o.Name, o.Email, o.Phone = MaskName(c.Name), MaskEmail(c.Email), MaskPhone(c.Phone)
+		o.Name, o.Email, o.Phone, o.TaxID, o.Address = MaskName(c.Name), MaskEmail(c.Email), MaskPhone(c.Phone), MaskPhone(c.TaxID), MaskAddress(c.Address)
 	}
 	return o
+}
+
+// MaskAddress keeps the state and country.
+func MaskAddress(a *tax.Address) *tax.Address {
+	if a == nil {
+		return nil
+	}
+	return &tax.Address{State: a.State, Country: a.Country}
 }
 
 // MaskEmail renders "cu***@example.com".
@@ -110,6 +124,8 @@ type Params struct {
 	Name      *string
 	Email     *string
 	Phone     *string
+	TaxID     *string
+	Address   *tax.Address // an empty one removes it
 	Metadata  map[string]string
 }
 
@@ -133,10 +149,23 @@ func (p *Params) Validate() error {
 			return apierr.Invalid("phone", "phone must be in E.164 format")
 		}
 	}
-	for _, f := range []struct {
+	if p.TaxID != nil && len(*p.TaxID) > 30 {
+		return apierr.Invalid("tax_id", "tax_id must be at most 30 characters")
+	}
+	if msg := p.Address.Problem(); msg != "" {
+		return apierr.Invalid("address", "%s", msg)
+	}
+	fields := []struct {
 		name string
 		v    *string
-	}{{"name", p.Name}, {"reference", p.Reference}} {
+	}{{"name", p.Name}, {"reference", p.Reference}, {"tax_id", p.TaxID}}
+	if a := p.Address; a != nil {
+		fields = append(fields, []struct {
+			name string
+			v    *string
+		}{{"address", &a.Line1}, {"address", &a.Line2}, {"address", &a.City}}...)
+	}
+	for _, f := range fields {
 		if f.v != nil && sdk.ContainsPAN(*f.v) {
 			return apierr.Invalid(f.name, "card numbers must not be sent to PayMesh") // REQ-PCI-001
 		}
@@ -203,6 +232,35 @@ func (s *Store) dec(ctx context.Context, tx db.Tx, sc db.Scope, id, col string, 
 	return string(pt), err
 }
 
+// billing is the content of customers.billing_enc.
+type billing struct {
+	TaxID   string       `json:"tax_id,omitempty"`
+	Address *tax.Address `json:"address,omitempty"`
+}
+
+func (s *Store) readBilling(ctx context.Context, tx db.Tx, sc db.Scope, c *Customer, b []byte) error {
+	raw, err := s.dec(ctx, tx, sc, c.ID, "billing_enc", b)
+	if err != nil || raw == "" {
+		return err
+	}
+	var v billing
+	err = json.Unmarshal([]byte(raw), &v)
+	c.TaxID, c.Address = v.TaxID, v.Address
+	return err
+}
+
+// setBilling applies the given tax number and address.
+func (c *Customer) setBilling(p Params) {
+	if p.TaxID != nil {
+		c.TaxID = strings.ToUpper(strings.TrimSpace(*p.TaxID))
+	}
+	if p.Address != nil {
+		if c.Address = p.Address; *p.Address == (tax.Address{}) {
+			c.Address = nil
+		}
+	}
+}
+
 func (s *Store) hash(ctx context.Context, tx db.Tx, tenant, purpose, v string) ([]byte, error) {
 	if v == "" {
 		return nil, nil
@@ -216,6 +274,12 @@ func (s *Store) hashes(ctx context.Context, tx db.Tx, tenant, purpose, v string)
 		return nil, nil
 	}
 	return s.Vault.LookupHashes(ctx, tx, tenant, purpose, v)
+}
+
+var errReferenceTaken = errors.New("reference taken")
+
+func referenceTaken() error {
+	return apierr.Param("invalid_request", "reference", "a customer with this reference already exists").Wrap(errReferenceTaken)
 }
 
 // Create inserts a customer.
@@ -237,10 +301,8 @@ func (s *Store) Create(ctx context.Context, tx db.Tx, sc db.Scope, p Params) (*C
 	if p.Phone != nil {
 		c.Phone = NormalizePhone(*p.Phone)
 	}
+	c.setBilling(p)
 	if err := s.write(ctx, tx, sc, c, true); err != nil {
-		if db.IsUniqueViolation(err) {
-			return nil, apierr.Param("invalid_request", "reference", "a customer with this reference already exists")
-		}
 		return nil, err
 	}
 	return s.Get(ctx, tx, sc, id)
@@ -259,6 +321,16 @@ func (s *Store) write(ctx context.Context, tx db.Tx, sc db.Scope, c *Customer, i
 	if err != nil {
 		return err
 	}
+	var billingEnc []byte
+	if c.TaxID != "" || c.Address != nil {
+		b, err := json.Marshal(billing{c.TaxID, c.Address})
+		if err != nil {
+			return err
+		}
+		if billingEnc, err = s.enc(ctx, tx, sc, c.ID, "billing_enc", string(b)); err != nil {
+			return err
+		}
+	}
 	emailHash, err := s.hash(ctx, tx, sc.TenantID, "email", c.Email)
 	if err != nil {
 		return err
@@ -269,14 +341,18 @@ func (s *Store) write(ctx context.Context, tx db.Tx, sc db.Scope, c *Customer, i
 	}
 	meta, _ := json.Marshal(nonNil(c.Metadata))
 	if insert {
-		_, err = tx.Exec(ctx, `INSERT INTO customers (id, tenant_id, environment, reference, name_enc, email_enc, phone_enc, email_hash, phone_hash, metadata)
-			VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10)`, c.ID, sc.TenantID, sc.Environment, c.Reference, nameEnc, emailEnc,
-			phoneEnc, emailHash, phoneHash, meta)
+		// No error, so that Upsert can go on in the same transaction.
+		tag, err := tx.Exec(ctx, `INSERT INTO customers (id, tenant_id, environment, reference, name_enc, email_enc, phone_enc, email_hash, phone_hash, metadata, billing_enc)
+			VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (tenant_id, environment, reference) DO NOTHING`, c.ID, sc.TenantID,
+			sc.Environment, c.Reference, nameEnc, emailEnc, phoneEnc, emailHash, phoneHash, meta, billingEnc)
+		if err == nil && tag.RowsAffected() == 0 {
+			return referenceTaken()
+		}
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE customers SET reference=NULLIF($2,''), name_enc=$3, email_enc=$4, phone_enc=$5, email_hash=$6,
-		phone_hash=$7, metadata=$8 WHERE id=$1 AND tenant_id=$9 AND environment=$10`,
-		c.ID, c.Reference, nameEnc, emailEnc, phoneEnc, emailHash, phoneHash, meta, sc.TenantID, sc.Environment)
+		phone_hash=$7, metadata=$8, billing_enc=$11 WHERE id=$1 AND tenant_id=$9 AND environment=$10`,
+		c.ID, c.Reference, nameEnc, emailEnc, phoneEnc, emailHash, phoneHash, meta, sc.TenantID, sc.Environment, billingEnc)
 	return err
 }
 
@@ -287,12 +363,12 @@ func nonNil(m map[string]string) map[string]string {
 	return m
 }
 
-const cols = `id, tenant_id, environment, coalesce(reference,''), name_enc, email_enc, phone_enc, metadata, anonymised_at IS NOT NULL, created_at, updated_at`
+const cols = `id, tenant_id, environment, coalesce(reference,''), name_enc, email_enc, phone_enc, metadata, anonymised_at IS NOT NULL, created_at, updated_at, billing_enc`
 
 func (s *Store) scan(ctx context.Context, tx db.Tx, sc db.Scope, row interface{ Scan(...any) error }) (*Customer, error) {
 	var c Customer
-	var n, e, p, meta []byte
-	if err := row.Scan(&c.ID, &c.TenantID, &c.Environment, &c.Reference, &n, &e, &p, &meta, &c.Anonymised, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	var n, e, p, meta, bill []byte
+	if err := row.Scan(&c.ID, &c.TenantID, &c.Environment, &c.Reference, &n, &e, &p, &meta, &c.Anonymised, &c.CreatedAt, &c.UpdatedAt, &bill); err != nil {
 		return nil, err
 	}
 	var err error
@@ -303,6 +379,9 @@ func (s *Store) scan(ctx context.Context, tx db.Tx, sc db.Scope, row interface{ 
 		return nil, err
 	}
 	if c.Phone, err = s.dec(ctx, tx, sc, c.ID, "phone_enc", p); err != nil {
+		return nil, err
+	}
+	if err := s.readBilling(ctx, tx, sc, &c, bill); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(meta, &c.Metadata)
@@ -360,9 +439,10 @@ func (s *Store) Update(ctx context.Context, tx db.Tx, sc db.Scope, id string, p 
 	if p.Metadata != nil {
 		c.Metadata = p.Metadata
 	}
+	c.setBilling(p)
 	if err := s.write(ctx, tx, sc, c, false); err != nil {
 		if db.IsUniqueViolation(err) {
-			return nil, apierr.Param("invalid_request", "reference", "a customer with this reference already exists")
+			return nil, referenceTaken()
 		}
 		return nil, err
 	}
@@ -374,17 +454,19 @@ func (s *Store) Upsert(ctx context.Context, tx db.Tx, sc db.Scope, p Params) (*C
 	if p.Reference == nil || *p.Reference == "" {
 		return s.Create(ctx, tx, sc, p)
 	}
-	// Share lock, as GetForShare: an erasure in progress is waited for (an anonymised customer
-	// has no reference any more, so a new customer is created).
-	c, err := s.scan(ctx, tx, sc, tx.QueryRow(ctx, `SELECT `+cols+` FROM customers WHERE tenant_id=$1 AND environment=$2 AND reference=$3 FOR SHARE`,
-		sc.TenantID, sc.Environment, *p.Reference))
-	if errors.Is(db.NotFound(err), db.ErrNotFound) {
-		return s.Create(ctx, tx, sc, p)
+	// Twice: another payment may create the customer between the read and the insert.
+	for try := 0; ; try++ {
+		// Share lock, as GetForShare: an erasure in progress is waited for (an anonymised customer
+		// has no reference any more, so a new customer is created).
+		c, err := s.scan(ctx, tx, sc, tx.QueryRow(ctx, `SELECT `+cols+` FROM customers WHERE tenant_id=$1 AND environment=$2 AND reference=$3 FOR SHARE`,
+			sc.TenantID, sc.Environment, *p.Reference))
+		if !errors.Is(db.NotFound(err), db.ErrNotFound) {
+			return c, err
+		}
+		if c, err = s.Create(ctx, tx, sc, p); try > 0 || !errors.Is(err, errReferenceTaken) {
+			return c, err
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
 }
 
 // Anonymise erases PII, detaches saved methods and scrubs the customer's stored idempotent
@@ -453,14 +535,14 @@ func (s *Store) List(ctx context.Context, tx db.Tx, sc db.Scope, f ListFilter) (
 	}
 	type raw struct {
 		id, tenant, env, ref string
-		n, e, p, meta        []byte
+		n, e, p, meta, bill  []byte
 		anon                 bool
 		created, updated     time.Time
 	}
 	var rs []raw
 	for rows.Next() {
 		var r raw
-		if err := rows.Scan(&r.id, &r.tenant, &r.env, &r.ref, &r.n, &r.e, &r.p, &r.meta, &r.anon, &r.created, &r.updated); err != nil {
+		if err := rows.Scan(&r.id, &r.tenant, &r.env, &r.ref, &r.n, &r.e, &r.p, &r.meta, &r.anon, &r.created, &r.updated, &r.bill); err != nil {
 			rows.Close()
 			return nil, false, err
 		}
@@ -485,6 +567,9 @@ func (s *Store) List(ctx context.Context, tx db.Tx, sc db.Scope, f ListFilter) (
 			return nil, false, err
 		}
 		if c.Phone, err = s.dec(ctx, tx, sc, c.ID, "phone_enc", r.p); err != nil {
+			return nil, false, err
+		}
+		if err := s.readBilling(ctx, tx, sc, c, r.bill); err != nil {
 			return nil, false, err
 		}
 		_ = json.Unmarshal(r.meta, &c.Metadata)

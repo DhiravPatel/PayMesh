@@ -2,19 +2,26 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/paymesh/paymesh/internal/audit"
+	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/config"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/vault"
 	"github.com/paymesh/paymesh/migrations"
 )
@@ -367,20 +374,75 @@ func keysRewrap(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("re-seal MFA secrets: %w", err)
 	}
-	stdout("re-wrapped %d data/lookup key(s) and %d MFA secret(s) with %s; keep the old key file until a verified backup exists\n", n, m, newK.ID())
+	q, err := resealJobs(ctx, d, v)
+	if err != nil {
+		return fmt.Errorf("re-seal queued e-mail: %w", err)
+	}
+	stdout("re-wrapped %d data/lookup key(s), %d MFA secret(s) and %d queued e-mail(s) with %s; keep the old key file until a verified backup exists\n", n, m, q, newK.ID())
 	return d.System(ctx, func(tx db.Tx) error {
 		_, err := audit.Write(ctx, tx, audit.Event{ActorType: audit.ActorSystem, ActorID: "paymesh-cli", Action: "vault.kek_rewrapped",
-			Details: map[string]any{"data_keys": n, "mfa_secrets": m, "kek_id": newK.ID()}})
+			Details: map[string]any{"data_keys": n, "mfa_secrets": m, "queued_emails": q, "kek_id": newK.ID()}})
 		return err
 	})
+}
+
+// resealJobs re-encrypts the messages and password reset requests that still wait in the job queue.
+func resealJobs(ctx context.Context, d *db.DB, v *vault.Vault) (n int, err error) {
+	purposes := map[string]func(string) string{notify.JobKind: notify.Purpose, auth.ResetJobKind: auth.ResetPurpose}
+	err = d.System(ctx, func(tx db.Tx) error {
+		type row struct{ id, kind, job, sealed string }
+		rows, err := tx.Query(ctx, `SELECT id::text, kind, coalesce(payload->>'id',''), coalesce(payload->>'sealed','') FROM jobs
+			WHERE kind = ANY($1) ORDER BY id FOR UPDATE`, slices.Collect(maps.Keys(purposes)))
+		if err != nil {
+			return err
+		}
+		all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (x row, err error) {
+			return x, r.Scan(&x.id, &x.kind, &x.job, &x.sealed)
+		})
+		if err != nil {
+			return err
+		}
+		for _, r := range all {
+			blob, err := base64.StdEncoding.DecodeString(r.sealed)
+			if err != nil {
+				continue
+			}
+			plain, err := v.OpenGlobal(ctx, purposes[r.kind](r.job), blob)
+			if err != nil {
+				continue // of an earlier key: it cannot be sent either way
+			}
+			if blob, err = v.SealGlobal(ctx, purposes[r.kind](r.job), plain); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE jobs SET payload = jsonb_set(payload, '{sealed}', to_jsonb($2::text)) WHERE id::text = $1`,
+				r.id, base64.StdEncoding.EncodeToString(blob)); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	return n, err
 }
 
 // resealMFA re-encrypts users' TOTP secrets (deployment-level envelope encryption) with the
 // primary KEK.
 func resealMFA(ctx context.Context, d *db.DB, v *vault.Vault) (int, error) {
 	n := 0
+	for _, col := range []string{"mfa_secret_enc", "mfa_pending_enc"} {
+		c, err := resealMFAColumn(ctx, d, v, col)
+		if err != nil {
+			return n, err
+		}
+		n += c
+	}
+	return n, nil
+}
+
+func resealMFAColumn(ctx context.Context, d *db.DB, v *vault.Vault, col string) (int, error) {
+	n := 0
 	err := d.System(ctx, func(tx db.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, mfa_secret_enc FROM users WHERE mfa_secret_enc IS NOT NULL ORDER BY id FOR UPDATE`)
+		rows, err := tx.Query(ctx, `SELECT id, `+col+` FROM users WHERE `+col+` IS NOT NULL ORDER BY id FOR UPDATE`)
 		if err != nil {
 			return err
 		}
@@ -410,7 +472,7 @@ func resealMFA(ctx context.Context, d *db.DB, v *vault.Vault) (int, error) {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE users SET mfa_secret_enc = $2 WHERE id = $1`, r.id, enc); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE users SET `+col+` = $2 WHERE id = $1`, r.id, enc); err != nil {
 				return err
 			}
 			n++

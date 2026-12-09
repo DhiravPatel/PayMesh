@@ -145,6 +145,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.customers` | `create`, `retrieve`, `update`, `delete`, `list`, `list_payment_methods`, `delete_payment_method` |
 | `client.payment_links` | `create`, `retrieve`, `list`, `deactivate` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
+| `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |
 | `client.disputes` | `list`, `retrieve`, `submit_evidence`, `accept` |
 | `client.events` | `list`, `retrieve` |
 | `client.admin.adapters` | `list` |

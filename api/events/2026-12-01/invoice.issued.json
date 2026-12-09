@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/invoice.issued.json",
+  "title": "invoice.issued",
+  "description": "Invoice issued; the buyer is masked. Envelope per spec 07 §7.2.1; `data.object` is an Invoice rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "invoice.issued"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Invoice"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Amount": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
+      "minimum": 1,
+      "maximum": 1000000000000000,
+      "examples": [
+        250000
+      ]
+    },
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "Invoice": {
+      "type": "object",
+      "description": "A tax invoice of a payment (`kind` `invoice`) or a credit note against one (`kind` `credit_note`). Prices include tax: `amount` is what the customer paid, `taxable_amount` plus `tax_amount`. Numbers are consecutive per financial year (India: April to March, e.g. `INV-2627-00001`; elsewhere the calendar year). An issued document never changes: a refund gets a credit note, made automatically.\nAn Indian invoice whose place of supply is not known waits as a `draft` until the customer's state is known; the customer can complete it on the invoice page (`url`).",
+      "required": [
+        "id",
+        "object",
+        "kind",
+        "status",
+        "payment_id",
+        "currency",
+        "amount",
+        "taxable_amount",
+        "tax_amount",
+        "amount_credited",
+        "lines",
+        "taxes",
+        "seller",
+        "livemode",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^inv_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "invoice"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "invoice",
+            "credit_note"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "issued"
+          ]
+        },
+        "draft_reason": {
+          "type": "string",
+          "description": "Only on drafts: what is missing. `buyer_state_unknown`: the customer's state (India); `buyer_details_required`: the name and address of a buyer without a GSTIN, from INR 50,000; `buyer_tax_id_invalid`: the buyer's `tax_id` is not a valid GSTIN.",
+          "enum": [
+            "buyer_state_unknown",
+            "buyer_details_required",
+            "buyer_tax_id_invalid"
+          ]
+        },
+        "number": {
+          "type": "string",
+          "description": "Once issued, e.g. `INV-2627-00001` or `CN-2627-00001`."
+        },
+        "title": {
+          "type": "string",
+          "description": "Once issued. `Tax invoice`, `Invoice` (seller without a tax number), `Bill of supply` (India, no tax) or `Credit note`."
+        },
+        "issued_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "issue_date": {
+          "type": "string",
+          "format": "date",
+          "description": "The date on the document, in the account's time zone."
+        },
+        "payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$"
+        },
+        "order_id": {
+          "type": "string"
+        },
+        "customer_id": {
+          "type": "string",
+          "pattern": "^cus_[0-9A-Za-z]+$"
+        },
+        "invoice_id": {
+          "type": "string",
+          "pattern": "^inv_[0-9A-Za-z]+$",
+          "description": "Credit notes: the invoice credited."
+        },
+        "refund_id": {
+          "type": "string",
+          "pattern": "^rfd_[0-9A-Za-z]+$",
+          "description": "Credit notes: the refund it was made for."
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "taxable_amount": {
+          "type": "integer",
+          "format": "int64",
+          "description": "The amount without tax. 0 on drafts."
+        },
+        "tax_amount": {
+          "type": "integer",
+          "format": "int64",
+          "description": "The tax included in `amount`. 0 on drafts."
+        },
+        "amount_credited": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Invoices: what credit notes have taken from it."
+        },
+        "lines": {
+          "type": "array",
+          "description": "Empty on drafts.",
+          "items": {
+            "$ref": "#/$defs/InvoiceLine"
+          }
+        },
+        "taxes": {
+          "type": "array",
+          "description": "The taxes by name and rate: CGST and SGST (or UTGST) within an Indian state, IGST between states, else `invoicing.tax_name`. Empty without tax.",
+          "items": {
+            "$ref": "#/$defs/TaxPart"
+          }
+        },
+        "seller": {
+          "$ref": "#/$defs/InvoiceParty"
+        },
+        "buyer": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InvoiceParty"
+            }
+          ],
+          "description": "Masked unless `expand[]=customer_pii` with scope `customers:read_pii` (always masked in events)."
+        },
+        "place_of_supply": {
+          "type": "object",
+          "description": "India: the state of supply by GST code (`96`: other countries).",
+          "required": [
+            "code",
+            "name"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "examples": [
+                "29"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "examples": [
+                "Karnataka"
+              ]
+            }
+          }
+        },
+        "reason": {
+          "type": "string",
+          "description": "Credit notes: `refund`, or the reason given."
+        },
+        "note": {
+          "type": "string",
+          "description": "Statements the law asks for, `invoicing.note` and the note of the request, one per line."
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "The page of the document, to view and print it, and where the customer completes a draft. Anyone with the link can open it, and it shows the buyer unmasked, so it is returned only with `expand[]=customer_pii` (scope `customers:read_pii`), and never in events."
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        }
+      }
+    },
+    "InvoiceLine": {
+      "type": "object",
+      "description": "One item. `amount` includes its tax.",
+      "required": [
+        "description",
+        "quantity",
+        "amount",
+        "tax_rate",
+        "taxable_amount",
+        "tax_amount"
+      ],
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "HSN or SAC code."
+        },
+        "quantity": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "tax_rate": {
+          "type": "integer",
+          "description": "Basis points (1800 is 18%)."
+        },
+        "taxable_amount": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "tax_amount": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "InvoiceParty": {
+      "type": "object",
+      "description": "The seller or the buyer.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "tax_id": {
+          "type": "string",
+          "description": "Tax number (in India the GSTIN)."
+        },
+        "address": {
+          "$ref": "#/$defs/TaxAddress"
+        }
+      }
+    },
+    "TaxAddress": {
+      "type": "object",
+      "description": "A postal address.",
+      "properties": {
+        "line1": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "line2": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "In India: a state name, ISO code (`KA`) or GST code (`29`)."
+        },
+        "postal_code": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "country": {
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2.",
+          "pattern": "^[A-Z]{2}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TaxPart": {
+      "type": "object",
+      "required": [
+        "name",
+        "rate",
+        "amount"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "examples": [
+            "CGST"
+          ]
+        },
+        "rate": {
+          "type": "string",
+          "description": "Percent, e.g. `9` or `2.5`."
+        },
+        "amount": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    }
+  }
+}

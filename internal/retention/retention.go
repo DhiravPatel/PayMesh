@@ -152,10 +152,10 @@ func (s *Service) tasks() []task {
 	}
 	add(c.RequestLogs, task{name: "request_logs", step: s.deleteOlder(
 		`DELETE FROM request_logs WHERE id IN (SELECT id FROM request_logs WHERE created_at < $1 ORDER BY created_at LIMIT $2)`, c.RequestLogs)})
-	// idempotency_records and user_sessions are purged by their owning packages in one
-	// statement each; both carry their own expiry.
-	ts = append(ts, task{name: "idempotency_records", once: true, step: func(ctx context.Context, _ time.Time, _ int) (int64, error) {
-		return idempotency.Purge(ctx, s.DB)
+	// idempotency_records and user_sessions carry their own expiry and are purged by their
+	// owning packages, the sessions in one statement.
+	ts = append(ts, task{name: "idempotency_records", step: func(ctx context.Context, _ time.Time, limit int) (int64, error) {
+		return idempotency.PurgeBatch(ctx, s.DB, limit)
 	}})
 	ts = append(ts, task{name: "user_sessions", once: true, step: func(ctx context.Context, _ time.Time, _ int) (int64, error) {
 		return 0, auth.PurgeSessions(ctx, s.DB)
@@ -189,7 +189,7 @@ func (s *Service) tasks() []task {
 	add(c.Rollups, task{name: "analytics_rollups", step: s.deleteOlder(
 		`DELETE FROM analytics_rollups WHERE ctid = ANY(ARRAY(SELECT ctid FROM analytics_rollups
 			WHERE granularity IN ('hour','day') AND bucket < $1 LIMIT $2))`, c.Rollups)})
-	for _, t := range []string{"routing_counter_shards", "routing_counters"} {
+	for _, t := range []string{"routing_currency_counters", "routing_counter_shards", "routing_counters"} {
 		add(c.RoutingCounters, task{name: t, step: s.deleteOlder(
 			`DELETE FROM `+t+` WHERE ctid = ANY(ARRAY(SELECT ctid FROM `+t+` WHERE day < $1::timestamptz::date LIMIT $2))`, c.RoutingCounters)})
 	}

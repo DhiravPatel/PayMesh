@@ -133,3 +133,34 @@ test('a member of an account that requires two-step verification sets it up befo
   await page.getByRole('button', { name: 'Continue to the dashboard' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Payments' })).toBeVisible();
 });
+
+test('an expired session: the user signs in over the page, keeps what they typed, and the save goes through', async ({ page, state }) => {
+  const email = await dedicatedUser(state, 'admin');
+  await page.goto('/dashboard/login');
+  await passwordStep(page, email, LOCAL_PASSWORD);
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  await page.goto('/dashboard/settings');
+  const name = page.getByLabel(/^Account name/);
+  const before = await name.inputValue();
+  await name.fill(`${before} 2`);
+  await page.context().clearCookies({ name: /paymesh_session/ });
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sign in again' });
+  await expect(dialog).toContainText(email);
+  await expectAccessible(page, 'sign in again');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await dialog.getByLabel(/^Password/).fill(LOCAL_PASSWORD);
+  await dialog.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByText('Settings saved.')).toBeVisible();
+  await name.fill(before);
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+
+  // Links in alerts open in their mode, and a reload stays there.
+  await page.goto('/dashboard/payments?mode=live&outcome_uncertain=true');
+  await expect(page.getByText('LIVE MODE', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/payments\?outcome_uncertain=true$/);
+  await page.reload();
+  await expect(page.getByText('LIVE MODE', { exact: true })).toBeVisible();
+});

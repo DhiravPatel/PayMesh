@@ -72,7 +72,7 @@ function PaymentsTrend() {
   });
   if (q.isPending) return <Loading label="Loading trend…" />;
   // The figures above already answer "how is today going"; the trend is an extra, so it fails quietly.
-  if (q.isError) return <p className="muted">The hourly trend is not available right now.</p>;
+  if (!q.data) return <p className="muted">The hourly trend is not available right now.</p>;
   const points = q.data.points;
   const total = points.reduce((sum, p) => sum + p.value, 0);
   return (
@@ -114,6 +114,7 @@ export default function Home() {
       <QueryState query={q}>
         {o && (
           <>
+            {open.isError && !open.data && <Callout tone="warning">Open alerts could not be loaded. Check the <Link to="/alerts">Alerts page</Link>.</Callout>}
             {open.data && open.data.data.length > 0 && (
               <Callout tone={open.data.data.some((a) => a.severity === 'critical') ? 'danger' : 'warning'}>
                 <p>

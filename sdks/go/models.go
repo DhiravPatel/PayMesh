@@ -468,6 +468,8 @@ type Customer struct {
 	Name       string            `json:"name,omitempty"`
 	Email      string            `json:"email,omitempty"`
 	Phone      string            `json:"phone,omitempty"`
+	TaxID      string            `json:"tax_id,omitempty"`  // masked unless expanded with customer_pii
+	Address    *Address          `json:"address,omitempty"` // only state and country unless expanded
 	Metadata   map[string]string `json:"metadata,omitempty"`
 	Anonymised bool              `json:"anonymised"`
 	CreatedAt  time.Time         `json:"created_at"`
@@ -795,3 +797,76 @@ func (d EventData) Subscription() (*Subscription, error) { return decodeAs[Subsc
 func (d EventData) SubscriptionCharge() (*SubscriptionCharge, error) {
 	return decodeAs[SubscriptionCharge](d.Object)
 }
+
+// ---- invoices ----
+
+// Invoice is a tax invoice of a payment, or a credit note against one (Kind). Prices include
+// tax. An issued document never changes; refunds get credit notes automatically. A draft waits
+// for what DraftReason names; the customer can complete it at URL.
+type Invoice struct {
+	ID          string `json:"id"`
+	Object      string `json:"object"`
+	Kind        string `json:"kind"`   // invoice, credit_note
+	Status      string `json:"status"` // draft, issued
+	DraftReason string `json:"draft_reason,omitempty"`
+	// Number is consecutive per financial year, e.g. INV-2627-00001.
+	Number         string         `json:"number,omitempty"`
+	Title          string         `json:"title,omitempty"`
+	IssuedAt       *time.Time     `json:"issued_at,omitempty"`
+	IssueDate      string         `json:"issue_date,omitempty"`
+	PaymentID      string         `json:"payment_id"`
+	OrderID        string         `json:"order_id,omitempty"`
+	CustomerID     string         `json:"customer_id,omitempty"`
+	InvoiceID      string         `json:"invoice_id,omitempty"` // credit notes: the invoice credited
+	RefundID       string         `json:"refund_id,omitempty"`
+	Currency       string         `json:"currency"`
+	Amount         int64          `json:"amount"`
+	TaxableAmount  int64          `json:"taxable_amount"`
+	TaxAmount      int64          `json:"tax_amount"`
+	AmountCredited int64          `json:"amount_credited"`
+	Lines          []InvoiceLine  `json:"lines"`
+	Taxes          []TaxPart      `json:"taxes"`
+	Seller         InvoiceParty   `json:"seller"`
+	Buyer          *InvoiceParty  `json:"buyer,omitempty"` // masked unless expanded with customer_pii
+	PlaceOfSupply  *PlaceOfSupply `json:"place_of_supply,omitempty"`
+	Reason         string         `json:"reason,omitempty"`
+	Note           string         `json:"note,omitempty"`
+	URL            string         `json:"url,omitempty"`
+	Livemode       bool           `json:"livemode"`
+	CreatedAt      time.Time      `json:"created_at"`
+}
+
+// InvoiceLine is one item. Amount includes its tax; TaxRate is in basis points.
+type InvoiceLine struct {
+	Description   string `json:"description"`
+	Code          string `json:"code,omitempty"`
+	Quantity      int64  `json:"quantity"`
+	Unit          string `json:"unit,omitempty"`
+	Amount        int64  `json:"amount"`
+	TaxRate       int    `json:"tax_rate"`
+	TaxableAmount int64  `json:"taxable_amount"`
+	TaxAmount     int64  `json:"tax_amount"`
+}
+
+// TaxPart is one tax on a document, e.g. CGST at rate "9" (percent).
+type TaxPart struct {
+	Name   string `json:"name"`
+	Rate   string `json:"rate"`
+	Amount int64  `json:"amount"`
+}
+
+// InvoiceParty is the seller or the buyer.
+type InvoiceParty struct {
+	Name    string   `json:"name,omitempty"`
+	TaxID   string   `json:"tax_id,omitempty"`
+	Address *Address `json:"address,omitempty"`
+}
+
+// PlaceOfSupply is an Indian GST state ("96": other countries).
+type PlaceOfSupply struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+// Invoice decodes data.object (invoice.issued, credit_note.issued) as an Invoice.
+func (d EventData) Invoice() (*Invoice, error) { return decodeAs[Invoice](d.Object) }

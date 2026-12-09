@@ -11,9 +11,9 @@ import { CheckboxField, SelectField, TextField } from '../../components/Field';
 import { Money, PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
-import { dateInputToIso, formatDateTime, humanize } from '../../lib/format';
-import { parseMajorToMinor } from '../../lib/money';
-import { CURRENCIES, METHODS, PAYMENT_STATUSES, useConnections, useTenant } from '../../lib/queries';
+import { dayStart, formatDateTime, humanize } from '../../lib/format';
+import { amountHelp, parseMajorToMinor } from '../../lib/money';
+import { CURRENCIES, METHODS, PAYMENT_STATUSES, useConnections, useDays, useTenant } from '../../lib/queries';
 
 const FILTER_KEYS = [
   'status',
@@ -36,8 +36,10 @@ const ID_ROUTES: [string, string][] = [
   ['pay_', '/payments/'],
   ['plink_', '/payment-links/'],
   ['rfd_', '/refunds/'],
+  ['inv_', '/invoices/'],
   ['cus_', '/customers/'],
   ['mdt_', '/mandates/'],
+  ['sub_', '/subscriptions/'],
   ['dsp_', '/disputes/'],
   ['evt_', '/developers/events/'],
   ['conn_', '/providers/'],
@@ -52,7 +54,7 @@ function readFilters(params: URLSearchParams): Filters {
 }
 
 /** Converts UI filters into the API's query parameters (04 §4.3.4). */
-export function toApiFilters(f: Filters, fallbackCurrency: string): { query: PaymentListFilters; errors: Partial<Filters> } {
+export function toApiFilters(f: Filters, fallbackCurrency: string, tz = 'UTC'): { query: PaymentListFilters; errors: Partial<Filters> } {
   const errors: Partial<Filters> = {};
   const cur = f.currency || fallbackCurrency;
   const q: PaymentListFilters = {
@@ -63,18 +65,18 @@ export function toApiFilters(f: Filters, fallbackCurrency: string): { query: Pay
     connection_id: f.connection_id || undefined,
     payment_method_type: f.payment_method_type || undefined,
     currency: f.currency || undefined,
-    'created[gte]': dateInputToIso(f.created_from),
-    'created[lt]': f.created_to ? new Date(Date.parse(`${f.created_to}T00:00:00.000Z`) + 86_400_000).toISOString() : undefined,
+    'created[gte]': dayStart(f.created_from, tz),
+    'created[lt]': dayStart(f.created_to, tz, 1),
     outcome_uncertain: f.outcome_uncertain === 'true' ? 'true' : undefined,
   };
   if (f.amount_min) {
     const v = parseMajorToMinor(f.amount_min, cur);
-    if (v === null) errors.amount_min = `Enter an amount in ${cur}`;
+    if (v === null) errors.amount_min = amountHelp(cur);
     else q['amount[gte]'] = String(v);
   }
   if (f.amount_max) {
     const v = parseMajorToMinor(f.amount_max, cur);
-    if (v === null) errors.amount_max = `Enter an amount in ${cur}`;
+    if (v === null) errors.amount_max = amountHelp(cur);
     else q['amount[lte]'] = String(v);
   }
   return { query: q, errors };
@@ -88,12 +90,13 @@ export default function PaymentsList() {
   const [search, setSearch] = useState('');
   const conns = useConnections();
   const tenant = useTenant();
+  const days = useDays();
   const fallbackCurrency = tenant.data?.default_currency ?? 'INR';
-  const { query, errors } = toApiFilters(applied, fallbackCurrency);
+  const { query, errors } = toApiFilters(applied, fallbackCurrency, days.tz);
   const hasErrors = Object.keys(errors).length > 0;
 
   const list = useCursorList<Payment>(['payments', 'list', query], (c) => payments.list({ ...query, ...c }), {
-    enabled: !hasErrors,
+    enabled: !hasErrors && (days.ready || !(applied.created_from || applied.created_to)),
   });
 
   const set = (k: FilterKey, v: string) => setDraft((d) => ({ ...d, [k]: v }));
@@ -135,7 +138,7 @@ export default function PaymentsList() {
       <form className="searchbar" role="search" onSubmit={onSearch} aria-label="Search payments by ID">
         <TextField
           label="Search by PayMesh ID or order ID"
-          placeholder="pay_…, rfd_…, cus_… or an order ID"
+          placeholder="pay_…, rfd_…, inv_…, cus_… or an order ID"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -178,8 +181,8 @@ export default function PaymentsList() {
             placeholder="Any currency"
             options={CURRENCIES}
           />
-          <TextField label="Created from" type="date" value={draft.created_from} onChange={(e) => set('created_from', e.target.value)} />
-          <TextField label="Created to (inclusive)" type="date" value={draft.created_to} onChange={(e) => set('created_to', e.target.value)} />
+          <TextField label="Created from" hint={days.hint} type="date" value={draft.created_from} onChange={(e) => set('created_from', e.target.value)} />
+          <TextField label="Created to (inclusive)" hint={days.hint} type="date" value={draft.created_to} onChange={(e) => set('created_to', e.target.value)} />
           <TextField
             label="Amount from"
             hint={`Major units of ${draft.currency || fallbackCurrency}`}

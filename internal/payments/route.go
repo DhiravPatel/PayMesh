@@ -176,7 +176,7 @@ func (e *Engine) snapshot(ctx context.Context, tx db.Tx, p *Payment, pol *routin
 			}
 		}
 	}
-	if snap.Counters, err = RoutingCounters(ctx, tx, p.Scope(), e.now()); err != nil {
+	if snap.Counters, err = RoutingCounters(ctx, tx, p.Scope(), e.now(), p.Currency); err != nil {
 		return snap, nil, err
 	}
 	if ttl := pol.MaxStickyTTL(); ttl > 0 && p.CustomerID != "" {
@@ -337,7 +337,7 @@ func (e *Engine) newAttempt(ctx context.Context, tx db.Tx, p *Payment, d *Detail
 		}
 	}
 	// Last, because the row stays locked until the commit.
-	if err := countAttempt(ctx, tx, p.Scope(), conn.ID, e.now(), p.Amount); err != nil {
+	if err := countAttempt(ctx, tx, p.Scope(), conn.ID, p.Currency, e.now(), p.Amount); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -433,11 +433,8 @@ func (e *Engine) confirm(ctx context.Context, s db.Scope, id string, t *tenant.T
 	}
 	rd := risk.Decision{Outcome: risk.Allow}
 	if rs != nil && e.Risk != nil {
-		if rs.FailMode == "" && t != nil && t.Settings.RiskFailMode != "" {
-			// The rule set's own fail_mode wins; the tenant setting is the default (02 §2.3.1).
-			withMode := *rs
-			withMode.FailMode = t.Settings.RiskFailMode
-			rs = &withMode
+		if t != nil {
+			rs = rs.WithDefaultMode(t.Settings.RiskFailMode)
 		}
 		rctx, span := tracing.Start(ctx, "risk.assess", tracing.String(tracing.AttrPaymentID, p.ID))
 		rd = e.Risk.Assess(rctx, rs, e.riskInput(p, d, rc))

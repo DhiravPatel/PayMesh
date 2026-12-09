@@ -15,7 +15,7 @@ import (
 )
 
 // Objects are the exportable object types (04 §4.11.8, OpenAPI ExportCreateRequest).
-var Objects = []string{"payments", "refunds", "attempts", "events", "disputes", "customers", "reconciliation_items"}
+var Objects = []string{"payments", "refunds", "attempts", "events", "disputes", "customers", "reconciliation_items", "invoices"}
 
 // PIIColumns are masked unless the downloader holds customers:read_pii (09 §9.6).
 var PIIColumns = []string{"name", "email", "phone"}
@@ -81,6 +81,15 @@ var defs = map[string]*objectDef{
 			{"name", "t.name_enc"}, {"email", "t.email_enc"}, {"phone", "t.phone_enc"},
 			{"anonymised", "t.anonymised_at IS NOT NULL"}, {"metadata", "t.metadata"}},
 		filters: map[string]string{}, post: decryptCustomer},
+	// For tax returns: one row per invoice or credit note. The buyer's name and tax number are personal data.
+	"invoices": {name: "invoices", single: "invoice", prefix: ids.Invoice, table: "invoices",
+		cols: []column{{"id", "t.id"}, {"created_at", "t.created_at"}, {"kind", "t.kind"}, {"status", "t.status"}, {"number", "t.number"},
+			{"issue_date", "to_char(t.issue_date, 'YYYY-MM-DD')"}, {"title", "t.title"}, {"payment_id", "t.payment_id"}, {"order_id", "t.order_id"},
+			{"customer_id", "t.customer_id"}, {"invoice_id", "t.invoice_id"},
+			{"invoice_number", "(SELECT o.number FROM invoices o WHERE o.id = t.invoice_id)"}, {"refund_id", "t.refund_id"},
+			{"currency", "t.currency"}, {"amount", "t.amount"}, {"taxable_amount", "t.taxable_amount"}, {"tax_amount", "t.tax_amount"},
+			{"taxes", "t.taxes"}, {"place_of_supply", "t.place_of_supply"}, {"buyer_name", "t.buyer_name_enc"}, {"buyer_tax_id", "t.buyer_tax_id_enc"}},
+		filters: map[string]string{"status": "t.status", "currency": "t.currency"}, post: decryptBuyer},
 	"reconciliation_items": {name: "reconciliation_items", single: "reconciliation_item", prefix: ids.ReconItem, table: "reconciliation_items",
 		cols: []column{{"id", "t.id"}, {"created_at", "t.created_at"}, {"run_id", "t.run_id"},
 			{"connection_id", "(SELECT r.connection_id FROM reconciliation_runs r WHERE r.id = t.run_id)"}, {"outcome", "t.outcome"},
@@ -110,6 +119,29 @@ func decryptCustomer(ctx context.Context, tx db.Tx, sc db.Scope, v *vault.Vault,
 			s = MaskPII(PIIColumns[i], s)
 		}
 		vals[4+i] = s
+	}
+	return nil
+}
+
+// decryptBuyer replaces the buyer's encrypted name and tax number (the last two columns).
+func decryptBuyer(ctx context.Context, tx db.Tx, sc db.Scope, v *vault.Vault, includePII bool, vals []any) error {
+	id, _ := vals[0].(string)
+	n := len(vals)
+	for i, col := range []string{"buyer_name_enc", "buyer_tax_id_enc"} {
+		blob, _ := vals[n-2+i].([]byte)
+		if blob == nil {
+			vals[n-2+i] = nil
+			continue
+		}
+		pt, err := v.DecryptField(ctx, tx, sc, "invoices", id, col, blob)
+		if err != nil {
+			return fmt.Errorf("exports: decrypt invoice %s: %w", id, err)
+		}
+		s := string(pt)
+		if !includePII {
+			s = MaskPII([]string{"name", "phone"}[i], s)
+		}
+		vals[n-2+i] = s
 	}
 	return nil
 }

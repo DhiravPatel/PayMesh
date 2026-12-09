@@ -6,7 +6,7 @@ import "testing"
 // other majors do not, and only a 2.1+ adapter that declares Payment.ThreeDS may be sent
 // RequestThreeDS (a 2.0 ThreeDS flag had no request field behind it).
 func TestContractVersions(t *testing.T) {
-	for v, want := range map[string]bool{"2.1": true, "2.0": true, "2": true, "2.2": true, "2.3": true, "2.4": true, "2.5": true, "2.6": true, "2.7": true, "2.8": true, "2.9": false, "1.9": false, "3.0": false,
+	for v, want := range map[string]bool{"2.1": true, "2.0": true, "2": true, "2.2": true, "2.3": true, "2.4": true, "2.5": true, "2.6": true, "2.7": true, "2.8": true, "2.9": true, "2.10": false, "1.9": false, "3.0": false,
 		"": false, "x": false, "2.x": false, "-2.0": false} {
 		if got := ContractCompatible(v); got != want {
 			t.Errorf("ContractCompatible(%q) = %v, want %v", v, got, want)

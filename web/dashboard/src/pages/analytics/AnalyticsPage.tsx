@@ -8,7 +8,7 @@ import { LineChart } from '../../components/LineChart';
 import { Callout, Money, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
-import { dateInputToIso, formatCount, formatMs, formatPercent, formatRateWithCi, humanize } from '../../lib/format';
+import { dayStart, formatCount, formatMs, formatPercent, formatRateWithCi, humanize } from '../../lib/format';
 import { useConnections, useTenant } from '../../lib/queries';
 
 const METRICS = [
@@ -44,7 +44,8 @@ export default function AnalyticsPage() {
   const [metric, setMetric] = useState('success_rate');
   const [interval, setBucket] = useState('day');
   const [seriesConn, setSeriesConn] = useState('');
-  const range = { from: dateInputToIso(from), to: dateInputToIso(to, true) };
+  // UTC days, like the daily figures of the API: other days would take in a day too many.
+  const range = { from: dayStart(from, 'UTC'), to: dayStart(to, 'UTC', 1) };
 
   const summary = useQuery({
     queryKey: ['analytics', 'summary', range, groupBy],
@@ -62,8 +63,8 @@ export default function AnalyticsPage() {
     <>
       <PageHeader title="Analytics" subtitle="Provider comparison, success rates, latency and estimated cost — PayMesh records, not bank settlement." />
       <div className="filters__form filters__form--inline" aria-label="Analytics period">
-        <TextField label="From" type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
-        <TextField label="To" type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+        <TextField label="From" hint="Days in UTC" type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+        <TextField label="To" hint="Days in UTC" type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
         <SelectField
           label="Group by"
           value={groupBy}
@@ -127,7 +128,7 @@ export default function AnalyticsPage() {
             points={series.data?.points ?? []}
             formatValue={m.format}
             formatTime={(t) =>
-              new Date(t).toLocaleString(undefined, interval === 'hour' ? { month: 'short', day: '2-digit', hour: '2-digit' } : { month: 'short', day: '2-digit' })
+              new Date(t).toLocaleString(undefined, interval === 'hour' ? { month: 'short', day: '2-digit', hour: '2-digit' } : { month: 'short', day: '2-digit', timeZone: 'UTC' })
             }
             yMin={m.yMin}
             yMax={m.yMax}

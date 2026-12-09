@@ -14,7 +14,7 @@ import (
 func TestRoutingCounterDoesNotSerialisePayments(t *testing.T) {
 	h := newHarness(t)
 	conn, now := ids.New(ids.Connection), time.Now()
-	add := func(tx db.Tx) error { return countAttempt(h.ctx, tx, h.s, conn, now, 100) }
+	add := func(tx db.Tx) error { return countAttempt(h.ctx, tx, h.s, conn, "INR", now, 100) }
 	if err := h.d.Tenant(h.ctx, h.s, func(tx db.Tx) error {
 		// What a replica of the previous version writes during a rolling upgrade counts too.
 		_, err := tx.Exec(h.ctx, `INSERT INTO routing_counters (tenant_id, environment, connection_id, day, count, amount) VALUES ($1,$2,$3,$4,2,50)`,
@@ -46,14 +46,18 @@ func TestRoutingCounterDoesNotSerialisePayments(t *testing.T) {
 	if passed == 0 {
 		t.Fatal("every payment waited for the open one")
 	}
+	// Another currency counts as attempts only.
+	if err := h.d.Tenant(h.ctx, h.s, func(tx db.Tx) error { return countAttempt(h.ctx, tx, h.s, conn, "JPY", now, 7) }); err != nil {
+		t.Fatal(err)
+	}
 	var got map[string]routing.Counter
 	if err := h.d.TenantRead(h.ctx, h.s, func(tx db.Tx) (err error) {
-		got, err = RoutingCounters(h.ctx, tx, h.s, now)
+		got, err = RoutingCounters(h.ctx, tx, h.s, now, "INR")
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if want := (routing.Counter{Count: int64(passed) + 3, Amount: int64(passed)*100 + 150}); got[conn] != want {
+	if want := (routing.Counter{Count: int64(passed) + 4, Amount: int64(passed)*100 + 150}); got[conn] != want {
 		t.Fatalf("counter %+v, want %+v", got[conn], want)
 	}
 }

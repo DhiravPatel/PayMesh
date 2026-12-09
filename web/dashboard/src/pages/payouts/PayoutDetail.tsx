@@ -33,7 +33,7 @@ export default function PayoutDetail() {
     successMessage: 'Saved.',
   });
   if (q.isPending) return <Loading label="Loading payout…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const s = q.data;
   const money = (amount?: number) => <Money amount={amount} currency={s.currency} />;
   const open = (c: Check) => {

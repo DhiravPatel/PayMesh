@@ -248,9 +248,22 @@ func (s *Store) Unlock(ctx context.Context, sc db.Scope, key string) error {
 
 // Purge deletes expired records (maintenance job).
 func Purge(ctx context.Context, d *db.DB) (int64, error) {
+	const batch = 5000
+	for total := int64(0); ; {
+		n, err := PurgeBatch(ctx, d, batch)
+		total += n
+		if err != nil || n < batch {
+			return total, err
+		}
+	}
+}
+
+// PurgeBatch deletes at most limit expired records.
+func PurgeBatch(ctx context.Context, d *db.DB, limit int) (int64, error) {
 	var n int64
 	err := d.System(ctx, func(tx db.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM idempotency_records WHERE expires_at < now()`)
+		tag, err := tx.Exec(ctx, `DELETE FROM idempotency_records WHERE expires_at < now() AND ctid = ANY(ARRAY(
+			SELECT ctid FROM idempotency_records WHERE expires_at < now() ORDER BY expires_at LIMIT $1))`, limit)
 		n = tag.RowsAffected()
 		return err
 	})

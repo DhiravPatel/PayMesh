@@ -138,19 +138,26 @@ func Invite(ctx context.Context, tx db.Tx, userID, tenantID, by string, ttl time
 	return inv.Token, nil
 }
 
-// choosesPassword reports whether a new invitation of tenantID may choose the password of an
-// existing account (locked by the caller): only of one that was never activated and that no
-// other tenant can still activate, i.e. with no membership elsewhere and no usable
-// password-choosing token of another tenant. Such an account was abandoned by the tenant
-// whose invitation created it.
+// abandoned is true for an account u that was never activated and that no tenant but the one given
+// can still activate: no usable password-choosing token of another tenant, and no membership
+// elsewhere except those of invitations that ended unused. %s is the tenant, %s maxInviteAttempts.
+const abandoned = `(u.status = 'invited' AND u.password_hash IS NULL
+	AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.tenant_id <> %[1]s
+		AND NOT EXISTS (SELECT 1 FROM user_invitations o WHERE o.user_id = u.id AND o.tenant_id = m.tenant_id AND o.used_at IS NULL))
+	AND NOT EXISTS (SELECT 1 FROM user_invitations o WHERE o.user_id = u.id AND o.tenant_id <> %[1]s AND o.sets_password
+		AND o.used_at IS NULL AND o.expires_at > now() AND o.failed_attempts < %[2]s))`
+
+// choosesPassword reports whether an invitation of tenantID may choose the password of an existing
+// account (locked by the caller): only of an abandoned one. The memberships that other tenants gave
+// it in vain end then; their invitations stay listed as expired.
 func choosesPassword(ctx context.Context, tx db.Tx, userID, tenantID string) (bool, error) {
 	var ok bool
-	err := tx.QueryRow(ctx, `SELECT u.status = 'invited' AND u.password_hash IS NULL
-		AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.tenant_id <> $2)
-		AND NOT EXISTS (SELECT 1 FROM user_invitations i WHERE i.user_id = u.id AND i.tenant_id <> $2 AND i.sets_password
-			AND i.used_at IS NULL AND i.expires_at > now() AND i.failed_attempts < $3)
-		FROM users u WHERE u.id = $1`, userID, tenantID, maxInviteAttempts).Scan(&ok)
-	return ok, err
+	err := tx.QueryRow(ctx, `SELECT `+fmt.Sprintf(abandoned, "$2", "$3")+` FROM users u WHERE u.id = $1`, userID, tenantID, maxInviteAttempts).Scan(&ok)
+	if err != nil || !ok {
+		return false, err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM memberships WHERE user_id = $1 AND tenant_id <> $2`, userID, tenantID)
+	return err == nil, err
 }
 
 type invitationSpec struct {
@@ -195,6 +202,10 @@ func (u *Users) AcceptInvitation(ctx context.Context, token, password, totp stri
 // a known account is wrapped in an *AuthFailure. Afterwards
 // the user's other unused invitations to the same tenant stop working.
 func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string, f Factor) error {
+	return again(func() error { return u.acceptInvitation(ctx, token, password, f) })
+}
+
+func (u *Users) acceptInvitation(ctx context.Context, token, password string, f Factor) error {
 	// Checked first and alike for both kinds of token, so it tells the holder nothing.
 	if l := len([]rune(password)); l < MinPasswordLength || l > MaxPasswordLength {
 		return ErrWeakPassword
@@ -202,13 +213,13 @@ func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string
 	th := hashToken(token)
 	// The policy (with its optional network lookup) runs outside the transaction, and only for a
 	// token that chooses the password: a current password is verified, not judged.
-	var email string
+	var account, email string
 	var choosing bool
 	err := u.DB.System(ctx, func(tx db.Tx) error {
-		return tx.QueryRow(ctx, `SELECT u.email, i.sets_password AND u.status = 'invited' AND u.password_hash IS NULL
+		return tx.QueryRow(ctx, `SELECT u.id, u.email, i.sets_password AND u.status = 'invited' AND u.password_hash IS NULL OR `+fmt.Sprintf(abandoned, "i.tenant_id", "$2")+`
 			FROM user_invitations i JOIN users u ON u.id = i.user_id
 			WHERE i.token_hash = $1 AND i.used_at IS NULL AND i.expires_at > now() AND i.failed_attempts < $2 AND i.role IS NOT NULL`,
-			th, maxInviteAttempts).Scan(&email, &choosing)
+			th, maxInviteAttempts).Scan(&account, &email, &choosing)
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -217,6 +228,17 @@ func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string
 		if err := u.CheckNewPassword(ctx, password, email); err != nil {
 			return err
 		}
+	}
+	// One Argon2id in every case, before the transaction.
+	var newHash string
+	var check passwordCheck
+	if choosing {
+		newHash, err = u.newHash(ctx, password)
+	} else {
+		check, err = u.checkPassword(ctx, "id = $1", account, password)
+	}
+	if err != nil {
+		return err
 	}
 	var refusal error
 	err = u.DB.System(ctx, func(tx db.Tx) error {
@@ -227,7 +249,6 @@ func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string
 			WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() AND failed_attempts < $2 AND role IS NOT NULL
 			FOR UPDATE`, th, maxInviteAttempts).Scan(&userID, &tenantID, &role, &limit, &setsPassword)
 		if errors.Is(err, pgx.ErrNoRows) {
-			u.dummyVerify(password)
 			return ErrInvitationInvalid
 		}
 		if err != nil {
@@ -262,13 +283,18 @@ func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string
 			refusal = fail
 			return nil // commit the counters
 		}
-		if setsPassword && status == "invited" && hash == nil {
-			h, err := u.HashPassword(password)
-			if err != nil {
+		if status == "invited" && hash == nil && !setsPassword {
+			// The invitation that could have chosen the password has ended unused since.
+			if setsPassword, err = choosesPassword(ctx, tx, userID, tenantID); err != nil {
 				return err
 			}
+		}
+		if setsPassword && status == "invited" && hash == nil {
+			if newHash == "" {
+				return errHashChanged
+			}
 			tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, password_pepper_id = $3, status = 'active', password_changed_at = now()
-				WHERE id = $1 AND status = 'invited' AND password_hash IS NULL`, userID, h, u.pepperID())
+				WHERE id = $1 AND status = 'invited' AND password_hash IS NULL`, userID, newHash, u.pepperID())
 			if err != nil {
 				return err
 			}
@@ -276,16 +302,17 @@ func (u *Users) AcceptInvitationWith(ctx context.Context, token, password string
 				return ErrInvitationInvalid
 			}
 		} else {
-			// Every refusal costs one Argon2id verification, like a real check.
 			if isLocked := locked != nil && locked.After(now); isLocked || status != "active" || hash == nil {
-				u.dummyVerify(password)
 				reason := FailBadCredentials
 				if isLocked {
 					reason = FailLocked
 				}
 				return refuse(ErrInvitationInvalid, reason, false)
 			}
-			ok, upgraded := u.verifyPassword(*hash, password)
+			ok, upgraded, err := check.result(hash)
+			if err != nil {
+				return err
+			}
 			if !ok {
 				return refuse(ErrInvitationInvalid, FailBadCredentials, true)
 			}

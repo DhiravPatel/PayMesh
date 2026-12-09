@@ -40,6 +40,7 @@ import (
 	"github.com/paymesh/paymesh/internal/healthsync"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/idempotency"
+	"github.com/paymesh/paymesh/internal/invoices"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/metrics"
 	"github.com/paymesh/paymesh/internal/notify"
@@ -159,6 +160,7 @@ type stack struct {
 	hooks    *webhooks.Service
 	checkout *checkout.Service
 	subs     *subscriptions.Service
+	invoices *invoices.Service
 	disputes *disputes.Service
 	files    *files.Service
 	recon    *recon.Service
@@ -266,6 +268,8 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.eng.Mail = s.mail
 	s.subs = subscriptions.New(d, s.eng, s.mail, log)
 	s.checkout.Charges, s.checkout.Subscriptions = s.subs, s.subs
+	s.invoices = invoices.New(d, s.eng, s.mail, log)
+	s.checkout.Invoices = s.invoices
 	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Log: log})
 	s.eng.Credentials = s.conns.CredentialsSeen
 	s.eng.Proved = s.conns.Proved
@@ -408,7 +412,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 		AuthenticateClientSecret: func(ctx context.Context, sessionID, secret string) (*auth.Principal, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},
-		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.subs, s.files, s.recon,
+		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.subs, s.invoices, s.files, s.recon,
 			s.analytic, s.exports, s.alerts, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
@@ -464,6 +468,7 @@ func (s *stack) worker() *jobs.Runner {
 	s.hooks.Register(r)
 	s.checkout.Register(r)
 	s.subs.Register(r)
+	s.invoices.Register(r)
 	s.disputes.Register(r)
 	s.recon.Register(r)
 	s.analytic.Register(r)

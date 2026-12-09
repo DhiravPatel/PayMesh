@@ -113,20 +113,26 @@ export function formatMoney(amount: MinorAmount | null | undefined, currency: st
 /**
  * Parses a user-entered major-unit decimal string into integer minor units using string
  * arithmetic. Returns null when invalid or when it has more decimals than the currency allows.
+ * Commas and spaces only count between groups of digits (1,234,567 or 12,34,567): "12,50" is
+ * refused, because it means 12.50 to the person who typed it.
  * parseMajorToMinor("2,500.5", "INR") → 250050
  */
 export function parseMajorToMinor(input: string, currency: string): number | null {
   const exp = currencyExponent(currency);
-  const s = input.trim().replace(/[,_\s]/g, '');
-  const m = /^(\d+)(?:\.(\d*))?$/.exec(s);
+  const m = /^(\d+|\d{1,3}(?:[,\s]\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.(\d*))?$/.exec(input.trim());
   if (!m) return null;
-  const whole = m[1] ?? '0';
+  const whole = m[1]!.replace(/\D/g, '');
   const frac = m[2] ?? '';
   if (frac.length > exp) return null;
   const digits = `${whole}${frac.padEnd(exp, '0')}`.replace(/^0+(?=\d)/, '');
   const v = BigInt(digits);
   if (v > BigInt(Number.MAX_SAFE_INTEGER)) return null;
   return Number(v);
+}
+
+/** What to type instead, with a decimal point where the currency has decimals. */
+export function amountHelp(currency: string): string {
+  return `Enter an amount in ${currency}, such as ${minorToDecimalString(1250, currency)}`;
 }
 
 /** Formats basis points as a percentage string without float division: 250 → "2.50%". */

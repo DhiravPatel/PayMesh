@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { audit, auth, exportsApi, license, users } from '../../api/endpoints';
 import { CustomerSettings } from './CustomerSettings';
+import { InvoicingSetting } from './InvoicingSetting';
 import { CustomerRetentionSetting } from './CustomerRetentionSetting';
 import { RequireMfaSetting } from './RequireMfaSetting';
 import { ReturnDomainsSetting } from './ReturnDomainsSetting';
@@ -19,56 +20,69 @@ import { EmptyState, ErrorState, Loading, Pagination, QueryState } from '../../c
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
 import { useToast } from '../../components/Toasts';
-import { dateInputToIso, formatCount, formatDate, formatDateTime, humanize } from '../../lib/format';
+import { formatCount, formatDate, formatDateTime, formatPeriod, humanize } from '../../lib/format';
 import { ROLES, useCan } from '../../lib/permissions';
-import { CURRENCIES, useTenant } from '../../lib/queries';
-import { formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
+import { CURRENCIES, useDays, useTenant } from '../../lib/queries';
+import { amountHelp, formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
 import { useSession } from '../../lib/session';
-import { useApiMutation } from '../../lib/useApiMutation';
+import { stableStringify, useApiMutation } from '../../lib/useApiMutation';
 import { describeError } from '../../api/errors';
 import { tenant as tenantApi } from '../../api/endpoints';
 
 const TABS = ['tenant', 'users', 'audit', 'exports', 'license', 'security'] as const;
 
+/** What turns `before` into `after`: only changed keys, null for removed ones. */
+export function settingsPatch(before: Record<string, unknown>, after: Record<string, unknown>): Record<string, unknown> {
+  const keys = Object.keys({ ...before, ...after }).filter((k) => stableStringify(before[k]) !== stableStringify(after[k]));
+  return Object.fromEntries(keys.map((k) => [k, after[k] ?? null]));
+}
+
 function TenantTab() {
   const q = useTenant();
   const canEdit = useCan('users:manage');
-  const [form, setForm] = useState<{ name: string; country: string; default_currency: string; timezone: string; settings: string } | null>(null);
+  // Only what was typed; the rest follows the server. Settings remember what they looked like before.
+  const [edit, setEdit] = useState<{ name?: string; default_currency?: string; timezone?: string; settings?: string; before?: Record<string, unknown> }>({});
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (q.data) setForm({ name: q.data.name, country: q.data.country, default_currency: q.data.default_currency, timezone: q.data.timezone, settings: JSON.stringify(q.data.settings ?? {}, null, 2) });
-  }, [q.data]);
   const save = useApiMutation({
     fn: (body: Partial<Tenant>, key) => tenantApi.update(body, key),
     invalidate: [['tenant']],
     successMessage: 'Settings saved.',
+    onSuccess: () => setEdit({}),
   });
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
-  if (!q.data || !form) return <Loading />;
+  if (q.isPending) return <Loading />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const t = q.data;
+  const form = { name: t.name, default_currency: t.default_currency, timezone: t.timezone, settings: JSON.stringify(t.settings ?? {}, null, 2), ...edit };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    let settings: Record<string, unknown>;
-    try {
-      settings = JSON.parse(form.settings || '{}') as Record<string, unknown>;
-      if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) throw new Error('not an object');
-    } catch {
-      setError('Settings must be a JSON object.');
-      return;
+    const body: Partial<Tenant> = {};
+    if (form.name.trim() !== t.name) body.name = form.name.trim();
+    if (form.default_currency !== t.default_currency) body.default_currency = form.default_currency;
+    if (form.timezone.trim() !== t.timezone) body.timezone = form.timezone.trim();
+    if (edit.settings !== undefined) {
+      try {
+        const after = JSON.parse(edit.settings || '{}') as Record<string, unknown>;
+        if (typeof after !== 'object' || after === null || Array.isArray(after)) throw new Error('not an object');
+        const patch = settingsPatch(edit.before ?? {}, after);
+        if (Object.keys(patch).length) body.settings = patch;
+      } catch {
+        setError('Settings must be a JSON object.');
+        return;
+      }
     }
     setError(null);
-    save.mutate({ name: form.name.trim(), country: form.country.trim().toUpperCase(), default_currency: form.default_currency, timezone: form.timezone.trim(), settings });
+    if (Object.keys(body).length) save.mutate(body);
+    else setEdit({});
   };
   return (
     <form className="form card" onSubmit={submit} aria-label="Account settings">
-      <DescriptionList items={[['Account ID', <Mono key="i">{t.id}</Mono>], ['API version', t.api_version], ['Status', <StatusBadge key="s" status={t.status} />], ['Created', formatDateTime(t.created_at)]]} />
+      <DescriptionList items={[['Account ID', <Mono key="i">{t.id}</Mono>], ['Country', t.country], ['API version', t.api_version], ['Status', <StatusBadge key="s" status={t.status} />], ['Created', formatDateTime(t.created_at)]]} />
       <fieldset disabled={!canEdit} className="fieldset fieldset--plain">
         <legend className="sr-only">Editable settings</legend>
         <div className="grid-2">
-          <TextField label="Account name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <TextField label="Country (ISO 3166)" maxLength={2} value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} required />
-          <SelectField label="Default currency" value={form.default_currency} onChange={(e) => setForm({ ...form, default_currency: e.target.value })} options={Array.from(new Set([form.default_currency, ...CURRENCIES]))} />
-          <TextField label="Time zone (IANA)" placeholder="Asia/Kolkata" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })} required />
+          <TextField label="Account name" value={form.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} required />
+          <SelectField label="Default currency" value={form.default_currency} onChange={(e) => setEdit({ ...edit, default_currency: e.target.value })} options={Array.from(new Set([form.default_currency, ...CURRENCIES]))} />
+          <TextField label="Time zone (IANA)" placeholder="Asia/Kolkata" value={form.timezone} onChange={(e) => setEdit({ ...edit, timezone: e.target.value })} required />
         </div>
         <TextAreaField
           label="Advanced settings (JSON)"
@@ -76,11 +90,11 @@ function TenantTab() {
           rows={10}
           className="mono-input"
           value={form.settings}
-          onChange={(e) => setForm({ ...form, settings: e.target.value })}
+          onChange={(e) => setEdit({ ...edit, settings: e.target.value, before: edit.before ?? t.settings ?? {} })}
           error={error}
         />
         <div className="form-actions">
-          <Button type="submit" variant="primary" loading={save.isPending}>
+          <Button type="submit" variant="primary" loading={save.isPending} disabled={Object.keys(edit).length === 0}>
             Save settings
           </Button>
         </div>
@@ -98,6 +112,7 @@ function AccountTab() {
       <ReturnDomainsSetting />
       <CustomerRetentionSetting />
       <CustomerSettings />
+      <InvoicingSetting />
     </>
   );
 }
@@ -105,6 +120,7 @@ function AccountTab() {
 function UsersTab() {
   const { user: me } = useSession();
   const canManage = useCan('users:manage');
+  const toast = useToast();
   const list = useCursorList<User>(['users', 'list'], (c) => users.list(c));
   const [inviting, setInviting] = useState(false);
   const [invite, setInvite] = useState({ email: '', role: 'developer' });
@@ -119,12 +135,14 @@ function UsersTab() {
   const create = useApiMutation({
     fn: (b: { email: string; role: string }, key) => users.invite(b, key),
     invalidate: [['users']],
+    silentError: true,
     successMessage: (u: User) => `Invitation created for ${u.email}.`,
     onSuccess: (u: User) => {
       setInviting(false);
       setInvite({ email: '', role: 'developer' });
       // Shown once, also when the server e-mails it (invite_emailed): the inviter can pass it on.
       if (u.invite_url) setInvited(u);
+      else if (!u.invite_emailed) toast.error(`The connection dropped before the invitation link arrived, and it cannot be shown again. Remove ${u.email} and invite them again.`);
     },
   });
   const change = useApiMutation({
@@ -136,6 +154,7 @@ function UsersTab() {
   const setLimit = useApiMutation({
     fn: (v: { id: string; limit: number }, key) => users.setRefundLimit(v.id, v.limit, key),
     invalidate: [['users']],
+    silentError: true,
     successMessage: 'Refund limit saved.',
     onSuccess: () => setLimitFor(null),
   });
@@ -149,7 +168,7 @@ function UsersTab() {
     if (!limitFor || !currency) return;
     const minor = parseMajorToMinor(limitInput, currency);
     if (minor === null) {
-      setLimitError(`Enter an amount in ${currency}, such as 500 or 500.00.`);
+      setLimitError(amountHelp(currency));
       return;
     }
     setLimitError(null);
@@ -222,7 +241,7 @@ function UsersTab() {
         />
         <Pagination page={list.page} hasPrev={list.hasPrev} hasNext={list.hasNext} onPrev={list.prev} onNext={list.next} isFetching={list.isFetching} />
       </QueryState>
-      <Dialog open={inviting} onClose={() => setInviting(false)} title="Invite user" size="sm" busy={create.isPending}>
+      <Dialog open={inviting} onClose={() => setInviting(false)} title="Invite user" size="sm" busy={create.isPending} error={create.error}>
         <form className="form" onSubmit={(e) => { e.preventDefault(); create.mutate({ email: invite.email.trim(), role: invite.role }); }}>
           <TextField label="Email" type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} required autoFocus />
           <SelectField label="Role" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })} options={ROLES.map((r) => ({ value: r, label: humanize(r) }))} />
@@ -267,7 +286,7 @@ function UsersTab() {
           </p>
         }
       />
-      <Dialog open={limitFor !== null} onClose={() => setLimitFor(null)} title="Refund limit per 24 hours" size="sm" busy={setLimit.isPending}>
+      <Dialog open={limitFor !== null} onClose={() => setLimitFor(null)} title="Refund limit per 24 hours" size="sm" busy={setLimit.isPending} error={setLimit.error}>
         <form className="form" onSubmit={submitLimit} noValidate>
           <p>
             The most <strong>{limitFor?.email}</strong> may refund in any 24 hours, all their refunds added up (failed and cancelled refunds do
@@ -307,8 +326,9 @@ function AuditTab() {
   const canView = useCan('audit:view');
   const [draft, setDraft] = useState({ actor: '', action: '', from: '', to: '' });
   const [applied, setApplied] = useState(draft);
+  const days = useDays();
   const [verify, setVerify] = useState<AuditVerifyResult | null>(null);
-  const filters = { actor: applied.actor || undefined, action: applied.action || undefined, from: dateInputToIso(applied.from), to: dateInputToIso(applied.to, true) };
+  const filters = { actor: applied.actor || undefined, action: applied.action || undefined, from: days.start(applied.from), to: days.end(applied.to) };
   const list = useCursorList<AuditEvent>(['audit', filters], (c) => audit.list({ ...filters, ...c }), { enabled: canView });
   const verifyM = useApiMutation({ fn: (_: void, key) => audit.verify(key), onSuccess: (r) => setVerify(r) });
   if (!canView) return <Callout tone="info">Only owners, admins and auditors can view the audit log.</Callout>;
@@ -317,8 +337,8 @@ function AuditTab() {
       <form className="filters__form filters__form--inline" onSubmit={(e) => { e.preventDefault(); setApplied(draft); }} aria-label="Audit filters">
         <TextField label="Actor" placeholder="user or key ID" value={draft.actor} onChange={(e) => setDraft({ ...draft, actor: e.target.value })} />
         <TextField label="Action" placeholder="e.g. routing_policy.activate" value={draft.action} onChange={(e) => setDraft({ ...draft, action: e.target.value })} />
-        <TextField label="From" type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />
-        <TextField label="To" type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
+        <TextField label="From" hint={days.hint} type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />
+        <TextField label="To" hint={days.hint} type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
         <Button type="submit" variant="primary">
           Apply
         </Button>
@@ -373,7 +393,11 @@ async function downloadExport(exp: DataExport): Promise<void> {
 function ExportsTab() {
   const canExport = useCan('exports');
   const toast = useToast();
-  const list = useCursorList<DataExport>(['exports'], (c) => exportsApi.list(c), { enabled: canExport });
+  const days = useDays();
+  const list = useCursorList<DataExport>(['exports'], (c) => exportsApi.list(c), {
+    enabled: canExport,
+    refetchInterval: (page) => (page?.data.some((x) => x.status === 'queued' || x.status === 'running') ? 3000 : false),
+  });
   const [form, setForm] = useState({ objects: ['payments', 'refunds'], from: '', to: '', format: 'csv' as 'csv' | 'jsonl' });
   const create = useApiMutation({
     fn: (b: { objects: string[]; from: string; to: string; format: 'csv' | 'jsonl' }, key) => exportsApi.create(b, key),
@@ -385,11 +409,11 @@ function ExportsTab() {
   return (
     <>
       <Section title="New export" id="exp-new">
-        <form className="form" onSubmit={(e) => { e.preventDefault(); if (valid) create.mutate({ objects: form.objects, from: dateInputToIso(form.from)!, to: dateInputToIso(form.to, true)!, format: form.format }); }}>
-          <CheckboxGroup legend="Objects" options={['payments', 'refunds', 'attempts', 'events']} value={form.objects} onChange={(objects) => setForm({ ...form, objects })} />
+        <form className="form" onSubmit={(e) => { e.preventDefault(); if (valid) create.mutate({ objects: form.objects, from: days.start(form.from)!, to: days.end(form.to)!, format: form.format }); }}>
+          <CheckboxGroup legend="Objects" options={['payments', 'refunds', 'attempts', 'events', { value: 'invoices', label: 'Invoices and credit notes' }]} hint={form.objects.includes('invoices') ? 'For GST returns. Buyer names and tax numbers are masked unless your role can see personal data.' : undefined} value={form.objects} onChange={(objects) => setForm({ ...form, objects })} />
           <div className="grid-3">
-            <TextField label="From" type="date" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} required />
-            <TextField label="To" type="date" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} required />
+            <TextField label="From" hint={days.hint} type="date" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} required />
+            <TextField label="To" hint={days.hint} type="date" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} required />
             <SelectField label="Format" value={form.format} onChange={(e) => setForm({ ...form, format: e.target.value as 'csv' | 'jsonl' })} options={[{ value: 'csv', label: 'CSV' }, { value: 'jsonl', label: 'JSON Lines' }]} />
           </div>
           <p className="muted small">Exports are audited.</p>
@@ -409,7 +433,7 @@ function ExportsTab() {
           columns={[
             { header: 'Export', cell: (x) => <Mono>{x.id}</Mono> },
             { header: 'Objects', cell: (x) => x.objects.join(', ') },
-            { header: 'Period', cell: (x) => `${formatDate(x.from)} – ${formatDate(x.to)}` },
+            { header: 'Period', cell: (x) => formatPeriod(x.from, x.to, days.tz) },
             { header: 'Format', cell: (x) => x.format.toUpperCase() },
             { header: 'Status', cell: (x) => <StatusBadge status={x.status} /> },
             { header: 'Rows', align: 'right', cell: (x) => formatCount(x.row_count) },

@@ -34,7 +34,8 @@ const (
 	// maxResetAttempts is how many wrong second factors one link takes before it stops working.
 	// They also count towards the account's lockout.
 	maxResetAttempts = 5
-	resetJobKind     = "auth.password_reset"
+	// ResetJobKind is the job that sends a reset link.
+	ResetJobKind = "auth.password_reset"
 )
 
 var (
@@ -55,7 +56,8 @@ type resetRequest struct {
 	UserAgent string `json:"user_agent"`
 }
 
-func resetPurpose(id string) string { return "password-reset-request:" + id }
+// ResetPurpose is what the sealed request of job id is bound to.
+func ResetPurpose(id string) string { return "password-reset-request:" + id }
 
 // RequestPasswordReset queues a reset link for the account of email, if there is one.
 func (u *Users) RequestPasswordReset(ctx context.Context, email string) error {
@@ -72,18 +74,18 @@ func (u *Users) RequestPasswordReset(ctx context.Context, email string) error {
 		return err
 	}
 	id := hex.EncodeToString(idb)
-	sealed, err := u.Mail.Sealer.SealGlobal(ctx, resetPurpose(id), raw)
+	sealed, err := u.Mail.Sealer.SealGlobal(ctx, ResetPurpose(id), raw)
 	if err != nil {
 		return fmt.Errorf("seal password reset request: %w", err)
 	}
 	return u.DB.System(ctx, func(tx db.Tx) error {
-		return jobs.Enqueue(ctx, tx, jobs.Spec{Kind: resetJobKind, MaxAttempts: 8,
+		return jobs.Enqueue(ctx, tx, jobs.Spec{Kind: ResetJobKind, MaxAttempts: 8,
 			Payload: resetJob{ID: id, Sealed: base64.StdEncoding.EncodeToString(sealed)}})
 	})
 }
 
 // Register adds the password reset job to the worker.
-func (u *Users) Register(r *jobs.Runner) { r.Handle(resetJobKind, time.Minute, u.handleReset) }
+func (u *Users) Register(r *jobs.Runner) { r.Handle(ResetJobKind, time.Minute, u.handleReset) }
 
 func (u *Users) handleReset(ctx context.Context, j *jobs.Job) error {
 	if !u.Mail.Enabled() {
@@ -97,7 +99,7 @@ func (u *Users) handleReset(ctx context.Context, j *jobs.Job) error {
 	if err != nil {
 		return &jobs.Permanent{Err: err}
 	}
-	raw, err := u.Mail.Sealer.OpenGlobal(ctx, resetPurpose(p.ID), blob)
+	raw, err := u.Mail.Sealer.OpenGlobal(ctx, ResetPurpose(p.ID), blob)
 	if err != nil {
 		return err
 	}
@@ -126,11 +128,13 @@ func (u *Users) handleReset(ctx context.Context, j *jobs.Job) error {
 		if err != nil {
 			return err
 		}
-		if _, err := audit.Write(ctx, tx, audit.Event{TenantID: tenantID, ActorType: audit.ActorSystem, Action: "user.password_reset_requested",
-			ObjectType: "user", ObjectID: userID, IP: req.IP}); err != nil {
+		if err := u.Mail.PasswordReset(ctx, tx, notify.PasswordReset{To: req.Email, Link: u.Mail.Link(ResetPath(token)), ExpiresAt: expires, IP: req.IP}); err != nil {
 			return err
 		}
-		return u.Mail.PasswordReset(ctx, tx, notify.PasswordReset{To: req.Email, Link: u.Mail.Link(ResetPath(token)), ExpiresAt: expires, IP: req.IP})
+		// Last: it holds the audit chain's lock, and sealing the mail can be a request to Vault.
+		_, err = audit.Write(ctx, tx, audit.Event{TenantID: tenantID, ActorType: audit.ActorSystem, Action: "user.password_reset_requested",
+			ObjectType: "user", ObjectID: userID, IP: req.IP})
+		return err
 	})
 }
 
@@ -140,10 +144,13 @@ func ResetPath(token string) string {
 	return "/dashboard/reset-password#token=" + url.QueryEscape(token)
 }
 
-// createReset stores a new reset token for userID; earlier unused ones stop working.
+// createReset stores a new reset token for userID. One made by an operator (by) ends earlier unused
+// ones. One that anybody can ask for does not: a stranger could keep cancelling the owner's links.
 func createReset(ctx context.Context, tx db.Tx, userID, ip, by string, now time.Time) (string, time.Time, error) {
-	if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1 AND used_at IS NULL`, userID); err != nil {
-		return "", time.Time{}, err
+	if by != "" {
+		if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1 AND used_at IS NULL`, userID); err != nil {
+			return "", time.Time{}, err
+		}
 	}
 	token, expires := newToken(), now.Add(PasswordResetTTL)
 	_, err := tx.Exec(ctx, `INSERT INTO password_resets (token_hash, user_id, expires_at, requested_ip, created_by, created_at)
@@ -194,7 +201,7 @@ func (u *Users) ResetPassword(ctx context.Context, token, password string, f Fac
 	if err := u.CheckNewPassword(ctx, password, email); err != nil {
 		return nil, err
 	}
-	newHash, err := u.HashPassword(password)
+	newHash, err := u.newHash(ctx, password)
 	if err != nil {
 		return nil, err
 	}

@@ -3,7 +3,6 @@ package cashfree
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -113,23 +112,32 @@ var reconKinds = map[string]sdk.TxnKind{
 }
 
 // reconCall posts one page request. An empty cursor, the same cursor again or a page without
-// items is the end: the docs do not say how the last page looks.
-func reconCall[T any](ctx context.Context, a *Adapter, conn sdk.Connection, op, path string, f reconFilters, cursor string) ([]T, string, error) {
+// items is the end: the docs do not say how the last page looks. Items that cannot be read are
+// counted and left out, so that one of them does not stop a whole report.
+func reconCall[T any](ctx context.Context, a *Adapter, conn sdk.Connection, op, path string, f reconFilters, cursor string) (items []T, next string, unreadable int, err error) {
 	q := reconQuery{Pagination: reconPagination{Limit: reconPageSize}, Filters: f}
 	if cursor != "" {
 		q.Pagination.Cursor = &cursor
 	}
 	var out struct {
-		Cursor string `json:"cursor"`
-		Data   []T    `json:"data"`
+		Cursor string            `json:"cursor"`
+		Data   []json.RawMessage `json:"data"`
 	}
 	if err := a.callMax(ctx, conn, op, "POST", path, q, map[string]string{"x-api-version": reconAPIVersion}, &out, reconMaxBody); err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	if out.Cursor == cursor || len(out.Data) == 0 {
 		out.Cursor = ""
 	}
-	return out.Data, out.Cursor, nil
+	for _, raw := range out.Data {
+		var item T
+		if json.Unmarshal(raw, &item) != nil {
+			unreadable++
+			continue
+		}
+		items = append(items, item)
+	}
+	return items, out.Cursor, unreadable, nil
 }
 
 func reconRange(from, to time.Time) reconFilters {
@@ -139,18 +147,19 @@ func reconRange(from, to time.Time) reconFilters {
 // ListSettlements implements sdk.SettlementReporter over POST /settlements. amount_settled is
 // what the bank gets; settlement_charge and settlement_tax are the price of an instant payout.
 func (a *Adapter) ListSettlements(ctx context.Context, conn sdk.Connection, q sdk.SettlementQuery) (sdk.SettlementPage, error) {
-	items, next, err := reconCall[cfSettlement](ctx, a, conn, "list_settlements", "/settlements", reconRange(q.From, q.To), q.Cursor)
+	items, next, unreadable, err := reconCall[cfSettlement](ctx, a, conn, "list_settlements", "/settlements", reconRange(q.From, q.To), q.Cursor)
 	if err != nil {
 		return sdk.SettlementPage{}, err
 	}
-	page := sdk.SettlementPage{NextCursor: next}
+	page := sdk.SettlementPage{NextCursor: next, Unreadable: unreadable}
 	for _, s := range items {
 		if s.ID == "" {
 			continue
 		}
 		net, fee, tax, err := amounts("INR", s.AmountSettled, s.SettlementCharge, s.SettlementTax)
 		if err != nil {
-			return sdk.SettlementPage{}, sdk.ProtocolError(200, fmt.Errorf("cashfree list_settlements: %w", err))
+			page.Unreadable++
+			continue
 		}
 		at := parseTime(s.ProcessedOn)
 		if at.IsZero() {
@@ -168,15 +177,16 @@ func (a *Adapter) ListSettlementItems(ctx context.Context, conn sdk.Connection, 
 	if err != nil {
 		return sdk.SettlementItemPage{}, badRequest("settlement id must be a number")
 	}
-	items, next, err := reconCall[reconEvent](ctx, a, conn, "list_settlements", "/settlement/recon", reconFilters{SettlementIDs: []int64{id}}, cursor)
+	items, next, unreadable, err := reconCall[reconEvent](ctx, a, conn, "list_settlements", "/settlement/recon", reconFilters{SettlementIDs: []int64{id}}, cursor)
 	if err != nil {
 		return sdk.SettlementItemPage{}, err
 	}
-	page := sdk.SettlementItemPage{NextCursor: next}
+	page := sdk.SettlementItemPage{NextCursor: next, Unreadable: unreadable}
 	for _, e := range items {
 		rec, err := e.record()
 		if err != nil {
-			return sdk.SettlementItemPage{}, sdk.ProtocolError(200, fmt.Errorf("cashfree list_settlements: %w", err))
+			page.Unreadable++
+			continue
 		}
 		rec.SettlementID = settlementID
 		page.Items = append(page.Items, rec)
@@ -187,18 +197,19 @@ func (a *Adapter) ListSettlementItems(ctx context.Context, conn sdk.Connection, 
 // ListTransactions implements sdk.TransactionLister over POST /recon. Payments that did not
 // succeed are left out: they are single tries, and the customer can still pay the order.
 func (a *Adapter) ListTransactions(ctx context.Context, conn sdk.Connection, q sdk.TxnQuery) (sdk.TxnPage, error) {
-	items, next, err := reconCall[reconEvent](ctx, a, conn, "list_transactions", "/recon", reconRange(q.From, q.To), q.Cursor)
+	items, next, unreadable, err := reconCall[reconEvent](ctx, a, conn, "list_transactions", "/recon", reconRange(q.From, q.To), q.Cursor)
 	if err != nil {
 		return sdk.TxnPage{}, err
 	}
-	page := sdk.TxnPage{NextCursor: next}
+	page := sdk.TxnPage{NextCursor: next, Unreadable: unreadable}
 	for _, e := range items {
 		if e.Event.Type == "PAYMENT" && e.Event.Status != "SUCCESS" {
 			continue
 		}
 		rec, err := e.record()
 		if err != nil {
-			return sdk.TxnPage{}, sdk.ProtocolError(200, fmt.Errorf("cashfree list_transactions: %w", err))
+			page.Unreadable++
+			continue
 		}
 		page.Items = append(page.Items, rec)
 	}

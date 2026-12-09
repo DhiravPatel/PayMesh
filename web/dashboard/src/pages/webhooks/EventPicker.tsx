@@ -10,7 +10,14 @@ export const EVENT_CATALOGUE: Record<string, string[]> = {
     'payment.capture_failed', 'payment.duplicate_detected',
   ],
   refund: ['refund.created', 'refund.processing', 'refund.succeeded', 'refund.failed', 'refund.reversed'],
+  invoice: ['invoice.issued'],
+  credit_note: ['credit_note.issued'],
   mandate: ['mandate.requires_action', 'mandate.active', 'mandate.paused', 'mandate.revoked', 'mandate.expired', 'mandate.failed'],
+  subscription: [
+    'subscription.created', 'subscription.active', 'subscription.past_due', 'subscription.unpaid', 'subscription.paused',
+    'subscription.cancelled', 'subscription.completed', 'subscription.updated',
+  ],
+  subscription_charge: ['subscription_charge.paid', 'subscription_charge.failed', 'subscription_charge.duplicate_payment'],
   dispute: ['dispute.created', 'dispute.updated', 'dispute.closed', 'dispute.evidence_due_soon'],
   checkout_session: ['checkout_session.completed', 'checkout_session.expired'],
   connection: ['connection.health_changed', 'connection.credentials_invalid'],
@@ -35,7 +42,7 @@ export function EventPicker({ value, onChange }: { value: string[]; onChange: (v
   const toggle = (pattern: string, on: boolean) => {
     let next = value.filter((v) => v !== pattern);
     if (on) {
-      if (pattern === '*') next = ['*'];
+      if (pattern === '*') next = [];
       else if (pattern.endsWith('.*')) next = next.filter((v) => !matchesPattern(pattern, v));
       next = [...next, pattern];
     }
@@ -81,7 +88,15 @@ export function EventPicker({ value, onChange }: { value: string[]; onChange: (v
       })}
       {customPatterns.length > 0 && (
         <p className="small">
-          Other patterns: {customPatterns.map((p) => <code key={p}>{p} </code>)}
+          Other patterns:{' '}
+          {customPatterns.map((p) => (
+            <span key={p}>
+              <code>{p}</code>{' '}
+              <Button size="sm" variant="ghost" onClick={() => toggle(p, false)} aria-label={`Remove ${p}`}>
+                Remove
+              </Button>
+            </span>
+          ))}
         </p>
       )}
       <div className="filters__form--inline">

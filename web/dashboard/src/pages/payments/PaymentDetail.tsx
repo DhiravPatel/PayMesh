@@ -11,6 +11,7 @@ import { Tabs } from '../../components/Tabs';
 import { formatDateTime, formatTimeMs, humanize } from '../../lib/format';
 import { useConnections } from '../../lib/queries';
 import { DecisionView } from '../routing/DecisionView';
+import { PaymentInvoice } from '../invoices/PaymentInvoice';
 import { PaymentActions } from './PaymentActions';
 import { AttemptTimeline, explainFailoverReason } from './Timeline';
 
@@ -53,7 +54,7 @@ export default function PaymentDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading payment…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} title="Could not load payment" />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} title="Could not load payment" />;
   const p = q.data;
   const attempts = [...(p.attempts ?? [])].sort((a, b) => a.sequence - b.sequence);
   const eventEntries: TimelineEntry[] = (timeline.data?.entries ?? []).filter(
@@ -128,6 +129,8 @@ export default function PaymentDetail() {
         />
         {Object.keys(p.metadata ?? {}).length > 0 && <JsonViewer value={p.metadata} label="Metadata" collapsed />}
       </Section>
+
+      {p.status === 'succeeded' && p.amount_captured > 0 && <PaymentInvoice payment={p} />}
 
       <Tabs
         label="Payment details"

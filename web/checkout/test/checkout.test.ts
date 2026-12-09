@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mountCheckout, orderMethods, buildPaymentMethod } from "../src/checkout";
-import { sessionIdFromSecret } from "../src/util";
+import { readFileSync } from "node:fs";
+import { nav } from "../src/nav";
+import { currencyDecimals, formatAmount, sessionIdFromSecret } from "../src/util";
 import type { PublicSession } from "../src/types";
 
 const SECRET = "cs_01JDA6S4W5Y7Q8Z9X0V1B2N3M4_secret_abcDEF123";
@@ -107,6 +109,97 @@ describe("helpers", () => {
     expect(buildPaymentMethod("upi", { flow: "collect", vpa: "a@b" })).toEqual({ type: "upi", upi: { flow: "collect", vpa: "a@b" } });
     expect(buildPaymentMethod("netbanking", { bank: "HDFC" })).toEqual({ type: "netbanking", netbanking: { bank_code: "HDFC" } });
     expect(buildPaymentMethod("card", {})).toEqual({ type: "card", card: { provider_hosted: true } });
+  });
+});
+
+describe("amounts", () => {
+  it("has the decimals of the server's currency table, whatever the browser thinks", () => {
+    const go = readFileSync("../../adapters/sdk/money.go", "utf8");
+    const table = Array.from(go.matchAll(/"([A-Z]{3})": (\d)/g), (m) => [m[1], Number(m[2])] as const);
+    expect(table.length).toBeGreaterThan(140);
+    for (const [cur, digits] of table) expect([cur, currencyDecimals(cur)]).toEqual([cur, digits]);
+    expect(formatAmount(150000, "RSD", "en-IN")).toMatch(/1,500\.00/);
+    expect(formatAmount(1500, "JPY", "en-IN")).toMatch(/1,500$/);
+  });
+});
+
+describe("ways on for the customer", () => {
+  const button = (c: HTMLElement, text: string) => Array.from(c.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === text);
+  const redirect = session({ payment: payment("requires_customer_action", { next_action: { type: "redirect", redirect: { url: "https://bank.example/1", method: "GET" } } }) });
+  const start = (script: Record<string, Reply[]>, onError?: () => void) => {
+    const c = container();
+    const f = scriptedFetch(script);
+    mountCheckout({ clientSecret: SECRET, container: c, baseUrl: "https://pm.example", fetch: f.fn, onError });
+    return { c, calls: f.calls };
+  };
+  beforeEach(() => sessionStorage.clear());
+  afterEach(() => vi.restoreAllMocks());
+
+  it("opens the provider's form again after the customer closed it", async () => {
+    const opened: Array<{ modal: { ondismiss(): void } }> = [];
+    (window as unknown as Record<string, unknown>).Razorpay = function (o: (typeof opened)[0]) {
+      opened.push(o);
+      return { open: () => undefined };
+    };
+    const { c } = start({ "GET /public": [{ status: 200, body: session({ payment: payment("requires_customer_action", { next_action: { type: "sdk_handoff", sdk_handoff: { provider: "razorpay", client_payload: {} } } }) }) }] });
+    await flush();
+    document.head.querySelector<HTMLScriptElement>("script[src*=razorpay]")!.onload!(new Event("load"));
+    await flush();
+    expect(button(c, "Open the payment form again")).toBeUndefined();
+    opened[0].modal.ondismiss();
+    await flush();
+    expect(c.textContent).toContain("The payment is not finished yet.");
+    button(c, "Open the payment form again")!.click();
+    await flush();
+    expect(opened).toHaveLength(2);
+    opened[1].modal.ondismiss();
+    button(c, "Try another method")!.click();
+    await vi.advanceTimersByTimeAsync(10_000); // polls of the open payment do not take the choice away
+    expect(c.querySelector("form.pm-methods")).not.toBeNull();
+  });
+
+  it("leaves for the bank once, not again after Back, but again after Pay", async () => {
+    const assign = vi.spyOn(nav, "assign").mockImplementation(() => undefined);
+    start({ "GET /public": [{ status: 200, body: redirect }] });
+    await flush();
+    expect(assign).toHaveBeenCalledTimes(1);
+    const { c } = start({ "GET /public": [{ status: 200, body: redirect }], "POST /pay": [{ status: 200, body: redirect }] });
+    await flush();
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(c.querySelector("a")!.textContent).toBe("Continue");
+    button(c, "Try another method")!.click();
+    submitMethods(c);
+    await flush();
+    expect(assign).toHaveBeenCalledTimes(2);
+  });
+
+  it("says so when no method is available", async () => {
+    const onError = vi.fn();
+    const { c } = start({ "GET /public": [{ status: 200, body: session({ eligible_methods: [] }) }] }, onError);
+    await flush();
+    expect(c.querySelector("[role=alert]")!.textContent).toContain("No payment method is available");
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: "no_eligible_methods" }));
+  });
+
+  it("shows the real state when Pay is refused", async () => {
+    const refused = (code: string): Reply => ({ status: 409, body: { error: { code, message: "no" } } });
+    const paid = start({ "GET /public": [{ status: 200, body: session() }, { status: 200, body: session({ status: "complete", payment: payment("succeeded") }) }], "POST /pay": [refused("checkout_session_closed")] });
+    await flush();
+    submitMethods(paid.c);
+    await flush();
+    expect(paid.c.textContent).toContain("Payment successful.");
+    const closed = start({ "GET /public": [{ status: 200, body: session() }], "POST /pay": [refused("checkout_session_closed")] });
+    await flush();
+    submitMethods(closed.c);
+    await flush();
+    expect(closed.c.textContent).toContain("This checkout session is closed.");
+    vi.spyOn(nav, "assign").mockImplementation(() => undefined);
+    const open = start({ "GET /public": [{ status: 200, body: redirect }], "POST /pay": [refused("state_transition_invalid")] });
+    await flush();
+    button(open.c, "Try another method")!.click();
+    submitMethods(open.c);
+    await flush();
+    expect(open.c.textContent).toContain("This payment is still open.");
   });
 });
 

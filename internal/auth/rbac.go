@@ -58,23 +58,35 @@ var AllScopes = []string{
 	ScopePaymentLinksWrite, ScopeCheckoutWrite, ScopeRequestLogsRead,
 }
 
-// ValidScope accepts exact scopes and "<resource>:*" wildcards.
-func ValidScope(s string) bool {
-	if slices.Contains(AllScopes, s) {
-		return true
+// namedScopes reach other tenants or lift a safety rule: no wildcard grants them.
+var namedScopes = []string{ScopePlatformActAs, ScopeTenantDangerous}
+
+// ExpandScope returns the scopes that a granted scope stands for: itself, or those of its resource
+// for "<resource>:*".
+func ExpandScope(s string) []string {
+	res, ok := strings.CutSuffix(s, ":*")
+	if !ok {
+		return []string{s}
 	}
-	if res, ok := strings.CutSuffix(s, ":*"); ok {
-		for _, a := range AllScopes {
-			if strings.HasPrefix(a, res+":") {
-				return true
-			}
+	var out []string
+	for _, a := range AllScopes {
+		if strings.HasPrefix(a, res+":") && !slices.Contains(namedScopes, a) {
+			out = append(out, a)
 		}
 	}
-	return false
+	return out
+}
+
+// ValidScope accepts exact scopes and "<resource>:*" wildcards.
+func ValidScope(s string) bool {
+	return slices.Contains(AllScopes, s) || strings.HasSuffix(s, ":*") && len(ExpandScope(s)) > 0
 }
 
 // scopeGranted reports whether a scope list grants want ("customers:*" grants customers:read).
 func scopeGranted(granted []string, want string) bool {
+	if slices.Contains(namedScopes, want) {
+		return slices.Contains(granted, want)
+	}
 	res, _, _ := strings.Cut(want, ":")
 	for _, g := range granted {
 		if g == want || g == res+":*" || g == "*" {

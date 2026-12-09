@@ -181,12 +181,13 @@ func persistOverride(ctx context.Context, tx db.Tx, sc db.Scope, connID string, 
 	if state == "" {
 		state = routing.HealthClosed
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO connection_health (connection_id, tenant_id, environment, method, breaker_state, override, window_stats, updated_at)
-		VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),'{}'::jsonb, now())
+	_, err := tx.Exec(ctx, `INSERT INTO connection_health (connection_id, tenant_id, environment, method, breaker_state, override, opened_at, window_stats, updated_at)
+		VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),CASE WHEN $6 = 'forced_open' THEN now() END,'{}'::jsonb, now())
 		ON CONFLICT (connection_id, method) DO UPDATE SET override = NULLIF($6,''),
 			breaker_state = CASE WHEN $6 <> '' THEN $5
 				WHEN connection_health.breaker_state IN ('forced_open','forced_closed') THEN 'closed'
 				ELSE connection_health.breaker_state END,
+			opened_at = coalesce(EXCLUDED.opened_at, connection_health.opened_at),
 			updated_at = now()`,
 		connID, sc.TenantID, sc.Environment, string(m), state, override)
 	return err

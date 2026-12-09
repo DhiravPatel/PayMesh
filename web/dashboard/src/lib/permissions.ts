@@ -7,6 +7,9 @@ import { useSession } from './session';
  */
 export type Permission =
   | 'payments:view'
+  | 'payments:manage'
+  | 'customers:manage'
+  | 'customers:read_pii'
   | 'refunds:create'
   | 'payment_links:manage'
   | 'mandates:manage'
@@ -25,6 +28,10 @@ type Grant = true | 'test_only' | 'limited';
 
 const MATRIX: Record<Permission, Partial<Record<string, Grant>>> = {
   'payments:view': { owner: true, admin: true, developer: true, finance: true, support: true, read_only: true, auditor: true },
+  'payments:manage': { owner: true, admin: true, developer: 'test_only', finance: true },
+  'customers:manage': { owner: true, admin: true, developer: 'test_only' },
+  // Unmasked personal data of customers and invoice buyers (expand[]=customer_pii).
+  'customers:read_pii': { owner: true, admin: true, finance: true, support: true },
   'refunds:create': { owner: true, admin: true, developer: 'test_only', finance: true, support: 'limited' },
   'payment_links:manage': { owner: true, admin: true, developer: 'test_only', finance: true },
   'mandates:manage': { owner: true, admin: true, developer: 'test_only', finance: true },

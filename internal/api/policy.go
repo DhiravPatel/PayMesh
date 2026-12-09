@@ -132,11 +132,13 @@ var publicLimits = map[string][]PublicLimit{
 	"GET /pay/{token}":           {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
 	// One visit takes up to three requests: the secret moves from the link to a cookie first
 	// (internal/checkout/access.go).
-	"GET /checkout/{cs_id}":                 {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
-	"GET /checkout/pay/{payment_id}":        {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
-	"GET /checkout/pay/{payment_id}/status": {{By: "ip", Limit: RateLimit{Rate: 10, Burst: 100}}},
-	"GET /checkout/receipt/{payment_id}":    {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
-	"GET /checkout/subscription/{sub_id}":   {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/{cs_id}":                       {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/pay/{payment_id}":              {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/pay/{payment_id}/status":       {{By: "ip", Limit: RateLimit{Rate: 10, Burst: 100}}},
+	"GET /checkout/receipt/{payment_id}":          {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"GET /checkout/invoice/{invoice_id}":          {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"POST /checkout/invoice/{invoice_id}/details": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "invoice_id", Limit: RateLimit{Rate: 6.0 / 3600, Burst: 6}}},
+	"GET /checkout/subscription/{sub_id}":         {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
 	// Every change sends an event and can send an e-mail.
 	"POST /checkout/subscription/{sub_id}/{action}":    {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "sub_id", Limit: RateLimit{Rate: 6.0 / 3600, Burst: 6}}},
 	"GET /checkout/mandate/{mandate_id}":               {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},

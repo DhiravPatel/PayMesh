@@ -31,7 +31,7 @@
 A migration that builds an index blocks writes to that table until it finishes: well under a second
 on small tables, possibly minutes with tens of millions of payments. Migration 0021 builds indexes
 on `webhook_deliveries`, `payment_attempts` and `routing_decisions` (about 15 seconds with a million
-payments), migration 0026 on `payment_attempts`, migration 0029 on `checkout_sessions`, migration 0018 on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens`
+payments), migration 0026 on `payment_attempts`, migration 0029 on `checkout_sessions`, migration 0033 on `audit_events`, migration 0018 on `payments`, `customers`, `checkout_sessions`, `payment_method_tokens`
 and `reconciliation_items`. On a large installation, either upgrade in a quiet period or build them
 beforehand, as the table owner, with `psql` (not inside a transaction). Payments continue meanwhile:
 
@@ -59,6 +59,9 @@ CREATE INDEX CONCURRENTLY payment_attempts_captured ON payment_attempts (connect
 -- Migration 0029.
 ALTER TABLE checkout_sessions ADD COLUMN IF NOT EXISTS subscription_charge_id text;
 CREATE INDEX CONCURRENTLY checkout_sessions_subscription_charge ON checkout_sessions (subscription_charge_id) WHERE subscription_charge_id IS NOT NULL;
+
+-- Migration 0033
+CREATE INDEX CONCURRENTLY audit_events_tenant_seq ON audit_events (tenant_id, seq DESC);
 
 -- Migration 0018 again: payments is partitioned, so build each partition's index first.
 SELECT format('CREATE INDEX CONCURRENTLY %I ON %s (tenant_id, environment, token_id) WHERE token_id IS NOT NULL',
@@ -253,9 +256,48 @@ No migration.
   can roll secret keys.
 - `GET /v1/events/stream` ends after 10 minutes. Connect again with `Last-Event-ID`, as after any interruption.
 
+## Changes with migration 0032
+
+- **API keys:** the scope `platform:act_as` must be named. A key with `platform:*` can no longer act for sub-tenants:
+  create a new one as owner. You can only roll a key that you could also create. A key with limits can still roll
+  itself, but cannot invite or change users.
+- **Password reset links** stay valid for 30 minutes even when another one is asked for. A password change ends them all.
+- **A lost authenticator app** can be replaced under Settings, Security, after signing in with a recovery code.
+- **Sign-in** answers 503 with `Retry-After` while too many passwords are being checked at once.
+- **E-mails** are kept and retried for about a day when the mail server refuses your login or has no STARTTLS.
+- **Removed users** who had been disabled can be invited again.
+- **Amounts typed in the dashboard with a decimal comma** were read too high before ("12,50" as 1,250.00). Check plans,
+  payment links, mandate limits and refund limits made that way. They are refused now.
+- **Embedded checkout** (`checkout.js`) showed amounts in RSD, ALL, IQD and similar currencies 100 or 1000 times too
+  high. The charge was right. If you pin its `integrity` hash, use the new one from `dist/checkout.js.sri`.
+- **Date filters and exports** in the dashboard use your account's time zone.
+- **New alerts:** `refunded_twice` and `money_held`. Reconciliation runs show how many provider records could not be read.
+
+## Changes with migration 0033
+
+- **Rolling upgrades:** replicas stay ready while the database is ahead of them. This works from the upgrade after
+  this one: replicas of earlier versions still turn unready when the migrations have run.
+- **Migrations have no time limit any more.** One that finds a table in use gives way after 5 seconds and tries again,
+  10 times.
+- **Large audit logs:** the migration builds an index on `audit_events`, which blocks every audited change while it
+  runs. Build it [beforehand](#migrations-that-build-indexes).
+- **`daily_amount` caps** count each currency separately. What was counted before the upgrade still counts for every
+  currency until the UTC day ends. Until all replicas are upgraded, old ones do not see the payments of new ones, so a
+  cap can be exceeded.
+- **Risk rules:** `fail_mode` is no longer returned when the rules do not set it; `effective_fail_mode` is. Check it if
+  you use the `risk_fail_mode` setting: saving the rules in the dashboard used to store `open`.
+- **Rules that cannot work** (`all` next to `any`, an e-mail looked up in an IP list) are refused when you save. Stored
+  ones keep working as before, except that a wrong list no longer switches off the other rules.
+- **Audit check:** rows written from a link-local address (`fe80::`) were reported as modified. Run
+  `paymesh audit verify` on the server that wrote them: it needs the name of its network interface.
+
+## Changes with migration 0034
+
+- **[Invoices](invoices.md):** nothing changes until you set up `invoicing`. Customers gain `tax_id` and `address`.
+
 ## After the upgrade
 
-- `/health/ready` returns 200 on every replica (it checks the migration version).
+- `/health/ready` returns 200 on every replica (it checks that the migrations have run).
 - `paymesh migrate status` shows the expected version.
 - Error rate, `paymesh_attempts_unknown` and outbox lag are normal.
 - Create a sandbox payment in the test environment, or let your synthetic check run.

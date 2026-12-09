@@ -729,7 +729,8 @@ func (e *Engine) applyRefund(ctx context.Context, tx db.Tx, p *Payment, r *Refun
 		return saveRefund(ctx, tx, r)
 	}
 	ev, delta, err := sm.RefundTransition(r.Status, obs.State, r.Amount)
-	if found := e.refundFound(p, r, obs); found != nil {
+	found := e.refundFound(p, r, obs)
+	if found != nil {
 		ev, delta, err = found.event, found.delta, nil
 	}
 	if err != nil {
@@ -769,7 +770,31 @@ func (e *Engine) applyRefund(ctx context.Context, tx db.Tx, p *Payment, r *Refun
 			return err
 		}
 	}
-	return e.emitRefund(ctx, tx, r, ev)
+	if err := e.emitRefund(ctx, tx, r, ev); err != nil {
+		return err
+	}
+	if r.Status == sdk.RefundSucceeded && !att.DuplicateCapture && r.DuplicatePaymentID == "" {
+		if err := e.queueInvoice(ctx, tx, p, r.ID); err != nil {
+			return err
+		}
+	}
+	if found == nil {
+		return nil
+	}
+	twice, err := madeAgain(ctx, tx, r)
+	if err != nil || !twice {
+		return err
+	}
+	return e.incident(ctx, tx, p, actionRefundedTwice, "refund", r.ID)
+}
+
+// madeAgain reports whether the merchant repeated a refund that had been given up: one of the same
+// amount was made after it.
+func madeAgain(ctx context.Context, tx db.Tx, r *Refund) (bool, error) {
+	var again bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM refunds WHERE tenant_id = $1 AND environment = $2 AND payment_id = $3 AND id <> $4
+		AND amount = $5 AND created_at > $6 AND status NOT IN ('failed','cancelled'))`, r.TenantID, r.Environment, r.PaymentID, r.ID, r.Amount, r.CreatedAt).Scan(&again)
+	return again, err
 }
 
 type foundRefund struct {
@@ -793,7 +818,6 @@ func (e *Engine) refundFound(p *Payment, r *Refund, obs sdk.RefundObservation) *
 		return nil
 	}
 	if p.AmountRefunded+p.AmountRefundPending+r.Amount > p.AmountCaptured {
-		e.Log.Error("the customer was refunded twice: a refund given up as lost went through, and it was made again", "payment_id", p.ID, "refund_id", r.ID)
 		f.delta = sm.RefundAmountDelta{}
 	}
 	r.FailureCode, r.FailureMessage, r.CompletedAt = "", "", nil

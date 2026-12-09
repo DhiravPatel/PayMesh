@@ -43,7 +43,8 @@ func (s *Server) checks() map[string]func(context.Context) error {
 			if st.err != nil {
 				return st.err
 			}
-			if st.current != st.expected {
+			// A newer schema is fine: during a rolling upgrade this replica serves until its turn.
+			if st.current < st.expected {
 				return apierr.New("service_unavailable", "database schema is at %s, this build expects %s", st.current, st.expected)
 			}
 			return nil
@@ -111,11 +112,11 @@ type migCache struct {
 }
 
 // migrationState compares the newest applied migration with the newest embedded one. A
-// matching result is cached for 30 s (schemas do not go backwards); mismatches are re-checked
+// good result is cached for 30 s (schemas do not go backwards); a database behind is re-checked
 // on every call so readiness recovers as soon as migrations ran.
 func (s *Server) migrationState(ctx context.Context) migrationState {
 	s.mig.Lock()
-	if st := s.mig.st; st.err == nil && st.current != "" && st.current == st.expected && s.cfg.Now().Sub(st.at) < 30*time.Second {
+	if st := s.mig.st; st.err == nil && st.current != "" && st.current >= st.expected && s.cfg.Now().Sub(st.at) < 30*time.Second {
 		s.mig.Unlock()
 		return st
 	}

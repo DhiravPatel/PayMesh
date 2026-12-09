@@ -17,6 +17,7 @@ const OBJECT_ROUTES: Record<string, string> = {
   refund: '/refunds/',
   dispute: '/disputes/',
   mandate: '/mandates/',
+  subscription: '/subscriptions/',
   customer: '/customers/',
   provider_connection: '/providers/',
   reconciliation_run: '/reconciliation/',
@@ -38,7 +39,7 @@ export default function EventDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading event…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const e = q.data;
   const obj = e.data?.object ?? {};
   const objType = typeof obj.object === 'string' ? obj.object : '';
@@ -67,7 +68,7 @@ export default function EventDetail() {
               label="Endpoint"
               value={endpointId}
               onChange={(ev) => setEndpointId(ev.target.value)}
-              placeholder={subscribed.length ? 'Choose an endpoint' : 'No endpoint subscribes to this event'}
+              placeholder={endpoints.isPending ? 'Loading…' : !endpoints.data ? 'Endpoints could not be loaded' : subscribed.length ? 'Choose an endpoint' : 'No endpoint subscribes to this event'}
               options={subscribed.map((w) => ({ value: w.id, label: w.url }))}
             />
             <Button disabled={!endpointId} onClick={() => setConfirm(true)}>

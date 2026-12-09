@@ -179,6 +179,13 @@ export function ReauthForm({
   );
 }
 
-function reauthWith(client: ApiClient, body: ReauthRequest): Promise<ReauthResponse> {
-  return client.post<ReauthResponse>('/v1/auth/reauth', body, { skipAuthRedirect: true, skipReauth: true });
+async function reauthWith(client: ApiClient, body: ReauthRequest): Promise<ReauthResponse> {
+  const send = () => client.post<ReauthResponse>('/v1/auth/reauth', body, { skipAuthRedirect: true, skipReauth: true });
+  try {
+    return await send();
+  } catch (e) {
+    // The session itself has ended, which is not a wrong password.
+    if (isApiError(e) && e.code === 'authentication_required' && (await client.onUnauthorized?.())) return send();
+    throw e;
+  }
 }

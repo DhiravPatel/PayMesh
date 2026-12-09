@@ -4,7 +4,7 @@
  * the API without scheme validation.
  */
 
-import { h, uid } from "./dom";
+import { clear, h, uid } from "./dom";
 import type { Translate } from "./i18n";
 import { nav } from "./nav";
 import { runHandoff } from "./provider-sdk";
@@ -36,6 +36,10 @@ export interface ActionContext {
   resendOtp(): Promise<void>;
   /** PayMesh base URL, in test mode only: links UPI payments of the sandbox to its simulator. */
   simulatorBase?: string;
+  /** False when the browser already left for this redirect: Back must not send the customer away again. */
+  auto?: boolean;
+  /** Back to the list of methods, when there is another one. */
+  another?: () => void;
 }
 
 export const NEXT_ACTION_TYPES = [
@@ -200,9 +204,17 @@ function upiCollect(section: HTMLElement, f: Record<string, unknown>, ctx: Actio
   if (tm) section.appendChild(tm);
 }
 
+function anotherButton(ctx: ActionContext): HTMLElement | null {
+  if (!ctx.another) return null;
+  const btn = h("button", { type: "button", class: "pm-btn pm-btn-secondary" }, ctx.t("tryAnother"));
+  btn.addEventListener("click", ctx.another);
+  return btn;
+}
+
 function redirect(section: HTMLElement, f: Record<string, unknown>, ctx: ActionContext): void {
   const url = safeUrl(f.url, HTTP_SCHEMES);
-  section.appendChild(h("p", { class: "pm-help" }, ctx.t("redirecting")));
+  const auto = ctx.auto !== false;
+  section.appendChild(h("p", { class: "pm-help" }, ctx.t(auto ? "redirecting" : "redirectAgain")));
   if (!url) {
     section.appendChild(h("p", { class: "pm-error", role: "alert" }, ctx.t("errorGeneric")));
     return;
@@ -223,14 +235,16 @@ function redirect(section: HTMLElement, f: Record<string, unknown>, ctx: ActionC
     form.appendChild(h("button", { type: "submit", class: "pm-btn" }, ctx.t("continue")));
     section.appendChild(form);
     setTimeout(() => {
-      if (form.isConnected) nav.submit(form);
+      if (auto && form.isConnected) nav.submit(form);
     }, 0);
   } else {
     section.appendChild(h("div", { class: "pm-actions" }, h("a", { class: "pm-btn", href: url }, ctx.t("continue"))));
     setTimeout(() => {
-      if (section.isConnected) nav.assign(url);
+      if (auto && section.isConnected) nav.assign(url);
     }, 0);
   }
+  const other = anotherButton(ctx);
+  if (other) section.appendChild(h("div", { class: "pm-actions" }, other));
 }
 
 function sdkHandoff(section: HTMLElement, f: Record<string, unknown>, ctx: ActionContext): void {
@@ -238,34 +252,47 @@ function sdkHandoff(section: HTMLElement, f: Record<string, unknown>, ctx: Actio
   const mount = h("div", { class: "pm-handoff", id: uid("handoff"), "data-provider": String(f.provider || "") });
   section.appendChild(status);
   section.appendChild(mount);
+  const again = h("button", { type: "button", class: "pm-btn" }, ctx.t("handoffAgain"));
+  const actions = h("div", { class: "pm-actions" }, again, anotherButton(ctx));
   let disposed = false;
   let dispose: (() => void) | undefined;
   ctx.onDispose(() => {
     disposed = true;
     dispose?.();
   });
-  runHandoff(mount, f, {
-    onDone: () => ctx.pollNow(),
-    onCancel: () => ctx.pollNow(),
-    onError: () => {
-      status.textContent = ctx.t("handoffFailed");
-      ctx.announce(ctx.t("handoffFailed"));
-    },
-  }).then(
-    (d) => {
-      if (disposed) d();
-      else {
+  // Without a payment the customer needs a way on: the form again, or another method.
+  const stopped = (key: "handoffClosed" | "handoffFailed") => {
+    if (disposed) return;
+    status.textContent = ctx.t(key);
+    status.className = key === "handoffFailed" ? "pm-error" : "pm-help";
+    section.appendChild(actions);
+    ctx.announce(ctx.t(key));
+  };
+  const open = () => {
+    dispose?.();
+    dispose = undefined;
+    clear(mount);
+    actions.remove();
+    status.className = "pm-help";
+    status.textContent = ctx.t("handoffLoading");
+    let ended = false;
+    const end = (unfinished?: boolean) => {
+      if (ended) return;
+      ended = true;
+      if (unfinished) stopped("handoffClosed");
+      ctx.pollNow();
+    };
+    runHandoff(mount, f, { onDone: end, onCancel: () => end(true), onError: () => stopped("handoffFailed") }).then(
+      (d) => {
+        if (disposed) return d();
         dispose = d;
-        status.textContent = ctx.t("waiting");
-      }
-    },
-    () => {
-      if (disposed) return;
-      status.textContent = ctx.t("handoffFailed");
-      status.className = "pm-error";
-      ctx.announce(ctx.t("handoffFailed"));
-    },
-  );
+        if (!ended && !actions.isConnected) status.textContent = ctx.t("waiting");
+      },
+      () => stopped("handoffFailed"),
+    );
+  };
+  again.addEventListener("click", open);
+  open();
 }
 
 function bankTransfer(section: HTMLElement, f: Record<string, unknown>, ctx: ActionContext): void {

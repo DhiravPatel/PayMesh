@@ -21,7 +21,8 @@ func TestPayouts(t *testing.T) {
 		{"action":"refund","payuId":"403993715531077182","requestId":"2","transactionAmount":"2500.0","requestedAmount":"100.00","merchantNetAmount":"100.00","token":"` + token + `"},
 		{"action":"ADJ_debit","payuId":"5","requestId":"3","transactionAmount":"987.31","merchantNetAmount":"0"},
 		{"action":"chargebackreversal","payuId":"6","requestId":"4","transactionAmount":"-0.69","merchantNetAmount":"-0.69"},
-		{"action":"chargeback","payuId":"6","requestId":"5","transactionAmount":"1.38","merchantNetAmount":"1.38"}]}]}}`
+		{"action":"chargeback","payuId":"6","requestId":"5","transactionAmount":"1.38","merchantNetAmount":"1.38"},
+		{"action":"capture","payuId":"7","requestId":"6","transactionAmount":"n/a"}, "?"]}, {"settlementId":"9002","settlementAmount":"n/a"}]}}`
 	ps := testkit.NewProviderServer(t)
 	answer := func(c testkit.Call) (int, http.Header, []byte) {
 		sig := sdk.SHA512Hex("|" + c.Header.Get("Date") + "|" + creds()[credSalt])
@@ -39,12 +40,14 @@ func TestPayouts(t *testing.T) {
 	q := sdk.SettlementQuery{From: from, To: from.AddDate(0, 0, 30)}
 	var got []sdk.Settlement
 	var cursors []string
+	unreadable := 0
 	for range 10 {
 		p, err := a.ListSettlements(ctx, conn, q)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got = append(got, p.Items...)
+		unreadable += p.Unreadable
 		if q.Cursor = p.NextCursor; q.Cursor == "" {
 			break
 		}
@@ -54,7 +57,7 @@ func TestPayouts(t *testing.T) {
 	if strings.Join(cursors, " ") != "2026-12-01:2 2026-12-04:1" {
 		t.Errorf("cursors %v", cursors)
 	}
-	if len(got) != 1 || !got[0].ItemsIncluded || got[0].Net != 135300 || got[0].UTR != "UTR9" ||
+	if len(got) != 1 || unreadable != 3 || !got[0].ItemsIncluded || got[0].Net != 135300 || got[0].UTR != "UTR9" ||
 		!got[0].SettledAt.Equal(time.Date(2026, 12, 2, 21, 21, 22, 0, time.UTC)) {
 		t.Fatalf("payouts %+v", got)
 	}

@@ -17,14 +17,15 @@ Microsoft Teams or a signed webhook. The dashboard shows them under **Alerts**.
 | `dispute_deadline` | Evidence for a [dispute](disputes.md) is due within 7 days. Sent again at 3 days and at 1 day. |
 | `capture_failed` | A capture failed, so the money has not arrived. |
 | `duplicate_charge` | A customer was charged twice for one order. |
+| `refunded_twice` | A refund that the provider did not know, and that PayMesh had given up, went through after the same amount was refunded again. |
+| `money_held` | A customer authorized a payment after it had ended, and the provider did not release the money. Void it in the provider's dashboard. |
 | `refund_burst` | Refunds of the last hour are far above normal ([how it is decided](../operations/runbooks/suspicious-activity.md#refund-bursts)). |
 
 An alert is sent once when it starts and once when it ends. It ends after the problem has been gone
-for 10 minutes. The last three kinds describe something that happened, so they end without a
+for 10 minutes. The last five kinds describe something that happened, so they end without a
 message. Ended alerts stay in the list for 90 days.
 
-`reconciliation_alert_threshold` is a tenant setting in minor units (`PATCH
-/v1/admin/tenants/{id}`). The default, 0, alerts on every difference.
+`reconciliation_alert_threshold` is a tenant setting in minor units (`PATCH /v1/admin/tenant`). The default, 0, alerts on every difference.
 
 ## Where alerts are sent
 
@@ -66,7 +67,7 @@ stored encrypted and never shown again.
         "status": "open",
         "summary": "...",
         "details": {},
-        "url": "https://pay.example.com/dashboard/disputes/dsp_...",
+        "url": "https://pay.example.com/dashboard/disputes/dsp_...?mode=live&account=ten_...",
         "opened_at": "2026-12-08T07:00:00.000Z",
         "ended_at": null,
         "livemode": true

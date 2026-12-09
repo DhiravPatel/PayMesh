@@ -16,6 +16,7 @@ const RULES = [
   ".pm-option:last-child{border-bottom:0}",
   ".pm-option input{width:18px;height:18px;margin:0}",
   ".pm-option label{flex:1;cursor:pointer}",
+  ".pm-checkout [hidden]{display:none}", // also inside the flex fields below
   ".pm-field{display:flex;flex-direction:column;gap:4px;margin:0 0 12px}",
   ".pm-field label{font-weight:600}",
   ".pm-input,.pm-select{font:inherit;padding:10px;border:1px solid #8a929c;border-radius:6px;background:#fff;color:inherit}",

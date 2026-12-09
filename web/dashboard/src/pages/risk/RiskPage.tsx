@@ -1,20 +1,22 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { risk } from '../../api/endpoints';
+import { useCursorList } from '../../api/pagination';
 import type { BlocklistEntry, BlocklistName, RiskRules, RiskSimulationResult, SimulationPayment } from '../../api/types';
 import { StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialog';
 import { SelectField, TextField } from '../../components/Field';
 import { Callout, DescriptionList, PageHeader, Section } from '../../components/Misc';
-import { EmptyState, ErrorState, Loading, QueryState } from '../../components/States';
+import { EmptyState, ErrorState, Loading, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
 import { formatDateTime, humanize } from '../../lib/format';
 import { describeCondition, isLeaf } from '../../lib/policy';
 import type { StructuralIssue } from '../../lib/policy';
+import { useLeaveWarning } from '../../lib/leave';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { DEFAULT_SAMPLE, buildSamplePayment } from '../routing/SimulatePanel';
@@ -44,49 +46,44 @@ export function checkRiskRules(doc: unknown): StructuralIssue[] {
   return issues;
 }
 
-function RulesTab() {
+/** Unsaved rules. `doc` is the last version without issues. The page keeps them while another tab is open. */
+interface RulesDraft {
+  text: string;
+  doc: RiskRules;
+  issues: StructuralIssue[];
+}
+
+function RulesTab({ draft, setDraft }: { draft: RulesDraft | null; setDraft: (d: RulesDraft | null) => void }) {
   const canManage = useCan('routing:manage');
   const q = useQuery({ queryKey: ['risk', 'rules'], queryFn: risk.getRules });
   const jsonId = useId();
-  const [text, setText] = useState('');
-  const [doc, setDoc] = useState<RiskRules | null>(null);
-  const [issues, setIssues] = useState<StructuralIssue[]>([]);
   const [confirm, setConfirm] = useState(false);
-
-  useEffect(() => {
-    if (q.data) {
-      setDoc(q.data);
-      setText(JSON.stringify(q.data, null, 2));
-      setIssues([]);
-    }
-  }, [q.data]);
+  const doc = draft?.doc ?? q.data ?? null;
+  const text = draft?.text ?? JSON.stringify(q.data, null, 2) ?? '';
+  const issues = draft?.issues ?? [];
 
   const save = useApiMutation({
     fn: (d: RiskRules, key) => risk.putRules(d, key),
     invalidate: [['risk', 'rules']],
     silentError: true,
     successMessage: 'Risk rules saved.',
+    onSuccess: () => setDraft(null),
   });
 
   const onText = (t: string) => {
-    setText(t);
+    if (!doc) return;
     try {
       const parsed: unknown = JSON.parse(t);
       const iss = checkRiskRules(parsed);
-      setIssues(iss);
-      if (!iss.length) setDoc(parsed as RiskRules);
+      setDraft({ text: t, doc: iss.length ? doc : (parsed as RiskRules), issues: iss });
     } catch (e) {
-      setIssues([{ path: '$', message: `Invalid JSON: ${(e as Error).message}` }]);
+      setDraft({ text: t, doc, issues: [{ path: '$', message: `Invalid JSON: ${(e as Error).message}` }] });
     }
   };
-  const setFromList = (d: RiskRules) => {
-    setDoc(d);
-    setText(JSON.stringify(d, null, 2));
-    setIssues([]);
-  };
+  const setFromList = (d: RiskRules) => setDraft({ text: JSON.stringify(d, null, 2), doc: d, issues: [] });
 
   if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const dirty = doc !== null && JSON.stringify(doc) !== JSON.stringify(q.data);
 
   return (
@@ -96,10 +93,12 @@ function RulesTab() {
           <h2>Rules ({doc?.rules.length ?? 0})</h2>
           <SelectField
             label="Fail mode (when the risk engine errors)"
-            value={doc?.fail_mode ?? 'open'}
+            value={doc?.fail_mode ?? ''}
+            hint={doc?.effective_fail_mode ? `Saved rules: ${doc.effective_fail_mode === 'closed' ? 'payments are blocked' : 'payments are allowed'}.` : undefined}
             disabled={issues.length > 0 || !canManage}
-            onChange={(e) => doc && setFromList({ ...doc, fail_mode: e.target.value })}
+            onChange={(e) => doc && setFromList({ ...doc, fail_mode: e.target.value || undefined })}
             options={[
+              { value: '', label: 'Use the account setting' },
               { value: 'open', label: 'Open — allow payments' },
               { value: 'closed', label: 'Closed — block payments' },
             ]}
@@ -163,6 +162,7 @@ function RulesTab() {
       </div>
       {canManage && (
         <div className="form-actions">
+          {draft && <Button onClick={() => setDraft(null)}>Discard changes</Button>}
           <Button variant="primary" disabled={!dirty || issues.length > 0} onClick={() => setConfirm(true)}>
             Save rules
           </Button>
@@ -186,13 +186,13 @@ function RulesTab() {
   );
 }
 
-function SimulateTab() {
+function SimulateTab({ rules }: { rules?: RiskRules }) {
   const [s, setS] = useState<SampleDraft>(DEFAULT_SAMPLE);
   const [extra, setExtra] = useState({ email: '', ip: '', vpa: '' });
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RiskSimulationResult | null>(null);
   const sim = useApiMutation({
-    fn: (payment: SimulationPayment, key) => risk.simulate({ payment }, key),
+    fn: (payment: SimulationPayment, key) => risk.simulate({ payment, ...(rules ? { rules } : {}) }, key),
     onSuccess: (r) => setResult(r),
   });
   const submit = (e: FormEvent) => {
@@ -203,10 +203,11 @@ function SimulateTab() {
     if (extra.vpa && p.payment_method.type === 'upi') p.payment_method.upi = { ...p.payment_method.upi, vpa: extra.vpa };
     const customer: Record<string, unknown> = {};
     if (extra.email) customer.email = extra.email;
-    sim.mutate({ ...p, ...(Object.keys(customer).length ? { customer } : {}), ...(extra.ip ? { browser_info: { ip: extra.ip } } : {}) } as SimulationPayment);
+    sim.mutate({ ...p, ...(Object.keys(customer).length ? { customer } : {}), ...(extra.ip ? { ip: extra.ip } : {}) });
   };
   return (
     <form onSubmit={submit} className="form" aria-label="Risk simulation">
+      {rules && <p className="muted">Uses your unsaved rules.</p>}
       <div className="grid-3">
         <TextField label={`Amount (${s.currency})`} inputMode="decimal" value={s.amount} onChange={(e) => setS({ ...s, amount: e.target.value })} />
         <SelectField label="Method" value={s.method} onChange={(e) => setS({ ...s, method: e.target.value })} options={['upi', 'card', 'netbanking', 'wallet']} />
@@ -238,7 +239,7 @@ function SimulateTab() {
 
 function BlocklistPanel({ list }: { list: (typeof LISTS)[number] }) {
   const canManage = useCan('routing:manage');
-  const q = useQuery({ queryKey: ['risk', 'blocklist', list.id], queryFn: () => risk.listEntries(list.id, { limit: 100 }) });
+  const q = useCursorList<BlocklistEntry>(['risk', 'blocklist', list.id], (c) => risk.listEntries(list.id, c), { limit: 50 });
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
   const [removing, setRemoving] = useState<BlocklistEntry | null>(null);
@@ -275,11 +276,11 @@ function BlocklistPanel({ list }: { list: (typeof LISTS)[number] }) {
           </Button>
         </form>
       )}
-      <QueryState query={q} isEmpty={(q.data?.data.length ?? 0) === 0} empty={<EmptyState title={`No ${list.label.toLowerCase()} blocked`} />}>
+      <QueryState query={q} isEmpty={q.items.length === 0} empty={<EmptyState title={`No ${list.label.toLowerCase()} blocked`} />}>
         <Table
           caption={list.label}
           captionHidden
-          rows={q.data?.data ?? []}
+          rows={q.items}
           rowKey={(e) => e.id}
           columns={[
             { header: 'Value', cell: (e) => <code className="mono">{e.value}</code> },
@@ -296,6 +297,7 @@ function BlocklistPanel({ list }: { list: (typeof LISTS)[number] }) {
             },
           ]}
         />
+        <Pagination page={q.page} hasPrev={q.hasPrev} hasNext={q.hasNext} onPrev={q.prev} onNext={q.next} isFetching={q.isFetching} />
       </QueryState>
       <ConfirmDialog
         open={removing !== null}
@@ -320,13 +322,15 @@ function BlocklistsTab() {
       label="Blocklists"
       value={list}
       onChange={(v) => setList(v as BlocklistName)}
-      items={LISTS.map((l) => ({ id: l.id, label: l.label, content: <BlocklistPanel list={l} /> }))}
+      items={LISTS.map((l) => ({ id: l.id, label: l.label, content: <BlocklistPanel key={l.id} list={l} /> }))}
     />
   );
 }
 
 export default function RiskPage() {
   const [tab, setTab] = useState('rules');
+  const [draft, setDraft] = useState<RulesDraft | null>(null);
+  useLeaveWarning(draft !== null);
   return (
     <>
       <PageHeader title="Risk" subtitle="Rules evaluated before routing, plus blocklists referenced with the in_list operator." />
@@ -339,8 +343,8 @@ export default function RiskPage() {
         value={tab}
         onChange={setTab}
         items={[
-          { id: 'rules', label: 'Rules', content: <RulesTab /> },
-          { id: 'simulate', label: 'Simulate', content: <Section title="Simulate a payment" id="risk-sim"><SimulateTab /></Section> },
+          { id: 'rules', label: 'Rules', content: <RulesTab draft={draft} setDraft={setDraft} /> },
+          { id: 'simulate', label: 'Simulate', content: <Section title="Simulate a payment" id="risk-sim"><SimulateTab rules={draft?.doc} /></Section> },
           { id: 'lists', label: 'Blocklists', content: <BlocklistsTab /> },
         ]}
       />

@@ -10,6 +10,7 @@ import { PasswordField } from '../components/PasswordField';
 import { SecondFactorForm } from '../components/SecondFactor';
 import { AuthLayout } from '../layout/AuthLayout';
 import { takeFragmentToken } from '../lib/fragmentToken';
+import { useSession } from '../lib/session';
 
 /** What the invitee does: choose a password for a new account, or confirm with an existing one. */
 type Mode = 'new' | 'existing';
@@ -27,6 +28,7 @@ const RETRY_HINT: Record<Mode, string> = {
  * The invitation link is /dashboard/accept-invite#token=...
  */
 export default function AcceptInvite() {
+  const { status, refresh } = useSession();
   const [token] = useState(takeFragmentToken);
   const [mode, setMode] = useState<Mode>('new');
   const [password, setPassword] = useState('');
@@ -51,6 +53,7 @@ export default function AcceptInvite() {
   const send = (factor: SecondFactor = {}) => auth.acceptInvitation({ token, password, ...factor });
 
   const accepted = () => {
+    if (status === 'authenticated') void refresh(); // the account switcher gets the new account
     setPassword('');
     setConfirm('');
     setChallenge(null);

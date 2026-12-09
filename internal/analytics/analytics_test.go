@@ -215,9 +215,14 @@ func TestRollupAndQueries(t *testing.T) {
 	e.exec(`INSERT INTO webhook_endpoints (id, tenant_id, environment, url, events, api_version, status, disabled_reason)
 		VALUES ('we_ov_other',$1,$2,'https://m.example/hooks','{payment.*}','2026-12-01','disabled','no successful delivery for 3 days')`,
 		e.sc.TenantID, other)
+	e.exec(`INSERT INTO webhook_deliveries (tenant_id, environment, endpoint_id, event_id, status, last_attempt_at)
+		VALUES ($1,$2,'we_ov_active','evt_ov','failed',now()), ($1,$2,'we_ov_paused','evt_ov','dead',now())`, e.sc.TenantID, e.sc.Environment)
 	ov, err := e.s.Overview(e.ctx, e.sc)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if w := ov.WebhookHealth; w.Pending != 1 || w.DLQ != 1 || w.Failed24h != 2 {
+		t.Fatalf("a retry and a dead letter: %+v", w)
 	}
 	if ov.Today.Currency != "INR" || len(ov.BreakersOpen) != 1 || ov.BreakersOpen[0].ConnectionID != e.conn {
 		t.Fatalf("overview %+v", ov)

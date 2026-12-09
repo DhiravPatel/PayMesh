@@ -117,7 +117,7 @@ func (s *Service) mail(ctx context.Context, tx db.Tx, sc db.Scope, to string, m 
 	if err := tx.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1`, sc.TenantID).Scan(&tenant); err != nil {
 		return err
 	}
-	err := s.Mail.Alert(ctx, tx, notify.Alert{To: to, Tenant: tenant, Environment: sc.Environment, Title: m.headline(), Lines: m.lines(nil)})
+	err := s.Mail.Alert(ctx, tx, notify.Alert{To: to, TenantID: sc.TenantID, Tenant: tenant, Environment: sc.Environment, Title: m.headline(), Lines: m.lines(nil)})
 	if errors.Is(err, notify.ErrRecipient) {
 		return nil // an owner without a deliverable address (admin@localhost)
 	}

@@ -138,8 +138,12 @@ func (s *Service) Overview(ctx context.Context, sc db.Scope) (*Overview, error) 
 			return err
 		}
 		if s.Breakers == nil {
-			rows, err := tx.Query(ctx, `SELECT connection_id, method, coalesce(opened_at, updated_at) FROM connection_health
-				WHERE tenant_id=$1 AND environment=$2 AND breaker_state IN ('open','forced_open') ORDER BY 3, 1, 2`, sc.TenantID, sc.Environment)
+			// Replicas publish an open breaker every 10 s; an older row is left over from a process
+			// that ended. An override is in its own column (internal/healthsync).
+			rows, err := tx.Query(ctx, `SELECT connection_id, method, coalesce(opened_at, updated_at)
+				FROM connection_health WHERE tenant_id=$1 AND environment=$2
+					AND (override = 'forced_open' OR (override IS NULL AND breaker_state = 'open' AND updated_at > now() - interval '5 minutes'))
+				ORDER BY 3, 1, 2`, sc.TenantID, sc.Environment)
 			if err != nil {
 				return err
 			}
@@ -160,11 +164,10 @@ func (s *Service) Overview(ctx context.Context, sc db.Scope) (*Overview, error) 
 			sc.TenantID, sc.Environment).Scan(&out.UnknownOutcomes); err != nil {
 			return err
 		}
-		// Deliveries end in failed (dead-letter queue, 07 §7.2.3) or dead (endpoint disabled);
-		// both are in the DLQ until redelivered.
-		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status = 'pending'),
+		// A failed delivery is tried again; a dead one is in the dead-letter queue until redelivered.
+		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status IN ('pending','failed')),
 				count(*) FILTER (WHERE status IN ('failed','dead') AND coalesce(last_attempt_at, created_at) >= $3),
-				count(*) FILTER (WHERE status IN ('failed','dead'))
+				count(*) FILTER (WHERE status = 'dead')
 			FROM webhook_deliveries WHERE tenant_id=$1 AND environment=$2 AND status <> 'succeeded'`,
 			sc.TenantID, sc.Environment, now.Add(-24*time.Hour)).Scan(&out.WebhookHealth.Pending, &out.WebhookHealth.Failed24h,
 			&out.WebhookHealth.DLQ); err != nil {

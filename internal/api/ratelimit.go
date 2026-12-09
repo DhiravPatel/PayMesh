@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"math"
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -176,15 +179,7 @@ func (s *Server) publicLimit(w http.ResponseWriter, r *http.Request, route strin
 	for _, l := range lims {
 		var v string
 		if l.By == "ip" {
-			ip := httpx.ClientIP(r)
-			if !ip.IsValid() {
-				continue
-			}
-			if ip.Is6() && !ip.Is4In6() {
-				v = netip.PrefixFrom(ip, 64).Masked().String()
-			} else {
-				v = ip.Unmap().String()
-			}
+			v = clientBlock(r)
 		} else {
 			v = r.PathValue(l.By)
 		}
@@ -201,6 +196,37 @@ func (s *Server) publicLimit(w http.ResponseWriter, r *http.Request, route strin
 		}
 	}
 	return nil
+}
+
+// clientBlock is the client's address for rate limits: an IPv6 one by /64, the block one subscriber
+// gets.
+func clientBlock(r *http.Request) string {
+	ip := httpx.ClientIP(r)
+	switch {
+	case !ip.IsValid():
+		return ""
+	case ip.Is6() && !ip.Is4In6():
+		return netip.PrefixFrom(ip, 64).Masked().String()
+	}
+	return ip.Unmap().String()
+}
+
+// limitAccount slows distributed attempts against one address. A browser that signed in to it
+// before has a budget of its own, so strangers cannot use up its owner's.
+func (s *Server) limitAccount(w http.ResponseWriter, r *http.Request, kind, email string) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	key := kind + "|" + email
+	if c, err := r.Cookie(s.deviceCookieName(r)); err == nil && len(c.Value) <= 64 {
+		known, err := s.cfg.Users.KnownBrowser(r.Context(), email, c.Value)
+		if err != nil {
+			return err
+		}
+		if known {
+			sum := sha256.Sum256([]byte(c.Value))
+			key += "|" + hex.EncodeToString(sum[:16])
+		}
+	}
+	return s.limitLogin(w, key)
 }
 
 // limitLogin applies the brute-force limiter of unauthenticated credential endpoints. The

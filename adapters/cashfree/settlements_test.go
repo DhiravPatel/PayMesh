@@ -42,18 +42,19 @@ func TestPayouts(t *testing.T) {
 	ps.Handle("POST", "/pg/settlements", reply(`{"cursor":null,"limit":500,"data":[
 		{"cf_settlement_id":"1639775422","status":"SUCCESS","settlement_utr":"PGI45406","settlement_initiated_on":"2026-12-04T08:00:00+05:30",
 		 "settlement_processed_on":"2026-12-04T09:00:00+05:30","payment_amount":250,"adjustment":-100,"settlement_charge":2,"settlement_tax":0.36,"amount_settled":135.84},
-		{"cf_settlement_id":"2","status":"PENDING_WITH_BANK","settlement_processed_on":"","settlement_initiated_on":"2026-12-04T08:00:00+05:30","amount_settled":1}]}`, end))
+		{"cf_settlement_id":"2","status":"PENDING_WITH_BANK","settlement_processed_on":"","settlement_initiated_on":"2026-12-04T08:00:00+05:30","amount_settled":1},
+		{"cf_settlement_id":"3","amount_settled":""}, {"cf_settlement_id":"4","amount_settled":1.001}]}`, end))
 	ps.Handle("POST", "/pg/settlement/recon", reply(`{"cursor":"c1","data":[`+
 		event("PAYMENT", "1", "CREDIT", "SUCCESS", "255.9", "244.1", "")+`,`+
 		event("REFUND", "2", "DEBIT", "SUCCESS", "100", "100", `,"refund_details":[{"refund_id":"`+refundRef+`"}]`)+`,`+
-		event("CHARGEBACK_REVERSAL", "3", "CREDIT", "SUCCESS", "1", "1", "")+`]}`, end))
+		event("PAYMENT", "9", "CREDIT", "SUCCESS", "1.001", "1", "")+`,`+event("CHARGEBACK_REVERSAL", "3", "CREDIT", "SUCCESS", "1", "1", "")+`]}`, end))
 	ps.Handle("POST", "/pg/recon", reply(`{"cursor":"c1","data":[`+
 		event("PAYMENT", "1", "CREDIT", "SUCCESS", "250", "244.1", "")+`,`+event("PAYMENT", "4", "CREDIT", "FAILED", "250", "0", "")+`,`+
 		event("REFUND", "2", "DEBIT", "PENDING", "100", "100", `,"refund_details":{"refund_id":"`+refundRef+`"}`)+`]}`, end))
 	a, conn, ctx := New(), newConn(ps, nil), context.Background()
 
 	p, err := a.ListSettlements(ctx, conn, sdk.SettlementQuery{From: t0.AddDate(0, 0, -1), To: t0})
-	if err != nil || len(p.Items) != 2 || p.NextCursor != "" {
+	if err != nil || len(p.Items) != 2 || p.Unreadable != 2 || p.NextCursor != "" {
 		t.Fatalf("payouts %+v %v", p, err)
 	}
 	s := p.Items[0]
@@ -62,7 +63,7 @@ func TestPayouts(t *testing.T) {
 		t.Fatalf("payout %+v", s)
 	}
 	items, err := a.ListSettlementItems(ctx, conn, "1639775422", "")
-	if err != nil || len(items.Items) != 3 || items.NextCursor != "c1" {
+	if err != nil || len(items.Items) != 3 || items.Unreadable != 1 || items.NextCursor != "c1" {
 		t.Fatalf("items %+v %v", items, err)
 	}
 	pay, rfd, rev := items.Items[0], items.Items[1], items.Items[2]

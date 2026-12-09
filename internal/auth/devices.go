@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -42,6 +43,19 @@ func lockedUntil(ctx context.Context, tx db.Tx, userID string, account *time.Tim
 		return account, nil
 	}
 	return device, err
+}
+
+// KnownBrowser reports whether the account of email signed in from the browser with this cookie
+// before.
+func (u *Users) KnownBrowser(ctx context.Context, email, cookie string) (known bool, err error) {
+	if cookie == "" {
+		return false, nil
+	}
+	err = u.DB.System(ctx, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_known_devices d JOIN users u ON u.id = d.user_id
+			WHERE u.email = $1 AND d.device_hash = $2)`, strings.ToLower(strings.TrimSpace(email)), deviceHash(cookie)).Scan(&known)
+	})
+	return known, err
 }
 
 // clearFailures forgets the failures counted for the request's browser, or for the account when

@@ -11,9 +11,13 @@ import type {
   Dispute,
   DisputeEvidenceParams,
   DisputeListParams,
+  CreditNoteCreateParams,
   Event,
   EventListParams,
   ExpandParams,
+  Invoice,
+  InvoiceCreateParams,
+  InvoiceListParams,
   Mandate,
   MandateCreateParams,
   MandateExecutionParams,
@@ -249,6 +253,28 @@ export class Subscriptions extends APIResource {
   /** Gives up an unpaid charge, or records that it was paid another way. */
   voidCharge(id: string, chargeId: string, options?: RequestOptions): Promise<WithResponse<SubscriptionCharge>> {
     return this._post<SubscriptionCharge>(`/v1/subscriptions/${seg(id)}/charges/${seg(chargeId)}/void`, undefined, options);
+  }
+}
+
+/** `/v1/invoices`: tax invoices of payments and credit notes. Prices include tax. */
+export class Invoices extends APIResource {
+  /** Issue the invoice of a succeeded payment now (`POST /v1/payments/{id}/invoice`). */
+  create(paymentId: string, params?: InvoiceCreateParams, options?: RequestOptions): Promise<WithResponse<Invoice>> {
+    return this._post<Invoice>(`/v1/payments/${seg(paymentId)}/invoice`, params ?? {}, options);
+  }
+
+  /** `{ expand: ["customer_pii"] }` unmasks the buyer (scope `customers:read_pii`). */
+  retrieve(id: string, params?: ExpandParams, options?: RequestOptions): Promise<WithResponse<Invoice>> {
+    return this._get<Invoice>(`/v1/invoices/${seg(id)}`, params, options);
+  }
+
+  list(params?: InvoiceListParams, options?: RequestOptions): PagePromise<Invoice> {
+    return this._list<Invoice>("/v1/invoices", params, options);
+  }
+
+  /** For money returned outside PayMesh; refunds get their credit notes automatically. */
+  createCreditNote(id: string, params: CreditNoteCreateParams, options?: RequestOptions): Promise<WithResponse<Invoice>> {
+    return this._post<Invoice>(`/v1/invoices/${seg(id)}/credit_notes`, params, options);
   }
 }
 

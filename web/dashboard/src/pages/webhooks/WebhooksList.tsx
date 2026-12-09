@@ -12,6 +12,7 @@ import { TextField } from '../../components/Field';
 import { PageHeader, SecretOnceDialog } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
+import { useToast } from '../../components/Toasts';
 import { formatDateTime } from '../../lib/format';
 import { useCan } from '../../lib/permissions';
 import { useSession } from '../../lib/session';
@@ -44,6 +45,7 @@ export default function WebhooksList() {
   const canManage = useCan('webhooks:manage');
   const { environment } = useSession();
   const navigate = useNavigate();
+  const toast = useToast();
   const tenant = useTenant();
   const list = useCursorList<WebhookEndpoint>(['webhooks', 'list'], (c) => webhooks.list(c));
   const [creating, setCreating] = useState(false);
@@ -57,13 +59,17 @@ export default function WebhooksList() {
   const create = useApiMutation({
     fn: (body: WebhookEndpointInput, key) => webhooks.create(body, key),
     invalidate: [['webhooks']],
+    silentError: true,
     successMessage: 'Webhook endpoint created.',
     onSuccess: (ep) => {
       setCreating(false);
       setUrl('');
       setDescription('');
       if (ep.secret) setSecret({ id: ep.id, secret: ep.secret });
-      else navigate(`/webhooks/${ep.id}`);
+      else {
+        toast.error('The connection dropped before the signing secret arrived, and it cannot be shown again. Rotate the secret to get a new one.');
+        navigate(`/webhooks/${ep.id}`);
+      }
     },
   });
 
@@ -116,7 +122,7 @@ export default function WebhooksList() {
         <Pagination page={list.page} hasPrev={list.hasPrev} hasNext={list.hasNext} onPrev={list.prev} onNext={list.next} isFetching={list.isFetching} />
       </QueryState>
 
-      <Dialog open={creating} onClose={() => setCreating(false)} title="Add webhook endpoint" size="lg" busy={create.isPending}>
+      <Dialog open={creating} onClose={() => setCreating(false)} title="Add webhook endpoint" size="lg" busy={create.isPending} error={create.error}>
         <form onSubmit={submit} className="form">
           <TextField label="Endpoint URL" type="url" placeholder="https://example.com/webhooks/paymesh" value={url} onChange={(e) => setUrl(e.target.value)} error={urlError} required autoFocus />
           <TextField label="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />

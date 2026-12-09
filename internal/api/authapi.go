@@ -249,7 +249,7 @@ type loginRequest struct {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	ip := httpx.ClientIP(r)
-	if err := s.limitLogin(w, "ip|"+ip.String()); err != nil {
+	if err := s.limitLogin(w, "ip|"+clientBlock(r)); err != nil {
 		return err
 	}
 	var req loginRequest
@@ -263,7 +263,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New("authentication_failed", "invalid email or password")
 	}
 	// A second bucket per account slows distributed guessing against one user.
-	if err := s.limitLogin(w, "email|"+strings.ToLower(strings.TrimSpace(req.Email))); err != nil {
+	if err := s.limitAccount(w, r, "email", req.Email); err != nil {
 		return err
 	}
 	f, err := req.factor()
@@ -531,9 +531,6 @@ func (s *Server) mfaSetup(w http.ResponseWriter, r *http.Request) error {
 	}
 	secret, uri, err := s.cfg.Users.SetupMFA(r.Context(), p)
 	if err != nil {
-		if strings.Contains(err.Error(), "already enabled") {
-			return apierr.Transition("MFA is already enabled for this account")
-		}
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -573,8 +570,6 @@ func (s *Server) mfaEnable(w http.ResponseWriter, r *http.Request) error {
 		return apierr.Invalid("totp_code", "invalid authentication code")
 	case strings.Contains(err.Error(), "setup first"):
 		return apierr.Transition("start MFA setup first (POST /v1/auth/mfa/setup)")
-	case strings.Contains(err.Error(), "already enabled"):
-		return apierr.Transition("MFA is already enabled for this account")
 	default:
 		return err
 	}
@@ -608,7 +603,7 @@ type acceptInvitationRequest struct {
 // accepting needs the account's current password (and a second factor when it has one). Not in the
 // OpenAPI contract: invitations need an unauthenticated completion step.
 func (s *Server) acceptInvitation(w http.ResponseWriter, r *http.Request) error {
-	if err := s.limitLogin(w, "ip|"+httpx.ClientIP(r).String()); err != nil {
+	if err := s.limitLogin(w, "ip|"+clientBlock(r)); err != nil {
 		return err
 	}
 	var req acceptInvitationRequest

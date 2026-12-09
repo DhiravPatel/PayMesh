@@ -263,7 +263,7 @@ func (d *Detector) mailOwners(ctx context.Context, tx db.Tx, sc db.Scope, b *bur
 	if !d.Mail.Enabled() {
 		return nil
 	}
-	n := notify.RefundBurst{Since: now.Add(-window), Until: now, Refunds: b.refunds, UsualBusyHour: b.usual, TopActor: top, TopActorRefunds: topRefunds}
+	n := notify.RefundBurst{TenantID: sc.TenantID, Since: now.Add(-window), Until: now, Refunds: b.refunds, UsualBusyHour: b.usual, TopActor: top, TopActorRefunds: topRefunds}
 	for cur, a := range b.amounts {
 		dec, err := sdk.FormatDecimal(a, cur)
 		if err != nil {

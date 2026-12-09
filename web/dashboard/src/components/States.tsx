@@ -54,11 +54,12 @@ export function ErrorState({ error, onRetry, title = 'Could not load this data' 
 interface QueryLike {
   isPending: boolean;
   isError: boolean;
+  data?: unknown;
   error: unknown;
   refetch: () => unknown;
 }
 
-/** Renders the loading / error / empty states of a query, otherwise its children. */
+/** Renders the loading / error / empty states of a query, otherwise its children. A failed refresh keeps what is shown. */
 export function QueryState({
   query,
   isEmpty,
@@ -73,7 +74,7 @@ export function QueryState({
   loadingLabel?: string;
 }) {
   if (query.isPending) return <Loading label={loadingLabel} />;
-  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isError && query.data === undefined) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (isEmpty) return <>{empty ?? <EmptyState title="Nothing here yet" />}</>;
   return <>{children}</>;
 }

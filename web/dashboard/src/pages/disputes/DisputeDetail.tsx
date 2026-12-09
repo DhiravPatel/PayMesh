@@ -35,7 +35,7 @@ export default function DisputeDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading dispute…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const d = q.data;
   const open = OPEN_DISPUTE.has(d.status);
   const provider = providerName(d.provider);

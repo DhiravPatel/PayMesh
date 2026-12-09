@@ -231,6 +231,9 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := s.refuseLimitedKey(r, p); err != nil {
+		return err
+	}
 	var req userCreateRequest
 	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
@@ -325,6 +328,9 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) error {
 	// Authorize before validating the body (09 §9.4).
 	p, err := s.userAdmin(r)
 	if err != nil {
+		return err
+	}
+	if err := s.refuseLimitedKey(r, p); err != nil {
 		return err
 	}
 	var req userUpdateRequest
@@ -479,6 +485,12 @@ func (s *Server) removeUser(w http.ResponseWriter, r *http.Request) error {
 			if _, err := tx.Exec(ctx, q, p.TenantID, cur.userID); err != nil {
 				return err
 			}
+		}
+		// Disabled is a state of the account. Without a membership it opens nothing, and it would keep
+		// the person from ever being invited again.
+		if _, err := tx.Exec(ctx, `UPDATE users SET status = 'active' WHERE id = $1 AND status = 'disabled' AND password_hash IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $1)`, cur.userID); err != nil {
+			return err
 		}
 		return auditTx(ctx, tx, r, "user.removed", "user", cur.ID, map[string]any{"role": cur.Role})
 	})

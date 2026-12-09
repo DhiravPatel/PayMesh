@@ -51,16 +51,10 @@ export function buildSamplePayment(s: SampleDraft): SimulationPayment | string {
   }
   const pm: SimulationPayment['payment_method'] = { type: s.method };
   if (s.method === 'upi') pm.upi = { flow: s.flow || 'intent' };
-  if (s.method === 'card') {
-    pm.card = {
-      ...(s.cardNetwork ? { network: s.cardNetwork } : {}),
-      ...(s.issuerCountry ? { issuer_country: s.issuerCountry.toUpperCase() } : {}),
-      ...(s.cardType ? { type: s.cardType } : {}),
-    };
-  }
+  const card = { network: s.cardNetwork, issuer_country: s.issuerCountry.toUpperCase(), type: s.cardType };
   if (s.method === 'netbanking') pm.netbanking = { bank_code: s.bankCode };
   if (s.method === 'wallet') pm.wallet = { provider: s.walletProvider };
-  return { amount, currency: s.currency, payment_method: pm, channel: s.channel || undefined, metadata };
+  return { amount, currency: s.currency, payment_method: pm, ...(s.method === 'card' ? { card } : {}), channel: s.channel || undefined, metadata };
 }
 
 /** Simulate a sample payment against a policy (saved by id, or the unsaved document). */

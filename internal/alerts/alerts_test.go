@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -161,12 +162,27 @@ func TestRules(t *testing.T) {
 	h.exec(`INSERT INTO outbox_events (id, tenant_id, environment, type, object_type, object_id, sequence, payload, created_at) VALUES
 		('evt_1',$1,'live','payment.capture_failed','payment','pay_1',1,'{}',$2), ('evt_2',$1,'live','payment.duplicate_detected','payment','pay_2',1,'{}',$2),
 		('evt_3',$1,'live','payment.capture_failed','payment','pay_3',1,'{}',$3)`, h.ten, h.now.Add(-time.Hour), h.now.Add(-25*time.Hour))
+	if err := h.d.System(t.Context(), func(tx db.Tx) error {
+		for action, pay := range map[string]string{"payment.refunded_twice": "pay_4", "payment.money_held": "pay_5"} {
+			if _, err := audit.Write(t.Context(), tx, audit.Event{TenantID: h.ten, Environment: "live", Action: action, ObjectType: "payment", ObjectID: pay}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	h.evaluate()
 	_, out := h.call(auth.RoleReadOnly, "live", "GET", "/v1/admin/alerts?status=open&limit=100", "")
 	var got []string
 	for _, a := range out["data"].([]any) {
 		o := a.(map[string]any)
-		got = append(got, fmt.Sprintf("%s: %s %s", o["kind"], o["summary"], strings.TrimPrefix(o["url"].(string), "https://pay.example.com/dashboard")))
+		// Every link says which mode and account its object is in.
+		path, ok := strings.CutSuffix(o["url"].(string), "?mode=live&account="+h.ten)
+		if !ok {
+			t.Errorf("url %s", o["url"])
+		}
+		got = append(got, fmt.Sprintf("%s: %s %s", o["kind"], o["summary"], strings.TrimPrefix(path, "https://pay.example.com/dashboard")))
 	}
 	slices.Sort(got)
 	want := []string{
@@ -175,7 +191,9 @@ func TestRules(t *testing.T) {
 		"credentials_invalid: razorpay refuses the credentials of Razorpay <main>. Update them. /providers/conn_1",
 		"dispute_deadline: Dispute dsp_1 needs your evidence by " + h.now.Add(5*24*time.Hour).Format("2 Jan 15:04 MST") + ". /disputes/dsp_1",
 		"duplicate_charge: The customer was charged twice for payment pay_2. Check that the duplicate is refunded. /payments/pay_2",
+		"money_held: The customer's money is still held for payment pay_5, which nobody will collect. PayMesh could not release it: void it in the provider's dashboard. /payments/pay_5",
 		"reconciliation_discrepancy: 2 records of Razorpay <main> do not match PayMesh. /reconciliation/rcn_1",
+		"refunded_twice: A refund of payment pay_4 that the provider did not know has gone through after all, and it was made again. The customer probably got the money twice. /payments/pay_4",
 		"success_rate_drop: card payments succeed 59% of the time, usually 80% at this hour. /analytics",
 		"webhook_delivery_failed: PayMesh gave up sending 2 events to shop.example. Fix the endpoint and redeliver. /webhooks/whe_1",
 	}

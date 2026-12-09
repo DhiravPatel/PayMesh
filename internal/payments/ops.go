@@ -256,7 +256,7 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 					return local()
 				}
 				result = apierr.Transition("the provider rejected the void")
-				return nil
+				return e.voidFailed(ctx, tx, p, a)
 			case sdk.AttemptAuthorized:
 				if m.op.Kind == opCapture && obs.AmountCaptured > 0 { // partial capture on a multi-capture authorization
 					c := newChange(p)
@@ -287,6 +287,9 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 				return local()
 			}
 			result = apierr.New("capability_not_supported", "the connection does not support %s", m.op.Kind)
+			if m.op.Kind == opVoid {
+				return e.voidFailed(ctx, tx, p, a)
+			}
 			return nil
 		}
 		res := failover.Result{State: sdk.AttemptUnknown, Reach: sdk.ReachMaybe, Err: ae}
@@ -327,7 +330,10 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 			result = apierr.Transition("the provider rejected the void")
 			t := e.now().Add(5 * time.Second)
 			a.NextStatusCheckAt, a.StatusCheckCount = &t, 0
-			return saveAttempt(ctx, tx, a)
+			if err := saveAttempt(ctx, tx, a); err != nil {
+				return err
+			}
+			return e.voidFailed(ctx, tx, p, a)
 		default: // unknown: resolve by inquiry; the payment keeps its state
 			if err := finishOp(ctx, tx, op, opUnknown, sdk.ReachMaybe, errString(callErr), nil, e.now()); err != nil {
 				return err
@@ -501,7 +507,12 @@ func (e *Engine) RetryModification(ctx context.Context, s db.Scope, opID string)
 	if err != nil || m == nil {
 		return err
 	}
-	return e.runModification(ctx, s, paymentID, m, m.op.Attempts-1)
+	err = e.runModification(ctx, s, paymentID, m, m.op.Attempts-1)
+	var refused *apierr.Error
+	if errors.As(err, &refused) && refused.Status() < 500 {
+		return nil // the provider's answer is stored; sending it again changes nothing
+	}
+	return err
 }
 
 // Review applies a merchant review decision (04 §4.3.9).

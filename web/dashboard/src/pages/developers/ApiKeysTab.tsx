@@ -9,18 +9,20 @@ import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { CheckboxGroup, SelectField, TextAreaField, TextField } from '../../components/Field';
 import { Callout, Mono, SecretOnceDialog } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
+import { useToast } from '../../components/Toasts';
 import { Table } from '../../components/Table';
-import { dateInputToIso, formatDateTime, humanize } from '../../lib/format';
-import { formatMoney, parseMajorToMinor } from '../../lib/money';
+import { formatDateTime, humanize } from '../../lib/format';
+import { amountHelp, formatMoney, parseMajorToMinor } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
-import { useTenant } from '../../lib/queries';
+import { useDays, useTenant } from '../../lib/queries';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
 
 export const SCOPES = [
-  'payments:read', 'payments:write', 'refunds:read', 'refunds:write', 'customers:*', 'mandates:*', 'disputes:*',
-  'connections:read', 'connections:write', 'routing:read', 'routing:write', 'webhooks:*', 'reconciliation:*',
-  'analytics:read', 'events:read', 'audit:read',
+  'payments:read', 'payments:write', 'checkout:write', 'payment_links:*', 'refunds:read', 'refunds:write', 'customers:read',
+  'customers:*', 'mandates:*', 'disputes:*', 'connections:read', 'connections:write', 'routing:read', 'routing:write',
+  'risk:*', 'webhooks:*', 'reconciliation:*', 'analytics:read', 'events:read', 'exports:write', 'request_logs:read',
+  'audit:read', 'sandbox:write',
 ];
 
 /** Parses one IP/CIDR per line or comma; returns invalid entries separately. */
@@ -42,6 +44,10 @@ export function ApiKeysTab() {
   const emptyForm = { name: '', kind: 'restricted' as 'secret' | 'restricted' | 'publishable', scopes: ['payments:read'], ips: '', expires: '', refundLimit: '' };
   const [form, setForm] = useState(emptyForm);
   const ipParse = parseIpList(form.ips);
+  const days = useDays();
+  const toast = useToast();
+  // A repeated request is answered without the secret.
+  const showSecret = (k: ApiKey) => (k.secret ? setSecret(k.secret) : toast.error(`The connection dropped before the secret of “${k.name}” arrived, and it cannot be shown again. Roll this key to get a new one, or revoke it.`));
   const currency = useTenant().data?.default_currency ?? '';
   // Daily refund limit (09 §9.3): entered in the tenant's default currency, sent in minor units.
   const canRefund = form.kind !== 'publishable';
@@ -51,11 +57,12 @@ export function ApiKeysTab() {
   const create = useApiMutation({
     fn: (body: CreateApiKeyRequest, key) => apiKeys.create(body, key),
     invalidate: [['api_keys']],
+    silentError: true,
     successMessage: 'API key created.',
     onSuccess: (k) => {
       setCreating(false);
       setForm(emptyForm);
-      if (k.secret) setSecret(k.secret);
+      showSecret(k);
     },
   });
   const roll = useApiMutation({
@@ -63,7 +70,7 @@ export function ApiKeysTab() {
     invalidate: [['api_keys']],
     silentError: true,
     successMessage: 'Key rolled.',
-    onSuccess: (k) => k.secret && setSecret(k.secret),
+    onSuccess: showSecret,
   });
   const revoke = useApiMutation({
     fn: (id: string, key) => apiKeys.revoke(id, key),
@@ -81,7 +88,7 @@ export function ApiKeysTab() {
       kind: form.kind,
       scopes: form.kind === 'restricted' ? form.scopes : [],
       ip_allowlist: ipParse.ips,
-      ...(form.expires ? { expires_at: dateInputToIso(form.expires, true) } : {}),
+      ...(form.expires ? { expires_at: days.end(form.expires) } : {}),
       ...(refundLimit != null ? { daily_refund_limit: refundLimit } : {}),
     });
   };
@@ -147,7 +154,7 @@ export function ApiKeysTab() {
         <Pagination page={list.page} hasPrev={list.hasPrev} hasNext={list.hasNext} onPrev={list.prev} onNext={list.next} isFetching={list.isFetching} />
       </QueryState>
 
-      <Dialog open={creating} onClose={() => setCreating(false)} title={`Create ${environment} API key`} size="lg" busy={create.isPending}>
+      <Dialog open={creating} onClose={() => setCreating(false)} title={`Create ${environment} API key`} size="lg" busy={create.isPending} error={create.error}>
         <form className="form" onSubmit={submit}>
           {environment === 'live' && <Callout tone="warning">Live keys can move real money. Creating one requires recent re-authentication.</Callout>}
           <TextField label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required autoFocus />
@@ -171,14 +178,14 @@ export function ApiKeysTab() {
             onChange={(e) => setForm({ ...form, ips: e.target.value })}
             error={ipParse.invalid.length ? `Not an IP or CIDR: ${ipParse.invalid.join(', ')}` : null}
           />
-          <TextField label="Expires on (optional)" type="date" value={form.expires} onChange={(e) => setForm({ ...form, expires: e.target.value })} />
+          <TextField label="Expires on (optional)" type="date" hint={days.hint} value={form.expires} onChange={(e) => setForm({ ...form, expires: e.target.value })} />
           {canRefund && (
             <TextField
               label={`Daily refund limit (optional${currency ? `, ${currency}` : ''})`}
               inputMode="decimal"
               value={form.refundLimit}
               onChange={(e) => setForm({ ...form, refundLimit: e.target.value })}
-              error={refundLimitInvalid ? `Enter an amount in ${currency}, such as 500 or 500.00.` : null}
+              error={refundLimitInvalid ? amountHelp(currency) : null}
               hint="The most this key may refund in any 24 hours, all its refunds in a currency added up. Empty means no limit. It cannot be changed later."
             />
           )}

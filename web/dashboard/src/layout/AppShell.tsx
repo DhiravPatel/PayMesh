@@ -6,6 +6,7 @@ import { Loading } from '../components/States';
 import { Glyph, LogoMark } from '../components/Icon';
 import type { GlyphName } from '../components/Icon';
 import { humanize } from '../lib/format';
+import { confirmLeave } from '../lib/leave';
 
 export type NavGroup = 'Overview' | 'Money movement' | 'Orchestration' | 'Operations' | 'Workspace';
 
@@ -14,6 +15,7 @@ export const NAV: { to: string; label: string; end?: boolean; icon: GlyphName; g
   { to: '/payments', label: 'Payments', icon: 'payments', group: 'Money movement' },
   { to: '/payment-links', label: 'Payment links', icon: 'links', group: 'Money movement' },
   { to: '/refunds', label: 'Refunds', icon: 'refunds', group: 'Money movement' },
+  { to: '/invoices', label: 'Invoices', icon: 'invoices', group: 'Money movement' },
   { to: '/payouts', label: 'Payouts', icon: 'payouts', group: 'Money movement' },
   { to: '/disputes', label: 'Disputes', icon: 'disputes', group: 'Money movement' },
   { to: '/customers', label: 'Customers', icon: 'customers', group: 'Money movement' },
@@ -48,6 +50,7 @@ export function TenantSwitcher() {
         className="input input--header"
         value={tenantId ?? ''}
         onChange={(e) => {
+          if (!confirmLeave()) return;
           switchTenant(e.target.value);
           navigate(sectionRoot(location.pathname));
         }}
@@ -67,7 +70,7 @@ export function EnvironmentToggle() {
   const navigate = useNavigate();
   const location = useLocation();
   const choose = (env: Environment) => {
-    if (env === environment) return;
+    if (env === environment || !confirmLeave()) return;
     setEnvironment(env);
     navigate(sectionRoot(location.pathname));
   };
@@ -94,7 +97,7 @@ function sectionRoot(pathname: string): string {
 }
 
 export function AppShell() {
-  const { environment, user, role, logout } = useSession();
+  const { environment, tenantId, user, role, logout } = useSession();
   const [navOpen, setNavOpen] = useState(false);
   const location = useLocation();
   const live = environment === 'live';
@@ -196,7 +199,8 @@ export function AppShell() {
         </div>
       </div>
       <main id="main" className="main" tabIndex={-1}>
-        <Suspense fallback={<Loading label="Loading page…" />}>
+        {/* A new mode or account is a new page: no filter, page number or form of the old one. */}
+        <Suspense key={`${tenantId} ${environment}`} fallback={<Loading label="Loading page…" />}>
           <Outlet />
         </Suspense>
       </main>

@@ -137,6 +137,7 @@ tags:
 - name: Payment links
 - name: Mandates
 - name: Subscriptions
+- name: Invoices
 - name: Disputes
 - name: Events
 - name: Payment methods
@@ -3791,6 +3792,305 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/payments/{id}/invoice:
+    post:
+      operationId: createInvoice
+      summary: Issue the invoice of a payment
+      tags:
+      - Invoices
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Issues the tax invoice of a succeeded payment now, for example when `invoicing.automatic` is off or to add lines, the buyer or the place of supply. Prices include tax. The number is the next of the financial year (India: April to March, e.g. `INV-2627-00001`; elsewhere the calendar year), and an issued invoice never changes.
+        A payment has one invoice: if it has one already the call is refused with `state_transition_invalid`. When a detail is missing the call is refused with `invoice_details_missing` instead of making a draft: `param` names the field to send and `details.draft_reason` says what is missing (see `draft_reason`). Without the `invoicing` setting: `invoicing_not_set_up`. Credit notes of refunds made so far are issued with it.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^pay_
+        description: Payment ID.
+      - $ref: '#/components/parameters/Expand'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceCreateRequest'
+            example:
+              buyer:
+                name: Asha Traders
+                tax_id: 29ABCDE1234F1Z5
+              lines:
+              - description: Annual plan
+                code: '998314'
+                amount: 118000
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/invoices:
+    get:
+      operationId: listInvoices
+      summary: List invoices and credit notes
+      tags:
+      - Invoices
+      x-paymesh-scopes:
+      - payments:read
+      description: The buyer is masked unless `expand[]=customer_pii` and the key has `customers:read_pii`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: payment_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^pay_
+      - name: customer_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^cus_
+      - name: invoice_id
+        in: query
+        required: false
+        description: The credit notes of this invoice.
+        schema:
+          type: string
+          pattern: ^inv_
+      - name: number
+        in: query
+        required: false
+        description: The document with this number, such as `INV-2627-00012`.
+        schema:
+          type: string
+          maxLength: 30
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - invoice
+          - credit_note
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - draft
+          - issued
+      - $ref: '#/components/parameters/CreatedGte'
+      - $ref: '#/components/parameters/CreatedLt'
+      - $ref: '#/components/parameters/Expand'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/invoices/{id}:
+    get:
+      operationId: getInvoice
+      summary: Retrieve an invoice or credit note
+      tags:
+      - Invoices
+      x-paymesh-scopes:
+      - payments:read
+      description: The buyer is masked unless `expand[]=customer_pii` and the key has `customers:read_pii`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^inv_
+        description: Invoice ID.
+      - $ref: '#/components/parameters/Expand'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/invoices/{id}/credit_notes:
+    post:
+      operationId: createCreditNote
+      summary: Issue a credit note
+      tags:
+      - Invoices
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        For money returned outside PayMesh. Refunds get their credit notes automatically. Only an issued invoice can be credited (otherwise `state_transition_invalid`), up to what is left of it; the amount is shared out over its lines in proportion. Without the `invoicing` setting: `invoicing_not_set_up`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^inv_
+        description: Invoice ID.
+      - $ref: '#/components/parameters/Expand'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditNoteCreateRequest'
+            example:
+              amount: 20000
+              reason: Discount after delivery
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/disputes:
     get:
       operationId: listDisputes
@@ -5541,6 +5841,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -5645,7 +5947,15 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PolicyDocumentOverride'
+              type: object
+              properties:
+                document:
+                  $ref: '#/components/schemas/PolicyDocument'
+                draft_version:
+                  type: integer
+                  minimum: 1
+                  description: The draft version you saw. When the draft changed since, the answer is 409.
+              additionalProperties: false
       responses:
         '200':
           description: OK
@@ -10101,6 +10411,7 @@ paths:
     post:
       operationId: setupMfa
       summary: Start TOTP enrolment
+      description: Also replaces an authenticator app. The one in use works until the new one is enabled.
       tags:
       - Dashboard authentication
       security:
@@ -12390,6 +12701,90 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  invoice.issued:
+    post:
+      operationId: event_invoice_issued
+      summary: '`invoice.issued` — Invoice issued'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: invoice.issued
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Invoice'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  credit_note.issued:
+    post:
+      operationId: event_credit_note_issued
+      summary: '`credit_note.issued` — Credit note issued'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: credit_note.issued
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Invoice'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   dispute.created:
     post:
       operationId: event_dispute_created
@@ -12991,7 +13386,7 @@ components:
       required: false
       style: form
       explode: true
-      description: 'Include related objects inline (max depth 2). Payments: `attempts`, `refunds`. Customers: `customer_pii` (unmasked personal data; needs `customers:read_pii`, and the read is audited). Webhook deliveries: `attempts`. One payment link: `qr_code`. Routing decisions: `inputs`. Other values are ignored.'
+      description: 'Include related objects inline (max depth 2). Payments: `attempts`, `refunds`. Customers: `customer_pii` (unmasked personal data; needs `customers:read_pii`, and the read is audited). Invoices: `customer_pii` (the buyer, likewise). Webhook deliveries: `attempts`. One payment link: `qr_code`. Routing decisions: `inputs`. Other values are ignored.'
       schema:
         type: array
         items:
@@ -13194,7 +13589,7 @@ components:
                   param: id
     Conflict:
       description: Conflict (`idempotency_request_in_progress`, `state_transition_invalid`, `order_id_duplicate`, `payment_not_refundable`,
-        `mandate_not_active`, `connection_disabled`).
+        `mandate_not_active`, `connection_disabled`, `invoicing_not_set_up`).
       headers:
         PayMesh-Request-Id:
           $ref: '#/components/headers/PayMesh-Request-Id'
@@ -13245,7 +13640,7 @@ components:
     Unprocessable:
       description: Semantically invalid (`idempotency_key_reused`, `routing_no_eligible_provider`, `capability_not_supported`,
         `payment_method_not_enabled`, `refund_amount_exceeds_refundable`, `refund_window_expired`, `mandate_amount_exceeds_limit`,
-        `credentials_invalid`, `webhook_endpoint_invalid`).
+        `credentials_invalid`, `webhook_endpoint_invalid`, `invoice_details_missing`).
       headers:
         PayMesh-Request-Id:
           $ref: '#/components/headers/PayMesh-Request-Id'
@@ -13608,6 +14003,8 @@ components:
       - subscription_charge.paid
       - subscription_charge.failed
       - subscription_charge.duplicate_payment
+      - invoice.issued
+      - credit_note.issued
       - dispute.created
       - dispute.updated
       - dispute.closed
@@ -13729,6 +14126,8 @@ components:
       - routing_policy_invalid
       - payment_declined
       - provider_rejected
+      - invoicing_not_set_up
+      - invoice_details_missing
       - internal_error
       - service_unavailable
       description: API error code (04 §4.12 and implementation notes §3). One documentation page per code at `https://docs.paymesh.example/errors#<code>`.
@@ -13847,6 +14246,9 @@ components:
                   type: string
                   description: 'For `routing_no_eligible_provider`: the stored decision.'
                   pattern: '^rtd_[0-9A-Za-z]+$'
+                draft_reason:
+                  type: string
+                  description: 'For `invoice_details_missing`: what the invoice needs, as the invoice''s `draft_reason`.'
                 refundable:
                   type: integer
                   description: 'For `refund_amount_exceeds_refundable`: what can still be refunded, in minor units.'
@@ -15236,6 +15638,13 @@ components:
         phone:
           type: string
           description: Masked unless `expand[]=customer_pii`.
+        tax_id:
+          type: string
+          description: Tax number for invoices (in India the GSTIN). Masked unless `expand[]=customer_pii`.
+        address:
+          allOf:
+          - $ref: '#/components/schemas/TaxAddress'
+          description: Address for invoices. Unless `expand[]=customer_pii` only `state` and `country` are shown.
         metadata:
           $ref: '#/components/schemas/Metadata'
         anonymised:
@@ -15263,6 +15672,14 @@ components:
         phone:
           type: string
           pattern: ^\+[1-9][0-9]{6,14}$
+        tax_id:
+          type: string
+          maxLength: 30
+          description: Tax number for invoices (in India the GSTIN).
+        address:
+          allOf:
+          - $ref: '#/components/schemas/TaxAddress'
+          description: Address for invoices. Its state is the place of supply in India.
         reference:
           type: string
           maxLength: 64
@@ -15281,6 +15698,14 @@ components:
         phone:
           type: string
           pattern: ^\+[1-9][0-9]{6,14}$
+        tax_id:
+          type: string
+          maxLength: 30
+          description: Tax number for invoices (in India the GSTIN).
+        address:
+          allOf:
+          - $ref: '#/components/schemas/TaxAddress'
+          description: Address for invoices. Its state is the place of supply in India. An empty object removes it.
         reference:
           type: string
           maxLength: 64
@@ -16063,6 +16488,315 @@ components:
         created_at:
           type: string
           format: date-time
+    Invoice:
+      type: object
+      description: |-
+        A tax invoice of a payment (`kind` `invoice`) or a credit note against one (`kind` `credit_note`). Prices include tax: `amount` is what the customer paid, `taxable_amount` plus `tax_amount`. Numbers are consecutive per financial year (India: April to March, e.g. `INV-2627-00001`; elsewhere the calendar year). An issued document never changes: a refund gets a credit note, made automatically.
+        An Indian invoice whose place of supply is not known waits as a `draft` until the customer's state is known; the customer can complete it on the invoice page (`url`).
+      required:
+      - id
+      - object
+      - kind
+      - status
+      - payment_id
+      - currency
+      - amount
+      - taxable_amount
+      - tax_amount
+      - amount_credited
+      - lines
+      - taxes
+      - seller
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^inv_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: invoice
+        kind:
+          type: string
+          enum:
+          - invoice
+          - credit_note
+        status:
+          type: string
+          enum:
+          - draft
+          - issued
+        draft_reason:
+          type: string
+          description: 'Only on drafts: what is missing. `buyer_state_unknown`: the customer''s state (India);
+            `buyer_details_required`: the name and address of a buyer without a GSTIN, from INR 50,000;
+            `buyer_tax_id_invalid`: the buyer''s `tax_id` is not a valid GSTIN.'
+          enum:
+          - buyer_state_unknown
+          - buyer_details_required
+          - buyer_tax_id_invalid
+        number:
+          type: string
+          description: Once issued, e.g. `INV-2627-00001` or `CN-2627-00001`.
+        title:
+          type: string
+          description: Once issued. `Tax invoice`, `Invoice` (seller without a tax number), `Bill of supply` (India, no tax) or
+            `Credit note`.
+        issued_at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        issue_date:
+          type: string
+          format: date
+          description: The date on the document, in the account's time zone.
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+        order_id:
+          type: string
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        invoice_id:
+          type: string
+          pattern: ^inv_[0-9A-Za-z]+$
+          description: 'Credit notes: the invoice credited.'
+        refund_id:
+          type: string
+          pattern: ^rfd_[0-9A-Za-z]+$
+          description: 'Credit notes: the refund it was made for.'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        amount:
+          $ref: '#/components/schemas/Amount'
+        taxable_amount:
+          type: integer
+          format: int64
+          description: The amount without tax. 0 on drafts.
+        tax_amount:
+          type: integer
+          format: int64
+          description: The tax included in `amount`. 0 on drafts.
+        amount_credited:
+          type: integer
+          format: int64
+          description: 'Invoices: what credit notes have taken from it.'
+        lines:
+          type: array
+          description: Empty on drafts.
+          items:
+            $ref: '#/components/schemas/InvoiceLine'
+        taxes:
+          type: array
+          description: 'The taxes by name and rate: CGST and SGST (or UTGST) within an Indian state, IGST between states, else
+            `invoicing.tax_name`. Empty without tax.'
+          items:
+            $ref: '#/components/schemas/TaxPart'
+        seller:
+          $ref: '#/components/schemas/InvoiceParty'
+        buyer:
+          allOf:
+          - $ref: '#/components/schemas/InvoiceParty'
+          description: Masked unless `expand[]=customer_pii` with scope `customers:read_pii` (always masked in events).
+        place_of_supply:
+          type: object
+          description: 'India: the state of supply by GST code (`96`: other countries).'
+          required:
+          - code
+          - name
+          properties:
+            code:
+              type: string
+              examples:
+              - '29'
+            name:
+              type: string
+              examples:
+              - Karnataka
+        reason:
+          type: string
+          description: 'Credit notes: `refund`, or the reason given.'
+        note:
+          type: string
+          description: Statements the law asks for, `invoicing.note` and the note of the request, one per line.
+        url:
+          type: string
+          format: uri
+          description: The page of the document, to view and print it, and where the customer completes a draft. Anyone with the
+            link can open it, and it shows the buyer unmasked, so it is returned only with `expand[]=customer_pii` (scope
+            `customers:read_pii`), and never in events.
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+    InvoiceLine:
+      type: object
+      description: One item. `amount` includes its tax.
+      required:
+      - description
+      - quantity
+      - amount
+      - tax_rate
+      - taxable_amount
+      - tax_amount
+      properties:
+        description:
+          type: string
+        code:
+          type: string
+          description: HSN or SAC code.
+        quantity:
+          type: integer
+          format: int64
+        unit:
+          type: string
+        amount:
+          type: integer
+          format: int64
+        tax_rate:
+          type: integer
+          description: Basis points (1800 is 18%).
+        taxable_amount:
+          type: integer
+          format: int64
+        tax_amount:
+          type: integer
+          format: int64
+    TaxPart:
+      type: object
+      required:
+      - name
+      - rate
+      - amount
+      properties:
+        name:
+          type: string
+          examples:
+          - CGST
+        rate:
+          type: string
+          description: Percent, e.g. `9` or `2.5`.
+        amount:
+          type: integer
+          format: int64
+    InvoiceParty:
+      type: object
+      description: The seller or the buyer.
+      properties:
+        name:
+          type: string
+        tax_id:
+          type: string
+          description: Tax number (in India the GSTIN).
+        address:
+          $ref: '#/components/schemas/TaxAddress'
+    TaxAddress:
+      type: object
+      description: A postal address.
+      properties:
+        line1:
+          type: string
+          maxLength: 200
+        line2:
+          type: string
+          maxLength: 200
+        city:
+          type: string
+          maxLength: 200
+        state:
+          type: string
+          maxLength: 200
+          description: 'In India: a state name, ISO code (`KA`) or GST code (`29`).'
+        postal_code:
+          type: string
+          maxLength: 16
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2.
+          pattern: ^[A-Z]{2}$
+      additionalProperties: false
+    InvoiceCreateRequest:
+      type: object
+      description: Everything is optional. What is not sent comes from the customer and the payment.
+      properties:
+        buyer:
+          type: object
+          description: Who the invoice is for, over the customer's `name`, `tax_id` and `address`.
+          properties:
+            name:
+              type: string
+              maxLength: 200
+            tax_id:
+              type: string
+              maxLength: 30
+              description: In India a GSTIN; it sets the place of supply.
+            address:
+              $ref: '#/components/schemas/TaxAddress'
+          additionalProperties: false
+        lines:
+          type: array
+          maxItems: 100
+          description: 'Default: one line for the payment, with `invoicing.code`. The amounts must add up to the amount captured.'
+          items:
+            type: object
+            required:
+            - description
+            - amount
+            properties:
+              description:
+                type: string
+                minLength: 1
+                maxLength: 500
+              code:
+                type: string
+                maxLength: 20
+                description: 'HSN or SAC code. Default: `invoicing.code`.'
+              quantity:
+                type: integer
+                format: int64
+                minimum: 1
+                maximum: 1000000000
+                default: 1
+              unit:
+                type: string
+                maxLength: 20
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Amount'
+                description: Tax included.
+              tax_rate:
+                type: integer
+                minimum: 0
+                maximum: 10000
+                description: 'Basis points. Default: `invoicing.tax_rate` (or `foreign_tax_rate`).'
+            additionalProperties: false
+        place_of_supply:
+          type: string
+          description: 'India: the state of supply (name, ISO code or GST code), or `96` for other countries. Default: from the
+            buyer''s GSTIN or address.'
+        note:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+    CreditNoteCreateRequest:
+      type: object
+      required:
+      - amount
+      - reason
+      properties:
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Amount'
+          description: Tax included; at most what is left of the invoice.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      additionalProperties: false
     Dispute:
       type: object
       required:
@@ -17815,6 +18549,10 @@ components:
           minimum: 1
         draft:
           $ref: '#/components/schemas/PolicyDocument'
+        draft_version:
+          type: integer
+          minimum: 1
+          description: Rises with every change of the draft.
         versions:
           type: array
           items:
@@ -18174,10 +18912,17 @@ components:
           maxItems: 200
         fail_mode:
           type: string
-          description: What happens when the rules cannot be evaluated in time. Defaults to the `risk_fail_mode` setting.
+          description: What happens when the rules cannot be evaluated in time. Absent when not set; the `risk_fail_mode` setting then applies.
           enum:
           - open
           - closed
+        effective_fail_mode:
+          type: string
+          description: The fail mode that applies, from `fail_mode` or the `risk_fail_mode` setting. Ignored when sent.
+          enum:
+          - open
+          - closed
+          readOnly: true
         updated_at:
           type: string
           format: date-time
@@ -18813,6 +19558,9 @@ components:
             pending_report:
               type: integer
               description: Waiting for a later provider report.
+            unreadable:
+              type: integer
+              description: Provider records that could not be read and were left out.
             import:
               type: object
               description: 'For `file` runs: how the file was read.'
@@ -19090,10 +19838,13 @@ components:
           properties:
             pending:
               type: integer
+              description: Deliveries still to be made, retries included.
             failed_24h:
               type: integer
+              description: Deliveries of the last 24 hours whose latest attempt failed.
             dlq:
               type: integer
+              description: Deliveries in the dead-letter queue.
             disabled_endpoints:
               type: integer
               description: >-
@@ -19520,6 +20271,73 @@ components:
           type: boolean
           description: Let customers cancel on the `manage_url` page of their subscription.
           default: true
+        invoicing:
+          type: object
+          description: 'The seller''s side of tax invoices. Absent, no invoice can be made (`invoicing_not_set_up`). Prices
+            include tax. Numbers are consecutive per financial year (India: April to March, e.g. `INV-2627-00001`; elsewhere
+            the calendar year).'
+          required:
+          - legal_name
+          - address
+          properties:
+            automatic:
+              type: boolean
+              description: Make an invoice for every payment that succeeds. Otherwise make them with `POST /v1/payments/{id}/invoice`.
+              default: false
+            legal_name:
+              type: string
+              minLength: 1
+              maxLength: 200
+            address:
+              allOf:
+              - $ref: '#/components/schemas/TaxAddress'
+              description: Needs `line1` and `country`. In India without a `tax_id`, `state` too.
+            tax_id:
+              type: string
+              maxLength: 30
+              description: The seller's tax number (in India a valid GSTIN). Without one no tax can be charged.
+            tax_name:
+              type: string
+              maxLength: 20
+              description: 'What the tax is called outside India, e.g. `VAT`. Default: `Tax`.'
+            tax_rate:
+              type: integer
+              minimum: 0
+              maximum: 10000
+              description: Basis points (1800 is 18%). Must be 0 without a `tax_id`.
+            foreign_tax_rate:
+              type: integer
+              minimum: 0
+              maximum: 10000
+              description: 'The rate for buyers in other countries. Default: `tax_rate`.'
+            code:
+              type: string
+              maxLength: 20
+              description: HSN or SAC code of what is sold, 4 to 8 digits. Required in India with a `tax_id`.
+            prefix:
+              type: string
+              pattern: ^[A-Z0-9]{1,3}$
+              default: INV
+              description: Starts the invoice numbers.
+            credit_prefix:
+              type: string
+              pattern: ^[A-Z0-9]{1,3}$
+              default: CN
+              description: Starts the credit note numbers. Must differ from `prefix`.
+            assume_home_state:
+              type: boolean
+              default: false
+              description: 'India: when the customer''s state is not known, take the seller''s own. Otherwise the invoice
+                waits as a draft until the customer gives it on the invoice page.'
+            email:
+              type: boolean
+              default: false
+              description: E-mail live invoices and credit notes to customers, and ask them for what a draft needs.
+            note:
+              type: string
+              maxLength: 500
+              description: Printed on every invoice.
+          additionalProperties: false
         refund_approval_threshold:
           type: integer
           description: A live refund made in the dashboard above this amount (minor units) needs a fresh re-authentication. It does not ask a second person. 0 switches it off.
@@ -19834,6 +20652,8 @@ components:
           const: export
         objects:
           type: array
+          description: '`invoices` has one row per invoice and credit note, for tax returns; the buyer''s name and tax
+            number are masked unless personal data is included.'
           items:
             type: string
             enum:
@@ -19844,6 +20664,7 @@ components:
             - disputes
             - customers
             - reconciliation_items
+            - invoices
         format:
           type: string
           enum:
@@ -19911,6 +20732,8 @@ components:
       properties:
         objects:
           type: array
+          description: '`invoices` has one row per invoice and credit note, for tax returns; the buyer''s name and tax
+            number are masked unless personal data is included.'
           items:
             type: string
             enum:
@@ -19921,6 +20744,7 @@ components:
             - disputes
             - customers
             - reconciliation_items
+            - invoices
           minItems: 1
           uniqueItems: true
         format:
@@ -20813,6 +21637,29 @@ components:
           - string
           - 'null'
           description: Pass as `starting_after` to fetch the next page.
+    InvoiceList:
+      type: object
+      description: Cursor-paginated list of Invoice objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invoice'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
     DisputeList:
       type: object
       description: Cursor-paginated list of Dispute objects.
@@ -21056,6 +21903,8 @@ components:
           - dispute_deadline
           - capture_failed
           - duplicate_charge
+          - refunded_twice
+          - money_held
           - refund_burst
         severity:
           type: string
@@ -21497,7 +22346,10 @@ components:
           - 'null'
           description: Pass as `starting_after` to fetch the next page.
     RoutingPolicyInput:
-      description: The policy document itself, or an object with the document under `draft`. Fields left out of the second form keep their value.
+      description: >-
+        The policy document itself, or an object with the document under `draft`. Fields left out of the second
+        form keep their value. When replacing a draft, that form can also hold `draft_version`, the version you
+        edited, to be refused with 409 when somebody saved in between; leave it out to overwrite.
       anyOf:
       - $ref: '#/components/schemas/PolicyDocument'
       - type: object
@@ -21511,6 +22363,9 @@ components:
             maxLength: 500
           draft:
             $ref: '#/components/schemas/PolicyDocument'
+          draft_version:
+            type: integer
+            minimum: 1
         additionalProperties: false
     PolicyDocumentOverride:
       type: object

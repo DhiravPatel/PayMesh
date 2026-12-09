@@ -15,7 +15,9 @@ describe('ActionKey', () => {
     expect(k.for({ reason: 'duplicate', amount: 100 })).toBe('key-1');
     // Input changed → new key (a different body under the old key would be rejected).
     expect(k.for({ amount: 200, reason: 'duplicate' })).toBe('key-2');
-    k.complete();
+    // Back to the first input, whose result is still unknown → its key, not a second refund.
+    expect(k.for({ amount: 100, reason: 'duplicate' })).toBe('key-1');
+    k.complete({ amount: 200, reason: 'duplicate' });
     expect(k.for({ amount: 200, reason: 'duplicate' })).toBe('key-3');
   });
 
@@ -72,13 +74,16 @@ describe('useApiMutation idempotency', () => {
     expect(keys[3]).not.toBe(keys[2]);
   });
 
-  it('rotates the key after a definitive validation error', async () => {
+  it.each([
+    [400, 'amount_invalid'],
+    [409, 'connection_disabled'], // stored by the server: the old key would replay it
+  ])('rotates the key after a definitive error (%i)', async (status, code) => {
     const keys: string[] = [];
     const fn = vi
       .fn<(v: number, key: string) => Promise<void>>()
       .mockImplementationOnce(async (_v, key) => {
         keys.push(key);
-        throw new ApiError(400, { code: 'amount_invalid', message: 'bad' });
+        throw new ApiError(status, { code, message: 'bad' });
       })
       .mockImplementation(async (_v, key) => {
         keys.push(key);

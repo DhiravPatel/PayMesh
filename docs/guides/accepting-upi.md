@@ -112,7 +112,7 @@ POST /v1/checkout/sessions
 
 For INR, checkout.js shows UPI first (intent on mobile, QR on desktop). It polls
 `GET /v1/checkout/sessions/{id}/public` (never the provider) while the customer approves in
-their app.
+their app. `onError` gets `no_eligible_methods` when no connection can take the payment right now.
 
 ## Waiting for the result
 

@@ -12,6 +12,7 @@ import { EmptyState, ErrorState, Loading } from '../../components/States';
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
 import { formatDateTime } from '../../lib/format';
+import { useLeaveWarning } from '../../lib/leave';
 import { useCan } from '../../lib/permissions';
 import { emptyPolicy, samePolicy } from '../../lib/policy';
 import { useConnections } from '../../lib/queries';
@@ -25,7 +26,7 @@ export default function PolicyEditorPage() {
   const isNew = !id;
   const q = useQuery({ queryKey: ['routing', 'policy', id], queryFn: () => routing.get(id!), enabled: !isNew });
   if (!isNew && q.isPending) return <Loading label="Loading policy…" />;
-  if (!isNew && q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!isNew && !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   return <EditorBody key={id ?? 'new'} policy={isNew ? null : q.data!} />;
 }
 
@@ -36,7 +37,9 @@ function EditorBody({ policy }: { policy: RoutingPolicy | null }) {
   const canManage = useCan('routing:manage');
   const canDangerous = useCan('tenant:dangerous');
   const conns = useConnections();
-  const saved = policy?.draft ?? emptyPolicy();
+  // The draft the edits started from. It follows the server only while there are no edits.
+  const [saved, setSaved] = useState<PolicyDocument>(() => policy?.draft ?? emptyPolicy());
+  const [base, setBase] = useState(policy?.draft_version);
   const [doc, setDoc] = useState<PolicyDocument>(saved);
   const [jsonValid, setJsonValid] = useState(true);
   const [tab, setTab] = useState('editor');
@@ -45,13 +48,17 @@ function EditorBody({ policy }: { policy: RoutingPolicy | null }) {
   const [rollbackTo, setRollbackTo] = useState<number | null>(null);
   const dirty = !samePolicy(doc, saved);
 
-  // Warn before leaving with unsaved changes.
+  useLeaveWarning(dirty);
+
+  const draft = policy?.draft;
+  const draftVersion = policy?.draft_version;
   useEffect(() => {
-    if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
-  }, [dirty]);
+    if (!draft || (dirty && !samePolicy(draft, saved))) return;
+    setBase(draftVersion);
+    if (samePolicy(draft, saved)) return;
+    setSaved(draft);
+    setDoc(draft);
+  }, [draft, draftVersion, dirty, saved]);
 
   const onValidity = useCallback((v: boolean) => setJsonValid(v), []);
 
@@ -62,10 +69,12 @@ function EditorBody({ policy }: { policy: RoutingPolicy | null }) {
   });
 
   const save = useApiMutation({
-    fn: (d: PolicyDocument, key) => (policy ? routing.saveDraft(policy.id, d, key) : routing.create(d, key)),
+    fn: (d: PolicyDocument, key) => (policy ? routing.saveDraft(policy.id, d, base, key) : routing.create(d, key)),
     invalidate: [['routing']],
     successMessage: 'Draft saved.',
-    onSuccess: (p) => {
+    onSuccess: (p, d) => {
+      setSaved(d);
+      setBase(p.draft_version);
       if (!policy) navigate(`/routing/${p.id}`, { replace: true });
     },
   });
@@ -74,7 +83,7 @@ function EditorBody({ policy }: { policy: RoutingPolicy | null }) {
     onSuccess: (r) => setValidation(r),
   });
   const activate = useApiMutation({
-    fn: (_: void, key) => routing.activate(policy!.id, key),
+    fn: (d: PolicyDocument, key) => routing.activate(policy!.id, d, base, key),
     invalidate: [['routing']],
     silentError: true,
     successMessage: (p: RoutingPolicy) => `Version ${p.active_version ?? ''} is now active.`,
@@ -92,7 +101,7 @@ function EditorBody({ policy }: { policy: RoutingPolicy | null }) {
       const ok = await reauth();
       if (!ok) throw new Error('Re-authentication was cancelled; the policy was not activated.');
     }
-    await activate.mutateAsync();
+    await activate.mutateAsync(saved);
   };
 
   const nextVersion = (policy?.versions.reduce((m, v) => Math.max(m, v.version), 0) ?? 0) + 1;

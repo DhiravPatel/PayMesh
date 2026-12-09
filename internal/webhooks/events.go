@@ -30,6 +30,7 @@ var EventTypes = []string{
 	"subscription.created", "subscription.active", "subscription.past_due", "subscription.unpaid", "subscription.paused",
 	"subscription.cancelled", "subscription.completed", "subscription.updated",
 	"subscription_charge.paid", "subscription_charge.failed", "subscription_charge.duplicate_payment",
+	"invoice.issued", "credit_note.issued",
 	"dispute.created", "dispute.updated", "dispute.closed", "dispute.evidence_due_soon",
 	"checkout_session.completed", "checkout_session.expired",
 	"connection.health_changed", "connection.credentials_invalid",

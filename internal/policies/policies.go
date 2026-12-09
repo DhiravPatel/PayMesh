@@ -34,10 +34,12 @@ type Record struct {
 	ActiveVersion *int            `json:"active_version,omitempty"`
 	IsDefault     bool            `json:"is_default"`
 	Draft         json.RawMessage `json:"draft"`
-	Versions      []Version       `json:"versions"`
-	Livemode      bool            `json:"livemode"`
-	CreatedAt     stamp.Time      `json:"created_at"`
-	UpdatedAt     stamp.Time      `json:"updated_at"`
+	// DraftVersion rises with every change of the draft.
+	DraftVersion int        `json:"draft_version"`
+	Versions     []Version  `json:"versions"`
+	Livemode     bool       `json:"livemode"`
+	CreatedAt    stamp.Time `json:"created_at"`
+	UpdatedAt    stamp.Time `json:"updated_at"`
 }
 
 // Loaded is a parsed active policy version used for routing.
@@ -124,9 +126,9 @@ func Create(ctx context.Context, tx db.Tx, s db.Scope, name, description string,
 func Get(ctx context.Context, tx db.Tx, s db.Scope, id string) (*Record, error) {
 	r := &Record{Object: "routing_policy", Livemode: s.Environment == "live"}
 	var desc *string
-	err := tx.QueryRow(ctx, `SELECT id, name, description, active_version, is_default, coalesce(draft,'{}'::jsonb), created_at, updated_at
+	err := tx.QueryRow(ctx, `SELECT id, name, description, active_version, is_default, coalesce(draft,'{}'::jsonb), draft_version, created_at, updated_at
 		FROM routing_policies WHERE tenant_id=$1 AND environment=$2 AND id=$3 AND archived_at IS NULL`, s.TenantID, s.Environment, id).
-		Scan(&r.ID, &r.Name, &desc, &r.ActiveVersion, &r.IsDefault, &r.Draft, &r.CreatedAt, &r.UpdatedAt)
+		Scan(&r.ID, &r.Name, &desc, &r.ActiveVersion, &r.IsDefault, &r.Draft, &r.DraftVersion, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(db.NotFound(err), db.ErrNotFound) {
 		return nil, ErrNotFound
 	}
@@ -192,6 +194,12 @@ func List(ctx context.Context, tx db.Tx, s db.Scope) ([]*Record, error) {
 	return out, nil
 }
 
+// Lock holds the policy's row until the transaction ends.
+func Lock(ctx context.Context, tx db.Tx, s db.Scope, id string) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM routing_policies WHERE tenant_id=$1 AND environment=$2 AND id=$3 FOR UPDATE`, s.TenantID, s.Environment, id)
+	return err
+}
+
 // Update changes name/description/draft (nil leaves a field unchanged).
 func Update(ctx context.Context, tx db.Tx, s db.Scope, id string, name, description *string, draft json.RawMessage) (*Record, error) {
 	if draft != nil {
@@ -204,7 +212,8 @@ func Update(ctx context.Context, tx db.Tx, s db.Scope, id string, name, descript
 		d = []byte(draft)
 	}
 	tag, err := tx.Exec(ctx, `UPDATE routing_policies SET name = coalesce($4, name), description = coalesce($5, description),
-		draft = coalesce($6::jsonb, draft) WHERE tenant_id=$1 AND environment=$2 AND id=$3 AND archived_at IS NULL`,
+		draft = coalesce($6::jsonb, draft), draft_version = draft_version + CASE WHEN $6::jsonb IS DISTINCT FROM draft AND $6 IS NOT NULL THEN 1 ELSE 0 END
+		WHERE tenant_id=$1 AND environment=$2 AND id=$3 AND archived_at IS NULL`,
 		s.TenantID, s.Environment, id, name, description, d)
 	if err != nil {
 		return nil, err
@@ -225,6 +234,10 @@ func (e *ValidationError) Error() string {
 
 // Activate validates the draft (or doc when non-nil) and snapshots it as a new version.
 func Activate(ctx context.Context, tx db.Tx, s db.Scope, id string, doc json.RawMessage, by string, in routing.ValidationInput) (*Record, error) {
+	// Before the draft is read: one saved meanwhile would be overwritten.
+	if err := Lock(ctx, tx, s, id); err != nil {
+		return nil, err
+	}
 	r, err := Get(ctx, tx, s, id)
 	if err != nil {
 		return nil, err
@@ -239,9 +252,6 @@ func Activate(ctx context.Context, tx db.Tx, s db.Scope, id string, doc json.Raw
 	if issues := routing.Validate(p, in); len(issues) > 0 {
 		return nil, &ValidationError{Issues: issues}
 	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM routing_policies WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, id, s.TenantID); err != nil {
-		return nil, err
-	}
 	var next int
 	if err := tx.QueryRow(ctx, `SELECT coalesce(max(version),0)+1 FROM routing_policy_versions WHERE policy_id=$1 AND tenant_id=$2`, id, s.TenantID).Scan(&next); err != nil {
 		return nil, err
@@ -254,7 +264,8 @@ func Activate(ctx context.Context, tx db.Tx, s db.Scope, id string, doc json.Raw
 		VALUES ($1,$2,$3,$4,$5,$6,$7)`, id, s.TenantID, s.Environment, next, canon, routing.SHA256(canon), by); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE routing_policies SET active_version=$2, draft=$3 WHERE id=$1 AND tenant_id=$4`, id, next, canon, s.TenantID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE routing_policies SET active_version=$2, draft=$3::jsonb,
+		draft_version = draft_version + CASE WHEN draft IS DISTINCT FROM $3::jsonb THEN 1 ELSE 0 END WHERE id=$1 AND tenant_id=$4`, id, next, canon, s.TenantID); err != nil {
 		return nil, err
 	}
 	return Get(ctx, tx, s, id)

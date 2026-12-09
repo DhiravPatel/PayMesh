@@ -128,7 +128,7 @@ func sessionGate(p *auth.Principal, pattern string) error {
 // forgotPassword e-mails a reset link when the address has an active account. The answer and
 // its timing are the same either way (auth.RequestPasswordReset only queues a job).
 func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) error {
-	if err := s.limitLogin(w, "reset-ip|"+httpx.ClientIP(r).String()); err != nil {
+	if err := s.limitLogin(w, "reset-ip|"+clientBlock(r)); err != nil {
 		return err
 	}
 	var req struct {
@@ -141,7 +141,7 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) error {
 	if req.Email == "" || len(req.Email) > 254 || !strings.Contains(req.Email, "@") {
 		return apierr.Invalid("email", "a valid email address is required")
 	}
-	if err := s.limitLogin(w, "reset-email|"+req.Email); err != nil {
+	if err := s.limitAccount(w, r, "reset-email", req.Email); err != nil {
 		return err
 	}
 	err := s.cfg.Users.RequestPasswordReset(r.Context(), req.Email)
@@ -163,7 +163,7 @@ type resetPasswordRequest struct {
 }
 
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
-	if err := s.limitLogin(w, "reset-ip|"+httpx.ClientIP(r).String()); err != nil {
+	if err := s.limitLogin(w, "reset-ip|"+clientBlock(r)); err != nil {
 		return err
 	}
 	var req resetPasswordRequest

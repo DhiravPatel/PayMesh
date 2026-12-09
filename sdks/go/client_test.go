@@ -542,6 +542,36 @@ func TestPaginationIterator(t *testing.T) {
 	}
 }
 
+func TestInvoicesIter(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.Path+"?"+r.URL.RawQuery)
+		if r.URL.Query().Get("starting_after") == "" {
+			io.WriteString(w, `{"object":"list","data":[{"id":"inv_1","object":"invoice","kind":"credit_note","taxes":[{"name":"IGST","rate":"18","amount":76}]}],"has_more":true,"next_cursor":"inv_1"}`)
+			return
+		}
+		io.WriteString(w, `{"object":"list","data":[{"id":"inv_2","object":"invoice","kind":"credit_note"}],"has_more":false,"next_cursor":null}`)
+	}))
+	defer srv.Close()
+	c, _ := testClient(srv.URL)
+	it := c.Invoices.Iter(context.Background(), &InvoiceListParams{InvoiceID: "inv_0", Kind: "credit_note", Expand: []string{"customer_pii"}})
+	var got []Invoice
+	for it.Next() {
+		got = append(got, it.Current())
+	}
+	if it.Err() != nil || len(got) != 2 || got[0].Taxes[0].Amount != 76 || got[1].ID != "inv_2" {
+		t.Fatalf("got %+v err %v", got, it.Err())
+	}
+	if len(queries) != 2 || !strings.HasPrefix(queries[1], "/v1/invoices?") {
+		t.Fatalf("queries %v", queries)
+	}
+	for _, want := range []string{"invoice_id=inv_0", "kind=credit_note", "expand%5B%5D=customer_pii", "starting_after=inv_1"} {
+		if !strings.Contains(queries[1], want) {
+			t.Fatalf("%q lacks %s", queries[1], want)
+		}
+	}
+}
+
 func TestIteratorStopsOnError(t *testing.T) {
 	f := newFake(t, fakeResponse{status: 401, body: errBody("authentication_error", "authentication_failed")})
 	c, _ := testClient(f.URL)
@@ -606,6 +636,20 @@ func TestRoutesAndBodies(t *testing.T) {
 		}, "POST", "/v1/subscriptions", `{"customer_id":"cus_1","plan_id":"plan_1","mandate_id":"mdt_1"}`},
 		{func() error { _, e := c.Subscriptions.Cancel(ctx, "sub_1", nil); return e }, "POST", "/v1/subscriptions/sub_1/cancel", `{}`},
 		{func() error { _, e := c.Subscriptions.RetryCharge(ctx, "sub_1", "sch_1"); return e }, "POST", "/v1/subscriptions/sub_1/charges/sch_1/retry", `{}`},
+		{func() error { _, e := c.Invoices.Create(ctx, "pay_1", nil); return e }, "POST", "/v1/payments/pay_1/invoice", `{}`},
+		{func() error {
+			_, e := c.Invoices.Create(ctx, "pay_1", &InvoiceCreateParams{Buyer: &InvoiceParty{Name: "Asha"}, PlaceOfSupply: "KA"})
+			return e
+		}, "POST", "/v1/payments/pay_1/invoice", `{"buyer":{"name":"Asha"},"place_of_supply":"KA"}`},
+		{func() error { _, e := c.Invoices.Retrieve(ctx, "inv_1", nil); return e }, "GET", "/v1/invoices/inv_1", ``},
+		{func() error {
+			_, e := c.Invoices.CreateCreditNote(ctx, "inv_1", &CreditNoteCreateParams{Amount: 500, Reason: "Discount"})
+			return e
+		}, "POST", "/v1/invoices/inv_1/credit_notes", `{"amount":500,"reason":"Discount"}`},
+		{func() error {
+			_, e := c.Customers.Update(ctx, "cus_1", &CustomerParams{TaxID: "29ABCDE1234F1Z5", Address: &Address{State: "KA", Country: "IN"}})
+			return e
+		}, "PATCH", "/v1/customers/cus_1", `{"tax_id":"29ABCDE1234F1Z5","address":{"state":"KA","country":"IN"}}`},
 		{func() error { _, e := c.Disputes.Accept(ctx, "dp_1"); return e }, "POST", "/v1/disputes/dp_1/accept", `{}`},
 		{func() error { _, e := c.Disputes.RecordAccepted(ctx, "dp_1"); return e }, "POST", "/v1/disputes/dp_1/accept", `{"handled_externally":true}`},
 		{func() error {

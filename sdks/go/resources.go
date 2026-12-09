@@ -113,10 +113,13 @@ type CustomersService struct{ c *Client }
 
 // CustomerParams is the body of POST and PATCH /v1/customers.
 type CustomerParams struct {
-	Params    `json:"-"`
-	Name      string            `json:"name,omitempty"`
-	Email     string            `json:"email,omitempty"`
-	Phone     string            `json:"phone,omitempty"`
+	Params `json:"-"`
+	Name   string `json:"name,omitempty"`
+	Email  string `json:"email,omitempty"`
+	Phone  string `json:"phone,omitempty"`
+	TaxID  string `json:"tax_id,omitempty"`
+	// Address is for invoices; &Address{} removes it.
+	Address   *Address          `json:"address,omitempty"`
 	Reference string            `json:"reference,omitempty"`
 	Metadata  map[string]string `json:"metadata,omitempty"`
 }
@@ -555,4 +558,89 @@ func (s *SubscriptionsService) RetryCharge(ctx context.Context, id, chargeID str
 // VoidCharge gives up an unpaid charge, or records that it was paid another way.
 func (s *SubscriptionsService) VoidCharge(ctx context.Context, id, chargeID string, opts ...RequestOption) (*SubscriptionCharge, error) {
 	return doObj[SubscriptionCharge](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/charges/%s/void", id, chargeID), nil, nil, opts)
+}
+
+// ===================== Invoices =====================
+
+// InvoicesService accesses tax invoices and credit notes. Prices include tax.
+type InvoicesService struct{ c *Client }
+
+// InvoiceLineParams is one line of InvoiceCreateParams. Amount includes tax.
+type InvoiceLineParams struct {
+	Description string `json:"description"`
+	Code        string `json:"code,omitempty"`
+	Quantity    int64  `json:"quantity,omitempty"`
+	Unit        string `json:"unit,omitempty"`
+	Amount      int64  `json:"amount"`
+	// TaxRate in basis points (1800 is 18%); nil takes the account's rate.
+	TaxRate *int `json:"tax_rate,omitempty"`
+}
+
+// InvoiceCreateParams is the body of POST /v1/payments/{id}/invoice. Everything is optional:
+// what is not sent comes from the customer and the payment.
+type InvoiceCreateParams struct {
+	Params `json:"-"`
+	Buyer  *InvoiceParty `json:"buyer,omitempty"`
+	// Lines must add up to the amount captured.
+	Lines []InvoiceLineParams `json:"lines,omitempty"`
+	// PlaceOfSupply (India): a state name, ISO or GST code, or "96" for other countries.
+	PlaceOfSupply string `json:"place_of_supply,omitempty"`
+	Note          string `json:"note,omitempty"`
+}
+
+// InvoiceListParams filters GET /v1/invoices.
+type InvoiceListParams struct {
+	ListParams
+	PaymentID  string `query:"payment_id"`
+	CustomerID string `query:"customer_id"`
+	// InvoiceID lists the credit notes of an invoice.
+	InvoiceID string     `query:"invoice_id"`
+	Kind      string     `query:"kind"`
+	Status    string     `query:"status"`
+	Created   *TimeRange `query:"created"`
+	// Expand, e.g. []string{"customer_pii"} (scope customers:read_pii) unmasks the buyer.
+	Expand []string `query:"expand"`
+}
+
+// InvoiceRetrieveParams are query params for GET /v1/invoices/{id}.
+type InvoiceRetrieveParams struct {
+	// Expand, e.g. []string{"customer_pii"} (scope customers:read_pii) unmasks the buyer.
+	Expand []string `query:"expand"`
+}
+
+// CreditNoteCreateParams is the body of POST /v1/invoices/{id}/credit_notes.
+type CreditNoteCreateParams struct {
+	Params `json:"-"`
+	// Amount includes tax; at most what is left of the invoice.
+	Amount int64  `json:"amount"`
+	Reason string `json:"reason"`
+}
+
+// Create issues the invoice of a succeeded payment now. params may be nil.
+func (s *InvoicesService) Create(ctx context.Context, paymentID string, params *InvoiceCreateParams, opts ...RequestOption) (*Invoice, error) {
+	if params == nil {
+		params = &InvoiceCreateParams{}
+	}
+	return doObj[Invoice](ctx, s.c, http.MethodPost, pathf("/v1/payments/%s/invoice", paymentID), nil, params, opts)
+}
+
+// Retrieve fetches an invoice or credit note. params may be nil.
+func (s *InvoicesService) Retrieve(ctx context.Context, id string, params *InvoiceRetrieveParams, opts ...RequestOption) (*Invoice, error) {
+	return doObj[Invoice](ctx, s.c, http.MethodGet, pathf("/v1/invoices/%s", id), encodeQuery(params), nil, opts)
+}
+
+// List returns one page of invoices and credit notes.
+func (s *InvoicesService) List(ctx context.Context, params *InvoiceListParams, opts ...RequestOption) (*List[Invoice], error) {
+	return getList[Invoice](ctx, s.c, "/v1/invoices", encodeQuery(params), opts)
+}
+
+// Iter iterates over all invoices and credit notes matching params.
+func (s *InvoicesService) Iter(ctx context.Context, params *InvoiceListParams, opts ...RequestOption) *Iter[Invoice] {
+	return iterList[Invoice](ctx, s.c, "/v1/invoices", encodeQuery(params), opts)
+}
+
+// CreateCreditNote issues a credit note for money returned outside PayMesh. Refunds get theirs
+// automatically.
+func (s *InvoicesService) CreateCreditNote(ctx context.Context, id string, params *CreditNoteCreateParams, opts ...RequestOption) (*Invoice, error) {
+	return doObj[Invoice](ctx, s.c, http.MethodPost, pathf("/v1/invoices/%s/credit_notes", id), nil, params, opts)
 }

@@ -287,6 +287,28 @@ func (c *Condition) leaves(path string, fn func(path string, leaf *Condition)) {
 	}
 }
 
+// checkNodes reports every node that says more than one thing: eval would only look at the first.
+func (c *Condition) checkNodes(path string, add func(string, string, string, ...any)) {
+	kinds := 0
+	for _, set := range []bool{len(c.All) > 0, len(c.Any) > 0, c.Not != nil, c.Field != "" || c.Op != ""} {
+		if set {
+			kinds++
+		}
+	}
+	if kinds > 1 {
+		add(path, "ambiguous_condition", "a condition is one of all, any, not, or field with op; nest them to combine them")
+	}
+	for i := range c.All {
+		c.All[i].checkNodes(fmt.Sprintf("%s.all[%d]", path, i), add)
+	}
+	for i := range c.Any {
+		c.Any[i].checkNodes(fmt.Sprintf("%s.any[%d]", path, i), add)
+	}
+	if c.Not != nil {
+		c.Not.checkNodes(path+".not", add)
+	}
+}
+
 // Match evaluates a condition against a resolver (used by the risk engine as well).
 func Match(c *Condition, r Resolver) bool {
 	if c == nil {

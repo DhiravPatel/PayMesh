@@ -36,6 +36,7 @@ __all__ = [
     "Plan",
     "Subscription",
     "SubscriptionCharge",
+    "Invoice",
     "Dispute",
     "EventData",
     "Event",
@@ -71,6 +72,7 @@ __all__ = [
     "CheckoutSessionStatus",
     "MandateStatus",
     "SubscriptionStatus",
+    "InvoiceStatus",
     "DisputeStatus",
     "NextActionType",
     "PaymentMethodType",
@@ -414,6 +416,8 @@ class Customer(PayMeshObject):
     name: Optional[str]
     email: Optional[str]
     phone: Optional[str]
+    tax_id: Optional[str]
+    address: Optional[PayMeshObject]
     metadata: Dict[str, str]
     anonymised: bool
     created_at: str
@@ -549,6 +553,46 @@ class SubscriptionCharge(PayMeshObject):
     failure_code: Optional[str]
     failure_message: Optional[str]
     paid_at: Optional[str]
+    livemode: bool
+    created_at: str
+
+
+class Invoice(PayMeshObject):
+    """A tax invoice of a payment, or a credit note against one (``kind``).
+
+    Prices include tax. An issued document never changes; refunds get credit notes
+    automatically. A draft waits for what ``draft_reason`` names; the customer can complete it
+    at ``url``. ``buyer`` is masked unless ``expand=["customer_pii"]``.
+    """
+
+    OBJECT_NAME = "invoice"
+    id: str
+    object: str
+    kind: str
+    status: str
+    draft_reason: Optional[str]
+    number: Optional[str]
+    title: Optional[str]
+    issued_at: Optional[str]
+    issue_date: Optional[str]
+    payment_id: str
+    order_id: Optional[str]
+    customer_id: Optional[str]
+    invoice_id: Optional[str]
+    refund_id: Optional[str]
+    currency: str
+    amount: int
+    taxable_amount: int
+    tax_amount: int
+    amount_credited: int
+    lines: List[PayMeshObject]
+    taxes: List[PayMeshObject]
+    seller: PayMeshObject
+    buyer: Optional[PayMeshObject]
+    place_of_supply: Optional[PayMeshObject]
+    reason: Optional[str]
+    note: Optional[str]
+    url: Optional[str]
     livemode: bool
     created_at: str
 
@@ -952,6 +996,11 @@ class SubscriptionStatus:
     COMPLETED = "completed"
 
 
+class InvoiceStatus:
+    DRAFT = "draft"
+    ISSUED = "issued"
+
+
 class DisputeStatus:
     NEEDS_RESPONSE = "needs_response"
     UNDER_REVIEW = "under_review"
@@ -1056,6 +1105,8 @@ class EventType:
     SUBSCRIPTION_CHARGE_PAID = "subscription_charge.paid"
     SUBSCRIPTION_CHARGE_FAILED = "subscription_charge.failed"
     SUBSCRIPTION_CHARGE_DUPLICATE_PAYMENT = "subscription_charge.duplicate_payment"
+    INVOICE_ISSUED = "invoice.issued"
+    CREDIT_NOTE_ISSUED = "credit_note.issued"
     DISPUTE_CREATED = "dispute.created"
     DISPUTE_UPDATED = "dispute.updated"
     DISPUTE_CLOSED = "dispute.closed"

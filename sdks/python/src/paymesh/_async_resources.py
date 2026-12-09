@@ -23,6 +23,7 @@ from ._models import (
     Customer,
     Dispute,
     Event,
+    Invoice,
     Mandate,
     Plan,
     Subscription,
@@ -68,6 +69,9 @@ if TYPE_CHECKING:
         CustomerListParams,
         CustomerRetrieveParams,
         CustomerUpdateParams,
+        CreditNoteCreateParams,
+        InvoiceCreateParams,
+        InvoiceListParams,
         DisputeAcceptParams,
         DisputeEvidenceParams,
         DisputeListParams,
@@ -333,6 +337,25 @@ class AsyncSubscriptions(AsyncResource):
 
     async def list(self, **params: Unpack[SubscriptionListParams]) -> AsyncPage[Subscription]:
         return await self._list("/v1/subscriptions", params, Subscription)
+
+
+class AsyncInvoices(AsyncResource):
+    """Tax invoices of payments and credit notes. Prices include tax."""
+
+    async def create(self, payment_id: str, **params: Unpack[InvoiceCreateParams]) -> Invoice:
+        """``POST /v1/payments/{id}/invoice``: issues the invoice of a succeeded payment now."""
+        return await self._request("POST", "/v1/payments/%s/invoice" % _p(payment_id), params, Invoice)
+
+    async def retrieve(self, id: str, **params: Unpack[RetrieveParams]) -> Invoice:
+        """Pass ``expand=["customer_pii"]`` (scope ``customers:read_pii``) for the unmasked buyer."""
+        return await self._request("GET", "/v1/invoices/%s" % _p(id), params, Invoice)
+
+    async def list(self, **params: Unpack[InvoiceListParams]) -> AsyncPage[Invoice]:
+        return await self._list("/v1/invoices", params, Invoice)
+
+    async def create_credit_note(self, id: str, **params: Unpack[CreditNoteCreateParams]) -> Invoice:
+        """For money returned outside PayMesh; refunds get their credit notes automatically."""
+        return await self._request("POST", "/v1/invoices/%s/credit_notes" % _p(id), params, Invoice)
 
 
 class AsyncDisputes(AsyncResource):

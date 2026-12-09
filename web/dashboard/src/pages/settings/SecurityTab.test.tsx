@@ -52,6 +52,23 @@ describe('Settings → Security: two-step verification', () => {
     expect(row).toHaveTextContent('Never');
   });
 
+  it('replaces the authenticator app', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch(
+      routes(() => ON, {
+        'POST /v1/auth/mfa/setup': { body: { secret: 'NEWSECRET', otpauth_url: 'otpauth://totp/x' } },
+        'POST /v1/auth/mfa/enable': { body: {} },
+      }),
+    );
+    renderApp('/settings/security');
+    await user.click(await screen.findByRole('button', { name: 'Replace app' }));
+    expect(await screen.findByText(/current app keeps working/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/Authenticator code/), '123456{Enter}');
+    expect(await screen.findByText('Authenticator app replaced.')).toBeInTheDocument();
+    expect(calls.find((c) => c.url.pathname === '/v1/auth/mfa/enable')!.body).toEqual({ totp_code: '123456' });
+    expect(screen.queryByTestId('recovery-codes')).not.toBeInTheDocument();
+  });
+
   it('keeps the dialog open with a plain message when the browser prompt is cancelled', async () => {
     const user = userEvent.setup();
     mockWebAuthn({

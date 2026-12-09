@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currencyExponent, formatBps, formatMoney, minorToDecimalString, parseMajorToMinor, splitMinor } from './money';
+import { amountHelp, currencyExponent, formatBps, formatMoney, minorToDecimalString, parseMajorToMinor, splitMinor } from './money';
 
 describe('currencyExponent', () => {
   it('uses ISO 4217 exponents', () => {
@@ -88,6 +88,12 @@ describe('parseMajorToMinor', () => {
     expect(parseMajorToMinor('-5', 'INR')).toBeNull();
     expect(parseMajorToMinor('abc', 'INR')).toBeNull();
     expect(parseMajorToMinor('', 'INR')).toBeNull();
+  });
+
+  it('takes commas only between groups of digits, never as a decimal comma', () => {
+    for (const s of ['1234567.5', '1,234,567.5', '12,34,567.5', '1 234 567.5']) expect(parseMajorToMinor(s, 'EUR')).toBe(123456750);
+    for (const s of ['12,50', '1,5', '1.234,56', '12 50', '1,2345', ',5', '1,,234']) expect(parseMajorToMinor(s, 'EUR')).toBeNull();
+    expect(amountHelp('EUR')).toBe('Enter an amount in EUR, such as 12.50');
   });
 
   it('round-trips with minorToDecimalString', () => {

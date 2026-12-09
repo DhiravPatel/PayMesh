@@ -25,6 +25,7 @@ from ._models import (
     Customer,
     Dispute,
     Event,
+    Invoice,
     Mandate,
     Plan,
     Subscription,
@@ -70,6 +71,9 @@ if TYPE_CHECKING:
         CustomerListParams,
         CustomerRetrieveParams,
         CustomerUpdateParams,
+        CreditNoteCreateParams,
+        InvoiceCreateParams,
+        InvoiceListParams,
         DisputeAcceptParams,
         DisputeEvidenceParams,
         DisputeListParams,
@@ -335,6 +339,25 @@ class Subscriptions(SyncResource):
 
     def list(self, **params: Unpack[SubscriptionListParams]) -> Page[Subscription]:
         return self._list("/v1/subscriptions", params, Subscription)
+
+
+class Invoices(SyncResource):
+    """Tax invoices of payments and credit notes. Prices include tax."""
+
+    def create(self, payment_id: str, **params: Unpack[InvoiceCreateParams]) -> Invoice:
+        """``POST /v1/payments/{id}/invoice``: issues the invoice of a succeeded payment now."""
+        return self._request("POST", "/v1/payments/%s/invoice" % _p(payment_id), params, Invoice)
+
+    def retrieve(self, id: str, **params: Unpack[RetrieveParams]) -> Invoice:
+        """Pass ``expand=["customer_pii"]`` (scope ``customers:read_pii``) for the unmasked buyer."""
+        return self._request("GET", "/v1/invoices/%s" % _p(id), params, Invoice)
+
+    def list(self, **params: Unpack[InvoiceListParams]) -> Page[Invoice]:
+        return self._list("/v1/invoices", params, Invoice)
+
+    def create_credit_note(self, id: str, **params: Unpack[CreditNoteCreateParams]) -> Invoice:
+        """For money returned outside PayMesh; refunds get their credit notes automatically."""
+        return self._request("POST", "/v1/invoices/%s/credit_notes" % _p(id), params, Invoice)
 
 
 class Disputes(SyncResource):

@@ -154,7 +154,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 	if err != nil {
 		return netip.Addr{}
 	}
-	peer = peer.Unmap()
+	peer = peer.Unmap().WithZone("") // PostgreSQL's inet has no zones
 	if !isTrusted(peer, trusted) {
 		return peer
 	}
@@ -172,7 +172,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 		if err != nil {
 			return peer // malformed chain: do not trust anything to the left
 		}
-		a = a.Unmap()
+		a = a.Unmap().WithZone("")
 		if !isTrusted(a, trusted) {
 			return a
 		}
@@ -197,7 +197,7 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil {
-		if a, err := netip.ParseAddr(host); err == nil && isTrusted(a.Unmap(), s.cfg.TrustedProxies) {
+		if a, err := netip.ParseAddr(host); err == nil && isTrusted(a.Unmap().WithZone(""), s.cfg.TrustedProxies) {
 			return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 		}
 	}
@@ -428,8 +428,8 @@ func (s *Server) observe(next http.Handler) http.Handler {
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
+	if len(s) > n {
+		s = s[:n]
 	}
-	return s[:n]
+	return strings.ToValidUTF8(s, "") // PostgreSQL stores nothing else
 }

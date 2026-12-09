@@ -24,8 +24,8 @@
  */
 
 export interface HandoffCallbacks {
-  /** Provider flow finished (successfully or not): poll PayMesh now. */
-  onDone(): void;
+  /** Provider flow finished: poll PayMesh now. `unfinished`: without a payment, as far as the SDK knows. */
+  onDone(unfinished?: boolean): void;
   /** Customer dismissed the provider UI. */
   onCancel(): void;
   /** The provider SDK failed to load or threw. */
@@ -222,7 +222,8 @@ async function cashfree(mount: HTMLElement, payload: Payload, cb: HandoffCallbac
     // The result (success or error) is confirmed by polling PayMesh. `redirect`: the browser is
     // on its way to Cashfree's page, and nothing here may stop it.
     .then((r) => {
-      if (!(r as { redirect?: boolean } | undefined)?.redirect) cb.onDone();
+      const { redirect, error } = (r || {}) as { redirect?: boolean; error?: unknown };
+      if (!redirect) cb.onDone(!!error);
     })
     .catch((e: Error) => cb.onError(e));
   return () => undefined;
@@ -249,7 +250,7 @@ async function stripe(mount: HTMLElement, payload: Payload, cb: HandoffCallbacks
   ) as StripeLike;
   if (payload.mode ? payload.mode !== "payment_element" : !!payload.next_action_type) {
     s.handleNextAction({ clientSecret: payload.client_secret })
-      .then(() => cb.onDone())
+      .then((r) => cb.onDone(!!r?.error))
       .catch((e: Error) => cb.onError(e));
     return () => undefined;
   }
@@ -302,7 +303,7 @@ async function adyen(mount: HTMLElement, payload: Payload, cb: HandoffCallbacks)
     session: payload.session ?? (payload.session_id ? { id: payload.session_id, sessionData: payload.session_data } : undefined),
     locale: payload.locale,
     onPaymentCompleted: () => cb.onDone(),
-    onPaymentFailed: () => cb.onDone(),
+    onPaymentFailed: () => cb.onDone(true),
     onError: (e: Error) => cb.onError(e instanceof Error ? e : new Error(String(e))),
   };
   type Component = { mount(el: HTMLElement): unknown; unmount?(): void };

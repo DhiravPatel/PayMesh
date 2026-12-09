@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -96,7 +97,7 @@ func (s *SMTP) Send(ctx context.Context, from, to string, msg []byte) (err error
 	}
 	if s.TLS == "starttls" {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
-			return fmt.Errorf("%w: the relay %s does not offer STARTTLS (PAYMESH_SMTP_TLS=starttls requires it)", ErrPermanent, s.Addr)
+			return fmt.Errorf("notify: the relay %s does not offer STARTTLS (PAYMESH_SMTP_TLS=starttls requires it)", s.Addr)
 		}
 		if err := c.StartTLS(s.tlsConfig(host)); err != nil {
 			return fmt.Errorf("notify: STARTTLS with %s: %w", s.Addr, err)
@@ -131,10 +132,11 @@ func (s *SMTP) Send(ctx context.Context, from, to string, msg []byte) (err error
 	return nil
 }
 
-// classify marks 5xx replies as permanent.
+// classify marks 5xx replies about the recipient or the message as permanent. Earlier ones are about
+// the relay's settings (a wrong password, say), which the operator can fix: the mail is kept.
 func classify(step string, err error) error {
 	var te *textproto.Error
-	if errors.As(err, &te) && te.Code >= 500 && te.Code < 600 {
+	if errors.As(err, &te) && te.Code >= 500 && te.Code < 600 && (step == "RCPT TO" || strings.HasSuffix(step, "DATA")) {
 		return fmt.Errorf("%w: %s refused: %d %s", ErrPermanent, step, te.Code, te.Msg)
 	}
 	return fmt.Errorf("notify: %s: %w", step, err)

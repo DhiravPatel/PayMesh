@@ -166,7 +166,8 @@ func checkConfig(a *registry.Adapter, caps sdk.Capabilities, c *config) []issue 
 		if f.Fixed < 0 || f.MinAmount < 0 || f.MaxAmount < 0 {
 			add(path, "invalid_amount", "fee amounts must be non-negative minor units")
 		}
-		if f.Currency != "" && !sdk.ValidCurrency(strings.ToUpper(f.Currency)) {
+		c.Fees[i].Currency = strings.ToUpper(f.Currency)
+		if f.Currency != "" && !sdk.ValidCurrency(c.Fees[i].Currency) {
 			add(path+".currency", "currency_invalid", "%q is not a supported currency", f.Currency)
 		}
 	}

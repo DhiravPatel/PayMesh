@@ -18,11 +18,12 @@ import (
 
 // ruleSetMeta are the keys the API adds to a rule set document. A PUT may echo them back
 // (the dashboard sends what it read); they are stripped before the document is parsed.
-var ruleSetMeta = []string{"object", "version", "updated_by", "updated_at", "livemode"}
+var ruleSetMeta = []string{"object", "version", "updated_by", "updated_at", "livemode", "effective_fail_mode"}
 
 // ruleSetObject renders a stored rule set as the document plus metadata, so clients read and
-// write the same shape ({rules, fail_mode, ...}).
-func ruleSetObject(st *risk.StoredRuleSet, rs *risk.RuleSet, env string) (map[string]any, error) {
+// write the same shape ({rules, fail_mode, ...}). mode is the tenant's risk_fail_mode. fail_mode stays
+// absent when the document has none: written back, it would replace the setting.
+func ruleSetObject(st *risk.StoredRuleSet, rs *risk.RuleSet, mode, env string) (map[string]any, error) {
 	out := map[string]any{}
 	if st != nil {
 		if err := json.Unmarshal(st.Document, &out); err != nil {
@@ -38,7 +39,7 @@ func ruleSetObject(st *risk.StoredRuleSet, rs *risk.RuleSet, env string) (map[st
 	if _, ok := out["rules"]; !ok || out["rules"] == nil {
 		out["rules"] = []any{}
 	}
-	out["fail_mode"] = rs.Mode() // explicit even when the document relies on the default
+	out["effective_fail_mode"] = rs.WithDefaultMode(mode).Mode()
 	out["object"], out["livemode"] = "risk_rule_set", env == "live"
 	return out, nil
 }
@@ -50,14 +51,18 @@ func (s *Service) getRiskRules(w http.ResponseWriter, r *http.Request) error {
 	sc := httpx.Scope(r)
 	var rs *risk.RuleSet
 	var st *risk.StoredRuleSet
+	var t *tenant.Tenant
 	if err := s.db.TenantRead(r.Context(), sc, func(tx db.Tx) error {
 		var err error
+		if t, err = tenant.Get(r.Context(), tx, sc.TenantID); err != nil {
+			return err
+		}
 		rs, st, err = risk.LoadRuleSet(r.Context(), tx, sc)
 		return err
 	}); err != nil {
 		return err
 	}
-	out, err := ruleSetObject(st, rs, sc.Environment)
+	out, err := ruleSetObject(st, rs, t.Settings.RiskFailMode, sc.Environment)
 	if err != nil {
 		return err
 	}
@@ -102,7 +107,11 @@ func (s *Service) putRiskRules(w http.ResponseWriter, r *http.Request) error {
 	by := httpx.Principal(r).ActorID()
 	var st *risk.StoredRuleSet
 	var rs *risk.RuleSet
-	err = s.db.Tenant(r.Context(), sc, func(tx db.Tx) error {
+	var t *tenant.Tenant
+	err = s.db.Tenant(r.Context(), sc, func(tx db.Tx) (err error) {
+		if t, err = tenant.Get(r.Context(), tx, sc.TenantID); err != nil {
+			return err
+		}
 		// Serialise writers of this scope: versions are max+1 and must not collide.
 		if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtext('risk_rule_sets:' || $1 || ':' || $2))`,
 			sc.TenantID, sc.Environment); err != nil {
@@ -135,12 +144,12 @@ func (s *Service) putRiskRules(w http.ResponseWriter, r *http.Request) error {
 			ruleIDs = append(ruleIDs, ru.ID)
 		}
 		return writeAudit(r.Context(), tx, auditEvent(r, "risk_rules.updated", "risk_rule_set", sc.TenantID,
-			map[string]any{"version": st.Version, "previous_version": curVersion, "rule_ids": ruleIDs, "fail_mode": rs.Mode()}))
+			map[string]any{"version": st.Version, "previous_version": curVersion, "rule_ids": ruleIDs, "fail_mode": rs.WithDefaultMode(t.Settings.RiskFailMode).Mode()}))
 	})
 	if err != nil {
 		return err
 	}
-	out, err := ruleSetObject(st, rs, sc.Environment)
+	out, err := ruleSetObject(st, rs, t.Settings.RiskFailMode, sc.Environment)
 	if err != nil {
 		return err
 	}
@@ -190,10 +199,11 @@ func (s *Service) simulateRisk(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var rs *risk.RuleSet
 	out := RiskSimulation{Object: "risk_simulation", Simulated: true, Livemode: sc.Environment == "live"}
-	tz := ""
+	tz, mode := "", ""
+	var issues []routing.Issue
 	err := s.db.TenantRead(ctx, sc, func(tx db.Tx) error {
 		if t, err := tenant.Get(ctx, tx, sc.TenantID); err == nil {
-			tz = t.Timezone
+			tz, mode = t.Timezone, t.Settings.RiskFailMode
 		} else if !errors.Is(err, tenant.ErrNotFound) {
 			return err
 		}
@@ -210,7 +220,10 @@ func (s *Service) simulateRisk(w http.ResponseWriter, r *http.Request) error {
 			if rs, err = risk.Parse(b); err != nil {
 				return apierr.Invalid("rules", "%s", err.Error())
 			}
-			return nil
+			if issues = risk.Validate(rs); len(issues) == 0 {
+				issues, err = risk.CheckLists(ctx, tx, sc, rs)
+			}
+			return err
 		}
 		var st *risk.StoredRuleSet
 		var err error
@@ -223,11 +236,9 @@ func (s *Service) simulateRisk(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if !isNull(req.Rules) {
-		// Issue paths are relative to the inline rule set (the "rules" body field).
-		if issues := risk.Validate(rs); len(issues) > 0 {
-			return issuesError("invalid_request", issues)
-		}
+	// Issue paths are relative to the inline rule set (the "rules" body field).
+	if len(issues) > 0 {
+		return issuesError("invalid_request", issues)
 	}
 	p := &req.Payment
 	rc := p.routingContext(sc.Environment, s.now(), tz)
@@ -246,7 +257,7 @@ func (s *Service) simulateRisk(w http.ResponseWriter, r *http.Request) error {
 	if req.External {
 		eng.Provider = s.provider
 	}
-	out.Decision = eng.Assess(ctx, rs, in)
+	out.Decision = eng.Assess(ctx, rs.WithDefaultMode(mode), in)
 	if out.Error != "" {
 		// Fact-store and provider errors can carry internal detail; the operator sees the
 		// fail-mode outcome and a stable message, the log keeps the cause.

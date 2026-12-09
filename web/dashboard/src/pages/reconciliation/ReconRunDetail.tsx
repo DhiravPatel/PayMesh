@@ -11,10 +11,11 @@ import { SelectField, TextAreaField, TextField } from '../../components/Field';
 import { Callout, DescriptionList, JsonViewer, Money, Mono, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, ErrorState, Loading, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
-import { formatCount, formatDate, formatDateTime, humanize } from '../../lib/format';
+import { formatCount, formatDateTime, humanize } from '../../lib/format';
 import { useCan } from '../../lib/permissions';
 import { useConnections } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { runPeriod } from './ReconRunsList';
 
 export const RESOLUTIONS: { value: ReconResolution; label: string; effect: string }[] = [
   { value: 'accept_provider', label: 'Accept provider record', effect: 'PayMesh submits an observation (source = manual, your user ID) so the PayMesh record matches the provider. If that implies a state change (e.g. a late success) it goes through the state machine and emits events.' },
@@ -38,7 +39,8 @@ export default function ReconRunDetail() {
     queryFn: () => reconciliation.run(id),
     refetchInterval: (query) => (query.state.data && ['queued', 'running'].includes(query.state.data.status) ? 5000 : false),
   });
-  const items = useCursorList<ReconciliationItem>(['recon', 'items', id, outcome], (c) => reconciliation.items(id, { ...c, outcome: outcome || undefined }), {
+  // The status is part of the key: a run has its items when it is done.
+  const items = useCursorList<ReconciliationItem>(['recon', 'items', id, outcome, q.data?.status], (c) => reconciliation.items(id, { ...c, outcome: outcome || undefined }), {
     enabled: q.isSuccess,
   });
   const resolve = useApiMutation({
@@ -50,7 +52,7 @@ export default function ReconRunDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading run…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const r = q.data;
   const counts = Object.entries(r.summary?.counts ?? {}).sort((a, b) => (a[0] === 'matched' ? 1 : b[0] === 'matched' ? -1 : b[1] - a[1]));
   const cur = r.summary?.currency ?? conns.list.find((c) => c.id === r.connection_id)?.currencies[0];
@@ -63,7 +65,7 @@ export default function ReconRunDetail() {
       <PageHeader
         breadcrumb={{ to: '/reconciliation', label: 'Reconciliation' }}
         title={<>Run <StatusBadge status={r.status} /></>}
-        subtitle={<><Mono>{r.id}</Mono> · {conns.name(r.connection_id)} · {formatDate(r.period_start)} – {formatDate(r.period_end)}</>}
+        subtitle={<><Mono>{r.id}</Mono> · {conns.name(r.connection_id)} · {runPeriod(r)}</>}
       />
       <Section title="Summary" id="run-summary">
         <DescriptionList
@@ -77,6 +79,11 @@ export default function ReconRunDetail() {
           ]}
         />
         {r.status !== 'completed' && r.status !== 'failed' && <Callout tone="info">This run is {r.status}. The page refreshes automatically.</Callout>}
+        {!!r.summary?.unreadable && (
+          <Callout tone="warning">
+            {formatCount(r.summary.unreadable)} provider {r.summary.unreadable === 1 ? 'record' : 'records'} could not be read and {r.summary.unreadable === 1 ? 'was' : 'were'} left out. The payments concerned can show up as missing at the provider.
+          </Callout>
+        )}
       </Section>
 
       <Section title="Outcomes" id="run-outcomes">

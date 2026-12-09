@@ -180,6 +180,10 @@ var rules = []rule{
 	},
 	paymentIncident("capture_failed", "Capture failed", "payment.capture_failed", "A capture of payment %s failed: the money has not arrived."),
 	paymentIncident("duplicate_charge", "Customer charged twice", "payment.duplicate_detected", "The customer was charged twice for payment %s. Check that the duplicate is refunded."),
+	auditIncident("refunded_twice", "Customer refunded twice", "payment.refunded_twice",
+		"A refund of payment %s that the provider did not know has gone through after all, and it was made again. The customer probably got the money twice."),
+	auditIncident("money_held", "Money still held", "payment.money_held",
+		"The customer's money is still held for payment %s, which nobody will collect. PayMesh could not release it: void it in the provider's dashboard."),
 	{
 		kind: "refund_burst", title: "Unusual refunds", severity: critical, once: true, ownersTold: true,
 		query: `SELECT t.id, e.env, '', 0, r.details` + scopes + `CROSS JOIN LATERAL (SELECT jsonb_build_object('refunds', details->'refunds',
@@ -205,6 +209,15 @@ func paymentIncident(kind, title, event, text string) rule {
 		summary: func(d map[string]any) string { return fmt.Sprintf(text, d["payment_id"]) },
 		path:    func(a *alert) string { return "/payments/" + a.Subject },
 	}
+}
+
+// auditIncident alerts about a payment that the engine put in the audit log in the last day.
+func auditIncident(kind, title, action, text string) rule {
+	r := paymentIncident(kind, title, action, text)
+	r.query = `SELECT t.id, e.env, o.object_id, 0, jsonb_build_object('payment_id', o.object_id)` + scopes + `CROSS JOIN LATERAL (
+			SELECT DISTINCT object_id FROM audit_events WHERE tenant_id = t.id AND environment = e.env AND action = $2 AND created_at > $1) o
+		WHERE t.status = 'active'`
+	return r
 }
 
 func connectionPath(a *alert) string { return fmt.Sprintf("/providers/%v", a.Details["connection_id"]) }

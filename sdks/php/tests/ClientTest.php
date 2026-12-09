@@ -283,6 +283,34 @@ final class ClientTest extends TestCase
         self::assertSame('limit=2&status=succeeded&starting_after=pay_2', $this->http->requests[1]->getUri()->getQuery());
     }
 
+    public function testInvoicesCreateListAndCreditNote(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(201, ['id' => 'inv_1', 'object' => 'invoice', 'status' => 'issued', 'taxes' => [['name' => 'IGST', 'rate' => '18', 'amount' => 18000]]]);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [['id' => 'inv_2']], 'has_more' => true, 'next_cursor' => 'inv_2']);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [['id' => 'inv_3']], 'has_more' => false, 'next_cursor' => null]);
+        $this->http->queueJson(201, ['id' => 'inv_4', 'kind' => 'credit_note']);
+        $this->http->queueJson(200, ['id' => 'inv_1']);
+
+        $invoice = $client->invoices->create('pay_01');
+        self::assertSame(18000, $invoice->taxes[0]->amount);
+        $ids = [];
+        foreach ($client->invoices->list(['kind' => 'credit_note', 'invoice_id' => 'inv_1'])->autoPagingIterator() as $i) {
+            $ids[] = $i->id;
+        }
+        self::assertSame(['inv_2', 'inv_3'], $ids);
+        self::assertSame('credit_note', $client->invoices->createCreditNote('inv_1', ['amount' => 500, 'reason' => 'Discount'])->kind);
+        $client->invoices->retrieve('inv_1', ['expand' => ['customer_pii']]);
+
+        $r = $this->http->requests;
+        self::assertSame('POST /v1/payments/pay_01/invoice', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('{}', (string) $r[0]->getBody());
+        self::assertSame('kind=credit_note&invoice_id=inv_1&starting_after=inv_2', $r[2]->getUri()->getQuery());
+        self::assertSame('/v1/invoices/inv_1/credit_notes', $r[3]->getUri()->getPath());
+        self::assertSame('{"amount":500,"reason":"Discount"}', (string) $r[3]->getBody());
+        self::assertSame('expand%5B%5D=customer_pii', $r[4]->getUri()->getQuery());
+    }
+
     public function testPathsForSubresourcesAndAdmin(): void
     {
         $client = $this->client();

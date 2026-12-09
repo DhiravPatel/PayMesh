@@ -261,7 +261,7 @@ func (s *Service) snapshot(ctx context.Context, tx db.Tx, sc db.Scope, rc routin
 			}
 		}
 	}
-	if snap.Counters, err = payments.RoutingCounters(ctx, tx, sc, rc.Now); err != nil {
+	if snap.Counters, err = payments.RoutingCounters(ctx, tx, sc, rc.Now, rc.Currency); err != nil {
 		return snap, err
 	}
 	if ttl := pol.MaxStickyTTL(); ttl > 0 && rc.CustomerID != "" {

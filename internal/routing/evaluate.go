@@ -132,7 +132,7 @@ func EstimateFee(rules []FeeRule, c Context) (fee int64, ok bool) {
 		if r.Method != "" && r.Method != c.MethodType {
 			continue
 		}
-		if r.Currency != "" && r.Currency != c.Currency {
+		if r.Currency != "" && !strings.EqualFold(r.Currency, c.Currency) {
 			continue
 		}
 		if r.Network != "" && !strings.EqualFold(r.Network, c.CardNetwork) {
@@ -148,7 +148,7 @@ func EstimateFee(rules []FeeRule, c Context) (fee int64, ok bool) {
 			continue
 		}
 		score := 0
-		for _, set := range []bool{r.Method != "", r.Network != "", r.CardType != "", r.Country != "", r.MinAmount > 0 || r.MaxAmount > 0} {
+		for _, set := range []bool{r.Method != "", r.Network != "", r.CardType != "", r.Country != "", r.Currency != "", r.MinAmount > 0 || r.MaxAmount > 0} {
 			if set {
 				score++
 			}
@@ -214,6 +214,8 @@ const (
 type HealthEntry struct {
 	State string    `json:"state"`
 	Since time.Time `json:"since,omitempty"`
+	// Probe: this payment tries a half-open or degraded connection in its normal place.
+	Probe bool `json:"probe,omitempty"`
 }
 
 // SegmentStats feed success-rate routing.
@@ -223,7 +225,8 @@ type SegmentStats struct {
 	LatencyP95 float64 `json:"latency_p95_ms,omitempty"`
 }
 
-// Counter is today's routed volume on a connection (caps).
+// Counter is today's routed volume on a connection (caps): the attempts, and their amount in the
+// payment's currency.
 type Counter struct {
 	Count  int64 `json:"count"`
 	Amount int64 `json:"amount"`
@@ -471,9 +474,9 @@ func Evaluate(ctx Context, pol *Policy, policyID string, policyVersion int, snap
 			}
 			// Deterministic admission: a limited share of traffic tries the half-open connection
 			// first; the rest keeps it only as a late failover candidate.
-			eligible = append(eligible, cand{c, h.State, draw(ctx.PaymentID, "half_open:"+c.ID) >= share})
+			eligible = append(eligible, cand{c, h.State, !h.Probe && draw(ctx.PaymentID, "half_open:"+c.ID) >= share})
 		case HealthDegraded:
-			eligible = append(eligible, cand{c, h.State, true})
+			eligible = append(eligible, cand{c, h.State, !h.Probe})
 		default:
 			eligible = append(eligible, cand{c, h.State, false})
 		}

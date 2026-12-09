@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,9 +101,13 @@ func (p *PGFacts) InList(ctx context.Context, tenantID string, env sdk.Environme
 		now := p.now()
 		switch kind {
 		case KindIP:
+			ip, perr := netip.ParseAddr(strings.TrimSpace(value))
+			if perr != nil {
+				return nil
+			}
 			return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM blocklist_entries WHERE list_id=$1 AND value_cidr >>= $2::inet
 				AND tenant_id=$4 AND environment=$5 AND (expires_at IS NULL OR expires_at > $3))`,
-				id, strings.TrimSpace(value), now, tenantID, string(env)).Scan(&member)
+				id, ip.Unmap().WithZone(""), now, tenantID, string(env)).Scan(&member)
 		case KindBIN:
 			return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM blocklist_entries WHERE list_id=$1 AND left($2, length(value)) = value
 				AND tenant_id=$4 AND environment=$5 AND (expires_at IS NULL OR expires_at > $3))`,
@@ -208,6 +215,46 @@ func LoadRuleSet(ctx context.Context, tx db.Tx, s db.Scope) (*RuleSet, *StoredRu
 	return rs, st, nil
 }
 
+// listFields are the fields whose values a list of each kind can hold. Metadata can hold anything.
+var listFields = map[string][]string{
+	KindVPA: {"upi.vpa"}, KindEmail: {"customer.email"}, KindEmailDomain: {"customer.email", "customer.email_domain"},
+	KindPhone: {"customer.phone"}, KindIP: {"ip"}, KindBIN: {"card.bin"}, KindCustomer: {"customer.id"},
+	KindCountry: {"ip_country", "billing.country", "card.issuer_country"}, KindFingerprint: {"card.fingerprint"},
+}
+
+// CheckLists lists the in_list conditions whose list holds another kind of value. Stored rule sets
+// may have some: they never match.
+func CheckLists(ctx context.Context, tx db.Tx, s db.Scope, rs *RuleSet) ([]routing.Issue, error) {
+	rows, err := tx.Query(ctx, `SELECT name, kind FROM blocklists WHERE tenant_id=$1 AND environment=$2`, s.TenantID, s.Environment)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	kinds := map[string]string{}
+	for k := range listFields {
+		kinds[k] = k // a list named after a kind gets that kind
+	}
+	for rows.Next() {
+		var name, kind string
+		if err := rows.Scan(&name, &kind); err != nil {
+			return nil, err
+		}
+		kinds[name] = kind
+	}
+	var issues []routing.Issue
+	for i, r := range rs.Rules {
+		r.When.Walk(func(l *routing.Condition) {
+			name, _ := l.Value.(string)
+			kind, known := kinds[name]
+			if l.Op == "in_list" && known && !slices.Contains(listFields[kind], l.Field) && !strings.HasPrefix(l.Field, "metadata.") {
+				issues = append(issues, routing.Issue{Path: fmt.Sprintf("rules[%d].when", i), Code: "list_kind_mismatch",
+					Message: fmt.Sprintf("list %q holds %s entries, which %s never is", name, kind, l.Field)})
+			}
+		})
+	}
+	return issues, rows.Err()
+}
+
 // SaveRuleSet validates and stores a new rule set version.
 func SaveRuleSet(ctx context.Context, tx db.Tx, s db.Scope, doc []byte, by string) (*StoredRuleSet, []routing.Issue, error) {
 	rs, err := Parse(doc)
@@ -216,6 +263,9 @@ func SaveRuleSet(ctx context.Context, tx db.Tx, s db.Scope, doc []byte, by strin
 	}
 	if issues := Validate(rs); len(issues) > 0 {
 		return nil, issues, nil
+	}
+	if issues, err := CheckLists(ctx, tx, s, rs); err != nil || len(issues) > 0 {
+		return nil, issues, err
 	}
 	canon, err := json.Marshal(rs)
 	if err != nil {

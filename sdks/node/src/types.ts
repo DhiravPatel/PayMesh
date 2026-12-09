@@ -141,6 +141,8 @@ export type EventType = Loose<
   | "subscription_charge.paid"
   | "subscription_charge.failed"
   | "subscription_charge.duplicate_payment"
+  | "invoice.issued"
+  | "credit_note.issued"
   | "dispute.created"
   | "dispute.updated"
   | "dispute.closed"
@@ -498,6 +500,10 @@ export interface Customer {
   name?: string;
   email?: string;
   phone?: string;
+  /** Tax number for invoices (in India the GSTIN). Masked unless `expand: ["customer_pii"]`. */
+  tax_id?: string;
+  /** Address for invoices; only `state` and `country` unless `expand: ["customer_pii"]`. */
+  address?: Address;
   metadata: Metadata;
   anonymised: boolean;
   created_at: Timestamp;
@@ -508,6 +514,9 @@ export interface CustomerCreateParams {
   name?: string;
   email?: string;
   phone?: string;
+  tax_id?: string;
+  /** For invoices. An empty object removes it. */
+  address?: Address;
   reference?: string;
   metadata?: Metadata;
 }
@@ -771,6 +780,111 @@ export interface SubscriptionListParams {
 export interface SubscriptionCancelParams {
   at_period_end?: boolean;
   reason?: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Invoices
+// ---------------------------------------------------------------------------------------------
+
+export type InvoiceKind = Loose<"invoice" | "credit_note">;
+export type InvoiceStatus = Loose<"draft" | "issued">;
+export type InvoiceDraftReason = Loose<"buyer_state_unknown" | "buyer_details_required" | "buyer_tax_id_invalid">;
+
+/** One item. `amount` includes its tax; `tax_rate` is in basis points (1800 is 18%). */
+export interface InvoiceLine {
+  description: string;
+  code?: string;
+  quantity: number;
+  unit?: string;
+  amount: number;
+  tax_rate: number;
+  taxable_amount: number;
+  tax_amount: number;
+}
+
+/** One tax on a document, e.g. CGST at "9" percent. */
+export interface TaxPart {
+  name: string;
+  rate: string;
+  amount: number;
+}
+
+/** The seller or the buyer. */
+export interface InvoiceParty {
+  name?: string;
+  tax_id?: string;
+  address?: Address;
+}
+
+/**
+ * A tax invoice of a payment, or a credit note against one (`kind`). Prices include tax. An issued
+ * document never changes; refunds get credit notes automatically. A draft waits for what
+ * `draft_reason` names; the customer can complete it at `url`.
+ */
+export interface Invoice {
+  id: string;
+  object: "invoice";
+  kind: InvoiceKind;
+  status: InvoiceStatus;
+  draft_reason?: InvoiceDraftReason;
+  /** Consecutive per financial year, e.g. `INV-2627-00001`. */
+  number?: string;
+  title?: string;
+  issued_at?: Timestamp;
+  issue_date?: string;
+  payment_id: string;
+  order_id?: string;
+  customer_id?: string;
+  /** Credit notes: the invoice credited. */
+  invoice_id?: string;
+  /** Credit notes: the refund it was made for. */
+  refund_id?: string;
+  currency: string;
+  amount: number;
+  taxable_amount: number;
+  tax_amount: number;
+  amount_credited: number;
+  lines: InvoiceLine[];
+  taxes: TaxPart[];
+  seller: InvoiceParty;
+  /** Masked unless `expand: ["customer_pii"]`. */
+  buyer?: InvoiceParty;
+  place_of_supply?: { code: string; name: string };
+  reason?: string;
+  note?: string;
+  /** The page of the document. */
+  url?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+/** Everything is optional: what is not sent comes from the customer and the payment. */
+export interface InvoiceCreateParams {
+  buyer?: InvoiceParty;
+  /** Must add up to the amount captured. */
+  lines?: { description: string; code?: string; quantity?: number; unit?: string; amount: number; tax_rate?: number }[];
+  /** India: a state (name, ISO or GST code), or `96` for other countries. */
+  place_of_supply?: string;
+  note?: string;
+}
+
+export interface InvoiceListParams {
+  limit?: number;
+  starting_after?: string;
+  payment_id?: string;
+  customer_id?: string;
+  /** The credit notes of this invoice. */
+  invoice_id?: string;
+  kind?: InvoiceKind;
+  status?: InvoiceStatus;
+  created?: RangeFilter<string>;
+  expand?: string[];
+}
+
+export interface CreditNoteCreateParams {
+  /** Tax included; at most what is left of the invoice. */
+  amount: number;
+  reason: string;
 }
 
 // ---------------------------------------------------------------------------------------------

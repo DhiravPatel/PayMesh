@@ -531,7 +531,7 @@ func (v *Vault) RotateDEK(ctx context.Context, tenant string) (int, error) {
 		}
 		newKey = key
 		rows, err := tx.Query(ctx, `SELECT id, environment, owner_type, owner_id, field_name, version, dek_version, nonce, ciphertext
-			FROM secrets WHERE tenant_id = $1 AND status IN ('active','previous') AND dek_version <> $2`, tenant, newVersion)
+			FROM secrets WHERE tenant_id = $1 AND status IN ('active','previous') AND dek_version <> $2 FOR UPDATE`, tenant, newVersion)
 		if err != nil {
 			return err
 		}
@@ -576,6 +576,7 @@ func (v *Vault) RotateDEK(ctx context.Context, tenant string) (int, error) {
 // contents (file_chunks) are encrypted too, with their own AAD shape (see fileChunkField).
 var EncryptedColumns = [][3]string{
 	{"customers", "id", "name_enc"}, {"customers", "id", "email_enc"}, {"customers", "id", "phone_enc"},
+	{"customers", "id", "billing_enc"}, {"invoices", "id", "buyer_name_enc"}, {"invoices", "id", "buyer_tax_id_enc"}, {"invoices", "id", "buyer_address_enc"},
 	{"payment_method_tokens", "id", "provider_token_enc"},
 	{"payments", "id", "method_pii_enc"}, {"payments", "id", "details_enc"},
 	{"checkout_sessions", "id", "customer_enc"},
@@ -583,6 +584,7 @@ var EncryptedColumns = [][3]string{
 	{"operations", "id", "payload_enc"},
 	{"inbound_webhooks", "id", "payload_enc"}, {"inbound_webhooks", "id", "headers_enc"},
 	{"users", "id", "mfa_secret_enc"},
+	{"users", "id", "mfa_pending_enc"},
 	// Stored idempotent responses: the key is unique per tenant and environment only, which the
 	// re-encryption UPDATE includes for every table.
 	{"idempotency_records", "key", "response_enc"},

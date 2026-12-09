@@ -59,7 +59,7 @@ func mailEndpointDisabled(ctx context.Context, d *db.DB, mail *notify.Mailer, sc
 		defer rows.Close()
 		var out []notify.WebhookEndpointDisabled
 		for rows.Next() {
-			n := notify.WebhookEndpointDisabled{Environment: sc.Environment, EndpointID: endpointID, URL: url,
+			n := notify.WebhookEndpointDisabled{TenantID: sc.TenantID, Environment: sc.Environment, EndpointID: endpointID, URL: url,
 				Reason: strings.TrimPrefix(reason, "endpoint disabled: ")}
 			if err := rows.Scan(&n.To, &n.Tenant); err != nil {
 				return err

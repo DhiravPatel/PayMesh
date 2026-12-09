@@ -179,7 +179,11 @@ func syncMFA(ctx context.Context, tx db.Tx, userID string) (bool, error) {
 		return false, err
 	}
 	if !on {
-		_, err = tx.Exec(ctx, `DELETE FROM mfa_recovery_codes WHERE user_id = $1`, userID)
+		if _, err = tx.Exec(ctx, `DELETE FROM mfa_recovery_codes WHERE user_id = $1`, userID); err != nil {
+			return false, err
+		}
+		// A tenant that requires a second factor later must not take these sessions for verified.
+		_, err = tx.Exec(ctx, `UPDATE user_sessions SET mfa_verified = false WHERE user_id = $1 AND revoked_at IS NULL`, userID)
 	}
 	return on, err
 }

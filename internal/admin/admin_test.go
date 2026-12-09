@@ -385,7 +385,7 @@ func TestRiskRulesAndBlocklists(t *testing.T) {
 	k := h.key
 
 	code, out := h.do(k, "GET", "/v1/admin/risk_rules", nil)
-	if code != 200 || out["version"].(float64) != 0 || out["fail_mode"] != "open" || len(out["rules"].([]any)) != 0 {
+	if code != 200 || out["version"].(float64) != 0 || out["fail_mode"] != nil || out["effective_fail_mode"] != "open" || len(out["rules"].([]any)) != 0 {
 		t.Fatalf("empty rules: %d %v", code, out)
 	}
 	if code, out = h.do(k, "PUT", "/v1/admin/risk_rules", map[string]any{"rules": []any{map[string]any{"id": "x", "action": "explode",

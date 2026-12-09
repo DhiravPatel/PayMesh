@@ -7,7 +7,7 @@ import type { Mandate } from '../../api/types';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { TextField } from '../../components/Field';
-import { formatMoney, parseMajorToMinor } from '../../lib/money';
+import { amountHelp, formatMoney, parseMajorToMinor } from '../../lib/money';
 import { useApiMutation } from '../../lib/useApiMutation';
 
 /** Takes a payment with an approved mandate. */
@@ -18,12 +18,13 @@ export function DebitMandate({ mandate: m, open, onClose }: { mandate: Mandate; 
   const fixed = m.amount_rule === 'fixed';
   const limit = formatMoney(m.max_amount, m.currency);
   const amount = fixed ? m.max_amount : parseMajorToMinor(f.amount, m.currency);
-  const amountError = fixed || !f.amount ? null : !amount ? `Enter an amount in ${m.currency}, e.g. 499` : amount > m.max_amount ? `The customer approved at most ${limit}` : null;
+  const amountError = fixed || !f.amount ? null : !amount ? amountHelp(m.currency) : amount > m.max_amount ? `The customer approved at most ${limit}` : null;
   const order = f.order.trim();
 
   const debit = useApiMutation({
     fn: (body: DebitInput, key) => mandates.debit(m.id, body, key),
     invalidate: [['payments'], ['mandates']],
+    silentError: true,
     successMessage: 'Debit sent to the provider.',
     onSuccess: (p) => navigate(`/payments/${p.id}`),
   });
@@ -35,7 +36,7 @@ export function DebitMandate({ mandate: m, open, onClose }: { mandate: Mandate; 
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title="Debit customer" busy={debit.isPending}>
+    <Dialog open={open} onClose={onClose} title="Debit customer" busy={debit.isPending} error={debit.error}>
       <form onSubmit={submit} className="form">
         {fixed ? (
           <p>

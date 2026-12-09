@@ -15,6 +15,8 @@ import { useApiMutation } from '../../lib/useApiMutation';
 import { useConnections } from '../../lib/queries';
 import { CreateMandate } from '../mandates/CreateMandate';
 import { CreateSubscription } from '../subscriptions/CreateSubscription';
+import { formatAddress } from '../../lib/invoices';
+import { CustomerTaxDialog } from './CustomerTaxDialog';
 
 export function maskedMethod(m: PaymentMethodToken): string {
   if (m.card) {
@@ -30,8 +32,12 @@ export default function CustomerDetail() {
   const conns = useConnections();
   const [removing, setRemoving] = useState<PaymentMethodToken | null>(null);
   const [creating, setCreating] = useState(false);
+  const canManage = useCan('customers:manage');
   const canMandate = useCan('mandates:manage');
-  const q = useQuery({ queryKey: ['customers', 'detail', id], queryFn: () => customers.get(id) });
+  const canPii = useCan('customers:read_pii');
+  const [showPii, setShowPii] = useState(false);
+  const [editing, setEditing] = useState({ key: 0, open: false }); // a new key each time: the dialog starts from the saved values
+  const q = useQuery({ queryKey: ['customers', 'detail', id, showPii], queryFn: () => customers.get(id, showPii), placeholderData: (prev) => prev });
   const methods = useQuery({ queryKey: ['customers', 'methods', id], queryFn: () => customers.paymentMethods(id), enabled: q.isSuccess });
   const [subscribing, setSubscribing] = useState(false);
   const subs = useQuery({ queryKey: ['subscriptions', 'by-customer', id], queryFn: () => subscriptions.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
@@ -45,19 +51,39 @@ export default function CustomerDetail() {
   });
 
   if (q.isPending) return <Loading label="Loading customer…" />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const c = q.data;
 
   return (
     <>
       <PageHeader breadcrumb={{ to: '/customers', label: 'Customers' }} title={c.anonymised ? 'Anonymised customer' : (c.name ?? c.id)} subtitle={<Mono>{c.id}</Mono>} />
-      <Section title="Customer" id="customer-summary">
+      <Section
+        title="Customer"
+        id="customer-summary"
+        actions={
+          <>
+            {canPii && !c.anonymised && (
+              <Button size="sm" aria-pressed={showPii} loading={q.isPlaceholderData} onClick={() => setShowPii(!showPii)}>
+                {showPii ? 'Hide personal data' : 'Show personal data'}
+              </Button>
+            )}
+            {canManage && !c.anonymised && (
+              <Button size="sm" onClick={() => setEditing({ key: Date.now(), open: true })}>
+                Edit tax details
+              </Button>
+            )}
+          </>
+        }
+      >
+        {!showPii && !c.anonymised && <p className="muted small">Contact and tax details are masked.{canPii ? ' Showing them is recorded in the audit log.' : ''}</p>}
         <DescriptionList
           items={[
             ['Name', c.name ?? '—'],
             ['Email', c.email ?? '—'],
             ['Phone', c.phone ?? '—'],
             ['Reference', c.reference ?? '—'],
+            ['GSTIN or tax number', c.tax_id ?? '—'],
+            ['Billing address', formatAddress(c.address)],
             ['Anonymised', c.anonymised ? 'Yes' : 'No'],
             ['Created', formatDateTime(c.created_at)],
           ]}
@@ -84,11 +110,12 @@ export default function CustomerDetail() {
               { header: 'Token kind', cell: (m) => humanize(m.provider_token_kind), priority: 'low' },
               {
                 header: <span className="sr-only">Actions</span>,
-                cell: (m) => (
-                  <Button size="sm" variant="danger" onClick={() => setRemoving(m)}>
-                    Remove
-                  </Button>
-                ),
+                cell: (m) =>
+                  canManage && (
+                    <Button size="sm" variant="danger" onClick={() => setRemoving(m)}>
+                      Remove
+                    </Button>
+                  ),
               },
             ]}
           />
@@ -168,6 +195,7 @@ export default function CustomerDetail() {
         </QueryState>
       </Section>
 
+      <CustomerTaxDialog key={editing.key} open={editing.open} onClose={() => setEditing((e) => ({ ...e, open: false }))} customer={c} full={showPii} />
       <CreateSubscription open={subscribing} onClose={() => setSubscribing(false)} customerId={id} />
       <CreateMandate open={creating} onClose={() => setCreating(false)} customerId={id} />
       <ConfirmDialog

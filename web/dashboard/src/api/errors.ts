@@ -74,6 +74,7 @@ export function isApiError(e: unknown): e is ApiError {
 /** Human readable one-liner used by toasts and inline error states. */
 export function describeError(e: unknown): string {
   if (isApiError(e)) {
+    if (e.isReauthRequired) return 'Re-authentication is required for this action. The action was not performed.';
     const parts = [e.message];
     if (e.param) parts.push(`(field: ${e.param})`);
     return parts.join(' ');
