@@ -52,19 +52,20 @@ func (s *Service) DispatchOnce(ctx context.Context) (int, error) {
 			tenantList = append(tenantList, t)
 		}
 		type ep struct {
-			id, env string
-			events  []string
+			id, env  string
+			events   []string
+			disabled bool
 		}
 		byTenant := map[string][]ep{}
-		erows, err := tx.Query(ctx, `SELECT id, tenant_id, environment, events FROM webhook_endpoints
-			WHERE tenant_id = ANY($1) AND status IN ('active','paused')`, tenantList)
+		erows, err := tx.Query(ctx, `SELECT id, tenant_id, environment, events, status = 'disabled' FROM webhook_endpoints
+			WHERE tenant_id = ANY($1) AND (status IN ('active','paused') OR status = 'disabled' AND updated_at > $2)`, tenantList, now.Add(-disabledKeep))
 		if err != nil {
 			return err
 		}
 		for erows.Next() {
 			var e ep
 			var tenant string
-			if err := erows.Scan(&e.id, &tenant, &e.env, &e.events); err != nil {
+			if err := erows.Scan(&e.id, &tenant, &e.env, &e.events, &e.disabled); err != nil {
 				erows.Close()
 				return err
 			}
@@ -75,18 +76,21 @@ func (s *Service) DispatchOnce(ctx context.Context) (int, error) {
 			return err
 		}
 		var dTenant, dEnv, dEndpoint, dEvent, evIDs []string
+		var dDead []bool
 		for _, e := range evs {
 			evIDs = append(evIDs, e.id)
 			for _, end := range byTenant[e.tenant] {
 				if end.env == e.env && MatchEvent(end.events, e.typ) {
 					dTenant, dEnv, dEndpoint, dEvent = append(dTenant, e.tenant), append(dEnv, e.env), append(dEndpoint, end.id), append(dEvent, e.id)
+					dDead = append(dDead, end.disabled)
 				}
 			}
 		}
 		if len(dEvent) > 0 {
-			if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries (tenant_id, environment, endpoint_id, event_id, status, next_attempt_at, created_at)
-				SELECT t, e, ep, ev, 'pending', $5, $5 FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS u(t, e, ep, ev)
-				ON CONFLICT (endpoint_id, event_id) DO NOTHING`, dTenant, dEnv, dEndpoint, dEvent, now); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO webhook_deliveries (tenant_id, environment, endpoint_id, event_id, status, next_attempt_at, last_error, created_at)
+				SELECT t, e, ep, ev, CASE WHEN dead THEN 'dead' ELSE 'pending' END, CASE WHEN NOT dead THEN $5::timestamptz END,
+					CASE WHEN dead THEN 'endpoint disabled' END, $5 FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $6::boolean[]) AS u(t, e, ep, ev, dead)
+				ON CONFLICT (endpoint_id, event_id) DO NOTHING`, dTenant, dEnv, dEndpoint, dEvent, now, dDead); err != nil {
 				return err
 			}
 		}

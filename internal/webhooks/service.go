@@ -31,10 +31,12 @@ const (
 
 // Defaults (07 §7.2.3, 15 §15.8).
 const (
-	defaultRequestTimeout   = 10 * time.Second
-	defaultConnectTimeout   = 3 * time.Second
-	defaultLease            = 60 * time.Second // REQ-WHO-002
-	defaultDisableAfter     = 72 * time.Hour   // 3 consecutive days without a successful delivery
+	defaultRequestTimeout = 10 * time.Second
+	defaultConnectTimeout = 3 * time.Second
+	defaultLease          = 60 * time.Second // REQ-WHO-002
+	// disabledKeep: events of that long after an endpoint was disabled go to its dead-letter queue.
+	disabledKeep            = 30 * 24 * time.Hour
+	defaultDisableAfter     = 72 * time.Hour // 3 consecutive days without a successful delivery
 	defaultRetention        = 30 * 24 * time.Hour
 	defaultOverlap          = 24 * time.Hour
 	maxOverlap              = 7 * 24 * time.Hour

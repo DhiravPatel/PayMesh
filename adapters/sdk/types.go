@@ -879,7 +879,10 @@ type TxnRecord struct {
 	BankReference     string
 	Amount            Money
 	Fee, Tax, Net     int64
-	StatusRaw         string
+	// BalanceCurrency is the currency of Fee, Tax and Net when the provider converted the payment; ""
+	// when it is that of Amount (contract 2.8).
+	BalanceCurrency string
+	StatusRaw       string
 	// State is the normalized attempt state for payment records, or the refund state for
 	// refund records (as string), so reconciliation can detect status mismatches.
 	State      string

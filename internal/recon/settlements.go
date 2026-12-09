@@ -267,8 +267,8 @@ func (s *Service) knownSettlements(ctx context.Context, run *Run, providerIDs []
 	sc := run.Scope()
 	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT provider_settlement_id FROM settlements WHERE tenant_id=$1 AND environment=$2 AND connection_id=$3
-			AND provider_settlement_id = ANY($4) AND CASE WHEN $5 = '' THEN item_count > 0 ELSE run_id = $5 END`,
-			sc.TenantID, sc.Environment, run.ConnectionID, providerIDs, runID)
+			AND provider_settlement_id = ANY($4) AND CASE WHEN $5 = '' THEN item_count > 0 AND run_id IS DISTINCT FROM $6 ELSE run_id = $5 END`,
+			sc.TenantID, sc.Environment, run.ConnectionID, providerIDs, runID, run.ID) // a payout can continue on the next page
 		if err != nil {
 			return err
 		}

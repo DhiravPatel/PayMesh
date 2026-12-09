@@ -866,7 +866,7 @@ func (s *Service) handleCheckoutForm(w http.ResponseWriter, r *http.Request) err
 	if sel.Method == "" {
 		sel.Alert = "Choose a payment method."
 	} else {
-		_, err = s.Pay(r.Context(), sc, id, methodFromForm(sel), payOptions(r, ""))
+		_, err = s.Pay(r.Context(), sc, id, methodFromForm(sel), payOptions(r))
 		if err == nil {
 			goBack()
 			return nil

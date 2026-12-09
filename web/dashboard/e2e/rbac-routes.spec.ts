@@ -75,7 +75,7 @@ test('every contract route enforces the RBAC matrix for every role in test and l
   ids['rtp_'] = (await apiPost<{ id: string }>(api, '/v1/admin/routing_policies', {
     name: uid('rbac'), rules: [], fallback: { type: 'lowest_cost', connections: 'all_eligible' },
   })).id;
-  ids['key_'] = (await apiPost<{ id: string }>(api, '/v1/admin/api_keys', { name: uid('rbac'), environment: 'test' })).id;
+  ids['key_'] = (await apiPost<{ id: string }>(api, '/v1/admin/api_keys', { name: uid('rbac'), environment: 'test', kind: 'restricted', scopes: ['payments:read'] })).id;
 
   const sessions = {} as Record<Role, { ctx: APIRequestContext; csrf: string }>;
   for (const role of ROLES) {

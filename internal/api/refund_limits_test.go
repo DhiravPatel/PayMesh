@@ -74,6 +74,15 @@ func TestAPIKeyDailyRefundLimit(t *testing.T) {
 	if r := refund(sk, p2, 3000, "drl-r4"); r.code != http.StatusCreated {
 		t.Fatalf("secret key without a limit: %d %s", r.code, r.body)
 	}
+	// A secret key with a limit cannot make one without.
+	r = create(`{"name":"limited","environment":"test","daily_refund_limit":100}`, "drl-secret")
+	if r.code != http.StatusCreated {
+		t.Fatalf("limited secret key: %d %s", r.code, r.body)
+	}
+	limited := bearerH(r.json(t)["secret"].(string))
+	if r := it.call("POST", "/v1/admin/api_keys", `{"name":"free","environment":"test"}`, with(limited, HeaderIdempotencyKey, "drl-escape")...); r.code != http.StatusForbidden {
+		t.Fatalf("a limited key made another key: %d %s", r.code, r.body)
+	}
 	// Rolling keeps the limit on the replacement.
 	r = it.call("POST", "/v1/admin/api_keys/"+keyID+"/roll", `{"expires_in_hours":0}`, with(sk, HeaderIdempotencyKey, "drl-roll")...)
 	if r.code != http.StatusOK || r.json(t)["daily_refund_limit"] != float64(1500) {

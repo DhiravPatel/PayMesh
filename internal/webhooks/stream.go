@@ -31,6 +31,7 @@ const (
 	streamLookback  = 60 * time.Second
 	streamFallback  = 5 * time.Second
 	streamHeartbeat = 15 * time.Second
+	streamMaxAge    = 10 * time.Minute
 	streamPage      = 200
 	outboxChannel   = "paymesh_outbox"
 )
@@ -264,6 +265,9 @@ func (s *Service) streamEvents(w http.ResponseWriter, r *http.Request) error {
 	defer fallback.Stop()
 	heartbeat := time.NewTicker(streamHeartbeat)
 	defer heartbeat.Stop()
+	// The client connects again and shows its credential again: a revoked one stops working.
+	end := time.NewTimer(streamMaxAge)
+	defer end.Stop()
 	for {
 		evs, version, err := s.fetchStream(ctx, sc, st, f.types)
 		if err != nil {
@@ -294,6 +298,8 @@ func (s *Service) streamEvents(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		case <-s.stop:
 			return nil // Close: let http.Server.Shutdown complete
+		case <-end.C:
+			return nil
 		case <-sub.wake:
 		case <-fallback.C:
 		case <-heartbeat.C:

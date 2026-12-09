@@ -10,6 +10,7 @@ import (
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
+	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/retention"
 )
 
@@ -95,7 +96,10 @@ func (s *Server) createCustomer(w http.ResponseWriter, r *http.Request) error {
 	var c *customers.Customer
 	err = s.cfg.DB.Tenant(r.Context(), sc, func(tx db.Tx) error {
 		var err error
-		if c, err = s.cfg.Customers.Create(r.Context(), tx, sc, req.params()); err != nil || !full {
+		if c, err = s.cfg.Customers.Create(r.Context(), tx, sc, req.params()); err != nil {
+			return err
+		}
+		if err = idempotency.AttachResource(r.Context(), tx, sc, idempotency.Key(r.Context()), c.ID); err != nil || !full {
 			return err
 		}
 		return auditPIIRead(r.Context(), tx, r, c.ID)

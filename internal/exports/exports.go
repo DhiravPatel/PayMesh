@@ -324,30 +324,14 @@ func (s *Service) fail(ctx context.Context, sc db.Scope, id string) {
 	}
 }
 
-// lock holds a session advisory lock for one export so that a job re-claimed after its lease
-// expired never builds the same export twice concurrently.
+// lock makes sure that a job re-claimed after its lease expired never builds the same export twice
+// concurrently.
 func (s *Service) lock(ctx context.Context, id string) (func(), error) {
-	pc, err := s.DB.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, err
+	unlock, ok, err := s.DB.TryLock(ctx, "export:"+id)
+	if err == nil && !ok {
+		err = &jobs.RetryAfter{After: time.Minute, Reason: "export is being built by another worker"}
 	}
-	key := "paymesh:export:" + id
-	var ok bool
-	if err := pc.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&ok); err != nil {
-		pc.Release()
-		return nil, err
-	}
-	if !ok {
-		pc.Release()
-		return nil, &jobs.RetryAfter{After: time.Minute, Reason: "export is being built by another worker"}
-	}
-	return func() {
-		uctx := context.WithoutCancel(ctx)
-		if _, err := pc.Exec(uctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key); err != nil {
-			_ = pc.Conn().Close(uctx)
-		}
-		pc.Release()
-	}, nil
+	return unlock, err
 }
 
 // Build generates the export file. An interrupted build restarts from the beginning with a new

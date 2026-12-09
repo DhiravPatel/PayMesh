@@ -824,6 +824,14 @@ func TestConcurrencyOrderingAndAutoDisable(t *testing.T) {
 	h.emit("payment.failed", "pay_E", 1)
 	h.advance(73 * time.Hour)
 	h.dispatchAndDeliver()
+	// The second event has just failed for the first time: it gets its retries.
+	if ep := h.mustCall("GET", "/v1/admin/webhook_endpoints/"+epID, nil); ep["status"] != EndpointActive {
+		t.Fatalf("disabled before a delivery used up its retries: %v", ep)
+	}
+	for range h.s.cfg.MaxAttempts {
+		h.advance(13 * time.Hour)
+		h.dispatchAndDeliver()
+	}
 	ep := h.mustCall("GET", "/v1/admin/webhook_endpoints/"+epID, nil)
 	if ep["status"] != EndpointDisabled || !strings.Contains(ep["disabled_reason"].(string), "3 days") {
 		t.Fatalf("endpoint after 3 failing days: %v", ep)
@@ -834,11 +842,11 @@ func TestConcurrencyOrderingAndAutoDisable(t *testing.T) {
 	if disabledCalls.Load() != 1 || h.count(`SELECT count(*) FROM audit_events WHERE action = 'webhook_endpoint.disabled' AND actor_type = 'system'`) != 1 {
 		t.Fatal("disable not notified/audited")
 	}
-	// Disabled endpoints get no new deliveries; resume re-enables.
+	// Events of a disabled endpoint wait in its dead-letter queue; resume re-enables.
 	h.emit("payment.created", "pay_F", 1)
 	h.s.DispatchOnce(h.ctx)
-	if n := h.count(`SELECT count(*) FROM webhook_deliveries d JOIN outbox_events e ON e.id = d.event_id WHERE e.object_id = 'pay_F'`); n != 0 {
-		t.Fatal("disabled endpoint received a delivery")
+	if n := h.count(`SELECT count(*) FROM webhook_deliveries d JOIN outbox_events e ON e.id = d.event_id WHERE e.object_id = 'pay_F' AND d.status = 'dead'`); n != 1 {
+		t.Fatal("the event of a disabled endpoint is lost")
 	}
 	if out := h.mustCall("POST", "/v1/admin/webhook_endpoints/"+epID+"/resume", nil); out["status"] != EndpointActive || out["failing_since"] != nil {
 		t.Fatalf("resume: %v", out)

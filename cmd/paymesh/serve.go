@@ -30,6 +30,7 @@ import (
 	"github.com/paymesh/paymesh/internal/checkout"
 	"github.com/paymesh/paymesh/internal/config"
 	"github.com/paymesh/paymesh/internal/connections"
+	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/disputes"
 	"github.com/paymesh/paymesh/internal/edition"
@@ -376,10 +377,32 @@ func (s *stack) apiServer() (*api.Server, error) {
 		Users:       s.users,
 		Idempotency: &idempotency.Store{DB: d, Retention: s.c.IdempotencyRetention, Sealer: s.v},
 		Payments:    s.eng,
-		ResumeResolvers: map[string]api.ResumeResolver{"sub_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
-			o, err := s.subs.Get(ctx, sc, id)
-			return o, err == nil, err
-		}},
+		ResumeResolvers: map[string]api.ResumeResolver{
+			"sub_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+				o, err := s.subs.Get(ctx, sc, id)
+				return o, err == nil, err
+			},
+			"plink_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+				o, err := s.checkout.GetLink(ctx, sc, id)
+				return o, err == nil, err
+			},
+			// Without its client_secret, which is shown once.
+			"cs_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+				o, err := s.checkout.GetSession(ctx, sc, id)
+				return o, err == nil, err
+			},
+			"cus_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+				var c *customers.Customer
+				err := d.TenantRead(ctx, sc, func(tx db.Tx) (err error) {
+					c, err = s.eng.Customers.Get(ctx, tx, sc, id)
+					return err
+				})
+				if err != nil {
+					return nil, false, err
+				}
+				return c.Render(false), true, nil
+			},
+		},
 		Tenants: s.tenants,
 		Sandbox: s.sbx,
 		AuthenticateClientSecret: func(ctx context.Context, sessionID, secret string) (*auth.Principal, error) {

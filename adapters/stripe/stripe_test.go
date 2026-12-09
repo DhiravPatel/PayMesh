@@ -877,6 +877,23 @@ func TestReconciliation(t *testing.T) {
 	if err != nil || len(items.Items) != 0 || items.NextCursor != "txn_po" {
 		t.Fatalf("payout entry %+v %v", items, err)
 	}
+	// A dollar payment on a euro account, a failed payout that came back, and a manual payout.
+	ps = testkit.NewProviderServer(t)
+	conn = newConn(ps)
+	ps.Handle("GET", "/v1/balance_transactions", testkit.JSON(200, map[string]any{"data": []any{
+		map[string]any{"id": "txn_5", "amount": 921, "fee": 40, "net": 881, "currency": "eur", "type": "charge", "reporting_category": "charge", "created": t0.Unix(),
+			"source": map[string]any{"id": "ch_5", "object": "charge", "status": "succeeded", "amount": 1000, "currency": "usd", "payment_intent": "pi_5"}},
+		map[string]any{"id": "txn_6", "amount": 5000, "net": 5000, "currency": "eur", "type": "payout_failure", "reporting_category": "payout_reversal", "created": t0.Unix(), "source": "po_0"}}}))
+	ps.Handle("GET", "/v1/payouts", testkit.JSON(200, map[string]any{"data": []any{
+		map[string]any{"id": "po_m", "amount": 100, "currency": "eur", "status": "paid", "automatic": false, "arrival_date": t0.Unix()}}}))
+	items, err = a.ListSettlementItems(context.Background(), conn, "po_2", "")
+	if err != nil || items.Items[0].Amount != (sdk.Money{Amount: 1000, Currency: "USD"}) || items.Items[0].BalanceCurrency != "EUR" || items.Items[0].Net != 881 ||
+		items.Items[1].Kind != sdk.TxnAdjustment {
+		t.Fatalf("%+v %v", items, err)
+	}
+	if sp, err = a.ListSettlements(context.Background(), conn, sdk.SettlementQuery{}); err != nil || !sp.Items[0].ItemsIncluded {
+		t.Fatalf("manual payout %+v %v", sp, err)
+	}
 }
 
 func TestCancelPending(t *testing.T) {

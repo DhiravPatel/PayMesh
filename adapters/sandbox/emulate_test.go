@@ -240,7 +240,7 @@ var inTreeTokens = map[string]map[string]string{
 		"failed": "failed", "canceled": "failed"},
 	"stripe-like:dispute": {"warning_needs_response": "warning_needs_response", "warning_under_review": "under_review",
 		"warning_closed": "warning_closed", "needs_response": "needs_response", "under_review": "under_review",
-		"won": "won", "lost": "lost", "prevented": "won"},
+		"won": "won", "lost": "lost", "prevented": "lost"},
 	"adyen-like:payment": {"Authorised": "authorized", "Refused": "failed", "Pending": "processing", "Received": "processing",
 		"RedirectShopper": "requires_action", "IdentifyShopper": "requires_action", "ChallengeShopper": "requires_action",
 		"PresentToShopper": "requires_action", "Error": "failed", "Cancelled": "cancelled", "PartiallyAuthorised": "authorized",

@@ -238,6 +238,21 @@ No migration.
 - **UPI subscriptions count their dates in India's time zone** when you create them, whatever your account uses.
 - `failure_code` can be `cancelled`.
 
+## Changes with migration 0031
+
+- **Authorizations follow the provider.** A payment whose authorization is voided or lapses at the provider now
+  becomes `cancelled` or `expired`, with the event. Payments left `authorized` by earlier versions are
+  corrected within a day, so you may get some of these events for old payments.
+- **A capture whose answer was lost** ends with `payment.capture_failed` if the provider never got it, and you
+  can capture again.
+- **Bank debits and net banking payments stay `processing`** for up to 21 days while the provider says they are under
+  way. Before, they expired after about 90 minutes.
+- **Events of a disabled webhook endpoint** go to its dead-letter queue for 30 days. An endpoint is disabled only after
+  a delivery has used up its retries.
+- **API keys** with a refund limit, an expiry date or an IP allowlist can no longer create keys. Only owners and admins
+  can roll secret keys.
+- `GET /v1/events/stream` ends after 10 minutes. Connect again with `Last-Event-ID`, as after any interruption.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks the migration version).

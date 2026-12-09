@@ -350,6 +350,13 @@ func TestIdempotency(t *testing.T) {
 		t.Fatalf("400 not released: %d", store.released)
 	}
 
+	// "In progress, retry shortly" must not become the answer to every retry.
+	status, body = 409, `{"error":{"code":"idempotency_request_in_progress"}}`
+	run("k3b", IdemRequired)
+	if store.released != 3 || len(store.complete) != completes {
+		t.Fatalf("in progress: released=%d completes=%d", store.released, len(store.complete))
+	}
+
 	// A deterministic business error (409) is stored.
 	status, body = 409, `{"error":{"code":"state_transition_invalid"}}`
 	run("k4", IdemRequired)

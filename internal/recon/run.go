@@ -194,31 +194,13 @@ func (s *Service) CreateRun(ctx context.Context, sc db.Scope, p CreateParams) (*
 }
 
 // lockConnection serialises runs of one connection: records carry the run that last ingested
-// them, so two runs of the same connection must not ingest at the same time. The session-level
-// advisory lock is held on a dedicated pooled connection for the duration of the job.
+// them, so two runs of the same connection must not ingest at the same time.
 func (s *Service) lockConnection(ctx context.Context, connID string) (func(), error) {
-	pc, err := s.DB.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, err
+	unlock, ok, err := s.DB.TryLock(ctx, "recon:"+connID)
+	if err == nil && !ok {
+		err = &jobs.RetryAfter{After: 30 * time.Second, Reason: "another reconciliation run of this connection is in progress"}
 	}
-	key := "paymesh:recon:" + connID
-	var ok bool
-	if err := pc.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&ok); err != nil {
-		pc.Release()
-		return nil, err
-	}
-	if !ok {
-		pc.Release()
-		return nil, &jobs.RetryAfter{After: 30 * time.Second, Reason: "another reconciliation run of this connection is in progress"}
-	}
-	return func() {
-		uctx := context.WithoutCancel(ctx)
-		if _, err := pc.Exec(uctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key); err != nil {
-			// Closing the session releases the lock; never return a locked connection to the pool.
-			_ = pc.Conn().Close(uctx)
-		}
-		pc.Release()
-	}, nil
+	return unlock, err
 }
 
 // classifyAdapterError decides whether a provider error is worth retrying.
@@ -497,6 +479,9 @@ func recordsFromTxns(items []sdk.TxnRecord, source, settlementID string) []*Reco
 		if it.Fee != 0 || it.Tax != 0 || it.Net != 0 {
 			fee, tax, net := it.Fee, it.Tax, it.Net
 			r.Fee, r.Tax, r.Net = &fee, &tax, &net
+			if it.BalanceCurrency != "" {
+				r.Fee, r.Tax = nil, nil // not comparable with the fee schedule of the payment's currency
+			}
 		}
 		if r.State == "" && r.StatusRaw != "" {
 			if r.Kind == string(sdk.TxnRefund) {
@@ -864,7 +849,7 @@ func (s *Service) matchAndFinish(ctx context.Context, run *Run, conn *registry.C
 			s.autoResolve(ctx, conn, &results[i])
 		}
 	}
-	sum := summarize(results, txns, payouts, int64(pending), run.Checkpoint.Import)
+	sum := summarize(results, txns, payouts, int64(pending), run.Checkpoint.Import, run.Source == "file")
 	sum.Records = int64(len(recs))
 	if err := s.writeItems(ctx, run, results); err != nil {
 		return err
@@ -950,7 +935,7 @@ func observation(a *Action, src sdk.ObservationSource, now time.Time) sdk.Observ
 	return sdk.Observation{Kind: sdk.ObsPayment, EventType: "reconciliation", Payment: &po, PaymentRef: &sdk.PaymentRef{AttemptID: a.Attempt.ID}}
 }
 
-func summarize(results []Result, txns, payouts []*Record, pending int64, imp *ImportReport) *Summary {
+func summarize(results []Result, txns, payouts []*Record, pending int64, imp *ImportReport, file bool) *Summary {
 	sum := &Summary{Counts: map[string]int64{}, Amounts: map[string]int64{}, PendingReport: pending, Import: imp}
 	for i := range results {
 		r := &results[i]
@@ -967,8 +952,8 @@ func summarize(results []Result, txns, payouts []*Record, pending int64, imp *Im
 			sum.Open++
 		}
 	}
-	for _, r := range txns { // payouts of a file
-		if r.Kind == string(sdk.TxnPayout) {
+	for _, r := range txns {
+		if file && r.Kind == string(sdk.TxnPayout) {
 			payouts = append(payouts, r)
 		}
 	}

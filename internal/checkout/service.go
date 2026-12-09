@@ -3,7 +3,6 @@ package checkout
 import (
 	"context"
 	"errors"
-	"hash/fnv"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -177,36 +176,9 @@ func (s *Service) Register(r *jobs.Runner) {
 
 // ---------------- per-session serialisation ----------------
 
-// lockNamespace is the first key of the two-int advisory lock ("csk").
-const lockNamespace int32 = 0x63736b
-
-// trySessionLock takes a session-level advisory lock on a dedicated connection so that payment
-// creation, merchant expiry and the expiry job never act on one session concurrently (a session
-// has at most one active payment). The engine runs its own transactions in between, so a
-// transaction-scoped lock cannot be used. ok=false means another request holds the lock.
+// trySessionLock makes sure that payment creation, merchant expiry and the expiry job never act on
+// one session concurrently (a session has at most one active payment). The engine runs its own
+// transactions in between. ok=false means another request holds the lock.
 func (s *Service) trySessionLock(ctx context.Context, sessionID string) (unlock func(), ok bool, err error) {
-	conn, err := s.db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(sessionID))
-	key := int32(h.Sum32())
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1, $2)`, lockNamespace, key).Scan(&ok); err != nil {
-		conn.Release()
-		return nil, false, err
-	}
-	if !ok {
-		conn.Release()
-		return nil, false, nil
-	}
-	return func() {
-		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(c, `SELECT pg_advisory_unlock($1, $2)`, lockNamespace, key); err != nil {
-			// Never return a connection that may still hold the lock to the pool.
-			_ = conn.Conn().Close(c)
-		}
-		conn.Release()
-	}, true, nil
+	return s.db.TryLock(ctx, "checkout:"+sessionID)
 }

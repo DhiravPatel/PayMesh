@@ -36,7 +36,8 @@ var existsCodes = map[string]bool{
 // whatever the HTTP status says [Verified 2026-12-08: same page].
 var (
 	serverTypes = map[string]bool{"api_error": true, "api_connection_error": true, "bad_gateway_error": true}
-	serverCodes = map[string]bool{"api_request_timeout": true, "bank_processing_failure": true}
+	serverCodes = map[string]bool{"api_request_timeout": true, "bank_processing_failure": true, "api_request_failed": true,
+		"refund_post_failed": true, "order_create_failed": true}
 )
 
 // formBody is an encoded multipart request. It holds a document and is never logged.

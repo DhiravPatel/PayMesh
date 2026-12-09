@@ -261,7 +261,12 @@ func TestParseWebhookRefundsDisputesIgnored(t *testing.T) {
 		}
 	}
 
-	ign := []item{defaultItem("REPORT_AVAILABLE", "true"), defaultItem("CANCELLATION", "false"), defaultItem("OFFER_CLOSED", "false")}
+	// A refused void: still authorized.
+	if o := parseOne(t, newConn(nil), defaultItem("CANCELLATION", "false")); o.Ignored || o.Payment.State != sdk.AttemptAuthorized || o.Payment.Failure == nil {
+		t.Fatalf("refused void: %+v", o)
+	}
+
+	ign := []item{defaultItem("REPORT_AVAILABLE", "true"), defaultItem("OFFER_CLOSED", "false")}
 	other := defaultItem("AUTHORISATION", "true")
 	other.ma = "SomeOtherAccount"
 	ign = append(ign, other)

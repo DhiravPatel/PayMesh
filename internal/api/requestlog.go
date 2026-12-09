@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,7 +84,11 @@ func (w *requestLogWriter) run() {
 		}
 		if err := w.insert(batch); err != nil {
 			w.log.Warn("request log write failed", "rows", len(batch), "error", err)
-			w.dropped.Add(float64(len(batch)))
+			for _, r := range batch { // one bad row must not take the others with it
+				if len(batch) == 1 || w.insert([]requestLogRow{r}) != nil {
+					w.dropped.Inc()
+				}
+			}
 		}
 		batch = batch[:0]
 	}
@@ -121,12 +126,15 @@ func (w *requestLogWriter) insert(rows []requestLogRow) error {
 				idempotency_key, error_code, object_id, created_at)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,NULLIF($11,''),NULLIF($12,''),NULLIF($13,''),$14)
 				ON CONFLICT (id) DO NOTHING`,
-				r.ID, r.TenantID, r.Environment, r.Method, r.Path, r.Status, r.DurationMS, r.APIKeyID, r.UserID, ip,
-				r.IdempotencyKey, r.ErrorCode, r.ObjectID, r.CreatedAt)
+				r.ID, r.TenantID, r.Environment, r.Method, plainText(r.Path), r.Status, r.DurationMS, r.APIKeyID, r.UserID, ip,
+				plainText(r.IdempotencyKey), r.ErrorCode, plainText(r.ObjectID), r.CreatedAt)
 		}
 		return tx.SendBatch(ctx, b).Close()
 	})
 }
+
+// plainText drops what PostgreSQL refuses in a text; a path can hold any bytes.
+func plainText(s string) string { return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "") }
 
 // close stops accepting rows and flushes the queue (bounded by ctx).
 func (w *requestLogWriter) close(ctx context.Context) {

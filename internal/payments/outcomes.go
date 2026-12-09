@@ -92,9 +92,15 @@ func (e *Engine) captureFailed(ctx context.Context, tx db.Tx, p *Payment, a *Att
 	tell := false
 	switch {
 	case a.Status == sdk.AttemptAuthorized && p.Status == sm.PaymentAuthorized:
-		op, err := latestOp(ctx, tx, a.Scope(), a.ID, opCapture)
+		op, err := latestOp(ctx, tx, a.Scope(), a.ID, opCapture, opVoid)
 		if err != nil {
 			return false, err
+		}
+		if op != nil && op.Kind == opVoid { // the provider refused to void it
+			if !op.open() {
+				return true, nil
+			}
+			return true, finishOp(ctx, tx, op, opFailed, sdk.ReachYes, in.Obs.Failure.Message, opResult{State: "failed"}, e.now())
 		}
 		// An event older than the capture is about an earlier one.
 		if op != nil && op.open() && (op.SentAt == nil || !in.Obs.ObservedAt.Before(op.SentAt.Add(-clockSkew))) {

@@ -16,7 +16,7 @@ func TestPayouts(t *testing.T) {
 	txnid, token := mustCompact(t, attemptRef, txnidMaxLen), mustCompact(t, refundRef, refundTokenMaxLen)
 	body := `{"status":0,"message":"","result":{"page":1,"size":100,"totalCount":101,"data":[{"settlementId":"9001","settlementCompletedDate":"2026-12-03 02:51:22.000000",
 		"settlementAmount":"1353.00","utrNumber":"UTR9","settlementCurrency":"INR","transaction":[
-		{"action":"capture","payuId":"403993715531077182","requestId":"1","transactionAmount":"2500.0","merchantServiceFee":"50.00","merchantServiceTax":"9.00",
+		{"action":"capture","payuId":"403993715531077182","requestId":"1","transactionAmount":"2500.0","merchantServiceFee":"0.00000","merchantServiceTax":"0.00000","totalProcessingFee":"49.99700","totalServiceTax":"9.00100",
 		 "merchantNetAmount":"2441.00","merchantTransactionId":"` + txnid + `","transactionDate":"2026-12-02 10:00:00"},
 		{"action":"refund","payuId":"403993715531077182","requestId":"2","transactionAmount":"2500.0","requestedAmount":"100.00","merchantNetAmount":"100.00","token":"` + token + `"},
 		{"action":"ADJ_debit","payuId":"5","requestId":"3","transactionAmount":"987.31","merchantNetAmount":"0"},

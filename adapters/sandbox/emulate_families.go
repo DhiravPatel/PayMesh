@@ -295,7 +295,7 @@ var stripeFamily = &family{
 
 var stripeDisputes = newTable(disputeStates, map[string]string{"needs_response": "needs_response",
 	"under_review": "under_review", "won": "won", "lost": "lost"}, map[string]string{"warning_needs_response": "warning_needs_response",
-	"warning_under_review": "under_review", "warning_closed": "warning_closed", "prevented": "won"})
+	"warning_under_review": "under_review", "warning_closed": "warning_closed", "prevented": "lost"})
 
 var stripePaymentEvents = map[string]string{
 	"requires_action": "payment_intent.requires_action", "processing": "payment_intent.processing",

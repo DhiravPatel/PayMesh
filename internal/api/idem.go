@@ -106,7 +106,7 @@ func (s *Server) idempotent(w http.ResponseWriter, r *http.Request, st *reqState
 		status = http.StatusOK
 	}
 	switch {
-	case status >= 500 || releasable[status]:
+	case status >= 500 || releasable[status] || status == http.StatusConflict && errorCode(cw.buf.Bytes()) == "idempotency_request_in_progress":
 		// 5xx: release when no side effect was recorded (no resource attached); otherwise the
 		// record stays in progress but unlocked, and the next request with this key resumes
 		// with the resource's current state (04 §4.1.3).
@@ -270,6 +270,17 @@ func (s *Server) resolveResource(ctx context.Context, sc db.Scope, id string) (a
 		return o, true, nil
 	}
 	return nil, false, nil
+}
+
+// errorCode extracts error.code of an error response.
+func errorCode(b []byte) string {
+	var v struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(b, &v)
+	return v.Error.Code
 }
 
 // topLevelID extracts the "id" of a JSON object response.

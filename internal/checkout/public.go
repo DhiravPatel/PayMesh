@@ -133,9 +133,8 @@ func (s *Service) PublicSession(ctx context.Context, sc db.Scope, id string) (*P
 
 // PayOptions carries request context for Pay.
 type PayOptions struct {
-	IdempotencyKey string
-	ClientIP       string
-	BrowserInfo    *sdk.BrowserInfo
+	ClientIP    string
+	BrowserInfo *sdk.BrowserInfo
 }
 
 // Pay starts payment of an open session with the customer's method (POST .../pay). A session
@@ -292,7 +291,7 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	}
 	obj, err := s.engine.Create(ctx, sc, payments.CreateParams{Routing: route, Amount: cs.Amount, Currency: cs.Currency, OrderID: cs.OrderID,
 		Method: pm, Customer: cust, Description: cs.Description, ReturnURL: cs.ReturnURL, Metadata: meta,
-		CheckoutSessionID: cs.ID, OrderOnce: cs.ChargeID != "", Channel: "web", IdempotencyKey: o.IdempotencyKey, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo})
+		CheckoutSessionID: cs.ID, OrderOnce: cs.ChargeID != "", Channel: "web", ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo})
 	if err != nil {
 		return err
 	}
@@ -543,8 +542,7 @@ func (s *Service) handlePay(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	key := r.Header.Get("Idempotency-Key")
-	if key == "" {
+	if r.Header.Get("Idempotency-Key") == "" {
 		return apierr.New("idempotency_key_required", "the Idempotency-Key header is required")
 	}
 	var body struct {
@@ -558,7 +556,7 @@ func (s *Service) handlePay(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	o := payOptions(r, key)
+	o := payOptions(r)
 	if b := body.BrowserInfo; b != nil {
 		// The customer's browser sends this: take what the request headers do not say, never an
 		// address or country (risk rules trust those).
@@ -573,8 +571,8 @@ func (s *Service) handlePay(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func payOptions(r *http.Request, key string) PayOptions {
-	o := PayOptions{IdempotencyKey: key}
+func payOptions(r *http.Request) PayOptions {
+	var o PayOptions
 	if ip := httpx.ClientIP(r); ip.IsValid() {
 		o.ClientIP = ip.String()
 	}

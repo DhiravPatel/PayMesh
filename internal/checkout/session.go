@@ -20,6 +20,7 @@ import (
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/payments"
@@ -502,7 +503,10 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 				cs.CustomerEnc = enc
 			}
 		}
-		return insertSession(ctx, tx, cs)
+		if err := insertSession(ctx, tx, cs); err != nil {
+			return err
+		}
+		return idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), cs.ID)
 	})
 	if err != nil {
 		return nil, err

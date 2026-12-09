@@ -407,7 +407,7 @@ self-contradictory. Each names the module that owns it.
   the home overview's `webhook_health.disabled_endpoints` drives a warning on the home page, the
   endpoint page shows `disabled_reason`/`failing_since` and offers Re-enable (`resume`). Only the
   automatic disable sets `disabled` (pausing is `paused`), so the count needs no extra column.
-- A paused endpoint holds deliveries; a disabled one gets none. `max_concurrency` per endpoint is
+- A paused endpoint holds deliveries; those of a disabled one are dead-lettered for 30 days. `max_concurrency` per endpoint is
   at most 10. Ordering per object is best effort.
 - SSRF rules:
   - Cloud metadata addresses are always blocked, including IPv4-mapped forms.
@@ -1679,3 +1679,18 @@ No migration. Three independent reviews of 10.24 to 10.29; every finding has a t
 - **Creates are tied to their Idempotency-Key** through the request context (`idempotency.Key`).
 - **Receipt links** have their own token: it opens no other page. A receipt e-mail never stops a payment from being
   recorded.
+
+### 10.31 A review of one-time payments
+
+Migration 0031 (`locks`, `jobs.rerun_at`). Three independent reviews of the engine, checkout, webhooks, API, adapters
+and reconciliation.
+
+- **Locks are rows, not PostgreSQL session locks** (`db.TryLock`). A session lock keeps a pool connection during the
+  provider call; as many customers as connections pressing Pay at once stopped the whole process.
+- **Jobs:** a dead-lettered job starts over when its key is queued again (a sweeper waits 10 minutes). A job queued for
+  later while it runs, also by itself, runs again (`rerun_at`).
+- **Authorizations** (`internal/payments/authorization.go`): the payment ends with its authorization. One that arrives
+  after the payment has ended, or beside another, is voided. An open capture or void is asked about for 7 days.
+- **A refund given up as not found** can still succeed later. If it was repeated meanwhile, the log says so.
+- **"In progress" answers are never stored** for an Idempotency-Key.
+- **Adapter contract 2.8:** `TxnRecord.BalanceCurrency`, for payments the provider converted.

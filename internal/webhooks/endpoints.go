@@ -412,7 +412,7 @@ func (s *Service) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
 		}
 		if len(changes) > 0 {
 			e, err = scanEndpoint(tx.QueryRow(ctx, `UPDATE webhook_endpoints SET url = $2, events = $3, api_version = $4,
-				description = $5, max_concurrency = $6 WHERE id = $1 AND tenant_id = $7 AND environment = $8 RETURNING `+endpointColumns,
+				description = $5, max_concurrency = $6, failing_since = CASE WHEN url = $2 THEN failing_since END WHERE id = $1 AND tenant_id = $7 AND environment = $8 RETURNING `+endpointColumns,
 				id, e.URL, e.Events, e.APIVersion, e.Description, e.MaxConcurrency, sc.TenantID, sc.Environment))
 			if err != nil {
 				return err

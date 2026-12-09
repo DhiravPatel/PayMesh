@@ -18,6 +18,7 @@ import (
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
+	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
@@ -277,6 +278,9 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),$14,$15,$16,$16)`,
 			l.ID, l.TenantID, l.Environment, l.Token, l.Status, l.Amount, l.Currency, l.Description, allowed, l.MaxUses, masked, enc,
 			l.ReturnURL, mustJSON(l.Metadata), l.ExpiresAt, l.CreatedAt); err != nil {
+			return err
+		}
+		if err := idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), l.ID); err != nil {
 			return err
 		}
 		notified, err := s.notifyCustomer(ctx, tx, t.Name, l, p.CustomerNotify)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -50,6 +51,8 @@ type payuSettledTxn struct {
 	Net           flex `json:"merchantNetAmount"`
 	ServiceFee    flex `json:"merchantServiceFee"`
 	ServiceTax    flex `json:"merchantServiceTax"`
+	TotalFee      flex `json:"totalProcessingFee"`
+	TotalTax      flex `json:"totalServiceTax"`
 	TransactionAt flex `json:"transactionDate"`
 	RequestedAt   flex `json:"requestDate"`
 }
@@ -217,15 +220,20 @@ func (s payuSettlement) settlement() (sdk.Settlement, error) {
 // the sample also has ADJ_debit. Only the sign of adjustments is documented, so the action decides
 // whether money came or went.
 func (t payuSettledTxn) record(cur string) (sdk.TxnRecord, error) {
-	var v [5]int64
-	for i, f := range []flex{t.Amount, t.Net, t.ServiceFee, t.ServiceTax, t.Requested} {
+	// The total is what the merchant is charged; in PayU's sample the merchant fields are 0.
+	if t.TotalFee.String() != "" {
+		t.ServiceFee, t.ServiceTax = t.TotalFee, t.TotalTax
+	}
+	fee, tax := roundDecimal(t.ServiceFee), roundDecimal(t.ServiceTax)
+	var v [3]int64
+	for i, f := range []flex{t.Amount, t.Net, t.Requested} {
 		n, err := decimal(f, cur)
 		if err != nil {
 			return sdk.TxnRecord{}, err
 		}
 		v[i] = n
 	}
-	amount, net, fee, tax, requested := v[0], v[1], v[2], v[3], v[4]
+	amount, net, requested := v[0], v[1], v[2]
 	action := strings.ToLower(t.Action.String())
 	rec := sdk.TxnRecord{Kind: sdk.TxnAdjustment, ProviderPaymentID: t.PayUID.String(), StatusRaw: t.Action.String(), Fee: fee, Tax: tax,
 		OccurredAt: istTime(t.TransactionAt), SourceKey: strings.Join([]string{action, t.PayUID.String(), t.RequestID.String()}, ":")}
@@ -264,6 +272,16 @@ func (t payuSettledTxn) record(cur string) (sdk.TxnRecord, error) {
 	}
 	rec.Amount, rec.Net = sdk.Money{Amount: max(amount, -amount), Currency: cur}, net
 	return rec, nil
+}
+
+// roundDecimal reads a fee, which PayU gives with five decimals. It is information only: one that
+// cannot be read is 0.
+func roundDecimal(f flex) int64 {
+	v, err := strconv.ParseFloat(f.String(), 64)
+	if err != nil || math.Abs(v) > 1e12 {
+		return 0
+	}
+	return int64(math.Round(v * 100))
 }
 
 func decimal(f flex, cur string) (int64, error) {

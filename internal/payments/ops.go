@@ -37,8 +37,9 @@ type modification struct {
 
 // payload of capture operations (encrypted at rest with the other operation payloads).
 type capturePayload struct {
-	Amount int64 `json:"amount"`
-	Final  bool  `json:"final"`
+	Amount int64  `json:"amount"`
+	Final  bool   `json:"final"`
+	Mode   string `json:"mode,omitempty"` // of a cancel
 }
 
 // Capture captures an authorized payment (04 §4.3.6, 08 §8.2). Captures never fail over.
@@ -58,7 +59,7 @@ func (e *Engine) Capture(ctx context.Context, s db.Scope, id string, amount *int
 		}
 		if op, err := latestOp(ctx, tx, s, a.ID, opCapture, opVoid); err != nil {
 			return err
-		} else if op != nil && (op.Status == opPending || op.Status == opSent || op.Status == opUnknown) {
+		} else if op != nil && (op.Status == opPending || op.open() && (op.SentAt == nil || e.now().Sub(*op.SentAt) < modificationStale)) {
 			return apierr.New("idempotency_request_in_progress", "a capture or void of this payment is already in progress")
 		}
 		conn, err := e.Registry.Get(ctx, s, a.ConnectionID)
@@ -218,6 +219,10 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 			if mode == modeExpiry {
 				return nil
 			}
+			if p.Status == sm.PaymentProcessing {
+				result = apierr.Transition("the customer is paying payment %s right now; it was not cancelled", p.ID)
+				return nil
+			}
 			return e.cancelLocally(ctx, tx, p)
 		}
 		if callErr == nil {
@@ -318,7 +323,11 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 			case opCancelPending:
 				return local()
 			}
-			return nil
+			// A refused void can mean that the money was captured: ask.
+			result = apierr.Transition("the provider rejected the void")
+			t := e.now().Add(5 * time.Second)
+			a.NextStatusCheckAt, a.StatusCheckCount = &t, 0
+			return saveAttempt(ctx, tx, a)
 		default: // unknown: resolve by inquiry; the payment keeps its state
 			if err := finishOp(ctx, tx, op, opUnknown, sdk.ReachMaybe, errString(callErr), nil, e.now()); err != nil {
 				return err
@@ -464,7 +473,7 @@ func (e *Engine) RetryModification(ctx context.Context, s db.Scope, opID string)
 		if err != nil {
 			return err
 		}
-		if (op.Kind == opCapture || op.Kind == opVoid) && p.Status != sm.PaymentAuthorized {
+		if op.Kind == opCapture && p.Status != sm.PaymentAuthorized || op.Kind == opVoid && a.Status != sdk.AttemptAuthorized {
 			return finishOp(ctx, tx, op, opFailed, op.Reached, "payment no longer authorized", nil, e.now())
 		}
 		conn, err := e.Registry.Get(ctx, s, op.ConnectionID)
@@ -482,7 +491,7 @@ func (e *Engine) RetryModification(ctx context.Context, s db.Scope, opID string)
 			}
 			var cp capturePayload
 			if json.Unmarshal(b, &cp) == nil {
-				m.amount, m.final = cp.Amount, cp.Final
+				m.amount, m.final, m.mode = cp.Amount, cp.Final, cp.Mode
 			}
 		}
 		paymentID = p.ID

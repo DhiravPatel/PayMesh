@@ -209,8 +209,8 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 		o.Payment.CaptureFailed = true
 		return o
 	case evCancellation:
-		if !success {
-			return ignored
+		if !success { // still authorized; the merchant can capture or void it again
+			return payment(sdk.AttemptAuthorized, paymentID, captureFailure(it))
 		}
 		return payment(sdk.AttemptCancelled, paymentID, sdk.NewFailure(sdk.FailCancelled, it.EventCode, "authorisation cancelled"))
 	case evCancelOrRefund:

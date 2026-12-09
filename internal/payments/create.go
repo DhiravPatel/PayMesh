@@ -639,6 +639,17 @@ func (e *Engine) confirmPayment(ctx context.Context, s db.Scope, id string, cp C
 		if err != nil {
 			return err
 		}
+		if p.Status == sm.PaymentCreated {
+			atts, err := loadAttempts(ctx, tx, s, p.ID)
+			if err != nil {
+				return err
+			}
+			for _, a := range atts {
+				if !sm.AttemptTerminal(a.Status) {
+					return apierr.Transition("payment %s is being sent to the provider", id)
+				}
+			}
+		}
 		if cp.Method != nil {
 			if p.SetupFutureUsage != "" {
 				if err := checkSavable(cp.Method); err != nil {

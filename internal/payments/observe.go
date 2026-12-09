@@ -2,6 +2,7 @@ package payments
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -106,6 +107,9 @@ func (e *Engine) Inquire(ctx context.Context, s db.Scope, attemptID, mode string
 		if callErr != nil {
 			e.Log.Warn("status inquiry failed", "attempt_id", a.ID, "error_class", errClass(callErr))
 			scheduleCheck(a, now, false)
+			if err := e.askAboutModification(ctx, tx, p, a, false); err != nil {
+				return err
+			}
 			result = errNoInfo
 			return saveAttempt(ctx, tx, a)
 		}
@@ -149,6 +153,9 @@ func (e *Engine) Inquire(ctx context.Context, s db.Scope, attemptID, mode string
 		}
 		if obs.State == a.Status {
 			scheduleCheck(a, now, false)
+			if err := e.askAboutModification(ctx, tx, p, a, true); err != nil {
+				return err
+			}
 		}
 		out, err := e.apply(ctx, tx, t, p, atts, a, applyInput{Obs: obs, Res: failover.Classify(obs, nil),
 			Source: sdk.SourceStatusInquiry, Mode: mode})
@@ -367,6 +374,9 @@ func (e *Engine) observeRefund(ctx context.Context, conn *registry.Conn, o sdk.O
 			return err
 		}
 		if a.Status != sdk.AttemptSucceeded {
+			if !obs.ObservedAt.IsZero() && e.now().Sub(obs.ObservedAt) > 6*time.Hour {
+				return ErrUnmatched // it was never captured: the provider calls a released authorization a refund
+			}
 			// The capture itself is not known yet: learn it first, then retry this event.
 			if err := jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobAttemptInquire, TenantID: s.TenantID, Environment: s.Environment,
 				Payload: map[string]string{"attempt_id": a.ID}, UniqueKey: "attempt.inquire:" + a.ID}); err != nil {
@@ -562,6 +572,11 @@ func forEach(ctx context.Context, n, parallel int, fn func(i int)) error {
 	return ctx.Err()
 }
 
+// slowMethods can be under way for days at the provider.
+var slowMethods = map[sdk.MethodType]bool{sdk.MethodInternationalAPM: true, sdk.MethodNetbanking: true, sdk.MethodBankTransfer: true}
+
+const slowLimit = 21 * 24 * time.Hour
+
 // ExpirePayment applies the expiry rules to one payment (03 §3.10):
 //   - created → expired; requires_review → failed (review window passed);
 //   - awaiting the customer or the provider: the provider is asked to close the order
@@ -648,6 +663,23 @@ func (e *Engine) ExpirePayment(ctx context.Context, s db.Scope, id string) error
 				break
 			}
 			graceEnd := p.ExpiresAt.Add(t.Settings.ExpiryGrace(p.MethodType()))
+			if !now.Before(graceEnd) && slowMethods[p.MethodType()] && a.Status == sdk.AttemptProcessing && now.Before(p.ExpiresAt.Add(slowLimit)) {
+				// A bank debit takes days. While the provider's last word is that it is under way, the customer must
+				// not be asked to pay again.
+				var last string
+				if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT state FROM attempt_observations WHERE attempt_id=$1 AND tenant_id=$2
+					ORDER BY received_at DESC LIMIT 1), '')`, a.ID, a.TenantID).Scan(&last); err != nil {
+					return err
+				}
+				if last == string(sdk.AttemptProcessing) {
+					at(now.Add(debitCheck))
+					a.NextStatusCheckAt = &now
+					if err := saveAttempt(ctx, tx, a); err != nil {
+						return err
+					}
+					break
+				}
+			}
 			if !now.Before(graceEnd) {
 				e.Log.Warn("payment expired without provider confirmation", "payment_id", p.ID, "attempt_id", a.ID)
 				if err := expire(sm.PaymentExpired, true, "the payment expired without confirmation from the provider"); err != nil {
@@ -666,7 +698,8 @@ func (e *Engine) ExpirePayment(ctx context.Context, s db.Scope, id string) error
 				return err
 			}
 			if _, ok := adapterCanceller(conn); ok && caps.Payment.CancelPending && prev == nil {
-				if m, err = e.startModification(ctx, tx, p, a, conn, opCancelPending, sdk.IdempotencyNone, 0, nil); err != nil {
+				pl, _ := json.Marshal(capturePayload{Mode: modeExpiry})
+				if m, err = e.startModification(ctx, tx, p, a, conn, opCancelPending, sdk.IdempotencyNone, 0, pl); err != nil {
 					return err
 				}
 				m.mode = modeExpiry
@@ -687,8 +720,30 @@ func (e *Engine) ExpirePayment(ctx context.Context, s db.Scope, id string) error
 			}
 		case sm.PaymentAuthorized:
 			a := find(atts, p.CurrentAttemptID)
+			if a != nil && (a.Status == sdk.AttemptCancelled || a.Status == sdk.AttemptExpired) && p.AmountCaptured == 0 {
+				c := newChange(p) // ended before PayMesh followed the provider here
+				if err := e.authorizationEnded(c, a); err != nil {
+					return err
+				}
+				if err := e.commit(ctx, tx, c); err != nil {
+					return err
+				}
+				break
+			}
 			if a == nil || a.CaptureBefore == nil {
 				at(now.Add(24 * time.Hour))
+				break
+			}
+			if op, err := latestOp(ctx, tx, s, a.ID, opCapture); err != nil {
+				return err
+			} else if op != nil && (op.open() || op.Status == opPending) && now.Before(a.CaptureBefore.Add(7*24*time.Hour)) {
+				at(now.Add(time.Hour)) // it may have been captured: the inquiry decides
+				if a.NextStatusCheckAt == nil {
+					a.NextStatusCheckAt = &now
+					if err := saveAttempt(ctx, tx, a); err != nil {
+						return err
+					}
+				}
 				break
 			}
 			cb := *a.CaptureBefore

@@ -217,6 +217,16 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) error {
 	if req.Kind == "secret" && p.Kind == auth.KindUser && p.Role != auth.RoleOwner && p.Role != auth.RoleAdmin {
 		return apierr.Param("permission_denied", "kind", "your role (%s) can create restricted or publishable keys only", p.Role)
 	}
+	// A key with limits must not hand out one without them.
+	if p.Kind == auth.KindAPIKey {
+		own, err := s.loadKey(r, p.TenantID, p.Environment, p.ActorID())
+		if err != nil {
+			return err
+		}
+		if own.DailyRefundLimit != nil || own.ExpiresAt != nil || len(own.IPAllowlist) > 0 {
+			return apierr.New("permission_denied", "a key with a refund limit, an expiry date or an IP allowlist cannot create keys")
+		}
+	}
 	// Secret keys are as powerful as their creator's tenant access; non-owner creators may only
 	// hand out scopes they hold themselves (no escalation through restricted keys).
 	grantor := *p
@@ -444,6 +454,9 @@ func (s *Server) rollAPIKey(w http.ResponseWriter, r *http.Request) error {
 	}
 	if old.RevokedAt != nil && !old.RevokedAt.After(s.cfg.Now()) {
 		return apierr.Transition("API key %s is revoked and cannot be rolled", old.ID)
+	}
+	if old.Kind == "secret" && p.Kind == auth.KindUser && p.Role != auth.RoleOwner && p.Role != auth.RoleAdmin {
+		return apierr.New("permission_denied", "your role (%s) cannot roll secret keys", p.Role) // it would get the new secret
 	}
 	// A key is rolled once; rolling it again would move the old key's expiry (A-12).
 	alreadyRolled := apierr.Transition("API key %s was already rolled; roll or revoke its replacement instead", old.ID)

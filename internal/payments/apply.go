@@ -7,6 +7,7 @@ import (
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
+	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/failover"
 	"github.com/paymesh/paymesh/internal/health"
@@ -484,6 +485,17 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 		}
 	case sdk.AttemptAuthorized:
 		if p.Status == sm.PaymentSucceeded || p.Status == sm.PaymentAuthorized {
+			if !isCurrent {
+				if err := e.releaseAuthorization(ctx, tx, p, a, caps); err != nil {
+					return out, err
+				}
+			}
+			break
+		}
+		if verified && (p.Status == sm.PaymentCancelled || p.Status == sm.PaymentExpired) {
+			if err := e.releaseAuthorization(ctx, tx, p, a, caps); err != nil {
+				return out, err
+			}
 			break
 		}
 		if err := c.move(sm.PaymentAuthorized, sm.PaymentGuard{VerifiedProvider: verified, AnyAttemptUnknown: others}); err != nil {
@@ -554,8 +566,20 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 			} else {
 				p.FailureCode, p.FailureMessage = string(sdk.FailExpired), "the payment expired before it was completed"
 			}
-			p.NextAction, p.OutcomeUncertain = nil, others
+			p.NextAction, p.OutcomeUncertain, p.AmountCapturable = nil, others, 0
+			if to == sm.PaymentCancelled && p.Status == sm.PaymentProcessing {
+				// The customer had begun to pay when the provider cancelled it: not in the table.
+				p.Status = to
+				c.events = append(c.events, sm.EvPaymentCancelled)
+				break
+			}
 			if err := c.move(to, sm.PaymentGuard{ExpiryConfirmed: true, AnyAttemptUnknown: others}); err != nil {
+				return out, err
+			}
+			break
+		}
+		if isCurrent && p.Status == sm.PaymentAuthorized && p.AmountCaptured == 0 {
+			if err := e.authorizationEnded(c, a); err != nil {
 				return out, err
 			}
 			break
@@ -631,8 +655,10 @@ func (e *Engine) onSuccess(ctx context.Context, tx db.Tx, t *tenant.Tenant, c *c
 			e.Log.Warn("duplicate capture detected", "payment_id", p.ID, "first_attempt", x.ID, "duplicate_attempt", a.ID)
 			if t.Settings.AutoRefundDuplicates {
 				rid, err := e.createDuplicateRefund(ctx, tx, p, a, "")
-				if err != nil {
+				if _, refused := apierr.As(err); err != nil && !refused {
 					return err
+				} else if refused { // the second charge is recorded all the same, for the merchant to refund
+					e.Log.Warn("duplicate capture not refunded automatically", "payment_id", p.ID, "attempt_id", a.ID, "error", err)
 				}
 				out.RefundID = rid
 			}

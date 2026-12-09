@@ -104,10 +104,6 @@ func (s *Service) Sweep(ctx context.Context) error {
 				return err
 			}
 			for _, j := range specs {
-				// A job that failed for good keeps its key, and would block this one.
-				if _, err := tx.Exec(ctx, `DELETE FROM jobs WHERE unique_key=$1 AND failed_at IS NOT NULL`, j.UniqueKey); err != nil {
-					return err
-				}
 				if err := jobs.Enqueue(ctx, tx, j); err != nil {
 					return err
 				}

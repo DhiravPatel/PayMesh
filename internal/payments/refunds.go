@@ -729,6 +729,9 @@ func (e *Engine) applyRefund(ctx context.Context, tx db.Tx, p *Payment, r *Refun
 		return saveRefund(ctx, tx, r)
 	}
 	ev, delta, err := sm.RefundTransition(r.Status, obs.State, r.Amount)
+	if found := e.refundFound(p, r, obs); found != nil {
+		ev, delta, err = found.event, found.delta, nil
+	}
 	if err != nil {
 		e.Log.Warn("refund observation ignored", "refund_id", r.ID, "from", r.Status, "to", obs.State, "source", obs.Source)
 		merge()
@@ -767,6 +770,34 @@ func (e *Engine) applyRefund(ctx context.Context, tx db.Tx, p *Payment, r *Refun
 		}
 	}
 	return e.emitRefund(ctx, tx, r, ev)
+}
+
+type foundRefund struct {
+	event string
+	delta sm.RefundAmountDelta
+}
+
+// refundFound handles a refund that was given up because the provider did not know it, and that the
+// provider carries out after all.
+func (e *Engine) refundFound(p *Payment, r *Refund, obs sdk.RefundObservation) *foundRefund {
+	if r.Status != sdk.RefundFailed || r.Reversed || r.FailureCode != string(sdk.FailNotFoundAtProvider) || !obs.Source.IsVerifiedProviderSource() {
+		return nil
+	}
+	f := &foundRefund{}
+	switch obs.State {
+	case sdk.RefundSucceeded:
+		f.event, f.delta.Refunded = sm.EvRefundSucceeded, r.Amount
+	case sdk.RefundProcessing:
+		f.event, f.delta.Pending = sm.EvRefundProcessing, r.Amount
+	default:
+		return nil
+	}
+	if p.AmountRefunded+p.AmountRefundPending+r.Amount > p.AmountCaptured {
+		e.Log.Error("the customer was refunded twice: a refund given up as lost went through, and it was made again", "payment_id", p.ID, "refund_id", r.ID)
+		f.delta = sm.RefundAmountDelta{}
+	}
+	r.FailureCode, r.FailureMessage, r.CompletedAt = "", "", nil
+	return f
 }
 
 // GetRefund returns a refund.
@@ -934,7 +965,13 @@ func (e *Engine) inquireRefund(ctx context.Context, s db.Scope, id string) error
 			if r.FirstNotFoundAt != nil {
 				first = *r.FirstNotFoundAt
 			}
-			if failover.NotFoundTrusted(r.CreatedAt, now, caps.Status.VisibilityDelay, r.NotFoundCount, first) {
+			sent := r.CreatedAt
+			if op, err := latestOp(ctx, tx, s, r.ID, opRefundCreate); err != nil {
+				return err
+			} else if op != nil && op.SentAt != nil {
+				sent = *op.SentAt
+			}
+			if failover.NotFoundTrusted(sent, now, caps.Status.VisibilityDelay, r.NotFoundCount, first) {
 				return e.applyRefund(ctx, tx, p, r, sdk.RefundObservation{State: sdk.RefundFailed, Source: sdk.SourceStatusInquiry,
 					Failure: sdk.NewFailure(sdk.FailNotFoundAtProvider, "", "the provider has no record of this refund")})
 			}

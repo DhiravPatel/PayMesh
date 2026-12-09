@@ -199,7 +199,7 @@ func paymentIncident(kind, title, event, text string) rule {
 	return rule{
 		kind: kind, title: title, severity: critical, once: true,
 		query: `SELECT t.id, e.env, o.object_id, 0, jsonb_build_object('payment_id', o.object_id)` + scopes + `CROSS JOIN LATERAL (
-				SELECT DISTINCT object_id FROM outbox_events WHERE tenant_id = t.id AND environment = e.env AND type = $2 AND created_at > $1) o
+				SELECT DISTINCT object_id FROM outbox_events WHERE tenant_id = t.id AND environment = e.env AND type = $2 AND object_type <> 'webhook_test' AND created_at > $1) o
 			WHERE t.status = 'active'`,
 		args:    func(now time.Time) []any { return []any{now.Add(-incidentsWindow), event} },
 		summary: func(d map[string]any) string { return fmt.Sprintf(text, d["payment_id"]) },

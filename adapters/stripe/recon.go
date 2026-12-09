@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
@@ -37,6 +38,8 @@ type txnSource struct {
 	Object        string            `json:"object"`
 	Status        string            `json:"status"`
 	PaymentIntent json.RawMessage   `json:"payment_intent"`
+	Amount        int64             `json:"amount"`
+	Currency      string            `json:"currency"`
 	Metadata      map[string]string `json:"metadata"`
 }
 
@@ -46,6 +49,7 @@ type payout struct {
 	Currency    string `json:"currency"`
 	Status      string `json:"status"`
 	ArrivalDate int64  `json:"arrival_date"`
+	Automatic   *bool  `json:"automatic"`
 	Created     int64  `json:"created"`
 	TraceID     *struct {
 		Value string `json:"value"`
@@ -90,6 +94,8 @@ func (a *Adapter) ListSettlements(ctx context.Context, conn sdk.Connection, q sd
 		}
 		s := sdk.Settlement{ProviderSettlementID: p.ID, Amount: m, Net: m.Amount, Status: p.Status,
 			SettledAt: time.Unix(p.ArrivalDate, 0).UTC()}
+		// Stripe does not tell which payments a manual payout consists of, and refuses the question.
+		s.ItemsIncluded = p.Automatic != nil && !*p.Automatic
 		if p.TraceID != nil {
 			s.UTR = p.TraceID.Value
 		}
@@ -171,6 +177,7 @@ func mapBalanceTxn(t balanceTxn) (sdk.TxnRecord, error) {
 			if src.Status == "succeeded" {
 				rec.State = string(sdk.AttemptSucceeded)
 			}
+			err = converted(&rec, src, t.Currency, 1)
 		case "refund":
 			rec.ProviderRefundID = src.ID
 			rec.ProviderPaymentID = rawID(src.PaymentIntent)
@@ -178,9 +185,24 @@ func mapBalanceTxn(t balanceTxn) (sdk.TxnRecord, error) {
 			if s, ok := refundStatuses.Lookup(src.Status); ok {
 				rec.State = string(s)
 			}
+			err = converted(&rec, src, t.Currency, -1)
 		}
 	}
-	return rec, nil
+	return rec, err
+}
+
+// converted restores what the customer paid or got back when Stripe converted it to the currency of
+// the balance, in which fee and net stay.
+func converted(rec *sdk.TxnRecord, src txnSource, balance string, sign int64) error {
+	if src.Currency == "" || strings.EqualFold(src.Currency, balance) {
+		return nil
+	}
+	m, err := fromStripeAmount(sign*src.Amount, src.Currency)
+	if err != nil {
+		return sdk.ProtocolError(http.StatusOK, errors.New("stripe: source amount not convertible"))
+	}
+	rec.Amount, rec.BalanceCurrency = m, strings.ToUpper(balance)
+	return nil
 }
 
 func setRange(v url.Values, from, to time.Time) {

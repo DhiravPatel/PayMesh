@@ -204,7 +204,7 @@ func AttachResource(ctx context.Context, tx db.Tx, sc db.Scope, key, resourceID 
 	if key == "" {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE idempotency_records SET resource_id = $4 WHERE tenant_id = $1 AND environment = $2 AND key = $3`,
+	_, err := tx.Exec(ctx, `UPDATE idempotency_records SET resource_id = $4 WHERE tenant_id = $1 AND environment = $2 AND key = $3 AND state = 'in_progress'`,
 		sc.TenantID, sc.Environment, key, resourceID)
 	return err
 }

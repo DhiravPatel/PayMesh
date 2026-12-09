@@ -68,7 +68,7 @@ var disputeStatuses = sdk.StatusMap[sdk.DisputeStatus]{
 	"under_review":           sdk.DisputeUnderReview,
 	"won":                    sdk.DisputeWon,
 	"lost":                   sdk.DisputeLost,
-	"prevented":              sdk.DisputeWon,
+	"prevented":              sdk.DisputeLost, // the customer was refunded before it became a dispute
 	"appeal_needs_response":  sdk.DisputeNeedsResponse,
 	"appeal_under_review":    sdk.DisputeUnderReview,
 }
@@ -251,7 +251,7 @@ var balanceCategories = map[string]sdk.TxnKind{
 	"dispute":                     sdk.TxnChargeback,
 	"dispute_reversal":            sdk.TxnChargebackReversal,
 	"payout":                      sdk.TxnPayout,
-	"payout_reversal":             sdk.TxnPayout,
+	"payout_reversal":             sdk.TxnAdjustment, // a failed payout comes back as an item of the next one
 	"fee":                         sdk.TxnFee,
 	"stripe_fee":                  sdk.TxnFee,
 	"tax":                         sdk.TxnTax,

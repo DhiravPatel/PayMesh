@@ -586,11 +586,18 @@ func (s *Service) record(ctx context.Context, c claimed, res attemptResult, manu
 		if res.Err == "event no longer available (retention)" {
 			return nil // not the endpoint's fault
 		}
+		if manual {
+			return nil // a test before the receiver is ready says nothing about its reliability
+		}
 		if _, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET failing_since = $2 WHERE id = $1 AND tenant_id = $3 AND environment = $4 AND failing_since IS NULL`,
 			c.EndpointID, now, sc.TenantID, sc.Environment); err != nil {
 			return err
 		}
-		// Auto-disable after DisableAfter without any successful delivery (07 §7.2.3).
+		// Auto-disable after DisableAfter without any successful delivery (07 §7.2.3), once a delivery
+		// has used up its retries: on a quiet endpoint the last failure can be days old.
+		if newStatus != DeliveryDead {
+			return nil
+		}
 		e, err := scanEndpoint(tx.QueryRow(ctx, `UPDATE webhook_endpoints SET status = 'disabled', disabled_reason = $3
 			WHERE id = $1 AND tenant_id = $4 AND environment = $5 AND status = 'active' AND failing_since IS NOT NULL AND failing_since <= $2
 			RETURNING `+endpointColumns, c.EndpointID, now.Add(-s.cfg.DisableAfter), disableReason(s.cfg.DisableAfter), sc.TenantID, sc.Environment))

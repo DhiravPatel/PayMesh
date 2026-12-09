@@ -58,7 +58,8 @@ type Spec struct {
 	RunAt       time.Time // zero = now
 	MaxAttempts int       // zero = 20
 	// UniqueKey prevents duplicate scheduling. When a pending job with the key exists, its run_at
-	// moves earlier if this one is earlier (never later).
+	// moves earlier if this one is earlier (never later). One that failed for good starts over. One
+	// that is running runs again at RunAt if that is later than now.
 	UniqueKey string
 }
 
@@ -89,9 +90,11 @@ func Enqueue(ctx context.Context, tx db.Tx, s Spec) error {
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO jobs (kind, tenant_id, environment, payload, run_at, max_attempts, unique_key)
 		VALUES ($1, NULLIF($2,''), NULLIF($3,''), $4, $5, $6, $7)
-		ON CONFLICT (unique_key) DO UPDATE SET run_at = LEAST(jobs.run_at, EXCLUDED.run_at),
-			payload = CASE WHEN jobs.claimed_until IS NULL OR jobs.claimed_until < now() THEN EXCLUDED.payload ELSE jobs.payload END
-		WHERE jobs.failed_at IS NULL`,
+		ON CONFLICT (unique_key) DO UPDATE SET
+			run_at = CASE WHEN jobs.failed_at IS NULL THEN LEAST(jobs.run_at, EXCLUDED.run_at) ELSE EXCLUDED.run_at END,
+			payload = CASE WHEN jobs.claimed_until IS NULL OR jobs.claimed_until < now() THEN EXCLUDED.payload ELSE jobs.payload END,
+			attempts = CASE WHEN jobs.failed_at IS NULL THEN jobs.attempts ELSE 0 END, failed_at = NULL,
+			rerun_at = CASE WHEN jobs.claimed_until > now() AND EXCLUDED.run_at > now() + interval '1 second' THEN LEAST(jobs.rerun_at, EXCLUDED.run_at) ELSE jobs.rerun_at END`,
 		s.Kind, s.TenantID, s.Environment, payload, runAt, maxA, uk)
 	if err != nil {
 		return fmt.Errorf("enqueue %s: %w", s.Kind, err)
@@ -117,7 +120,8 @@ func (p *Permanent) Error() string { return "permanent: " + p.Err.Error() }
 func (p *Permanent) Unwrap() error { return p.Err }
 
 // EnqueueIfAbsent inserts a job unless one with the same unique key exists (then it is left
-// untouched: its run_at and backoff are kept). Used by sweepers that may rediscover work that
+// untouched: its run_at and backoff are kept; one that failed for good starts over after 10
+// minutes). Used by sweepers that may rediscover work that
 // is already scheduled. UniqueKey is required.
 func EnqueueIfAbsent(ctx context.Context, tx db.Tx, s Spec) error {
 	if s.Kind == "" || s.UniqueKey == "" {
@@ -140,7 +144,9 @@ func EnqueueIfAbsent(ctx context.Context, tx db.Tx, s Spec) error {
 		maxA = 20
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO jobs (kind, tenant_id, environment, payload, run_at, max_attempts, unique_key)
-		VALUES ($1, NULLIF($2,''), NULLIF($3,''), $4, $5, $6, $7) ON CONFLICT (unique_key) DO NOTHING`,
+		VALUES ($1, NULLIF($2,''), NULLIF($3,''), $4, $5, $6, $7)
+		ON CONFLICT (unique_key) DO UPDATE SET run_at = EXCLUDED.run_at, payload = EXCLUDED.payload, attempts = 0, failed_at = NULL
+		WHERE jobs.failed_at < now() - interval '10 minutes'`,
 		s.Kind, s.TenantID, s.Environment, payload, runAt, maxA, s.UniqueKey)
 	if err != nil {
 		return fmt.Errorf("enqueue %s: %w", s.Kind, err)
@@ -418,9 +424,12 @@ func (r *Runner) execute(parent context.Context, j *Job) {
 	traceJob(span, err)
 	switch {
 	case err == nil:
-		r.finish(done, `DELETE FROM jobs WHERE id = $1 AND claimed_by = $2`, j.ID, r.WorkerID)
+		r.finish(done, `WITH again AS (UPDATE jobs SET run_at = rerun_at, rerun_at = NULL, attempts = 0, claimed_until = NULL, claimed_by = NULL, last_error = NULL
+				WHERE id = $1 AND claimed_by = $2 AND rerun_at IS NOT NULL RETURNING id)
+			DELETE FROM jobs WHERE id = $1 AND claimed_by = $2 AND rerun_at IS NULL AND NOT EXISTS (SELECT 1 FROM again)`, j.ID, r.WorkerID)
 	case errors.As(err, &ra):
-		r.finish(done, `UPDATE jobs SET run_at = now() + $3::interval, claimed_until = NULL, claimed_by = NULL, attempts = attempts - 1, last_error = $4
+		r.finish(done, `UPDATE jobs SET run_at = now() + $3::interval, claimed_until = NULL, claimed_by = NULL, last_error = $4,
+				attempts = CASE WHEN unique_key LIKE 'cron:%' THEN 0 ELSE attempts - 1 END
 			WHERE id = $1 AND claimed_by = $2`, j.ID, r.WorkerID, fmt.Sprintf("%d milliseconds", ra.After.Milliseconds()), truncate(ra.Reason, 500))
 	case errors.As(err, &perm) || j.Attempts >= j.MaxAttempts:
 		r.Log.Error("job failed permanently", "kind", j.Kind, "job_id", j.ID, "attempts", j.Attempts, "error", err)
@@ -531,11 +540,9 @@ func (r *Runner) finish(ctx context.Context, q string, args ...any) {
 	}
 }
 
+// truncate also drops what PostgreSQL refuses in a text.
 func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
+	return strings.ToValidUTF8(strings.ReplaceAll(s[:min(len(s), n)], "\x00", ""), "")
 }
 
 func (r *Runner) listen(ctx context.Context) {
