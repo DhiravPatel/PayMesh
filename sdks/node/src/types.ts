@@ -1101,6 +1101,15 @@ export interface Adapter {
   methods: { type: PaymentMethodType; flows: string[]; verified: boolean }[];
   currencies: string[];
   live_allowed: boolean;
+  /** Set for an out-of-process adapter plugin. */
+  plugin?: AdapterPlugin;
+}
+
+export interface AdapterPlugin {
+  kind: 'launched' | 'socket' | 'address';
+  state: 'up' | 'down' | 'starting';
+  since: string;
+  restarts: number;
 }
 
 export interface ConnectionFee {

@@ -1,7 +1,7 @@
 # Adapter development
 
 An adapter teaches PayMesh to talk to one payment provider. Every provider implements the same
-contract (adapter contract **2.5**, Go package `adaptersdk` in `adapters/sdk`). The core never
+contract (adapter contract **2.9**, Go package `adaptersdk` in `adapters/sdk`). The core never
 imports provider packages, and adapters never import the core.
 
 ## What an adapter does and does not do
@@ -19,7 +19,8 @@ across operations on its own, write to the database, log secrets, or read other 
 - An adapter imports only the Go standard library and `github.com/paymesh/paymesh/adapters/sdk`
   (plus `gopkg.in/yaml.v3` via the SDK for the manifest).
 - Nothing under `adapters/` may import `github.com/paymesh/paymesh/internal/...`, and core code
-  under `internal/` may import only `adapters/sdk` and `adapters/all`, never a provider package.
+  under `internal/` may import only `adapters/sdk`, `adapters/all` and `adapters/plugin` (the
+  out-of-process protocol), never a provider package.
   These rules are enforced by `depguard` in [`.golangci.yml`](../../.golangci.yml) and fail CI
   (REQ-ARC-003).
 - Built-in adapters register themselves through `adapters/all`:
@@ -350,22 +351,29 @@ with integer arithmetic and string formatting only.
    recorder scrubs secrets).
 7. Open a pull request with the conformance report. Maturity starts at `experimental`.
 
-## Out-of-process plugins (not in this release)
+## Out-of-process plugins
 
-This release has **no out-of-process plugin host**: every adapter is compiled into the `paymesh`
-binary and registered in `adapters/all`. The plugin protocol of spec 05 §5.6 (gRPC over a Unix
-domain socket or mTLS TCP, handshake with contract version and manifest hash, credentials per call,
-a plugin crash treated as `ErrTimeout` with `ReachMaybe`) is planned; there is no `plugin/proto`
-contract yet, and Go's `plugin` package is not used.
+An adapter can also run **outside** the PayMesh process, as a plugin: a separate program that answers
+the [plugin protocol](../reference/plugin-protocol.md) (spec 05 §5.6). Use one for a provider you do
+not want to compile into `paymesh`, for an adapter written in another language, or for third-party
+code you would rather not run with the core's privileges. The [plugins guide](plugins.md) explains how
+to run, pin, sign and isolate them.
 
-Until it exists, a third-party adapter means building your own binary with the adapter registered
-in `adapters/all`. It then runs **inside the PayMesh process with the same privileges as the core**:
+- A Go adapter becomes a plugin with one call: `adapterplugin.Serve(acmepay.New(), manifestYAML)`
+  (package `github.com/paymesh/paymesh/adapters/plugin`). Everything in this guide applies unchanged:
+  the same contract, manifest, capabilities and tests.
+- In another language, implement the protocol directly. [`adapters/plugin/examples/demopay`](../../adapters/plugin/examples/demopay)
+  is a complete plugin in Python with the standard library only, with a mock provider and tests.
+- `paymesh plugin check --file plugins.yaml` starts the plugins and runs the registration checks
+  (handshake, manifest, capabilities against implemented interfaces).
+
+A compiled-in adapter still runs **inside the PayMesh process with the same privileges as the core**:
 it can reach every connection's decrypted credentials, the key-encryption key, the pepper and the
-database connection. The manifest's `egress_hosts` allowlist is applied by the SDK HTTP client
-(`sdk.NewHTTPClient`), which a malicious adapter can simply not use. Review third-party adapter code
-like core code, pin it to a reviewed commit, and restrict the egress of the whole PayMesh process at
-the network level (the Helm chart's NetworkPolicy, a firewall or an egress proxy). If an adapter is
-suspected, follow the [malicious adapter runbook](../operations/runbooks/malicious-adapter-plugin.md).
+database connection, and the manifest's `egress_hosts` allowlist is applied only by the SDK HTTP
+client (`sdk.NewHTTPClient`), which a malicious adapter can simply not use. Review compiled-in adapter
+code like core code. Third-party code belongs in a plugin, run as its own user with its egress
+restricted. If an adapter is suspected, follow the
+[malicious adapter runbook](../operations/runbooks/malicious-adapter-plugin.md).
 
 ## Versioning
 

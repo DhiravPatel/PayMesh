@@ -160,7 +160,7 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 	var callErr error
 	switch m.op.Kind {
 	case opCapture:
-		cp, ok := m.conn.Adapter.Provider.(sdk.Capturer)
+		cp, ok := sdk.Optional[sdk.Capturer](m.conn.Adapter.Provider)
 		if !ok {
 			callErr = &sdk.AdapterError{Class: sdk.ErrUnsupported, ReachedProvider: sdk.ReachNo}
 			break
@@ -168,7 +168,7 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 		obs, callErr = cp.Capture(cctx, sc, sdk.CaptureRequest{OperationID: m.op.ID, IdempotencyKey: m.op.IdempotencyKey, Payment: m.ref,
 			Amount: sdk.Money{Amount: m.amount, Currency: m.ref.Amount.Currency}, Final: m.final, Deadline: time.Now().Add(deadline)})
 	case opVoid:
-		vp, ok := m.conn.Adapter.Provider.(sdk.Voider)
+		vp, ok := sdk.Optional[sdk.Voider](m.conn.Adapter.Provider)
 		if !ok {
 			callErr = &sdk.AdapterError{Class: sdk.ErrUnsupported, ReachedProvider: sdk.ReachNo}
 			break
@@ -176,7 +176,7 @@ func (e *Engine) runModification(ctx context.Context, s db.Scope, paymentID stri
 		obs, callErr = vp.Void(cctx, sc, sdk.VoidRequest{OperationID: m.op.ID, IdempotencyKey: m.op.IdempotencyKey, Payment: m.ref,
 			Deadline: time.Now().Add(deadline)})
 	case opCancelPending:
-		cp, ok := m.conn.Adapter.Provider.(sdk.Canceller)
+		cp, ok := sdk.Optional[sdk.Canceller](m.conn.Adapter.Provider)
 		if !ok {
 			callErr = &sdk.AdapterError{Class: sdk.ErrUnsupported, ReachedProvider: sdk.ReachNo}
 			break

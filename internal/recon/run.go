@@ -63,7 +63,7 @@ func (s *Service) transactionLister(ctx context.Context, conn *registry.Conn) (s
 	if conn.Adapter == nil {
 		return nil, false, nil
 	}
-	l, ok := conn.Adapter.Provider.(sdk.TransactionLister)
+	l, ok := sdk.Optional[sdk.TransactionLister](conn.Adapter.Provider)
 	if !ok {
 		return nil, false, nil
 	}
@@ -78,7 +78,7 @@ func (s *Service) settlementReporter(ctx context.Context, conn *registry.Conn) (
 	if conn.Adapter == nil {
 		return nil, false, nil
 	}
-	r, ok := conn.Adapter.Provider.(sdk.SettlementReporter)
+	r, ok := sdk.Optional[sdk.SettlementReporter](conn.Adapter.Provider)
 	if !ok {
 		return nil, false, nil
 	}

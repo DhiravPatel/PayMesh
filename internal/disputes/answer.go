@@ -43,8 +43,8 @@ type Answer struct {
 func (s *Service) answer(ctx context.Context, conn *registry.Conn) (a Answer, rules sdk.EvidenceRules) {
 	if conn != nil && conn.Adapter != nil {
 		if caps, err := s.reg.Capabilities(ctx, conn); err == nil && caps.Disputes != nil {
-			_, submits := conn.Adapter.Provider.(sdk.DisputeProvider)
-			_, accepts := conn.Adapter.Provider.(sdk.DisputeAccepter)
+			_, submits := sdk.Optional[sdk.DisputeProvider](conn.Adapter.Provider)
+			_, accepts := sdk.Optional[sdk.DisputeAccepter](conn.Adapter.Provider)
 			a.Evidence = submits && caps.Disputes.API && caps.Disputes.Evidence
 			a.Accept = accepts && caps.Disputes.Accept
 			if caps.Disputes.Rules != nil {
@@ -402,7 +402,7 @@ func (s *Service) submit(r *http.Request, conn *registry.Conn, id string) error 
 		f.Type = d.Evidence.fileType(fid)
 		req.Files = append(req.Files, f)
 	}
-	dp, ok := conn.Adapter.Provider.(sdk.DisputeProvider)
+	dp, ok := sdk.Optional[sdk.DisputeProvider](conn.Adapter.Provider)
 	if !ok {
 		return s.release(r, conn, id, notThroughAPI(conn, "send the evidence"))
 	}
@@ -612,7 +612,7 @@ func (s *Service) acceptAtProvider(r *http.Request, conn *registry.Conn, id stri
 	if err != nil {
 		return s.release(r, conn, id, err)
 	}
-	da, ok := conn.Adapter.Provider.(sdk.DisputeAccepter)
+	da, ok := sdk.Optional[sdk.DisputeAccepter](conn.Adapter.Provider)
 	if !ok {
 		return s.release(r, conn, id, notThroughAPI(conn, "send the acceptance"))
 	}

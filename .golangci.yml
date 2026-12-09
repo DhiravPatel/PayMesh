@@ -43,9 +43,11 @@ linters:
           allow:
             - github.com/paymesh/paymesh/adapters/sdk
             - github.com/paymesh/paymesh/adapters/all
+            # The out-of-process protocol (05 §5.6): internal/plugins runs plugins through it.
+            - github.com/paymesh/paymesh/adapters/plugin
           deny:
             - pkg: github.com/paymesh/paymesh/adapters
-              desc: "internal/ may use adapters only through adapters/sdk (contract) and adapters/all (registration) - REQ-ARC-003"
+              desc: "internal/ may use adapters only through adapters/sdk (contract), adapters/all (registration) and adapters/plugin (out-of-process protocol) - REQ-ARC-003"
         adapters-must-not-import-internal:
           list-mode: lax
           files:

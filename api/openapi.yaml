@@ -18005,6 +18005,36 @@ components:
           type: string
           description: Date the adapter was last compared with the provider documentation.
           format: date
+        plugin:
+          type: object
+          description: Present for an out-of-process adapter plugin (docs/guides/plugins.md). While `state` is not `up`
+            its connections fail at once and routing moves payments to other connections.
+          required:
+          - kind
+          - state
+          - since
+          - restarts
+          properties:
+            kind:
+              type: string
+              enum:
+              - launched
+              - socket
+              - address
+              description: '`launched`: PayMesh runs it; `socket` or `address`: a sidecar.'
+            state:
+              type: string
+              enum:
+              - up
+              - down
+              - starting
+            since:
+              type: string
+              format: date-time
+              description: When the plugin entered this state.
+            restarts:
+              type: integer
+              description: Restarts since PayMesh started.
     FeeRule:
       type: object
       description: Merchant-entered fee schedule row. estimated_fee = floor(amount × percent_bps / 10000) + fixed.

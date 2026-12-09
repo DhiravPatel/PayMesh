@@ -45,11 +45,13 @@ import (
 	"github.com/paymesh/paymesh/internal/metrics"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
+	"github.com/paymesh/paymesh/internal/plugins"
 	"github.com/paymesh/paymesh/internal/ratelimit"
 	"github.com/paymesh/paymesh/internal/recon"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/retention"
 	"github.com/paymesh/paymesh/internal/risk"
+	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/subscriptions"
 	"github.com/paymesh/paymesh/internal/tenant"
 	"github.com/paymesh/paymesh/internal/vault"
@@ -153,6 +155,7 @@ type stack struct {
 	kek      vault.KEK
 	ed       edition.Provider
 	sbx      *all.Sandbox
+	plugins  *plugins.Host
 	reg      *registry.Registry
 	mon      *health.Monitor
 	tenants  *tenant.Cache
@@ -182,6 +185,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	}
 	s.d = d
 	fail := func(err error) (*stack, error) {
+		s.plugins.Close()
 		if s.lookup != nil {
 			s.lookup.Close()
 		}
@@ -217,6 +221,16 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	if c.SandboxEnabled {
 		s.sbx = all.NewSandbox(all.SandboxConfig{Pool: d.Pool, BaseURL: c.BaseURL()})
 		providers = append(providers, s.sbx)
+	}
+	if c.PluginsFile != "" { // out-of-process adapters (05 §5.6)
+		pc, err := plugins.LoadConfig(c.PluginsFile, !c.Development())
+		if err != nil {
+			return fail(err)
+		}
+		if s.plugins, err = plugins.Start(ctx, pc, plugins.Options{Log: log, Dir: c.PluginDir}); err != nil {
+			return fail(err)
+		}
+		providers = append(providers, s.plugins.Providers()...)
 	}
 	if s.reg, err = registry.New(d, s.v, providers, c.BaseURL(), c.SandboxEnabled, log); err != nil {
 		return fail(err)
@@ -278,7 +292,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 		return out, err
 	}
 	s.checkout.Invoices = s.invoices
-	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Log: log})
+	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Plugins: pluginStatus(s.plugins), Log: log})
 	s.eng.Credentials = s.conns.CredentialsSeen
 	s.eng.Proved = s.conns.Proved
 	s.admin = admin.New(admin.Config{DB: d, Registry: s.reg, Health: s.mon, Facts: facts, Enterprise: enterprise, Log: log})
@@ -526,6 +540,7 @@ func serve(ctx context.Context, c *config.Config) error {
 	}
 	defer s.d.Close()
 	defer s.lookup.Close()
+	defer s.plugins.Close() // after the workers: a job may still be calling a plugin
 	st := s.ed.Status()
 	log.Info("starting PayMesh", "edition", editionName, "license_state", st.State,
 		"sandbox", c.SandboxEnabled, "base_url", c.BaseURL(), "addr", c.HTTPAddr, "rate_limit_store", c.RateLimitStore,
@@ -711,4 +726,18 @@ func metricsHandler(token string) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// pluginStatus reports the plugins to the adapters list (nil without plugins).
+func pluginStatus(h *plugins.Host) func() map[string]connections.PluginState {
+	if h == nil {
+		return nil
+	}
+	return func() map[string]connections.PluginState {
+		out := map[string]connections.PluginState{}
+		for _, st := range h.Status() {
+			out[st.Code] = connections.PluginState{Kind: st.Kind, State: st.State, Since: stamp.At(st.Since), Restarts: st.Restarts}
+		}
+		return out
+	}
 }

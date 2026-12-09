@@ -47,6 +47,13 @@ const (
 	AlertMessagesTotal    = "paymesh_alert_messages_total"          // counter: type, outcome
 )
 
+// Out-of-process adapter plugins (05 §5.6); not in 15 §15.1.2.
+const (
+	PluginUp                = "paymesh_plugin_up"                  // gauge: plugin
+	PluginRestartsTotal     = "paymesh_plugin_restarts_total"      // counter: plugin
+	PluginEgressDeniedTotal = "paymesh_plugin_egress_denied_total" // counter: plugin
+)
+
 // HTTP holds the HTTP server metrics of 15 §15.1.2.
 type HTTP struct {
 	Requests *CounterVec   // route, method, status_class

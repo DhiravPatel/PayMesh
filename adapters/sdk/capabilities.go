@@ -225,15 +225,15 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 		declared bool
 		has      bool
 	}
-	_, capturer := p.(Capturer)
-	_, voider := p.(Voider)
-	_, canceller := p.(Canceller)
-	_, mandates := p.(MandateProvider)
-	_, settle := p.(SettlementReporter)
-	_, txns := p.(TransactionLister)
-	_, disputes := p.(DisputeProvider)
-	_, accepter := p.(DisputeAccepter)
-	_, lister := p.(DisputeLister)
+	_, capturer := Optional[Capturer](p)
+	_, voider := Optional[Voider](p)
+	_, canceller := Optional[Canceller](p)
+	_, mandates := Optional[MandateProvider](p)
+	_, settle := Optional[SettlementReporter](p)
+	_, txns := Optional[TransactionLister](p)
+	_, disputes := Optional[DisputeProvider](p)
+	_, accepter := Optional[DisputeAccepter](p)
+	_, lister := Optional[DisputeLister](p)
 	checks := []pair{
 		{"Capturer/manual_capture", c.Payment.ManualCapture, capturer},
 		{"Voider/void", c.Payment.Void, voider},

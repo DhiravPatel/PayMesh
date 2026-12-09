@@ -57,10 +57,14 @@ updated with every release.
   active after 30 minutes, and does not notice a lost cancellation webhook.
 - **Cashfree's INR 1 approval payments** can show up in reconciliation as missing in PayMesh. The
   provider ID of a Cashfree debit in payout reports is an assumption.
-- **No out-of-process adapter plugins.** The plugin host of spec 05 §5.6 is not built. Every
-  adapter is compiled in and runs in the PayMesh process with its privileges; the per-adapter
-  egress allowlist is enforced by the HTTP client adapters are given, not by the operating
-  system, so review third-party adapter code and restrict egress at the network.
+- **[Plugins](../guides/plugins.md) speak JSON over HTTP, not gRPC** as spec 05 §5.6 says
+  ([ADR 0006](../adr/0006-plugin-protocol-json.md)). PayMesh launches plugins on Linux and macOS only; elsewhere run
+  them as sidecars. The egress proxy covers plugins PayMesh launches, and only if the network stops their direct
+  traffic. A plugin's errors and restarts show in the operator's logs and metrics; merchants see only its state.
+  Signatures are Ed25519 over the file's SHA-256, not Sigstore/cosign. A plugin whose manifest changed is taken
+  back only after PayMesh restarts.
+- **Compiled-in adapters run with PayMesh's privileges.** Their egress allowlist is applied by the HTTP client
+  they are given, not by the operating system: review their code, and run third-party code as a plugin.
 - **Adyen notifications must carry one item each.** A notification with more than one
   `NotificationRequestItem` is refused, because its dedupe key would not cover every item.
 - **Saving a card works with Stripe and the sandbox only.** Elsewhere a payment with

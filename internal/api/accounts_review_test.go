@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -132,14 +133,20 @@ func TestSignInFlood(t *testing.T) {
 	u := it.srv.cfg.Users
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	locked := 0
+	locked, judged, busy := 0, 0, 0
 	for range 60 {
 		wg.Go(func() {
 			_, err := u.SignIn(it.ctx, auth.SignIn{Email: "victim@example.com", Password: "wrong wrong wrong"})
 			mu.Lock()
 			defer mu.Unlock()
-			if err != nil && strings.Contains(err.Error(), auth.ErrLocked.Error()) {
+			switch {
+			case err == nil:
+			case strings.Contains(err.Error(), auth.ErrLocked.Error()):
 				locked++
+			case errors.Is(err, auth.ErrBusy):
+				busy++ // shed before any password was checked: not a guess (a loaded machine)
+			default:
+				judged++
 			}
 		})
 	}
@@ -151,8 +158,10 @@ func TestSignInFlood(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	wg.Wait()
-	if locked != 50 {
-		t.Errorf("%d of 60 guesses sent at once met the lockout, want 20", locked)
+	// Exactly the 10 guesses the lockout allows were judged; the others met the lockout, or were
+	// turned away unchecked while too many passwords were being hashed.
+	if judged != 10 || locked+busy != 50 {
+		t.Errorf("of 60 guesses sent at once %d were judged (want 10), %d met the lockout and %d were turned away busy", judged, locked, busy)
 	}
 	if slowest > 3*time.Second { // other test packages share the machine; before the fix it was about 5 s
 		t.Errorf("a query waited %v", slowest)

@@ -82,7 +82,7 @@ func (s *Service) Sync(ctx context.Context, sc db.Scope, id string) error {
 	if conn.Adapter == nil || !s.disputeAPI(ctx, conn) {
 		return nil // nothing to poll; webhooks remain the source
 	}
-	dp, ok := conn.Adapter.Provider.(sdk.DisputeProvider)
+	dp, ok := sdk.Optional[sdk.DisputeProvider](conn.Adapter.Provider)
 	if !ok {
 		return nil
 	}
@@ -222,7 +222,7 @@ func (s *Service) lister(ctx context.Context, conn *registry.Conn) sdk.DisputeLi
 	if conn.Adapter == nil {
 		return nil
 	}
-	l, ok := conn.Adapter.Provider.(sdk.DisputeLister)
+	l, ok := sdk.Optional[sdk.DisputeLister](conn.Adapter.Provider)
 	if !ok {
 		return nil
 	}

@@ -790,6 +790,8 @@ class Adapter(PayMeshObject):
     methods: List[PayMeshObject]
     currencies: List[str]
     live_allowed: bool
+    plugin: Optional[PayMeshObject]
+    """Set for an out-of-process adapter plugin: kind, state (up, down, starting), since, restarts."""
 
 
 class RoutingPolicyVersion(PayMeshObject):

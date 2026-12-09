@@ -79,6 +79,7 @@ func commands() []command {
 		{"verify", "Verify domain invariants", cmdVerify},
 		{"backup", "Create, verify and restore encrypted database backups", cmdBackup},
 		{"adapter", "Scaffold and test provider adapters (developer tool)", cmdAdapter},
+		{"plugin", "Check, pin and sign out-of-process adapter plugins", cmdPlugin},
 		{"version", "Print the version", cmdVersion},
 	}
 }

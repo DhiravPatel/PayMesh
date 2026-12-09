@@ -97,10 +97,16 @@ sum(rate(paymesh_failovers_total[15m])) / sum(rate(paymesh_payments_created_tota
 | `paymesh_provider_errors_total` | counter | `provider`, `operation`, `class` | Failed provider calls by class; a decline is an answer, not an error (`timeout`, `connect`, `rate_limited`, `provider_unavailable`, `authentication`, `bad_request`, `not_found`, `protocol`, `unsupported`, `canceled`). |
 | `paymesh_breaker_state` | gauge | `connection_id_hash`, `method` | Circuit breaker state per (connection, method): `0` closed, `1` half-open, `2` open (also when an operator forced it). `connection_id_hash` is the first 12 hex digits of the id's SHA-256: `printf %s conn_... \| sha256sum \| cut -c1-12`. |
 | `paymesh_adapter_unmapped_code_total` | counter | `provider` | Failed attempts and refunds whose provider code is not in the adapter mapping table (mapped to `unknown`, REQ-ERR-002). |
+| `paymesh_plugin_up` | gauge | `plugin` | `1` while an out-of-process adapter [plugin](../guides/plugins.md) answers, `0` while it is down or restarting (its connections then fail at once and routing moves payments elsewhere). Per process: every replica runs its own plugins. |
+| `paymesh_plugin_restarts_total` | counter | `plugin` | Times a plugin was brought back after its process ended or it stopped answering health checks. |
+| `paymesh_plugin_egress_denied_total` | counter | `plugin` | Connections a launched plugin tried to open through the egress proxy to a host outside its manifest, or without TLS. Any increase deserves a look: the plugin is misconfigured or misbehaving. |
 
 ```promql
 # Provider p99 latency per operation
 histogram_quantile(0.99, sum by (le, provider, operation) (rate(paymesh_provider_request_duration_seconds_bucket[5m])))
+
+# A plugin down on some replica
+min by (plugin) (paymesh_plugin_up) == 0
 
 # Open breakers
 count by (method) (max by (connection_id_hash, method) (paymesh_breaker_state) == 2)

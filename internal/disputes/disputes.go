@@ -539,7 +539,7 @@ func (s *Service) disputeAPI(ctx context.Context, conn *registry.Conn) bool {
 	if conn.Adapter == nil {
 		return false
 	}
-	if _, ok := conn.Adapter.Provider.(sdk.DisputeProvider); !ok {
+	if _, ok := sdk.Optional[sdk.DisputeProvider](conn.Adapter.Provider); !ok {
 		return false
 	}
 	caps, err := s.reg.Capabilities(ctx, conn)

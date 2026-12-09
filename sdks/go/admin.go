@@ -67,6 +67,16 @@ type Adapter struct {
 	Methods        []AdapterMethod     `json:"methods,omitempty"`
 	Currencies     []string            `json:"currencies,omitempty"`
 	LiveAllowed    bool                `json:"live_allowed"`
+	// Plugin is set for an out-of-process adapter plugin.
+	Plugin *AdapterPlugin `json:"plugin,omitempty"`
+}
+
+// AdapterPlugin is the state of an out-of-process adapter plugin.
+type AdapterPlugin struct {
+	Kind     string    `json:"kind"`  // launched | socket | address
+	State    string    `json:"state"` // up | down | starting
+	Since    time.Time `json:"since"`
+	Restarts int       `json:"restarts"`
 }
 
 // AdapterCredential describes one credential field.

@@ -49,6 +49,12 @@ type Config struct {
 	// ClamAVAddr is the clamd daemon that scans uploads (PAYMESH_CLAMAV_ADDR): host:port or
 	// unix:/path/to/socket. Empty: uploads are not scanned.
 	ClamAVAddr string
+	// PluginsFile lists the out-of-process adapter plugins (PAYMESH_PLUGINS_FILE,
+	// docs/guides/plugins.md). Empty: no plugins.
+	PluginsFile string
+	// PluginDir is where the private directory of launched plugins' sockets is made
+	// (PAYMESH_PLUGIN_DIR; default the system's temporary directory).
+	PluginDir string
 
 	KEKProvider     string
 	MasterKeyFile   string
@@ -300,6 +306,13 @@ func Load(o Options) (*Config, error) {
 	c.DatabaseRequireVerifiedTLS = l.boolean("DATABASE_REQUIRE_VERIFIED_TLS", c.EnvironmentMode == "production")
 	c.DatabaseRequireRestrictedRole = l.boolean("DATABASE_REQUIRE_RESTRICTED_ROLE", c.EnvironmentMode == "production")
 	c.ClamAVAddr = strings.TrimSpace(l.get("CLAMAV_ADDR", ""))
+	c.PluginsFile = strings.TrimSpace(l.get("PLUGINS_FILE", ""))
+	c.PluginDir = strings.TrimSpace(l.get("PLUGIN_DIR", ""))
+	for name, p := range map[string]string{"PAYMESH_PLUGINS_FILE": c.PluginsFile, "PAYMESH_PLUGIN_DIR": c.PluginDir} {
+		if p != "" && !filepath.IsAbs(p) {
+			l.fail("%s must be an absolute path, got %q", name, p)
+		}
+	}
 	if a := c.ClamAVAddr; a != "" {
 		if path, ok := strings.CutPrefix(a, "unix:"); ok {
 			if !strings.HasPrefix(path, "/") {

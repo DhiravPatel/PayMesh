@@ -805,7 +805,7 @@ func adapterCanceller(c *registry.Conn) (sdk.Canceller, bool) {
 	if c.Adapter == nil {
 		return nil, false
 	}
-	cp, ok := c.Adapter.Provider.(sdk.Canceller)
+	cp, ok := sdk.Optional[sdk.Canceller](c.Adapter.Provider)
 	return cp, ok
 }
 

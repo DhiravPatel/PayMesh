@@ -62,7 +62,7 @@ func (e *Engine) removeAtProvider(ctx context.Context, s db.Scope, r *customers.
 	if conn.Adapter == nil {
 		return false, fmt.Errorf("adapter %q is not available", conn.AdapterCode)
 	}
-	mr, ok := conn.Adapter.Provider.(sdk.MethodRemover)
+	mr, ok := sdk.Optional[sdk.MethodRemover](conn.Adapter.Provider)
 	if !ok {
 		return false, nil
 	}

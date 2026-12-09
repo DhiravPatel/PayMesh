@@ -47,6 +47,17 @@ type AdapterObject struct {
 	Methods            []AdapterMethod     `json:"methods"`
 	Currencies         []string            `json:"currencies"`
 	LiveAllowed        bool                `json:"live_allowed"`
+	// Plugin is set for an out-of-process adapter.
+	Plugin *PluginState `json:"plugin,omitempty"`
+}
+
+// PluginState says how an out-of-process adapter (05 §5.6) is doing. Its errors stay in the
+// operator's logs: they name files and hosts of the deployment.
+type PluginState struct {
+	Kind     string     `json:"kind"` // launched | socket | address
+	State    string     `json:"state"`
+	Since    stamp.Time `json:"since"`
+	Restarts int        `json:"restarts"`
 }
 
 // AdapterCredential describes one credential field the dashboard asks for.
@@ -76,11 +87,18 @@ func (s *Service) listAdapters(w http.ResponseWriter, r *http.Request) error {
 	}
 	env := sdk.Environment(httpx.Scope(r).Environment)
 	out := []AdapterObject{}
+	var plugs map[string]PluginState
+	if s.plugs != nil {
+		plugs = s.plugs()
+	}
 	for _, a := range s.reg.Adapters() {
 		o := AdapterObject{Object: "adapter", Code: a.Info.Code, DisplayName: a.Info.DisplayName, Version: a.Info.Version,
 			Maturity: string(a.Info.Maturity), DocsURL: a.Info.DocsURL, ProviderAPIVersion: a.Info.ProviderAPIVersion,
 			Credentials: []AdapterCredential{}, SettingsSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 			Methods: []AdapterMethod{}, Currencies: []string{}, LiveAllowed: a.LiveAllowed()}
+		if st, ok := plugs[a.Info.Code]; ok {
+			o.Plugin = &st
+		}
 		if !a.Info.DocsReviewedAt.IsZero() {
 			o.DocsReviewedAt = a.Info.DocsReviewedAt.Format("2006-01-02")
 		}
@@ -95,8 +113,10 @@ func (s *Service) listAdapters(w http.ResponseWriter, r *http.Request) error {
 		}
 		// Capabilities of a default configuration (no credentials, no settings). They can grow
 		// with settings (e.g. upi_collect), which the connection's own capabilities show.
-		caps, err := a.Provider.Capabilities(r.Context(), sdk.Connection{Environment: env, Settings: map[string]string{},
+		cctx, cancel := context.WithTimeout(r.Context(), 5*time.Second) // a plugin may be slow to answer
+		caps, err := a.Provider.Capabilities(cctx, sdk.Connection{Environment: env, Settings: map[string]string{},
 			Credentials: sdk.StaticCredentials{}, Clock: sdk.SystemClock{}})
+		cancel()
 		if err == nil {
 			for _, m := range caps.Methods {
 				flows := m.Flows

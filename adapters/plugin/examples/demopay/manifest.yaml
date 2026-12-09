@@ -1,0 +1,45 @@
+# Adapter manifest (spec 05 §5.5) of the DemoPay example plugin. demopay_plugin.py sends this
+# file verbatim in GetInfo; PayMesh validates it (unknown keys are refused) and pins its SHA-256,
+# so edit it only together with a restart of PayMesh. DemoPay is a fictional provider: every
+# value below describes the mock in demopay_provider.py.
+code: demopay
+display_name: "DemoPay (example plugin)"
+version: 0.1.0
+contract: "2.9"
+# A plugin starts at experimental like any adapter.
+maturity: experimental
+provider_api_version: "v1"
+docs_url: https://docs.demopay.example/
+docs_reviewed_at: 2026-12-09
+maintainer: paymesh-examples
+security_contact: security@demopay.example
+egress_hosts:
+  # The egress proxy lets the plugin reach only these hosts, on port 443.
+  test: [sandbox.demopay.example]
+  live: [api.demopay.example]
+credentials:
+  # Each call carries only these, decrypted for that call. The plugin never stores or logs them.
+  - name: api_key
+    label: API key
+    secret: true
+  - name: webhook_secret
+    label: Webhook signing secret
+    secret: true
+    webhook: true
+settings_schema:
+  type: object
+  properties:
+    base_url:
+      type: string
+      description: Test environment only. Overrides the API base URL (the mock provider or an alternate sandbox). Ignored for live connections.
+rate_limits:
+  create_payment: { rps: 10, burst: 20 }
+  get_payment: { rps: 10, burst: 20 }
+  create_refund: { rps: 5, burst: 10 }
+  get_refund: { rps: 10, burst: 20 }
+deadlines:
+  create_payment: 10s
+  get_payment: 5s
+  create_refund: 10s
+  get_refund: 5s
+  validate_credentials: 10s

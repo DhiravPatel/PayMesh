@@ -959,6 +959,15 @@ export interface AdapterManifest {
   methods: { type: string; flows: string[]; verified: boolean }[];
   currencies: string[];
   live_allowed: boolean;
+  /** Set for an out-of-process adapter plugin (docs/guides/plugins.md). */
+  plugin?: AdapterPluginState;
+}
+
+export interface AdapterPluginState {
+  kind: 'launched' | 'socket' | 'address';
+  state: 'up' | 'down' | 'starting';
+  since: string;
+  restarts: number;
 }
 
 export interface ValidationIssue {

@@ -472,7 +472,7 @@ func (e *Engine) mandateConnection(ctx context.Context, tx db.Tx, s db.Scope, p 
 		if _, enabled := c.EnabledMethods[p.Method.Type]; !enabled {
 			return sdk.Capabilities{}, false
 		}
-		if _, isMP := c.Adapter.Provider.(sdk.MandateProvider); !isMP {
+		if _, isMP := sdk.Optional[sdk.MandateProvider](c.Adapter.Provider); !isMP {
 			return sdk.Capabilities{}, false
 		}
 		caps, err := e.Registry.Capabilities(ctx, c)
@@ -700,7 +700,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 	if err != nil || conn == nil {
 		return err
 	}
-	mp, isMP := conn.Adapter.Provider.(sdk.MandateProvider)
+	mp, isMP := sdk.Optional[sdk.MandateProvider](conn.Adapter.Provider)
 	var obs sdk.MandateObservation
 	var callErr error
 	callOp := "create_mandate"
@@ -1375,7 +1375,7 @@ func adapterMandates(c *registry.Conn) (sdk.MandateProvider, bool) {
 	if c.Adapter == nil {
 		return nil, false
 	}
-	mp, ok := c.Adapter.Provider.(sdk.MandateProvider)
+	mp, ok := sdk.Optional[sdk.MandateProvider](c.Adapter.Provider)
 	return mp, ok
 }
 

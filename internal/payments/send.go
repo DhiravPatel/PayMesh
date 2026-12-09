@@ -181,7 +181,7 @@ func (e *Engine) call(ctx context.Context, pr *prepared) (obs sdk.PaymentObserva
 	sc := e.Registry.SDKConn(pr.conn)
 	start := time.Now()
 	if pr.execute != nil {
-		mp, ok := pr.conn.Adapter.Provider.(sdk.MandateProvider)
+		mp, ok := sdk.Optional[sdk.MandateProvider](pr.conn.Adapter.Provider)
 		if !ok {
 			return obs, 0, &sdk.AdapterError{Class: sdk.ErrUnsupported, ReachedProvider: sdk.ReachNo}
 		}

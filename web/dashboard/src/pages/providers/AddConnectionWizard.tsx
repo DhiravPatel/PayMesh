@@ -216,6 +216,16 @@ export default function AddConnectionWizard() {
                         v{a.version} · <MaturityBadge maturity={a.maturity} />
                       </span>
                       {disabled && <span className="small">Not allowed in live mode</span>}
+                      {a.plugin && (
+                        <span className="small">
+                          <Badge tone={a.plugin.state === 'up' ? 'success' : 'danger'} title="Runs as a separate program next to PayMesh">
+                            Plugin {a.plugin.state}
+                          </Badge>
+                        </span>
+                      )}
+                      {a.plugin && a.plugin.state !== 'up' && (
+                        <span className="small">Its connections cannot take payments until it is back. Your operator can see why in the PayMesh logs.</span>
+                      )}
                       {a.docs_url && (
                         <a href={a.docs_url} target="_blank" rel="noreferrer noopener" className="small">
                           Adapter docs

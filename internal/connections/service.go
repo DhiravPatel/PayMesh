@@ -26,6 +26,8 @@ type Config struct {
 	// Health is the replica's breaker monitor (health endpoints, overrides). Required for
 	// /health and /health/override; those answer 503 service_unavailable without it.
 	Health *health.Monitor
+	// Plugins reports the out-of-process adapters by code (nil without plugins).
+	Plugins func() map[string]PluginState
 	// Now overrides the clock (tests).
 	Now func() time.Time
 	Log *slog.Logger
@@ -37,6 +39,7 @@ type Service struct {
 	vault *vault.Vault
 	reg   *registry.Registry
 	mon   *health.Monitor
+	plugs func() map[string]PluginState
 	nowFn func() time.Time
 	log   *slog.Logger
 }
@@ -50,7 +53,7 @@ func New(cfg Config) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{db: cfg.DB, vault: cfg.Vault, reg: cfg.Registry, mon: cfg.Health, nowFn: cfg.Now, log: log}
+	return &Service{db: cfg.DB, vault: cfg.Vault, reg: cfg.Registry, mon: cfg.Health, plugs: cfg.Plugins, nowFn: cfg.Now, log: log}
 }
 
 func (s *Service) now() time.Time {

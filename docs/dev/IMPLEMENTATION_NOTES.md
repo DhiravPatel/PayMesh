@@ -1786,3 +1786,39 @@ Migration 0037, `internal/subscriptions/coupons.go`.
   a day whose midnight a clock change skips starts at 01:00; analytics answers carry `counted_until` while local days
   are still being counted. 0035 and 0036 hold their table's lock while validating: they were released, so this is
   documented instead of changed.
+
+### 10.37 Out-of-process adapter plugins
+
+`adapters/plugin` (protocol, Go plugin side, core client), `internal/plugins` (host), `cmd/paymesh/plugin.go`,
+[ADR 0006](../adr/0006-plugin-protocol-json.md), [plugins guide](../guides/plugins.md). No migration.
+
+- **JSON over HTTP instead of gRPC** (ADR 0006): one POST route per contract method on a Unix socket or mutual-TLS
+  TCP, with a bearer token. One reflection codec turns the `adapters/sdk` types into snake_case JSON; it sends every
+  exported field whatever its JSON tag says (a plugin needs `SavedToken.Token`, which the public API hides), and a
+  test fills every field of every protocol type and requires it back unchanged. The wire reference
+  (`docs/reference/plugin-wire-types.md`) is generated from the same code and checked by a golden test.
+- **Optional interfaces are known at run time**, so the core asks `sdk.Optional[T](provider)` instead of a type
+  assertion (the plugin proxy has every method; `sdk.Dynamic` says which the plugin implements). `CheckInterfaces`
+  uses it too. Every assertion in `internal/` was changed.
+- **Reach follows the transport**: refused before the adapter ran (401, 400, 404, 413, plugin down) is not sent;
+  a connection lost after the request was written, including a plugin crash, is `ErrTimeout` with reach maybe
+  (`sdk.Do` already classified it so). A panic inside a Go plugin's adapter is a protocol error with reach maybe.
+- **Supervision**: health check every 10 s, three failures or process exit take the plugin down (calls fail at once,
+  routing moves on), restarts back off from 1 s to 1 min. The registry keeps the manifest of the first handshake,
+  so a restarted plugin that sends another manifest or other interfaces stays down until PayMesh restarts.
+- **Launched plugins get nothing of PayMesh's environment**, a private socket directory, their own process group,
+  optionally another OS user, and a stdin pipe whose end-of-file tells them PayMesh died. Their output is logged with
+  card numbers masked. Files are checked (SHA-256 pin, Ed25519 signature) before every launch; production requires
+  one of the two.
+- **The egress proxy** (CONNECT only, port 443, manifest hosts only, a password per plugin and per process) is
+  the "core's egress proxy" of §5.6. It does not stop a plugin that ignores `HTTPS_PROXY`: the network must.
+- **An independent review** found 9 defects, fixed with tests: a plugin output line over 64 KiB stopped the log
+  reader and then froze the plugin; launched plugins shared one directory, so with `user` the last one owned every
+  socket (now one 0700 directory per plugin); children outlived their plugin, and one holding its output hid the
+  exit and hung shutdown (own pipes, group killed at exit); a 40 MiB answer of empty objects took about 7 GiB to
+  decode (messages are limited to 200,000 values); a plugin refused after its handshake kept running; restart
+  backoff never grew for a crash loop; a data race in the proxy; `plugin check` passed with a plugin that did not
+  start; a plugin coded `sandbox` was accepted. After it, the egress proxy also refuses non-public addresses and
+  every call carries a deadline.
+- Not built: Sigstore signing, gRPC, launching on Windows. Merchants see a plugin's state, never its errors
+  (they name the operator's files and hosts).
