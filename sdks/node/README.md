@@ -166,7 +166,7 @@ const refund = await paymesh.refunds.create({
 | `paymentLinks` | `create`, `retrieve`, `list`, `deactivate` |
 | `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |
 | `invoices` | `create(paymentId, ...)`, `retrieve`, `list`, `createCreditNote` |
-| `disputes` | `list`, `retrieve`, `submitEvidence`, `accept`, `recordAccepted` |
+| `disputes` | `list`, `retrieve`, `submitEvidence`, `listDefenseReasons`, `accept`, `recordAccepted` |
 | `events` | `list`, `retrieve` |
 | `admin.adapters` | `list` |
 | `admin.connections` | `create`, `retrieve`, `list`, `update`, `validate`, `rotateCredentials`, `disable`, `enable`, `health`, `overrideHealth`, `capabilities` |

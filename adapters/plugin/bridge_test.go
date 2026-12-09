@@ -156,6 +156,14 @@ func (f *fullFake) AcceptDispute(ctx context.Context, c sdk.Connection, r sdk.Di
 func (f *fullFake) ListDisputes(ctx context.Context, c sdk.Connection, r sdk.DisputeQuery) (sdk.DisputePage, error) {
 	return answer[sdk.DisputePage](ctx, f, "ListDisputes", c, r)
 }
+func (f *fullFake) DefenseReasons(ctx context.Context, c sdk.Connection, r sdk.DisputeRef) ([]sdk.DefenseReason, error) {
+	a, err := answer[DefenseReasonsResponse](ctx, f, "DefenseReasons", c, r)
+	return a.Reasons, err
+}
+func (f *fullFake) FetchReport(ctx context.Context, c sdk.Connection, name string, limit int64) ([]byte, error) {
+	a, err := answer[FetchReportResponse](ctx, f, "FetchReport", c, FetchReportRequest{Name: name, Max: limit})
+	return a.Data, err
+}
 func (f *fullFake) RemoveMethod(ctx context.Context, c sdk.Connection, r sdk.SavedMethodRef) error {
 	_, err := answer[Empty](ctx, f, "RemoveMethod", c, r)
 	return err
@@ -252,6 +260,14 @@ func TestBridgeIsTransparent(t *testing.T) {
 		{"SubmitEvidence", newReq(sdk.EvidenceRequest{}), func(q any) (any, error) { return c.SubmitEvidence(ctx, conn, q.(sdk.EvidenceRequest)) }},
 		{"AcceptDispute", newReq(sdk.DisputeRef{}), func(q any) (any, error) { return c.AcceptDispute(ctx, conn, q.(sdk.DisputeRef)) }},
 		{"ListDisputes", newReq(sdk.DisputeQuery{}), func(q any) (any, error) { return c.ListDisputes(ctx, conn, q.(sdk.DisputeQuery)) }},
+		{"DefenseReasons", newReq(sdk.DisputeRef{}), func(q any) (any, error) {
+			r, err := c.DefenseReasons(ctx, conn, q.(sdk.DisputeRef))
+			return DefenseReasonsResponse{Reasons: r}, err
+		}},
+		{"FetchReport", FetchReportRequest{Name: "report.csv", Max: 1 << 20}, func(q any) (any, error) {
+			d, err := c.FetchReport(ctx, conn, "report.csv", 1<<20)
+			return FetchReportResponse{Data: d}, err
+		}},
 		{"RemoveMethod", newReq(sdk.SavedMethodRef{}), func(q any) (any, error) { return nil, c.RemoveMethod(ctx, conn, q.(sdk.SavedMethodRef)) }},
 		{"Probe", nil, func(any) (any, error) { return nil, c.Probe(ctx, conn) }},
 		{"ValidateCredentials", nil, func(any) (any, error) { return nil, c.ValidateCredentials(ctx, conn) }},

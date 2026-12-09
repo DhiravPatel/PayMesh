@@ -29,17 +29,18 @@ updated with every release.
   page. At the other providers it stays open, so a customer who pays both is charged twice: turn on
   `auto_refund_duplicates`. A second checkout session for the same `order_id` closes the page of the
   first; a new payment with another `order_id` does not.
-- **[Payouts](../guides/payouts.md) are not read automatically from Adyen and PhonePe.** Upload their
-  reports. Adyen offers automatic report downloads, which PayMesh does not use yet; PhonePe's pages
-  describe no API for it.
+- **[Payouts](../guides/payouts.md) are not read automatically from PhonePe**, whose pages describe no API
+  for it: upload its reports. Adyen's are downloaded when the connection has a Report user's key; the
+  download address of live reports (`ca-live.adyen.com`) is taken from the test example [Unverified].
 - **Payout reports are untested with real accounts.** Cashfree's test environment returns no
   transactions for a payout. PayU does not document the time zone of its payouts (India time is
   assumed) or the sign of refunds.
 - **PayMesh cannot see your bank account.** Whether a payout arrived is something you mark yourself.
-- **[Disputes](../guides/disputes.md) are answered through PayMesh only at Stripe, Razorpay and
-  Cashfree.** Adyen disputes are shown but answered in the Customer Area: its Disputes API needs a
-  defence reason for each dispute and cannot report a dispute's status. PayU and PhonePe disputes are
-  not shown: PayU's dispute webhooks carry no signature, and PhonePe documents none.
+- **[Disputes](../guides/disputes.md) are answered through PayMesh at Stripe, Razorpay, Cashfree and
+  Adyen.** At Adyen an answer whose result was lost can be sent again after five minutes, because Adyen
+  cannot be asked for a dispute's status. Adyen's pre-arbitration calls need Adyen's approval and are
+  not offered. PayU and PhonePe disputes are not shown: PayU's dispute webhooks carry no signature, and
+  PhonePe documents none.
 - **[Recurring payments](../guides/recurring-payments.md) do not work with PayU**, because its debit API is
   not documented well enough to rule out double charges. At the other providers they are untested
   with real accounts. A customer who approves at Razorpay in a tab
@@ -67,8 +68,10 @@ updated with every release.
   they are given, not by the operating system: review their code, and run third-party code as a plugin.
 - **Adyen notifications must carry one item each.** A notification with more than one
   `NotificationRequestItem` is refused, because its dedupe key would not cover every item.
-- **Saving a card works with Stripe and the sandbox only.** Elsewhere a payment with
-  `setup_future_usage` ends in `routing_no_eligible_provider`. See
+- **Saving a card works with Stripe, Adyen and the sandbox only.** Elsewhere a payment with
+  `setup_future_usage` ends in `routing_no_eligible_provider`. On Adyen, `off_session` is refused in
+  INR, and a saved card is charged with the customer present only after Adyen Support enabled
+  `skipCvcForOneClick` (setting `one_click_without_cvc`). See
   [saved methods](../guides/saved-methods.md) for the reasons.
 - **A capture Adyen took back cannot be repeated in PayMesh.** The payment stays `succeeded` with
   `capture_failed: true`. Adyen captures some of these again by itself; for the others, use its

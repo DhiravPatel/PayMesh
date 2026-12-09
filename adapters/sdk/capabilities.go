@@ -168,6 +168,9 @@ type MandateCaps struct {
 type SettlementCaps struct {
 	Settlements  bool `json:"settlements"`
 	Transactions bool `json:"transactions"`
+	// Reports: the provider announces report files in webhooks (ObsReport) and the adapter
+	// downloads them (ReportFetcher). Contract 2.10.
+	Reports bool `json:"reports,omitempty"`
 }
 
 // DisputeCaps declares dispute support.
@@ -177,6 +180,12 @@ type DisputeCaps struct {
 	Evidence bool `json:"evidence"`
 	Accept   bool `json:"accept"`
 	List     bool `json:"list"`
+	// Reasons: evidence needs a defence reason chosen from the provider's list for the dispute,
+	// and each file the provider's document type for that reason (DefenseReasoner). Contract 2.10.
+	Reasons bool `json:"reasons,omitempty"`
+	// StatusByWebhook: the provider cannot be asked for a dispute's status; only webhooks report
+	// it, and the core never calls GetDispute. Contract 2.10.
+	StatusByWebhook bool `json:"status_by_webhook,omitempty"`
 	// Rules are the provider's limits for evidence.
 	Rules *EvidenceRules `json:"rules,omitempty"`
 }
@@ -234,6 +243,8 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 	_, disputes := Optional[DisputeProvider](p)
 	_, accepter := Optional[DisputeAccepter](p)
 	_, lister := Optional[DisputeLister](p)
+	_, reasoner := Optional[DefenseReasoner](p)
+	_, fetcher := Optional[ReportFetcher](p)
 	checks := []pair{
 		{"Capturer/manual_capture", c.Payment.ManualCapture, capturer},
 		{"Voider/void", c.Payment.Void, voider},
@@ -244,6 +255,8 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 		{"DisputeProvider/disputes.api", c.Disputes != nil && c.Disputes.API, disputes},
 		{"DisputeAccepter/disputes.accept", c.Disputes != nil && c.Disputes.Accept, accepter},
 		{"DisputeLister/disputes.list", c.Disputes != nil && c.Disputes.List, lister},
+		{"DefenseReasoner/disputes.reasons", c.Disputes != nil && c.Disputes.Reasons, reasoner},
+		{"ReportFetcher/settlement.reports", c.Settlement != nil && c.Settlement.Reports, fetcher},
 	}
 	for _, ch := range checks {
 		if ch.declared != ch.has {

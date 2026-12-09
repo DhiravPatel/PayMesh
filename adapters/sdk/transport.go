@@ -139,6 +139,15 @@ func ClassifyTransportError(err error, wrote bool) *AdapterError {
 	return &AdapterError{Class: ErrTimeout, ReachedProvider: ReachMaybe, Err: err}
 }
 
+// ErrResponseTooLarge marks (errors.Is) a ReadBody error for a response longer than its limit,
+// as opposed to a read that failed and may succeed next time.
+var ErrResponseTooLarge = errors.New("provider response too large")
+
+type tooLarge int64
+
+func (e tooLarge) Error() string      { return fmt.Sprintf("provider response exceeds %d bytes", int64(e)) }
+func (tooLarge) Is(target error) bool { return target == ErrResponseTooLarge }
+
 // ReadBody reads at most limit bytes of a provider response. A truncated or failed read of a
 // 2xx response is a protocol error with ReachMaybe.
 func ReadBody(resp *http.Response, limit int64) ([]byte, error) {
@@ -149,7 +158,7 @@ func ReadBody(resp *http.Response, limit int64) ([]byte, error) {
 	}
 	if int64(len(b)) > limit {
 		return nil, &AdapterError{Class: ErrProtocol, ReachedProvider: ReachMaybe, ProviderHTTPStatus: resp.StatusCode,
-			Err: fmt.Errorf("provider response exceeds %d bytes", limit)}
+			Err: tooLarge(limit)}
 	}
 	return b, nil
 }

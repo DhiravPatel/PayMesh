@@ -1,11 +1,10 @@
 # Saved payment methods
 
-Saving cards works with **Stripe** and the sandbox. On any other connection a payment with
-`setup_future_usage` ends in `routing_no_eligible_provider`:
+Saving cards works with **Stripe**, **Adyen** and the sandbox. On any other connection a payment
+with `setup_future_usage` ends in `routing_no_eligible_provider`:
 
 | Provider | Why not |
 |---|---|
-| Adyen | The token arrives in a separate webhook that PayMesh does not process yet |
 | Razorpay, Cashfree, PayU, PhonePe | These providers keep cards saved on their page for that page only. Charging one from a server needs a PCI DSS certified card integration, which PayMesh is not. Use [mandates](recurring-payments.md) for recurring debits |
 
 PayMesh stores **references** to provider-issued tokens (`pmt_...`), never card numbers. A saved
@@ -49,6 +48,21 @@ that cannot save cards are excluded from routing with reason `capability_missing
 
 Stripe keeps the card under a Stripe Customer that PayMesh creates. A restricted Stripe key needs
 write access to Customers and PaymentMethods.
+
+Adyen stores the card under its own shopper reference (one per saved card). Give the API user the
+roles **API tokenise payment details** and **Merchant Recurring**, and in the Standard webhook's
+Additional Settings turn on "Include Metadata in payment webhook for 3D Secure payments" and
+"Include Shopper Details", so that PayMesh knows which payments saved a card. On Adyen:
+
+- `off_session` cannot be used in INR, for saving or for paying: Indian cards fall under the RBI
+  card-on-file rules, and recurring debits need an e-mandate (see
+  [recurring payments](recurring-payments.md)). `on_session` saving works in INR.
+- Paying with a saved card while the customer is there needs the card's security code, which
+  PayMesh never handles, unless Adyen Support enabled `skipCvcForOneClick` for your merchant
+  account. After they did, set the connection setting `one_click_without_cvc` to `true`. Without it,
+  Adyen saved cards can only be charged with `"off_session": true`; on-session payments are refused
+  before anything is sent.
+- See the [Adyen adapter notes](../../adapters/adyen/README.md#saved-cards) for what is sent.
 
 ## 3. List and use saved methods
 

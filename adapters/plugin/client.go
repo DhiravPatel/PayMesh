@@ -252,6 +252,8 @@ var (
 	_ sdk.DisputeProvider    = (*Client)(nil)
 	_ sdk.DisputeAccepter    = (*Client)(nil)
 	_ sdk.DisputeLister      = (*Client)(nil)
+	_ sdk.DefenseReasoner    = (*Client)(nil)
+	_ sdk.ReportFetcher      = (*Client)(nil)
 	_ sdk.MethodRemover      = (*Client)(nil)
 	_ sdk.HealthProber       = (*Client)(nil)
 )
@@ -379,6 +381,22 @@ func (c *Client) AcceptDispute(ctx context.Context, conn sdk.Connection, ref sdk
 // ListDisputes implements sdk.DisputeLister.
 func (c *Client) ListDisputes(ctx context.Context, conn sdk.Connection, q sdk.DisputeQuery) (sdk.DisputePage, error) {
 	return invoke[sdk.DisputeQuery, sdk.DisputePage](ctx, c, MethodListDisputes, conn, q)
+}
+
+// DefenseReasons implements sdk.DefenseReasoner.
+func (c *Client) DefenseReasons(ctx context.Context, conn sdk.Connection, ref sdk.DisputeRef) ([]sdk.DefenseReason, error) {
+	r, err := invoke[sdk.DisputeRef, DefenseReasonsResponse](ctx, c, MethodDefenseReasons, conn, ref)
+	return r.Reasons, err
+}
+
+// FetchReport implements sdk.ReportFetcher. The answer is bounded by the protocol's MaxBody as well.
+func (c *Client) FetchReport(ctx context.Context, conn sdk.Connection, name string, limit int64) ([]byte, error) {
+	r, err := invoke[FetchReportRequest, FetchReportResponse](ctx, c, MethodFetchReport, conn, FetchReportRequest{Name: name, Max: limit})
+	if err == nil && int64(len(r.Data)) > limit {
+		return nil, &sdk.AdapterError{Class: sdk.ErrBadRequest, ReachedProvider: sdk.ReachYes, NotProcessed: true,
+			Err: fmt.Errorf("plugin %s: report larger than %d bytes", c.manifest.Code, limit)}
+	}
+	return r.Data, err
 }
 
 // RemoveMethod implements sdk.MethodRemover.

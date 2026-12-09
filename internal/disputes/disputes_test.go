@@ -122,16 +122,17 @@ func (m memFiles) ReadFile(_ context.Context, _ db.Scope, id string) (sdk.Eviden
 }
 
 type harness struct {
-	t     *testing.T
-	ctx   context.Context
-	d     *db.DB
-	reg   *registry.Registry
-	svc   *Service
-	disp  *fakeDisp
-	mux   *http.ServeMux
-	s     db.Scope
-	now   time.Time
-	files memFiles
+	t      *testing.T
+	ctx    context.Context
+	d      *db.DB
+	reg    *registry.Registry
+	svc    *Service
+	disp   *fakeDisp
+	reason *fakeReason
+	mux    *http.ServeMux
+	s      db.Scope
+	now    time.Time
+	files  memFiles
 }
 
 func newHarness(t *testing.T) *harness {
@@ -143,8 +144,9 @@ func newHarness(t *testing.T) *harness {
 	key, _ := vault.GenerateKey()
 	kek, _ := vault.NewLocalKEK(key)
 	h.disp = &fakeDisp{fakeBase: fakeBase{code: "fakedisp"}}
+	h.reason = &fakeReason{fakeDisp: fakeDisp{fakeBase: fakeBase{code: "fakereason"}}}
 	var err error
-	h.reg, err = registry.New(d, vault.New(d, kek), []sdk.Provider{h.disp, &fakeBase{code: "fakeplain"}}, "http://localhost", false,
+	h.reg, err = registry.New(d, vault.New(d, kek), []sdk.Provider{h.disp, &fakeBase{code: "fakeplain"}, h.reason}, "http://localhost", false,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)

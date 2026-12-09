@@ -328,3 +328,53 @@ def test_coupons() -> None:
     assert json.loads(r[4].content)["coupon"] == "WELCOME10"
     assert json.loads(r[5].content) == {"coupon": "cpn_2"}
     assert json.loads(r[6].content) == {"coupon": None, "metadata": {"k": "v"}}
+
+
+def test_dispute_defense_reasons() -> None:
+    dispute = {
+        "id": "dsp_1",
+        "object": "dispute",
+        "status": "needs_response",
+        "evidence": {"file_ids": ["file_1"], "evidence": {}, "defense_reason": "SupplyDefenseMaterial", "document_types": {"file_1": "DefenseMaterial"}},
+        "answer": {"evidence": True, "accept": True, "file_types": [], "one_file_per_type": False, "file_required": True, "max_text": 0, "max_file_bytes": 2000000, "defense_reasons": True, "no_text": True, "content_types": ["application/pdf", "image/jpeg", "image/tiff"]},
+    }
+    reasons = {
+        "object": "list",
+        "data": [
+            {"object": "defense_reason", "code": "SupplyDefenseMaterial", "satisfied": False, "documents": [{"code": "GoodsOrServicesProvided", "requirement": "required", "available": True}, {"code": "DefenseMaterial", "requirement": "one_or_more"}]},
+            {"object": "defense_reason", "code": "WithdrawalOfTheDispute", "satisfied": True, "documents": []},
+        ],
+        "has_more": False,
+        "next_cursor": None,
+    }
+    run = {"id": "rr_1", "object": "reconciliation_run", "origin": "provider_report"}
+    client, server, _ = make_client(
+        [json_response(200, dispute), json_response(200, reasons), json_response(200, dispute), json_response(200, dispute), json_response(200, run)]
+    )
+    d = client.disputes.retrieve("dsp_1")
+    assert isinstance(d.answer, paymesh.DisputeAnswer) and isinstance(d.evidence, paymesh.DisputeEvidence)
+    assert d.answer.defense_reasons is True and d.answer.no_text is True
+    assert d.answer.content_types == ["application/pdf", "image/jpeg", "image/tiff"]
+    assert d.evidence.defense_reason == "SupplyDefenseMaterial" and d.evidence.document_types["file_1"] == "DefenseMaterial"
+    assert d.evidence.handled_externally is None
+    page = client.disputes.list_defense_reasons("dsp_1")
+    assert [r.code for r in page.data] == ["SupplyDefenseMaterial", "WithdrawalOfTheDispute"]
+    first = page.data[0]
+    assert isinstance(first, paymesh.DisputeDefenseReason) and isinstance(first.documents[0], paymesh.DisputeDefenseReasonDocument)
+    assert first.documents[0].requirement == paymesh.DisputeDocumentRequirement.REQUIRED and first.documents[0].available is True
+    assert first.documents[1].requirement == paymesh.DisputeDocumentRequirement.ONE_OR_MORE and first.documents[1].available is None
+    assert page.data[1].satisfied is True and not page.has_more
+    client.disputes.submit_evidence("dsp_1", file_ids=["file_1"], defense_reason="SupplyDefenseMaterial", document_types={"file_1": "DefenseMaterial"})
+    client.disputes.submit_evidence("dsp_1", defense_reason="")
+    r = client.admin.reconciliation.retrieve_run("rr_1")
+    assert r.origin == paymesh.ReconciliationRunOrigin.PROVIDER_REPORT
+    reqs = server.requests
+    assert [(x.method, x.url.path) for x in reqs] == [
+        ("GET", "/v1/disputes/dsp_1"),
+        ("GET", "/v1/disputes/dsp_1/defense_reasons"),
+        ("POST", "/v1/disputes/dsp_1/evidence"),
+        ("POST", "/v1/disputes/dsp_1/evidence"),
+        ("GET", "/v1/admin/reconciliation/runs/rr_1"),
+    ]
+    assert json.loads(reqs[2].content) == {"file_ids": ["file_1"], "defense_reason": "SupplyDefenseMaterial", "document_types": {"file_1": "DefenseMaterial"}}
+    assert json.loads(reqs[3].content) == {"defense_reason": ""}

@@ -14,7 +14,7 @@ customer's bank decides, not PayMesh.
 | Stripe | Yes (an appeal only in the Stripe Dashboard) | Yes | Yes, every 6 hours |
 | Razorpay | Yes, with at least one file | Yes | Yes, every 6 hours |
 | Cashfree | Yes, with at least one file | Yes | No |
-| Adyen | In the Customer Area: Risk & disputes > Disputes | There too | No |
+| Adyen | Yes, documents only, with a [defence reason](#adyen-defence-reasons) | Yes | No |
 | PayU, PhonePe | In the provider's dashboard | There too | PayMesh does not show these disputes |
 | Sandbox | Simulated | Yes | No |
 
@@ -60,9 +60,40 @@ curl https://pay.example.com/v1/disputes/dsp_.../evidence \
   send `{"handled_externally": true}` to the same endpoint.
 - Each file is sent to the provider while the request waits. Allow 100 seconds.
 
+## Adyen: defence reasons
+
+Adyen takes no text, only documents, and each defence needs a reason from Adyen's list for that
+dispute. The dashboard shows the reasons and the documents each one asks for. Over the API:
+
+```bash
+curl https://pay.example.com/v1/disputes/dsp_.../defense_reasons -H "Authorization: Bearer $KEY"
+
+curl https://pay.example.com/v1/disputes/dsp_.../evidence \
+  -H "Authorization: Bearer $KEY" -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"defense_reason": "GoodsOrServicesProvided", "file_ids": ["file_..."],
+       "document_types": {"file_...": "TIDorInvoice"}, "submit": true}'
+```
+
+- `document_types` gives each file one of the reason's document types.
+- A document whose `requirement` is `required` or `one_or_more` must be sent. The exceptions are a
+  document that Adyen marks `available` and a reason that is `satisfied`.
+- `required` and `optional` documents take one file each. `one_or_more` documents take several.
+- Files must be PDF (at most 2 MB), JPEG or TIFF (at most 10 MB). Some card schemes take less, and
+  then Adyen refuses the file.
+- PayMesh checks all of this before sending anything.
+- Adyen's API key needs the role **API dispute management**. Without it, every answer ends with
+  `credentials_invalid`.
+- Adyen cannot be asked for a dispute's status. Its webhooks report the outcome, so subscribe to all
+  dispute events. Turn on "Include the originalReference for CHARGEBACK_REVERSED events" in the
+  Customer Area.
+
 ## When the provider does not confirm
 
 If the connection breaks while an answer is sent, PayMesh cannot know whether it arrived. The request
 ends with `provider_timeout`, the dispute shows that the answer is not confirmed, and no second answer
 is accepted. PayMesh then asks the provider: if the dispute still needs a response, you can send
 again. If the deadline is close, look in the provider's dashboard.
+
+Adyen cannot be asked. After five minutes you can send the same answer again. If the first one
+arrived, Adyen answers "already defended" and PayMesh records the answer as sent.

@@ -94,6 +94,11 @@ export type WebhookEndpointStatus = Loose<"active" | "paused" | "disabled">;
 export type WebhookDeliveryStatus = Loose<"pending" | "succeeded" | "failed" | "dead">;
 export type ApiKeyKind = Loose<"secret" | "restricted" | "publishable">;
 export type ReconciliationSource = Loose<"provider_api" | "file">;
+/**
+ * Who started a reconciliation run: on request, the daily schedule, or a report the provider
+ * announced and PayMesh downloaded and imported.
+ */
+export type ReconciliationRunOrigin = Loose<"manual" | "scheduled" | "provider_report">;
 export type JobStatus = Loose<"queued" | "running" | "completed" | "failed">;
 export type TimelineEntryKind = Loose<
   | "routing"
@@ -1015,6 +1020,10 @@ export interface DisputeEvidence {
   file_ids: string[];
   file_types?: Record<string, string>;
   evidence: Record<string, string>;
+  /** The provider's defence reason chosen for this answer. */
+  defense_reason?: string;
+  /** The provider's document type of each file, by file ID. */
+  document_types?: Record<string, string>;
   /** Answered in the provider's dashboard. */
   handled_externally?: boolean;
   /** The provider has not confirmed the submission or acceptance yet. */
@@ -1031,6 +1040,42 @@ export interface DisputeAnswer {
   file_required: boolean;
   max_text: number;
   max_file_bytes: number;
+  /**
+   * The evidence needs a `defense_reason` from `disputes.listDefenseReasons` and a document
+   * type for each file (`document_types`).
+   */
+  defense_reasons?: boolean;
+  /** The provider takes documents only; evidence text is refused. */
+  no_text?: boolean;
+  /** File content types the provider takes. Empty means every type PayMesh accepts. */
+  content_types?: string[];
+}
+
+/**
+ * How a defence reason needs a document type: `required` and `optional` take one file,
+ * `one_or_more` several.
+ */
+export type DisputeDocumentRequirement = Loose<"required" | "one_or_more" | "optional" | "alternative">;
+
+/**
+ * One of a dispute's defence reasons (Adyen). A `required` or `one_or_more` document must be
+ * sent unless it is `available` or the reason is `satisfied`.
+ */
+export interface DisputeDefenseReason {
+  object: "defense_reason";
+  /** The provider's code, sent as `defense_reason`. */
+  code: string;
+  /** The provider already has what this reason needs. */
+  satisfied: boolean;
+  documents: DisputeDefenseReasonDocument[];
+}
+
+export interface DisputeDefenseReasonDocument {
+  /** The provider's document type, used in `document_types`. */
+  code: string;
+  requirement: DisputeDocumentRequirement;
+  /** The provider already holds such a document for this dispute. */
+  available?: boolean;
 }
 
 export interface DisputeListParams {
@@ -1044,6 +1089,13 @@ export interface DisputeEvidenceParams {
   file_ids?: string[];
   /** What each file shows, by file ID (see `DisputeAnswer.file_types`). */
   file_types?: Record<string, string>;
+  /**
+   * Where `answer.defense_reasons` is true, the code of one of the dispute's defence reasons.
+   * An empty string removes the saved one.
+   */
+  defense_reason?: string;
+  /** The provider's document type of each file, by file ID, from the chosen reason. Replaces the saved ones. */
+  document_types?: Record<string, string>;
   explanation?: string;
   /** Text fields by name; `null` removes a saved field. */
   evidence?: Record<string, unknown>;
@@ -1424,6 +1476,7 @@ export interface ReconciliationRun {
     fees_estimated: number;
     net_settled: number;
   };
+  origin?: ReconciliationRunOrigin;
   created_at: Timestamp;
   completed_at?: Timestamp;
 }

@@ -61,27 +61,46 @@ func (a *Adapter) request(ctx context.Context, conn sdk.Connection, method, path
 	if err != nil {
 		return 0, nil, err
 	}
-	key, err := sdk.GetString(ctx, conn.Credentials, credAPIKey)
+	return a.send(ctx, conn, outbound{method: method, url: base + path, body: body, idemKey: idemKey, cred: credAPIKey, max: maxBody})
+}
+
+// outbound is one request to an Adyen host.
+type outbound struct {
+	method, url string
+	body        any
+	idemKey     string
+	cred        string // credential sent as X-API-Key
+	max         int64  // largest response body read
+	accept      string // default application/json
+}
+
+func (a *Adapter) send(ctx context.Context, conn sdk.Connection, o outbound) (int, []byte, error) {
+	key, err := sdk.GetString(ctx, conn.Credentials, o.cred)
 	if err != nil || key == "" {
 		return 0, nil, &sdk.AdapterError{Class: sdk.ErrAuthentication, ReachedProvider: sdk.ReachNo, NotProcessed: true,
-			Err: errors.New("adyen: api_key credential not configured")}
+			Err: fmt.Errorf("adyen: %s credential not configured", o.cred)}
 	}
 	var payload []byte
-	if body != nil {
-		if payload, err = json.Marshal(body); err != nil { // map keys are sorted: same operation → same body
+	if o.body != nil {
+		if payload, err = json.Marshal(o.body); err != nil { // map keys are sorted: same operation → same body
 			return 0, nil, badRequest("cannot encode request")
 		}
 	}
-	op, _, _ := strings.Cut(method+" "+path, "?")
-	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
+	op, _, _ := strings.Cut(o.method+" "+o.url, "?")
+	req, err := http.NewRequestWithContext(ctx, o.method, o.url, bytes.NewReader(payload))
 	if err != nil {
 		return 0, nil, badRequest("cannot build request")
 	}
 	req.Header.Set("X-API-Key", key)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if idemKey != "" {
-		req.Header.Set("idempotency-key", idemKey)
+	if o.body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if o.accept == "" {
+		o.accept = "application/json"
+	}
+	req.Header.Set("Accept", o.accept)
+	if o.idemKey != "" {
+		req.Header.Set("idempotency-key", o.idemKey)
 	}
 	if a.logger != nil {
 		sdk.LogRedacted(ctx, a.logger, "adyen request", payload, "provider.operation", op)
@@ -89,19 +108,19 @@ func (a *Adapter) request(ctx context.Context, conn sdk.Connection, method, path
 	resp, err := sdk.Do(ctx, conn.HTTPClient, req)
 	if err != nil {
 		ae := sdk.AsAdapterError(err)
-		if idemKey != "" && ae.Class != sdk.ErrCanceled {
+		if o.idemKey != "" && ae.Class != sdk.ErrCanceled {
 			ae.RetryableSameOp = true // strong idempotency: resending the same key is safe
 		}
 		return 0, nil, ae
 	}
 	defer func() { _ = resp.Body.Close() }() // ReadBody closes it too; this keeps every path covered
-	b, err := sdk.ReadBody(resp, maxBody)
+	b, err := sdk.ReadBody(resp, o.max)
 	if err != nil {
 		ae := sdk.AsAdapterError(err)
-		ae.RetryableSameOp = idemKey != ""
+		ae.RetryableSameOp = o.idemKey != ""
 		return resp.StatusCode, nil, ae
 	}
-	if a.logger != nil {
+	if a.logger != nil && o.accept == "application/json" {
 		sdk.LogRedacted(ctx, a.logger, "adyen response", b, "provider.operation", op, "http.status", resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {

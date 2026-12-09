@@ -17,18 +17,21 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 | Manual capture, partial capture, void | Cards, wallets and SEPA Direct Debit. The other methods capture at once, so manual capture is refused for them before anything is sent |
 | Refunds | Full, partial and several per payment |
 | 3-D Secure on request | Cards: `authenticationData.attemptAuthentication=always` |
-| Disputes | Read from webhooks; answer them in the Customer Area |
-| Saved cards | **No**, see below |
-| Payouts | Upload the settlement details report, see [payouts](../../docs/guides/payouts.md) |
+| [Disputes](../../docs/guides/disputes.md) | Read from webhooks; defended (a defence reason and documents) and accepted through the Disputes API v30 |
+| [Saved cards](../../docs/guides/saved-methods.md) | Cards, with Drop-in or the hosted page; charged off-session, and on-session only with `one_click_without_cvc`. Not off-session in INR. See below |
+| Payouts | The settlement details report is downloaded when `REPORT_AVAILABLE` arrives (credential `report_api_key`), or uploaded. See [payouts](../../docs/guides/payouts.md) |
 | [Mandates](../../docs/guides/recurring-payments.md) | Cards, not in INR, see below |
 | Status lookup | No |
 
 ## What you must configure
 
-1. **Credentials**: `api_key`, `client_key` and `hmac_key` (hex, from the Standard webhook).
+1. **Credentials**: `api_key`, `client_key` and `hmac_key` (hex, from the Standard webhook). Optional:
+   `report_api_key`, the API key of a Report user with the Merchant Report Download role, to download
+   payout reports.
 2. **Settings**: `merchant_account`; for live also `live_url_prefix` (Customer Area > Developers >
    API URLs); `capture_mode` must match the account's capture setting (`automatic` or `manual`);
-   `client_environment` if your live region is not `live`.
+   `client_environment` if your live region is not `live`; `one_click_without_cvc` for saved cards
+   (see below).
 3. **Standard webhook** (JSON, with HMAC) and these events:
    - Payments: `AUTHORISATION`, `CAPTURE`, `CAPTURE_FAILED`, `CANCELLATION`, `CANCEL_OR_REFUND`,
      `TECHNICAL_CANCEL`, `EXPIRE`. Also turn on `OFFER_CLOSED`: it is off by default, and tells
@@ -37,10 +40,16 @@ are synthetic. The core keeps experimental methods out of live routing unless th
    - Disputes: all dispute events. In Additional Settings > Risk turn on "Include the
      originalReference for CHARGEBACK_REVERSED events". Without it PayMesh cannot connect
      `CHARGEBACK_REVERSED`, `SECOND_CHARGEBACK` and `PREARBITRATION_WON`/`LOST` to their dispute.
+     To answer disputes, give the API user the role **API dispute management**.
+   - Payouts: `REPORT_AVAILABLE`, with the settlement details report generated at batch close.
 4. **Delayed automatic capture**: a payment counts as succeeded when it is authorised. Use
    `capture_mode: manual` if that is too early for you.
 
-5. **Mandates**: give the API user the role **API tokenise payment details**.
+5. **Mandates and saved cards**: give the API user the roles **API tokenise payment details** and
+   **Merchant Recurring**.
+6. **Saved cards**: in the webhook's Additional Settings turn on "Include Metadata in payment webhook
+   for 3D Secure payments" and "Include Shopper Details". Either tells PayMesh that an
+   `AUTHORISATION` saved a card, so it fetches the card (see below).
 
 ## Mandates
 
@@ -65,18 +74,46 @@ Adyen's answer for a shopper without a token.
 | `billing_address`, `shipping_address` | `billingAddress`, `deliveryAddress`, for cards. Adyen refuses an incomplete address, so it is sent only with street, house number, city, postal code and a valid country, and in the US and Canada a two-letter state. The house number is read from the start or end of `line1` |
 | `card.installments` | `installmentOptions`, only for BRL (2-99): the customer can choose that number or pay at once. Not sent for Mexico and Japan, where Adyen documents no "pay at once" choice and other cards would be refused |
 
-## Why saved cards are not supported
+## Saved cards
 
-Adyen can store cards, but the adapter contract cannot carry the flow safely:
+A payment with `setup_future_usage` stores the card in the `/sessions` request
+(`storePaymentMethodMode: enabled`, `shopperInteraction: Ecommerce`, `recurringProcessingModel`
+`CardOnFile` for `on_session` and `UnscheduledCardOnFile` for `off_session`).
 
-- Adyen reports the stored card in a separate webhook (`recurring.token.created`) that has its own
-  endpoint and no payment state. The core needs a state with every payment observation.
-- The normal webhook has the token only for some payment methods, outside the signature. A missed
-  token would leave a card stored at Adyen that PayMesh can never delete.
-- There is no lookup to ask for it later: `GET /sessions/{id}` needs the `sessionResult` from the
-  customer's return, which adapters do not get.
-- Charging a saved card while the customer is present needs the security code in Adyen's encrypted
-  form, or a 3-D Secure step in `/payments/details`. The contract has neither.
+- `shopperReference` is the attempt's provider reference (without `-manual`/`-direct`), so every
+  saved card has its own shopper. Removing one card touches no other, and the shopper of a
+  mandate is never used.
+- The token is never read from the webhook, where it is unsigned. After a successful
+  `AUTHORISATION` that is marked as a save (the `paymesh_save` metadata, the shopper details, or
+  `tokenization.*` fields), PayMesh reads the shopper's card with `GET /storedPaymentMethods`.
+  Brand, last four digits and expiry come from that answer. The legacy `RECURRING_CONTRACT`
+  webhook is not used.
+- If the webhook says a card was stored but the lookup does not show it yet, or the lookup fails
+  with an error that may pass, the webhook is processed again, for at most five minutes after the
+  event. After that the payment state is applied without the card, because Adyen has no other way
+  to tell PayMesh the payment's state. A missing role is not retried. The card then stays at
+  Adyen under the attempt's reference: delete it in the Customer Area.
+- Off-session payments: `/payments` with `storedPaymentMethodId`, `shopperInteraction: ContAuth`,
+  `recurringProcessingModel: UnscheduledCardOnFile` and no security code. A bank that asks for
+  3-D Secure fails the payment with `authentication_required`.
+- On-session payments (one-click) use `CardOnFile`. Adyen refuses them without the security code
+  unless Adyen Support enabled `skipCvcForOneClick` for the merchant account. PayMesh never
+  handles the security code, so set the connection setting `one_click_without_cvc` to `true`
+  only after Support enabled it; otherwise these payments are refused before anything is sent.
+  If the bank asks for 3-D Secure, the customer gets Adyen's action like any card payment.
+- Manual capture works as for other card payments.
+- INR: saving for `off_session` and off-session payments are refused. Indian cards fall under the
+  RBI card-on-file rules, and recurring debits need an e-mandate, which this adapter does not offer:
+  use a [mandate](../../docs/guides/recurring-payments.md) on another connection. Saving for
+  `on_session` is allowed.
+- Deleting a saved card calls `DELETE /storedPaymentMethods/{id}`. Adyen keeps no customer record
+  apart from the card, so erasing a customer needs nothing more.
+
+**[Unverified]**: Adyen's answer for deleting a card that is already gone (PayMesh lists the
+shopper's cards to check); whether a 3-D Secure step on a one-click payment completes without a
+`/payments/details` call (redirect actions do for redirect methods; the native `threeDS2` action is
+handed to Adyen Web without a details callback); which payment methods carry `tokenization.*` in
+the webhook.
 
 ## Facts and sources
 
@@ -96,9 +133,15 @@ Read on 2026-12-08 in the page named, unless marked **[Unverified]**.
 | Webhook signature | HMAC-SHA256 over eight fields, among them the merchant reference. Everything else in the body is unsigned and never makes a payment succeed. https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures |
 | Webhook answer | Any 2xx status; the adapter also sends `[accepted]`. https://docs.adyen.com/development-resources/webhooks/handle-webhook-events |
 | Disputes | `CHARGEBACK_REVERSED` is not final (under review); `ISSUER_RESPONSE_TIMEFRAME_EXPIRED` means won; `DISPUTE_DEFENSE_PERIOD_ENDED` means lost. https://docs.adyen.com/risk-management/disputes-api/dispute-notifications |
+| Disputes API | v30 at `ca-test.adyen.com/ca/services/DisputeService/v30`; live `ca-live.adyen.com` from Adyen's Go library **[Unverified on docs.adyen.com]**. Reasons, documents (PDF 2 MB, JPEG/TIFF 10 MB), defend, accept; no status call; refusals are `success: false` with a documented `errorMessage`. Role "API dispute management". https://docs.adyen.com/risk-management/disputes-api and its reference page; DisputeService-v30.json in github.com/Adyen/adyen-openapi (2026-12-09) |
+| Second defence | Answered "Dispute already defended.", which PayMesh takes as proof that the first arrived. That supplying documents gives the same answer is **[Unverified]** |
+| `disputeStatus` | Unsigned; only lets `Pending` mean under review and `Lost`/`Accepted` on `CHARGEBACK` mean lost. Not sent for payments in Brazil. https://docs.adyen.com/risk-management/disputes-api/dispute-notifications |
+| Report download | `REPORT_AVAILABLE`: `pspReference` is the file name (signed), `reason` the URL (unsigned, not used). GET with the Report user's `X-API-Key`. Live host `ca-live.adyen.com` **[Unverified: only the test URL is shown]**. https://docs.adyen.com/reporting/automatically-get-reports (2026-12-09) |
 | Amounts | ISO decimals except CLP 2, CVE 0, IDR 0, ISK 2. ANG, BGN and LBP are not on the page, so they are not offered. https://docs.adyen.com/development-resources/currency-codes |
 | Metadata | 20 keys, 20 characters per key, 80 per value (v71 specification) |
 | Reference length | 80 characters (v71 specification of `/payments`); PayMesh references are much shorter |
+| Saved cards | Storing, token payments, `GET`/`DELETE /storedPaymentMethods` and the roles: https://docs.adyen.com/online-payments/tokenization/create-tokens, https://docs.adyen.com/online-payments/tokenization/make-token-payments, https://docs.adyen.com/online-payments/tokenization/managing-tokens (2026-12-09) |
+| Webhook metadata | Included for 3-D Secure payments only with the additional setting named above. https://docs.adyen.com/development-resources/webhooks/webhook-types/additional-settings |
 | Rate limits | **[Unverified: no published limits found]**; the manifest is careful (20 creates and 10 changes a second) |
 | Currencies and methods per account | **[Unverified: only an account can tell]** |
 
@@ -110,6 +153,9 @@ Read on 2026-12-08 in the page named, unless marked **[Unverified]**.
 - After a refused card the customer can try again in the same session. PayMesh reports the refusal
   as a failed attempt and corrects it if a later try is captured.
 - `PREARBITRATION_ISSUER_WITHDRAWN` stays under review, because it can be pending or won.
+- Pre-arbitration answers (`acceptPreArbitration` and the others) need Adyen's approval and are not offered:
+  answer them in the Customer Area and record that with `handled_externally`.
+- Only the batch settlement details report is downloaded; other reports are uploaded by hand.
 
 ## Tests
 

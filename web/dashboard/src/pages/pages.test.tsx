@@ -557,6 +557,111 @@ describe('Dispute answers', () => {
     await waitFor(() => expect(calls.find((c) => c.url.pathname.endsWith('/evidence'))?.body).toEqual({ handled_externally: true }));
   });
 
+  const ADYEN = { file_types: ['receipt', 'other'], defense_reasons: true, no_text: true, content_types: ['application/jpeg', 'application/pdf', 'image/jpeg', 'image/tiff'] };
+  const REASONS = {
+    ...EMPTY_LIST,
+    data: [
+      {
+        object: 'defense_reason',
+        code: 'GoodsOrServicesProvided',
+        satisfied: false,
+        documents: [
+          { code: 'DeliveryProof', requirement: 'required' },
+          { code: 'DefenseMaterial', requirement: 'one_or_more' },
+          { code: 'TermsAndConditions', requirement: 'optional', available: true },
+        ],
+      },
+      { object: 'defense_reason', code: 'WithdrawalOfTheDispute', satisfied: true, documents: [{ code: 'Withdrawal', requirement: 'one_or_more' }] },
+    ],
+  };
+
+  it('asks for a defence reason and a document type for each file, and sends no text', async () => {
+    const user = userEvent.setup();
+    let n = 0;
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/disputes/dsp_1': { body: dispute(ADYEN, { provider: 'adyen', evidence: { file_ids: [], evidence: { explanation: 'Old text.' } } }) },
+      'GET /v1/disputes/dsp_1/defense_reasons': { body: REASONS },
+      'POST /v1/admin/files': () => ({ status: 201, body: { id: `file_${++n}`, object: 'file', purpose: 'dispute_evidence' } }),
+      'POST /v1/disputes/dsp_1/evidence': { body: dispute(ADYEN, { provider: 'adyen' }) },
+    });
+    const sent = () => calls.filter((c) => c.url.pathname.endsWith('/evidence'));
+    renderApp('/disputes/dsp_1');
+    expect(await screen.findByText(/Adyen takes documents only, no text/)).toBeInTheDocument();
+    expect(screen.getByText(/The text saved earlier \(Explanation\) is removed/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Explanation')).toBeNull();
+    const picker = screen.getByLabelText(/Add a file/);
+    expect(picker).toHaveAttribute('accept', '.pdf,.jpg,.jpeg');
+    expect(screen.getByText(/Adyen takes PDF or JPEG files only, at most 4 MB each/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Send to provider…' }));
+    expect(await screen.findByText('Choose a defence reason.')).toBeInTheDocument();
+    await user.selectOptions(await screen.findByLabelText(/^Defence reason/), 'GoodsOrServicesProvided');
+    const docs = screen.getByRole('list', { name: 'Documents for this reason' });
+    expect(within(docs).getByText('Delivery proof')).toBeInTheDocument();
+    expect(within(docs).getByText('Required, one file')).toBeInTheDocument();
+    expect(within(docs).getByText('Required, one or more files')).toBeInTheDocument();
+    expect(within(docs).getByText('Adyen already has one')).toBeInTheDocument();
+
+    await user.upload(picker, new File(['%PDF'], 'proof.pdf', { type: 'application/pdf' }));
+    expect(await screen.findByText('proof.pdf')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send to provider…' }));
+    expect(await screen.findByText('Choose the document type of each file.')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Document type of file 1'), 'DeliveryProof');
+    await user.click(screen.getByRole('button', { name: 'Send to provider…' }));
+    expect(await screen.findByText('Adyen needs a file of type “Defense material” for this defence reason.')).toBeInTheDocument();
+
+    await user.upload(picker, new File(['%PDF'], 'letter.pdf', { type: 'application/pdf' }));
+    expect(await screen.findByText('letter.pdf')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Document type of file 2'), 'DeliveryProof');
+    await user.click(screen.getByRole('button', { name: 'Send to provider…' }));
+    expect(await screen.findByText('Adyen takes one file of type “Delivery proof”.')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Document type of file 2'), 'DefenseMaterial');
+    await user.click(screen.getByRole('button', { name: 'Send to provider…' }));
+    expect(sent()).toHaveLength(0);
+    expect(await screen.findByText(/PayMesh sends the defence reason “Goods or services provided” and 2 files to Adyen/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send evidence' }));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]!.body).toEqual({
+      evidence: { explanation: null },
+      file_ids: ['file_1', 'file_2'],
+      defense_reason: 'GoodsOrServicesProvided',
+      document_types: { file_1: 'DeliveryProof', file_2: 'DefenseMaterial' },
+      submit: true,
+    });
+  });
+
+  it('refuses a file type the provider does not take, and sends a satisfied reason without files', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/disputes/dsp_1': { body: dispute(ADYEN, { provider: 'adyen' }) },
+      'GET /v1/disputes/dsp_1/defense_reasons': { body: REASONS },
+      'POST /v1/disputes/dsp_1/evidence': { status: 400, body: { error: { type: 'invalid_request_error', code: 'parameter_invalid', message: 'Adyen refused the defence.', param: 'defense_reason' } } },
+    });
+    renderApp('/disputes/dsp_1');
+    await user.upload(await screen.findByLabelText(/Add a file/), new File(['png'], 'shot.png', { type: 'image/png' }));
+    expect(await screen.findByText('Adyen takes PDF or JPEG files only.')).toBeInTheDocument();
+    expect(calls.some((c) => c.url.pathname === '/v1/admin/files')).toBe(false);
+
+    await user.selectOptions(await screen.findByLabelText(/^Defence reason/), 'WithdrawalOfTheDispute');
+    expect(screen.getByText(/Adyen already has what this reason needs/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText(/Adyen refused the defence/)).toBeInTheDocument();
+    expect(calls.find((c) => c.url.pathname.endsWith('/evidence'))!.body).toEqual({ file_ids: [], defense_reason: 'WithdrawalOfTheDispute', document_types: {}, submit: false });
+  });
+
+  it('shows the server error when the defence reasons cannot be loaded', async () => {
+    mockFetch({
+      ...base,
+      'GET /v1/disputes/dsp_1': { body: dispute(ADYEN, { provider: 'adyen' }) },
+      'GET /v1/disputes/dsp_1/defense_reasons': { status: 422, body: { error: { type: 'invalid_request_error', code: 'capability_not_supported', message: 'This connection has no defence reasons.' } } },
+    });
+    renderApp('/disputes/dsp_1');
+    expect(await screen.findByText(/This connection has no defence reasons/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Defence reason/)).toBeNull();
+  });
+
   it('offers no second answer while the provider has not confirmed the first', async () => {
     mockFetch({
       ...base,
@@ -824,6 +929,28 @@ describe('Reconciliation run', () => {
     expect(await screen.findByText('rci_1', {}, { timeout: 7000 })).toBeInTheDocument();
     expect(screen.getByText(/Dec 0?5, 2026|0?5 Dec 2026/)).not.toHaveTextContent('–');
   }, 10_000);
+});
+
+describe('Reconciliation run origin', () => {
+  const run = (id: string, origin: string) => ({
+    id, object: 'reconciliation_run', connection_id: 'conn_cf', source: 'file', status: 'completed', origin,
+    period_start: '2026-12-05T00:00:00.000Z', period_end: '2026-12-05T00:00:00.000Z', created_at: '2026-12-06T00:00:00.000Z',
+  });
+
+  it('labels runs started from a provider report', async () => {
+    mockFetch({ ...base, 'GET /v1/admin/reconciliation/runs': { body: { ...EMPTY_LIST, data: [run('rcn_1', 'provider_report'), run('rcn_2', 'scheduled'), run('rcn_3', 'manual')] } } });
+    renderApp('/reconciliation');
+    expect(await screen.findByText('Provider report')).toBeInTheDocument();
+    expect(screen.getByText('Daily schedule')).toBeInTheDocument();
+    expect(screen.getByText('Manual')).toBeInTheDocument();
+    expect(screen.queryByText('provider_report')).toBeNull();
+  });
+
+  it('says on the run that the provider announced the report', async () => {
+    mockFetch({ ...base, 'GET /v1/admin/reconciliation/runs/rcn_1': { body: run('rcn_1', 'provider_report') }, 'GET /v1/admin/reconciliation/runs/rcn_1/items': { body: EMPTY_LIST } });
+    renderApp('/reconciliation/rcn_1');
+    expect(await screen.findByText(/Provider report \(announced by the provider, imported by PayMesh\)/)).toBeInTheDocument();
+  });
 });
 
 describe('A lost answer', () => {

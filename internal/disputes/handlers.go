@@ -25,12 +25,16 @@ const (
 
 var fieldNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
+// providerCodeRe bounds a provider's defence reason or document type code.
+var providerCodeRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+
 // Routes registers the handlers.
 func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/disputes", s.list)
 	httpx.Route(m, "GET /v1/disputes/{id}", s.get)
 	httpx.Route(m, "POST /v1/disputes/{id}/evidence", s.evidence)
 	httpx.Route(m, "POST /v1/disputes/{id}/accept", s.accept)
+	httpx.Route(m, "GET /v1/disputes/{id}/defense_reasons", s.defenseReasons)
 }
 
 func auditEvent(r *http.Request, action, id string, details map[string]any) audit.Event {

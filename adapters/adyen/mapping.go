@@ -171,6 +171,7 @@ const (
 	evRefundFailed
 	evRefundReversed
 	evDispute
+	evReport
 )
 
 // eventCodes lists every handled standard-webhook eventCode; others are Ignored
@@ -207,6 +208,7 @@ var eventCodes = map[string]eventKind{
 	"SCHEME_ARBITRATION_WON":            evDispute,
 	"SCHEME_ARBITRATION_LOST":           evDispute,
 	"ISSUER_RESPONSE_TIMEFRAME_EXPIRED": evDispute,
+	"REPORT_AVAILABLE":                  evReport,
 }
 
 // disputeEvents maps dispute eventCodes to normalized dispute statuses

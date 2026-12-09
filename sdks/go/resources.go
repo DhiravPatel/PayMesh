@@ -336,8 +336,14 @@ type DisputeEvidenceParams struct {
 	Params  `json:"-"`
 	FileIDs []string `json:"file_ids,omitempty"`
 	// FileTypes says what each file shows, by file ID (see DisputeAnswer.FileTypes).
-	FileTypes   map[string]string `json:"file_types,omitempty"`
-	Explanation string            `json:"explanation,omitempty"`
+	FileTypes map[string]string `json:"file_types,omitempty"`
+	// DefenseReason is the code of one of the dispute's defence reasons, where
+	// DisputeAnswer.DefenseReasons is true. String("") removes the saved one.
+	DefenseReason *string `json:"defense_reason,omitempty"`
+	// DocumentTypes is the provider's document type of each file, by file ID, from the
+	// chosen reason's documents. Replaces the saved ones.
+	DocumentTypes map[string]string `json:"document_types,omitempty"`
+	Explanation   string            `json:"explanation,omitempty"`
 	// Evidence holds text fields by name; nil removes a saved field.
 	Evidence map[string]any `json:"evidence,omitempty"`
 	// Submit sends the evidence to the provider, which is final. The default saves a draft.
@@ -365,6 +371,13 @@ func (s *DisputesService) Retrieve(ctx context.Context, id string, opts ...Reque
 // files that can take up to 90 seconds.
 func (s *DisputesService) SubmitEvidence(ctx context.Context, id string, params *DisputeEvidenceParams, opts ...RequestOption) (*Dispute, error) {
 	return doObj[Dispute](ctx, s.c, http.MethodPost, pathf("/v1/disputes/%s/evidence", id), nil, params, opts)
+}
+
+// ListDefenseReasons lists the defence reasons the provider offers for a dispute, where
+// DisputeAnswer.DefenseReasons is true (Adyen). Other providers answer
+// capability_not_supported. The list comes from the provider on each call.
+func (s *DisputesService) ListDefenseReasons(ctx context.Context, id string, opts ...RequestOption) (*List[DisputeDefenseReason], error) {
+	return getList[DisputeDefenseReason](ctx, s.c, pathf("/v1/disputes/%s/defense_reasons", id), nil, opts)
 }
 
 // Accept concedes a dispute at the provider. This cannot be undone.

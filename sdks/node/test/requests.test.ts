@@ -191,6 +191,8 @@ describe("resource routes", () => {
     ["invoices.retrieve", (p) => p.invoices.retrieve("inv_1"), "GET", "/v1/invoices/inv_1"],
     ["invoices.createCreditNote", (p) => p.invoices.createCreditNote("inv_1", { amount: 500, reason: "Discount" }), "POST", "/v1/invoices/inv_1/credit_notes", { amount: 500, reason: "Discount" }],
     ["disputes.submitEvidence", (p) => p.disputes.submitEvidence("dp_1", { file_ids: ["file_1"] }), "POST", "/v1/disputes/dp_1/evidence"],
+    ["disputes.submitEvidence with a defence reason", (p) => p.disputes.submitEvidence("dp_1", { file_ids: ["file_1"], defense_reason: "SupplyDefenseMaterial", document_types: { file_1: "DefenseMaterial" } }), "POST", "/v1/disputes/dp_1/evidence", { file_ids: ["file_1"], defense_reason: "SupplyDefenseMaterial", document_types: { file_1: "DefenseMaterial" } }],
+    ["disputes.submitEvidence removes the defence reason", (p) => p.disputes.submitEvidence("dp_1", { defense_reason: "" }), "POST", "/v1/disputes/dp_1/evidence", { defense_reason: "" }],
     ["disputes.accept", (p) => p.disputes.accept("dp_1"), "POST", "/v1/disputes/dp_1/accept"],
     ["disputes.recordAccepted", (p) => p.disputes.recordAccepted("dp_1"), "POST", "/v1/disputes/dp_1/accept", { handled_externally: true }],
     ["events.retrieve", (p) => p.events.retrieve("evt_1"), "GET", "/v1/events/evt_1"],
@@ -241,6 +243,51 @@ describe("resource routes", () => {
     expect(calls[0]!.url.searchParams.get("plan_id")).toBe("plan_2");
     expect(p.proration[0]!.amount).toBe(-24145);
     expect(p.next_payment_amount).toBe(94565);
+  });
+
+  it("disputes.listDefenseReasons returns the reasons and their documents", async () => {
+    const reasons = {
+      object: "list",
+      data: [
+        { object: "defense_reason", code: "SupplyDefenseMaterial", satisfied: false, documents: [{ code: "GoodsOrServicesProvided", requirement: "required", available: true }, { code: "DefenseMaterial", requirement: "one_or_more" }] },
+        { object: "defense_reason", code: "WithdrawalOfTheDispute", satisfied: true, documents: [] },
+      ],
+      has_more: false,
+      next_cursor: null,
+    };
+    const { paymesh, calls } = client([{ status: 200, body: reasons }]);
+    const page = await paymesh.disputes.listDefenseReasons("dsp_1");
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/disputes/dsp_1/defense_reasons");
+    expect(page.data.map((r) => r.code)).toEqual(["SupplyDefenseMaterial", "WithdrawalOfTheDispute"]);
+    expect(page.data[0]!.documents[0]!.requirement).toBe("required");
+    expect(page.data[0]!.documents[0]!.available).toBe(true);
+    expect(page.data[1]!.satisfied).toBe(true);
+    expect(page.has_more).toBe(false);
+  });
+
+  it("disputes.retrieve exposes the defence-reason answer fields", async () => {
+    const dispute = {
+      id: "dsp_1",
+      object: "dispute",
+      status: "needs_response",
+      evidence: { file_ids: ["file_1"], evidence: {}, defense_reason: "SupplyDefenseMaterial", document_types: { file_1: "DefenseMaterial" } },
+      answer: { evidence: true, accept: true, file_types: [], one_file_per_type: false, file_required: true, max_text: 0, max_file_bytes: 2000000, defense_reasons: true, no_text: true, content_types: ["application/pdf", "image/jpeg", "image/tiff"] },
+    };
+    const { paymesh } = client([{ status: 200, body: dispute }]);
+    const d = await paymesh.disputes.retrieve("dsp_1");
+    expect(d.answer?.defense_reasons).toBe(true);
+    expect(d.answer?.no_text).toBe(true);
+    expect(d.answer?.content_types).toEqual(["application/pdf", "image/jpeg", "image/tiff"]);
+    expect(d.evidence?.defense_reason).toBe("SupplyDefenseMaterial");
+    expect(d.evidence?.document_types).toEqual({ file_1: "DefenseMaterial" });
+  });
+
+  it("admin.reconciliation.retrieveRun exposes a provider_report origin", async () => {
+    const { paymesh } = client([{ status: 200, body: { id: "rr_1", object: "reconciliation_run", origin: "provider_report" } }]);
+    const run = await paymesh.admin.reconciliation.retrieveRun("rr_1");
+    const origin: import("../src/index.js").ReconciliationRunOrigin | undefined = run.origin;
+    expect(origin).toBe("provider_report");
   });
 
   it("admin.adapters.list accepts a bare array or a list envelope", async () => {

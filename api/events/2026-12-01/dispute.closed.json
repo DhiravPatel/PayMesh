@@ -201,6 +201,17 @@
                 "$ref": "#/$defs/DisputeFileType"
               }
             },
+            "defense_reason": {
+              "type": "string",
+              "description": "The provider's defence reason chosen for this answer."
+            },
+            "document_types": {
+              "type": "object",
+              "description": "The provider's document type of each file, by file ID.",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
             "handled_externally": {
               "type": "boolean",
               "description": "The merchant answered in the provider's dashboard: PayMesh sent nothing."
@@ -271,6 +282,21 @@
           "type": "integer",
           "format": "int64",
           "description": "Most bytes of files, all files together."
+        },
+        "defense_reasons": {
+          "type": "boolean",
+          "description": "The evidence needs a `defense_reason` from `GET /v1/disputes/{id}/defense_reasons` and a document type for each file (`document_types`)."
+        },
+        "no_text": {
+          "type": "boolean",
+          "description": "The provider takes documents only; evidence text is refused."
+        },
+        "content_types": {
+          "type": "array",
+          "description": "File content types the provider takes. Empty means every type PayMesh accepts.",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

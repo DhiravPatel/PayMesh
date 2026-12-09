@@ -796,6 +796,10 @@ export interface Dispute {
     file_ids: Id[];
     file_types?: Record<Id, string>;
     evidence: Record<string, string>;
+    /** The provider's defence reason chosen for this answer. */
+    defense_reason?: string;
+    /** The provider's document type of each file, by file ID. */
+    document_types?: Record<Id, string>;
     handled_externally?: boolean;
     submission_pending_since?: Timestamp;
     accept_pending_since?: Timestamp;
@@ -817,6 +821,29 @@ export interface DisputeAnswer {
   file_required: boolean;
   max_text: number;
   max_file_bytes: number;
+  /** The evidence needs a defence reason (GET /v1/disputes/{id}/defense_reasons) and a document type for each file. */
+  defense_reasons?: boolean;
+  /** The provider takes documents only; evidence text is refused. */
+  no_text?: boolean;
+  /** File content types the provider takes; empty means every type PayMesh accepts. */
+  content_types?: string[];
+}
+
+/** `required` and `optional` take one file, `one_or_more` several. */
+export type DocumentRequirement = Open<'required' | 'one_or_more' | 'optional' | 'alternative'>;
+
+/** A provider's defence reason for a dispute (Adyen). */
+export interface DisputeDefenseReason {
+  object: 'defense_reason';
+  code: string;
+  /** The provider already has what this reason needs. */
+  satisfied: boolean;
+  documents: {
+    code: string;
+    requirement: DocumentRequirement;
+    /** The provider already holds such a document for this dispute. */
+    available?: boolean;
+  }[];
 }
 
 /** Body for POST /v1/disputes/{id}/evidence. */
@@ -824,6 +851,9 @@ export interface DisputeEvidenceRequest {
   evidence?: Record<string, string | null>;
   file_ids?: Id[];
   file_types?: Record<Id, string>;
+  /** An empty string removes the saved one. */
+  defense_reason?: string;
+  document_types?: Record<Id, string>;
   submit?: boolean;
   handled_externally?: boolean;
 }
@@ -1279,6 +1309,8 @@ export interface ReconciliationRun {
     unreadable?: number;
     currency?: string;
   };
+  /** Who started the run; `provider_report`: a report the provider announced, downloaded and imported by PayMesh. */
+  origin?: Open<'manual' | 'scheduled' | 'provider_report'>;
   created_at: Timestamp;
   completed_at?: Timestamp;
 }

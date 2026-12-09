@@ -65,6 +65,7 @@ mvn -f /path/to/paymesh/sdks/java/pom.xml install
 | Checkout session | `paymesh.checkout.sessions.create` | `client.Checkout.Sessions.Create` | `client.checkout.sessions.create` |
 | Mandate debit | `paymesh.mandates.createExecution` | `client.Mandates.CreateExecution` | `client.mandates.create_execution` |
 | Dispute evidence (send `submit: true` to submit it to the provider; otherwise it is saved as a draft) | `paymesh.disputes.submitEvidence` | `client.Disputes.SubmitEvidence` | `client.disputes.submit_evidence` |
+| Dispute defence reasons (Adyen: send one as `defense_reason`, with `document_types` for the files) | `paymesh.disputes.listDefenseReasons` | `client.Disputes.ListDefenseReasons` | `client.disputes.list_defense_reasons` |
 | Admin | `paymesh.admin.connections.list()` | `client.Admin.Connections.List` | `client.admin.connections.list()` |
 | Webhook | `paymesh.webhooks.constructEvent` | `webhook.ConstructEvent` | `paymesh.Webhook.construct_event` |
 

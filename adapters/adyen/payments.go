@@ -62,10 +62,11 @@ type paymentRequest struct {
 	// ShopperStatement: at most 22 characters on the customer's bank statement.
 	ShopperStatement string `json:"shopperStatement,omitempty"`
 
-	// Mandate debits only.
-	ShopperReference         string `json:"shopperReference,omitempty"`
-	ShopperInteraction       string `json:"shopperInteraction,omitempty"`
-	RecurringProcessingModel string `json:"recurringProcessingModel,omitempty"`
+	// Mandate debits and saved cards only.
+	ShopperReference         string    `json:"shopperReference,omitempty"`
+	ShopperInteraction       string    `json:"shopperInteraction,omitempty"`
+	RecurringProcessingModel string    `json:"recurringProcessingModel,omitempty"`
+	AuthenticationData       *authData `json:"authenticationData,omitempty"`
 }
 
 var shopperStatementRe = regexp.MustCompile(`^[A-Za-z0-9.,'_?+*/ -]{1,22}$`)
@@ -143,7 +144,7 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		// (https://docs.adyen.com/online-payments/capture, 2026-12-08).
 		additional = map[string]string{"manualCapture": "true"}
 	}
-	meta := metadata(req.ProviderReference, req.CaptureMethod, req.Metadata)
+	meta := metadata(req.ProviderReference, req.CaptureMethod, savesCard(req), req.Metadata)
 	reference := req.ProviderReference
 	if req.CaptureMethod == sdk.CaptureManual {
 		reference += refManual
@@ -161,6 +162,16 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 		if req.RequestThreeDS {
 			// 3DS re-attempt after an authentication_required soft decline (06 §6.9.5).
 			session.AuthenticationData = &authData{AttemptAuthentication: "always"}
+		}
+		if flow == "token" {
+			pr := paymentRequest{MerchantAccount: ma, Amount: amt, Reference: reference, AdditionalData: additional,
+				Metadata: meta, ShopperStatement: session.ShopperStatement}
+			return a.payWithSavedCard(ctx, conn, req, pr, idem)
+		}
+		if savesCard(req) {
+			if err := saveCard(&session, req); err != nil {
+				return sdk.PaymentObservation{}, err
+			}
 		}
 		switch flow {
 		case "sdk":
@@ -490,13 +501,17 @@ func clientEnvironment(conn sdk.Connection) string {
 	return conn.Setting("client_environment", def)
 }
 
-// metadata builds Adyen metadata: paymesh_ref, the requested capture mode, and forwarded keys.
-// Adyen limits metadata to 20 keys, keys to 20 and values to 80 characters;
-// oversize entries are skipped (JSON map encoding sorts keys, so the body is deterministic).
-func metadata(ref string, cm sdk.CaptureMethod, extra map[string]string) map[string]string {
+// metadata builds Adyen metadata: paymesh_ref, the requested capture mode, the saved-card hint
+// (see saved.go), and forwarded keys. Adyen limits metadata to 20 keys, keys to 20 and values to
+// 80 characters; oversize entries are skipped (JSON map encoding sorts keys, so the body is
+// deterministic).
+func metadata(ref string, cm sdk.CaptureMethod, save bool, extra map[string]string) map[string]string {
 	out := map[string]string{metaRef: ref}
 	if cm == sdk.CaptureManual {
 		out[metaCapture] = "manual"
+	}
+	if save {
+		out[metaSave] = "1"
 	}
 	keys := make([]string, 0, len(extra))
 	for k := range extra {
@@ -505,7 +520,7 @@ func metadata(ref string, cm sdk.CaptureMethod, extra map[string]string) map[str
 	slices.Sort(keys)
 	for _, k := range keys {
 		v := extra[k]
-		if k == "" || k == metaRef || k == metaCapture || len(k) > 20 || len(v) > 80 || len(out) >= 20 {
+		if k == "" || k == metaRef || k == metaCapture || k == metaSave || len(k) > 20 || len(v) > 80 || len(out) >= 20 {
 			continue
 		}
 		out[k] = v

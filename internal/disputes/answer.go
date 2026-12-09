@@ -27,6 +27,10 @@ import (
 // answerTimeout bounds one evidence submission: every file is a request of its own.
 const answerTimeout = 90 * time.Second
 
+// answerRetry: at a provider that cannot be asked for a dispute's status, an unconfirmed answer
+// may be sent again after this long (its adapter recognises an answer that did arrive).
+const answerRetry = 5 * time.Minute
+
 // Answer says how a dispute can be answered through PayMesh. Without Evidence or Accept the
 // merchant does it in the provider's dashboard.
 type Answer struct {
@@ -37,6 +41,13 @@ type Answer struct {
 	FileRequired   bool     `json:"file_required"`
 	MaxText        int      `json:"max_text"`
 	MaxFileBytes   int64    `json:"max_file_bytes"` // all files together
+	// DefenseReasons: the evidence needs one of GET /v1/disputes/{id}/defense_reasons and a document
+	// type for each file (document_types).
+	DefenseReasons bool `json:"defense_reasons"`
+	// NoText: the provider takes documents only.
+	NoText bool `json:"no_text"`
+	// ContentTypes are the file types the provider takes (empty: all PayMesh accepts).
+	ContentTypes []string `json:"content_types"`
 }
 
 // answer reads what the connection's provider offers. rules is never nil.
@@ -47,6 +58,8 @@ func (s *Service) answer(ctx context.Context, conn *registry.Conn) (a Answer, ru
 			_, accepts := sdk.Optional[sdk.DisputeAccepter](conn.Adapter.Provider)
 			a.Evidence = submits && caps.Disputes.API && caps.Disputes.Evidence
 			a.Accept = accepts && caps.Disputes.Accept
+			_, reasons := sdk.Optional[sdk.DefenseReasoner](conn.Adapter.Provider)
+			a.DefenseReasons = reasons && caps.Disputes.Reasons
 			if caps.Disputes.Rules != nil {
 				rules = *caps.Disputes.Rules
 			}
@@ -63,6 +76,10 @@ func (s *Service) answer(ctx context.Context, conn *registry.Conn) (a Answer, ru
 	}
 	a.FileTypes, a.OneFilePerType, a.FileRequired = rules.FileTypes, rules.OneFilePerType, rules.FileRequired
 	a.MaxText, a.MaxFileBytes = rules.MaxText, rules.MaxBytes
+	a.NoText, a.ContentTypes = rules.NoText, slices.Clone(rules.ContentTypes)
+	if a.ContentTypes == nil {
+		a.ContentTypes = []string{}
+	}
 	return a, rules
 }
 
@@ -88,6 +105,11 @@ type evidenceRequest struct {
 	Evidence  map[string]*string `json:"evidence"`
 	// Explanation is shorthand for the evidence text field "explanation".
 	Explanation *string `json:"explanation"`
+	// DefenseReason and DocumentTypes are for providers that need them (Answer.DefenseReasons):
+	// the reason's code, and the provider's document type of each file by file id. DocumentTypes,
+	// when given, replaces the saved one; an empty defense_reason removes the saved one.
+	DefenseReason *string           `json:"defense_reason"`
+	DocumentTypes map[string]string `json:"document_types"`
 	// Submit sends the evidence to the provider, which cannot be undone; the default saves a draft.
 	Submit bool `json:"submit"`
 	// HandledExternally records that the merchant answered in the provider's dashboard. Nothing
@@ -109,6 +131,14 @@ func checkEvidence(req evidenceRequest) error {
 		if sdk.ContainsPAN(*v) {
 			// REQ-PCI-001: never accept card numbers, whatever the field.
 			return apierr.Invalid("evidence."+k, "evidence must not contain card numbers")
+		}
+	}
+	if req.DefenseReason != nil && *req.DefenseReason != "" && !providerCodeRe.MatchString(*req.DefenseReason) {
+		return apierr.Invalid("defense_reason", "defense_reason is a code from the dispute's defense_reasons")
+	}
+	for id, t := range req.DocumentTypes {
+		if !providerCodeRe.MatchString(t) {
+			return apierr.Invalid("document_types", "the document type of file %s is not a provider's document type code", id)
 		}
 	}
 	for _, t := range req.FileTypes {
@@ -133,48 +163,68 @@ func checkEvidence(req evidenceRequest) error {
 
 // checkFiles verifies that every file belongs to the caller's tenant and environment, was
 // uploaded for dispute evidence, and has not expired. It returns their total size.
-func checkFiles(ctx context.Context, tx db.Tx, sc db.Scope, fileIDs []string) (int64, error) {
+func checkFiles(ctx context.Context, tx db.Tx, sc db.Scope, fileIDs []string) (int64, map[string]string, error) {
 	if len(fileIDs) == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT id, size_bytes FROM files WHERE id = ANY($1) AND tenant_id=$2 AND environment=$3 AND purpose='dispute_evidence'
+	rows, err := tx.Query(ctx, `SELECT id, size_bytes, coalesce(content_type, '') FROM files WHERE id = ANY($1) AND tenant_id=$2 AND environment=$3 AND purpose='dispute_evidence'
 		AND (expires_at IS NULL OR expires_at > now())`, fileIDs, sc.TenantID, sc.Environment)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	var total int64
-	found := map[string]bool{}
+	found := map[string]string{}
 	for rows.Next() {
-		var id string
+		var id, ct string
 		var size int64
-		if err := rows.Scan(&id, &size); err != nil {
+		if err := rows.Scan(&id, &size, &ct); err != nil {
 			rows.Close()
-			return 0, err
+			return 0, nil, err
 		}
 		total += size
-		found[id] = true
+		found[id] = ct
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	for _, id := range fileIDs {
-		if !found[id] {
+		if _, ok := found[id]; !ok {
 			e := apierr.Missing("file", id)
 			e.Param = "file_ids"
 			e.Message += " (dispute evidence files are uploaded with purpose dispute_evidence)"
-			return 0, e
+			return 0, nil, e
 		}
 	}
-	return total, nil
+	return total, found, nil
 }
 
 // checkRules refuses evidence the provider has no place for, before anything is sent.
-func checkRules(ev *Evidence, size int64, rules sdk.EvidenceRules) error {
-	if len(ev.Fields) == 0 && len(ev.FileIDs) == 0 {
+func checkRules(ev *Evidence, size int64, types map[string]string, rules sdk.EvidenceRules, reasons bool) error {
+	if len(ev.Fields) == 0 && len(ev.FileIDs) == 0 && (!reasons || ev.DefenseReason == "") {
 		return apierr.Invalid("evidence", "evidence is empty: add text fields or file_ids before submitting")
 	}
-	if rules.FileRequired && len(ev.FileIDs) == 0 {
+	if rules.NoText && strings.TrimSpace(sdk.EvidenceText(ev.Fields)) != "" {
+		return apierr.Invalid("evidence", "this provider takes documents only: put the text in a PDF and remove the text fields")
+	}
+	if reasons {
+		if ev.DefenseReason == "" {
+			return apierr.Invalid("defense_reason", "this provider needs a defense_reason: choose one of GET /v1/disputes/{id}/defense_reasons")
+		}
+		for _, id := range ev.FileIDs {
+			if ev.DocumentTypes[id] == "" {
+				return apierr.Invalid("document_types", "choose the provider's document type of file %s from the defence reason's documents", id)
+			}
+		}
+	}
+	if len(rules.ContentTypes) > 0 {
+		for _, id := range ev.FileIDs {
+			if ct := types[id]; !slices.Contains(rules.ContentTypes, ct) {
+				return apierr.Invalid("file_ids", "this provider takes %s files only: file %s is %s", strings.Join(rules.ContentTypes, ", "), id, ct)
+			}
+		}
+	}
+	if rules.FileRequired && len(ev.FileIDs) == 0 && !reasons {
 		return apierr.Invalid("file_ids", "this provider needs at least one document")
 	}
 	if n := utf8.RuneCountInString(sdk.EvidenceText(ev.Fields)); n > rules.MaxText {
@@ -204,6 +254,7 @@ func draft(saved *Evidence, req evidenceRequest) (Evidence, error) {
 		ev = *saved
 	}
 	ev.Fields, ev.FileTypes, ev.FileIDs = maps.Clone(ev.Fields), maps.Clone(ev.FileTypes), slices.Clone(ev.FileIDs)
+	ev.DocumentTypes = maps.Clone(ev.DocumentTypes)
 	if ev.Fields == nil {
 		ev.Fields = map[string]string{}
 	}
@@ -223,6 +274,18 @@ func draft(saved *Evidence, req evidenceRequest) (Evidence, error) {
 	if req.FileIDs != nil {
 		ev.FileIDs = slices.Clone(*req.FileIDs)
 		maps.DeleteFunc(ev.FileTypes, func(id, _ string) bool { return !slices.Contains(ev.FileIDs, id) })
+		maps.DeleteFunc(ev.DocumentTypes, func(id, _ string) bool { return !slices.Contains(ev.FileIDs, id) })
+	}
+	if req.DocumentTypes != nil {
+		for id := range req.DocumentTypes {
+			if !slices.Contains(ev.FileIDs, id) {
+				return ev, apierr.Invalid("document_types", "file %s is not one of the file_ids", id)
+			}
+		}
+		ev.DocumentTypes = maps.Clone(req.DocumentTypes)
+	}
+	if req.DefenseReason != nil {
+		ev.DefenseReason = *req.DefenseReason
 	}
 	if req.FileTypes != nil {
 		for id := range req.FileTypes {
@@ -286,7 +349,7 @@ func (s *Service) evidence(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		size, err := checkFiles(ctx, tx, sc, ev.FileIDs)
+		size, types, err := checkFiles(ctx, tx, sc, ev.FileIDs)
 		if err != nil {
 			return err
 		}
@@ -318,7 +381,7 @@ func (s *Service) evidence(w http.ResponseWriter, r *http.Request) error {
 		if !can.Evidence {
 			return notThroughAPI(conn, "send the evidence")
 		}
-		if err := checkRules(&ev, size, rules); err != nil {
+		if err := checkRules(&ev, size, types, rules, can.DefenseReasons); err != nil {
 			return err
 		}
 		if len(ev.FileIDs) > 0 && s.files == nil {
@@ -393,13 +456,13 @@ func (s *Service) submit(r *http.Request, conn *registry.Conn, id string) error 
 	if err != nil {
 		return s.release(r, conn, id, err)
 	}
-	req := sdk.EvidenceRequest{Ref: s.ref(ctx, sc, d), Text: d.Evidence.Fields}
+	req := sdk.EvidenceRequest{Ref: s.ref(ctx, sc, d), Text: d.Evidence.Fields, Reason: d.Evidence.DefenseReason}
 	for _, fid := range d.Evidence.FileIDs {
 		f, err := s.files.ReadFile(ctx, sc, fid)
 		if err != nil {
 			return s.release(r, conn, id, apierr.Internal(fmt.Errorf("read evidence file %s: %w", fid, err)))
 		}
-		f.Type = d.Evidence.fileType(fid)
+		f.Type, f.ProviderType = d.Evidence.fileType(fid), d.Evidence.DocumentTypes[fid]
 		req.Files = append(req.Files, f)
 	}
 	dp, ok := sdk.Optional[sdk.DisputeProvider](conn.Adapter.Provider)
@@ -454,19 +517,27 @@ func (s *Service) finish(r *http.Request, conn *registry.Conn, id string,
 func (s *Service) failed(r *http.Request, conn *registry.Conn, id, what string, err error) error {
 	ctx, sc := context.WithoutCancel(r.Context()), conn.Scope()
 	ae := sdk.AsAdapterError(err)
+	syncAfter := 2 * time.Minute
+	if s.statusByWebhook(ctx, conn) {
+		syncAfter = answerRetry
+	}
 	if ae.ReachedProvider != sdk.ReachNo && !ae.NotProcessed {
 		if qerr := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 			return jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobSync, TenantID: sc.TenantID, Environment: sc.Environment,
-				Payload: map[string]string{"dispute_id": id}, RunAt: s.now().Add(2 * time.Minute), UniqueKey: JobSync + ":" + id})
+				Payload: map[string]string{"dispute_id": id}, RunAt: s.now().Add(syncAfter), UniqueKey: JobSync + ":" + id})
 		}); qerr != nil {
 			s.log.Error("dispute: schedule sync after an unconfirmed answer", "dispute_id", id, "error", qerr)
+		}
+		if s.statusByWebhook(ctx, conn) {
+			return apierr.New("provider_timeout", "the provider did not confirm the %s; if the dispute still needs a response in %s, send it again",
+				what, answerRetry).Wrap(err)
 		}
 		return apierr.New("provider_timeout", "the provider did not confirm the %s; PayMesh will ask it for the dispute's status", what).Wrap(err)
 	}
 	var out *apierr.Error
 	switch ae.Class {
 	case sdk.ErrBadRequest, sdk.ErrNotFound:
-		out = apierr.New("invalid_request", "the provider refused the %s", what)
+		out = apierr.New("invalid_request", "the provider refused the %s%s", what, detail(conn, ae))
 	case sdk.ErrAuthentication:
 		out = apierr.New("credentials_invalid", "the provider refused the connection's credentials, or they may not manage disputes")
 	case sdk.ErrUnsupported:
@@ -630,4 +701,83 @@ func (s *Service) acceptAtProvider(r *http.Request, conn *registry.Conn, id stri
 		_, err := audit.Write(ctx, tx, auditEvent(r, "dispute.accepted", id, map[string]any{"from": cur.Status}))
 		return map[string]any{}, err
 	})
+}
+
+// reasonObject is one defence reason in GET /v1/disputes/{id}/defense_reasons.
+type reasonObject struct {
+	Object    string                `json:"object"`
+	Code      string                `json:"code"`
+	Satisfied bool                  `json:"satisfied"`
+	Documents []sdk.DefenseDocument `json:"documents"`
+}
+
+// defenseReasons lists the provider's defence reasons for an open dispute (contract 2.10).
+func (s *Service) defenseReasons(w http.ResponseWriter, r *http.Request) error {
+	if err := httpx.Require(r, auth.ScopeDisputesRead); err != nil {
+		return err
+	}
+	id, err := httpx.IDParam(r, "id", ids.Dispute)
+	if err != nil {
+		return err
+	}
+	ctx, sc := r.Context(), httpx.Scope(r)
+	d, err := s.load(ctx, sc, id)
+	if err != nil {
+		return err
+	}
+	if !open(d.Status) {
+		return apierr.Transition("dispute %s no longer needs a response (status %s)", id, d.Status)
+	}
+	conn, err := s.reg.Get(ctx, sc, d.ConnectionID)
+	if err != nil {
+		return err
+	}
+	if a, _ := s.answer(ctx, conn); !a.DefenseReasons {
+		return apierr.New("capability_not_supported", "the %s adapter has no defence reasons: answer with evidence text and files", conn.AdapterCode)
+	}
+	dr, _ := sdk.Optional[sdk.DefenseReasoner](conn.Adapter.Provider)
+	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	start := time.Now()
+	reasons, err := dr.DefenseReasons(pctx, s.reg.SDKConn(conn), s.ref(ctx, sc, d))
+	registry.ObserveCall(conn.AdapterCode, "defense_reasons", start, err)
+	if err != nil {
+		ae := sdk.AsAdapterError(err)
+		var out *apierr.Error
+		switch ae.Class {
+		case sdk.ErrBadRequest, sdk.ErrNotFound:
+			out = apierr.New("invalid_request", "the provider refused to list the dispute's defence reasons%s", detail(conn, ae))
+		case sdk.ErrAuthentication:
+			out = apierr.New("credentials_invalid", "the provider refused the connection's credentials, or they may not manage disputes")
+		default:
+			out = apierr.New("provider_unavailable", "the provider did not list the defence reasons; try again")
+		}
+		out.Provider = &apierr.ProviderInfo{Code: ae.Class.String(), ConnectionID: conn.ID, ProviderCode: conn.AdapterCode, RawCode: ae.ProviderCode}
+		return out.Wrap(err)
+	}
+	data := make([]reasonObject, 0, len(reasons))
+	for _, rs := range reasons {
+		docs := rs.Documents
+		if docs == nil {
+			docs = []sdk.DefenseDocument{}
+		}
+		data = append(data, reasonObject{Object: "defense_reason", Code: rs.Code, Satisfied: rs.Satisfied, Documents: docs})
+	}
+	httpx.OK(w, map[string]any{"object": "list", "data": data, "has_more": false, "next_cursor": nil})
+	return nil
+}
+
+// detail is the adapter's reason for a refusal, for the merchant. Only a message the adapter
+// worded itself is shown: one that starts with "<adapter code>: ", as the adapters' own refusals
+// do. Others (an HTTP error carrying a provider's description, which may echo request values, or
+// a plugin's message) are left out.
+func detail(conn *registry.Conn, ae *sdk.AdapterError) string {
+	if ae == nil || ae.Err == nil {
+		return ""
+	}
+	msg, own := strings.CutPrefix(ae.Err.Error(), conn.AdapterCode+": ")
+	if !own || msg == "" || utf8.RuneCountInString(msg) > 300 {
+		return ""
+	}
+	return ": " + msg
 }

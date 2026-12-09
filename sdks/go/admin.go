@@ -839,11 +839,25 @@ type ReconciliationRun struct {
 	PeriodStart time.Time `json:"period_start"`
 	PeriodEnd   time.Time `json:"period_end"`
 	// Status: queued, running, completed, failed.
-	Status      string                    `json:"status"`
-	Summary     *ReconciliationRunSummary `json:"summary,omitempty"`
-	CreatedAt   time.Time                 `json:"created_at"`
-	CompletedAt *time.Time                `json:"completed_at,omitempty"`
+	Status  string                    `json:"status"`
+	Summary *ReconciliationRunSummary `json:"summary,omitempty"`
+	// Origin says who started the run: ReconciliationOriginManual,
+	// ReconciliationOriginScheduled or ReconciliationOriginProviderReport.
+	Origin      string     `json:"origin,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
+
+// Reconciliation run origins.
+const (
+	// ReconciliationOriginManual: started on request.
+	ReconciliationOriginManual = "manual"
+	// ReconciliationOriginScheduled: started by the daily schedule.
+	ReconciliationOriginScheduled = "scheduled"
+	// ReconciliationOriginProviderReport: a report the provider announced, downloaded and
+	// imported by PayMesh.
+	ReconciliationOriginProviderReport = "provider_report"
+)
 
 // ReconciliationRunSummary aggregates a completed run.
 type ReconciliationRunSummary struct {

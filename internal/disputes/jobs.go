@@ -8,6 +8,7 @@ import (
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
+	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/outbox"
@@ -78,6 +79,9 @@ func (s *Service) Sync(ctx context.Context, sc db.Scope, id string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if s.statusByWebhook(ctx, conn) {
+		return s.expireClaim(ctx, sc, id)
 	}
 	if conn.Adapter == nil || !s.disputeAPI(ctx, conn) {
 		return nil // nothing to poll; webhooks remain the source
@@ -281,5 +285,49 @@ func (s *Service) List(ctx context.Context, sc db.Scope, connID string) error {
 		q.Cursor = page.NextCursor
 	}
 	s.log.Warn("too many disputes to list: the oldest were left out", "connection_id", connID)
+	return nil
+}
+
+// expireClaim ends an unconfirmed answer at a provider that cannot be asked for a dispute's
+// status, once answerRetry has passed: the merchant may then send it again, and the adapter
+// recognises one that did arrive. Webhooks that moved the dispute on have cleared it already.
+func (s *Service) expireClaim(ctx context.Context, sc db.Scope, id string) error {
+	var wait time.Duration
+	err := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
+		d, err := get(ctx, tx, sc, id, true)
+		if err != nil || d.Evidence == nil || d.idle() == nil {
+			return err
+		}
+		since := s.now().Add(-answerRetry)
+		if d.claimedAfter(since) {
+			for _, p := range []*stamp.Time{d.Evidence.SubmissionPending, d.Evidence.AcceptPending} {
+				if p != nil && p.After(since) {
+					wait = max(wait, p.Sub(since))
+				}
+			}
+			return nil
+		}
+		action := "dispute.evidence_unconfirmed"
+		if d.Evidence.AcceptPending != nil {
+			action = "dispute.accept_unconfirmed"
+		}
+		d.unclaim()
+		if _, err := tx.Exec(ctx, `UPDATE disputes SET evidence=$2, evidence_submitted_at=$3 WHERE id=$1 AND tenant_id=$4 AND environment=$5`,
+			id, mustJSON(d.Evidence), d.EvidenceSubmittedAt, sc.TenantID, sc.Environment); err != nil {
+			return err
+		}
+		_, err = audit.Write(ctx, tx, audit.Event{TenantID: sc.TenantID, Environment: sc.Environment, ActorType: audit.ActorSystem,
+			Action: action, ObjectType: "dispute", ObjectID: id})
+		return err
+	})
+	if err != nil {
+		if ae, ok := apierr.As(err); ok && ae.Code == "resource_missing" {
+			return nil
+		}
+		return err
+	}
+	if wait > 0 {
+		return &jobs.RetryAfter{After: wait + time.Second, Reason: "an unconfirmed answer may still arrive"}
+	}
 	return nil
 }

@@ -25,6 +25,7 @@ from ._models import (
     ConnectionHealth,
     Customer,
     Dispute,
+    DisputeDefenseReason,
     Event,
     Invoice,
     Mandate,
@@ -408,6 +409,12 @@ class Disputes(SyncResource):
     def submit_evidence(self, id: str, **params: Unpack[DisputeEvidenceParams]) -> Dispute:
         """``POST /v1/disputes/{id}/evidence``: saves a draft; ``submit=True`` sends it to the provider for good."""
         return self._request("POST", "/v1/disputes/%s/evidence" % _p(id), params, Dispute)
+
+    def list_defense_reasons(self, id: str, **params: Unpack[RequestOptions]) -> Page[DisputeDefenseReason]:
+        """``GET /v1/disputes/{id}/defense_reasons``: the provider's defence reasons, where the
+        dispute's ``answer.defense_reasons`` is true (Adyen). Other providers answer
+        ``capability_not_supported``."""
+        return self._list("/v1/disputes/%s/defense_reasons" % _p(id), params, DisputeDefenseReason)
 
     def accept(self, id: str, **params: Unpack[DisputeAcceptParams]) -> Dispute:
         """Concedes the dispute at the provider. ``handled_externally=True`` only records that it was accepted there."""

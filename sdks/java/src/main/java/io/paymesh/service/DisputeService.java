@@ -3,6 +3,7 @@ package io.paymesh.service;
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.model.Dispute;
+import io.paymesh.model.DisputeDefenseReason;
 import io.paymesh.net.ApiRequestor;
 import java.util.Map;
 
@@ -30,6 +31,9 @@ public final class DisputeService extends BaseService {
 
   /**
    * Saves evidence, e.g. {@code {"explanation": "...", "file_ids": ["file_..."], "file_types": {"file_...": "receipt"}}}.
+   * Where {@link io.paymesh.model.DisputeAnswer#isDefenseReasons()} is true (Adyen), also send
+   * {@code "defense_reason"} (a code from {@link #listDefenseReasons(String)}; {@code ""} removes the
+   * saved one) and {@code "document_types": {"file_...": "<document type>"}}.
    * With {@code "submit": true} it is sent to the provider, which is final.
    */
   public Dispute submitEvidence(String id, Map<String, Object> evidence) {
@@ -38,6 +42,18 @@ public final class DisputeService extends BaseService {
 
   public Dispute submitEvidence(String id, Map<String, Object> evidence, RequestOptions opts) {
     return request("POST", path("/v1/disputes/%s/evidence", id), evidence, opts, Dispute.class);
+  }
+
+  /**
+   * Lists the provider's defence reasons, where {@link io.paymesh.model.DisputeAnswer#isDefenseReasons()}
+   * is true (Adyen). Other providers answer {@code capability_not_supported}.
+   */
+  public PagedList<DisputeDefenseReason> listDefenseReasons(String id) {
+    return listDefenseReasons(id, RequestOptions.NONE);
+  }
+
+  public PagedList<DisputeDefenseReason> listDefenseReasons(String id, RequestOptions opts) {
+    return list(path("/v1/disputes/%s/defense_reasons", id), null, opts, DisputeDefenseReason.class);
   }
 
   /** Concedes the dispute at the provider. This cannot be undone. */

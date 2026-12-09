@@ -580,6 +580,10 @@ type DisputeEvidence struct {
 	FileIDs   []string          `json:"file_ids"`
 	FileTypes map[string]string `json:"file_types,omitempty"`
 	Evidence  map[string]string `json:"evidence"`
+	// DefenseReason is the provider's defence reason chosen for this answer.
+	DefenseReason string `json:"defense_reason,omitempty"`
+	// DocumentTypes is the provider's document type of each file, by file ID.
+	DocumentTypes map[string]string `json:"document_types,omitempty"`
 	// HandledExternally: the merchant answered in the provider's dashboard.
 	HandledExternally bool `json:"handled_externally,omitempty"`
 	// The provider has not confirmed the submission or acceptance yet.
@@ -596,6 +600,51 @@ type DisputeAnswer struct {
 	FileRequired   bool     `json:"file_required"`
 	MaxText        int      `json:"max_text"`
 	MaxFileBytes   int64    `json:"max_file_bytes"`
+	// DefenseReasons: the evidence needs a DefenseReason from
+	// DisputesService.ListDefenseReasons and a document type for each file (DocumentTypes).
+	DefenseReasons bool `json:"defense_reasons,omitempty"`
+	// NoText: the provider takes documents only; evidence text is refused.
+	NoText bool `json:"no_text,omitempty"`
+	// ContentTypes lists the file content types the provider takes. Empty means every
+	// type PayMesh accepts.
+	ContentTypes []string `json:"content_types,omitempty"`
+}
+
+// DocumentRequirement says whether a defence reason needs a document type.
+type DocumentRequirement string
+
+// Document requirements.
+const (
+	// DocumentRequired: one file of this type must be given.
+	DocumentRequired DocumentRequirement = "required"
+	// DocumentOneOrMore: one or more files of this type must be given.
+	DocumentOneOrMore DocumentRequirement = "one_or_more"
+	// DocumentOptional: at most one file of this type may be given.
+	DocumentOptional DocumentRequirement = "optional"
+	// DocumentAlternative: one of the alternative types may be given.
+	DocumentAlternative DocumentRequirement = "alternative"
+)
+
+// DisputeDefenseReason is one of a dispute's defence reasons (Adyen). The evidence names
+// one as DisputeEvidenceParams.DefenseReason, and gives each file one of its document
+// types. A Required or OneOrMore document must be sent unless Available is true or the
+// reason is Satisfied.
+type DisputeDefenseReason struct {
+	Object string `json:"object"`
+	// Code is the provider's code, sent as DisputeEvidenceParams.DefenseReason.
+	Code string `json:"code"`
+	// Satisfied: the provider already has what this reason needs.
+	Satisfied bool                           `json:"satisfied"`
+	Documents []DisputeDefenseReasonDocument `json:"documents"`
+}
+
+// DisputeDefenseReasonDocument is a document type a defence reason takes.
+type DisputeDefenseReasonDocument struct {
+	// Code is the provider's document type, used in DisputeEvidenceParams.DocumentTypes.
+	Code        string              `json:"code"`
+	Requirement DocumentRequirement `json:"requirement"`
+	// Available: the provider already holds such a document for this dispute.
+	Available bool `json:"available,omitempty"`
 }
 
 // ---- event ----

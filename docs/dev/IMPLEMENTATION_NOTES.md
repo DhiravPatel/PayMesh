@@ -1822,3 +1822,32 @@ Migration 0037, `internal/subscriptions/coupons.go`.
   every call carries a deadline.
 - Not built: Sigstore signing, gRPC, launching on Windows. Merchants see a plugin's state, never its errors
   (they name the operator's files and hosts).
+
+### 10.38 Adyen disputes, report download and saved cards
+
+Migration 0038 (run origin `provider_report`). Adapter contract 2.10: `DefenseReasoner`, `EvidenceRequest.Reason`,
+`EvidenceFile.ProviderType`, `EvidenceRules.NoText`/`.ContentTypes`, `Disputes.StatusByWebhook`, `ReportFetcher` and
+`ObsReport`. Facts and sources: `adapters/adyen/README.md`.
+
+- **Defence reasons come from the provider each time** (`GET /v1/disputes/{id}/defense_reasons`): they depend on the
+  dispute and Adyen may change them. The evidence keeps the chosen code and a provider document type per file; the
+  adapter checks both against a fresh list, and the file sizes and types, before it uploads anything.
+- **Adyen has no dispute status call.** `StatusByWebhook` stops the daily refresh. An answer whose result was lost
+  cannot be confirmed by asking, so after five minutes the claim is released and the merchant may send again; Adyen
+  answers a second defence with "Dispute already defended.", which the adapter takes as success. Documents are only
+  handed in by `defendDispute`, so a failed upload is "not submitted".
+- **`disputeStatus` is unsigned**, so it may only say a response is no longer due (`Pending`) or that a
+  `CHARGEBACK` is over (`Lost`/`Accepted`). The signed event code decides everything else.
+- **Report download follows the signed name, not the URL.** `REPORT_AVAILABLE` signs `pspReference` (the file name)
+  but not `reason` (the URL), so the adapter builds the address from the name and the connection's merchant
+  account, and only batch settlement details reports are taken. The webhook enqueues a report job (`recon.JobReport`),
+  which stores the file like an upload (same deduplication by checksum) and starts a run covering the rows'
+  dates. A file stored before but without a run gets one, so a crash in between loses nothing.
+- **The report key is a separate credential** (`report_api_key`, a Report user), because Adyen documents report
+  download only for that user type. Capabilities always declare `Settlement.Reports` (the registry checks
+  interfaces once per adapter); without the key the adapter ignores the webhook.
+- **Saved cards**: one `shopperReference` per saved card (the attempt's reference), so a lookup returns exactly
+  that card and removing it touches no other. The token is read with `GET /storedPaymentMethods` because webhooks
+  do not sign it; the unsigned metadata hint or shopper details only decide whether to look. A webhook whose card
+  is not visible yet is retried only within five minutes of its event time, so the payment's state is never held
+  back long. `off_session` is refused in INR; charging with the customer present needs `one_click_without_cvc`.

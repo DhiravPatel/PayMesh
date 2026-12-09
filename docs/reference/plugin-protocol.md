@@ -120,6 +120,8 @@ A decline is not an error: it is a `result` with `"state": "failed"` and a `fail
 | `GetDispute`, `AcceptDispute` | [`DisputeRef`](plugin-wire-types.md#disputeref) | [`DisputeObservation`](plugin-wire-types.md#disputeobservation) | `DisputeProvider`, `DisputeAccepter` |
 | `SubmitEvidence` | [`EvidenceRequest`](plugin-wire-types.md#evidencerequest) | `DisputeObservation` | `DisputeProvider` |
 | `ListDisputes` | [`DisputeQuery`](plugin-wire-types.md#disputequery) | [`DisputePage`](plugin-wire-types.md#disputepage) | `DisputeLister` |
+| `DefenseReasons` | `DisputeRef` | [`DefenseReasonsResponse`](plugin-wire-types.md#defensereasonsresponse) | `DefenseReasoner` |
+| `FetchReport` | [`FetchReportRequest`](plugin-wire-types.md#fetchreportrequest) | [`FetchReportResponse`](plugin-wire-types.md#fetchreportresponse) | `ReportFetcher` |
 | `RemoveMethod` | [`SavedMethodRef`](plugin-wire-types.md#savedmethodref) | `{}` | `MethodRemover` |
 | `Probe` | none | `{}` | `HealthProber` |
 
@@ -136,7 +138,7 @@ A decline is not an error: it is a `result` with `"state": "failed"` and a `fail
   carries; its `egress_hosts` which hosts the egress proxy lets you reach.
 - `implements` names the optional interfaces you implement: `Capturer`, `Voider`, `Canceller`, `MandateProvider`,
   `SettlementReporter`, `TransactionLister`, `DisputeProvider`, `DisputeAccepter`, `DisputeLister`, `MethodRemover`,
-  `HealthProber`. They must match the capabilities you declare (`manual_capture` needs `Capturer`, and so on), as
+  `HealthProber`, `DefenseReasoner`, `ReportFetcher`. They must match the capabilities you declare (`manual_capture` needs `Capturer`, and so on), as
   for a built-in adapter. Answer every method you do not implement with `class: unsupported`, `reached_provider: no`, `not_processed: true`.
 
 ## Lifecycle of a launched plugin

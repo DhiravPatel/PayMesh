@@ -26,6 +26,9 @@ import (
 // knowing them (see CanRequestThreeDS).
 //
 // Changelog:
+//   - 2.10: DefenseReasoner (Disputes.Reasons), EvidenceRequest.Reason, EvidenceFile.ProviderType,
+//     EvidenceRules.NoText and .ContentTypes, Disputes.StatusByWebhook (GetDispute is never called);
+//     ReportFetcher (Settlement.Reports) and the ObsReport observation.
 //   - 2.8: TxnRecord.BalanceCurrency.
 //   - 2.9: Unreadable of TxnPage, SettlementPage and SettlementItemPage.
 //   - 2.7: MandateCaps.MaxAmount.
@@ -47,7 +50,7 @@ import (
 //   - 2.1: CreatePaymentRequest.RequestThreeDS; PaymentCaps.ThreeDS now means "honours
 //     RequestThreeDS" (an adapter that cannot map it must not declare ThreeDS).
 //   - 2.0: initial contract of this major.
-const ContractVersion = "2.9"
+const ContractVersion = "2.10"
 
 // CanRequestThreeDS reports whether the core may set CreatePaymentRequest.RequestThreeDS on a
 // connection of this adapter: the adapter declares Payment.ThreeDS and was built against
@@ -153,6 +156,16 @@ type TransactionLister interface {
 type DisputeProvider interface {
 	GetDispute(ctx context.Context, conn Connection, ref DisputeRef) (DisputeObservation, error)
 	SubmitEvidence(ctx context.Context, conn Connection, req EvidenceRequest) (DisputeObservation, error)
+}
+
+// ReportFetcher downloads a report file the provider announced in a webhook (an ObsReport
+// observation). The core imports it like an uploaded report. Implemented iff
+// Capabilities.Settlement.Reports is declared. Contract 2.10.
+type ReportFetcher interface {
+	// FetchReport returns the file's bytes. name is ReportNotice.Name as the adapter's own
+	// ParseWebhook returned it; the adapter builds the address itself and never follows a URL
+	// from an unsigned field. A file larger than limit bytes is an error (ErrBadRequest).
+	FetchReport(ctx context.Context, conn Connection, name string, limit int64) ([]byte, error)
 }
 
 // MethodRemover removes a saved method at the provider after the merchant detached it or the

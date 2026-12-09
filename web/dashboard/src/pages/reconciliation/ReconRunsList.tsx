@@ -14,7 +14,7 @@ import { Callout, Money, PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
-import { formatDateTime, formatCount, formatPeriod } from '../../lib/format';
+import { formatDateTime, formatCount, formatPeriod, humanize } from '../../lib/format';
 import { useCan } from '../../lib/permissions';
 import { useConnections, useDays } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
@@ -25,6 +25,11 @@ const DISCREPANCY = (r: ReconciliationRun) =>
 
 /** A run covers whole UTC days; the last one is included. */
 export const runPeriod = (r: ReconciliationRun) => formatPeriod(r.period_start, new Date(Date.parse(r.period_end) + 86_400_000).toISOString(), 'UTC');
+
+const ORIGINS: Record<string, string> = { manual: 'Manual', scheduled: 'Daily schedule', provider_report: 'Provider report' };
+
+/** Who started a run; `provider_report`: a report the provider announced, which PayMesh downloaded and imported. */
+export const runOrigin = (origin?: string) => (origin ? (ORIGINS[origin] ?? humanize(origin)) : '—');
 
 function RunsTab() {
   const conns = useConnections();
@@ -90,6 +95,7 @@ function RunsTab() {
             { header: 'Connection', cell: (r) => conns.name(r.connection_id) },
             { header: 'Period', cell: (r) => runPeriod(r) },
             { header: 'Source', cell: (r) => (r.source === 'file' ? 'File upload' : 'Provider API') },
+            { header: 'Origin', cell: (r) => runOrigin(r.origin), priority: 'low' },
             { header: 'Status', cell: (r) => <StatusBadge status={r.status} /> },
             { header: 'Discrepancies', align: 'right', cell: (r) => (r.summary ? formatCount(DISCREPANCY(r)) : '—') },
             { header: 'Created', cell: (r) => formatDateTime(r.created_at), priority: 'low' },

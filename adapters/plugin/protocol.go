@@ -76,7 +76,25 @@ const (
 	MethodListDisputes        = "ListDisputes"
 	MethodRemoveMethod        = "RemoveMethod"
 	MethodProbe               = "Probe"
+	MethodDefenseReasons      = "DefenseReasons"
+	MethodFetchReport         = "FetchReport"
 )
+
+// DefenseReasonsResponse is the answer of DefenseReasons.
+type DefenseReasonsResponse struct {
+	Reasons []sdk.DefenseReason
+}
+
+// FetchReportRequest asks for a report file that a webhook announced (sdk.ReportNotice.Name).
+type FetchReportRequest struct {
+	Name string
+	Max  int64 // the largest file the core takes, in bytes
+}
+
+// FetchReportResponse carries the file.
+type FetchReportResponse struct {
+	Data []byte
+}
 
 // GetInfoResponse is the handshake answer.
 type GetInfoResponse struct {

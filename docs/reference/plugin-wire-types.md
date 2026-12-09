@@ -134,6 +134,14 @@ types of the same names in [`adapters/sdk`](../../adapters/sdk) document what ea
 | `request` | [ExecuteMandateRequest](#executemandaterequest) |
 | `deadline` | string (RFC 3339 time) |
 
+## CallFetchReportRequest
+
+| Field | Type |
+|---|---|
+| `connection` | [ConnectionContext](#connectioncontext) |
+| `request` | [FetchReportRequest](#fetchreportrequest) |
+| `deadline` | string (RFC 3339 time) |
+
 ## CallMandateRef
 
 | Field | Type |
@@ -341,6 +349,28 @@ types of the same names in [`adapters/sdk`](../../adapters/sdk) document what ea
 | `phone` | string |
 | `reference` | string |
 
+## DefenseDocument
+
+| Field | Type |
+|---|---|
+| `code` | string |
+| `requirement` | string |
+| `available` | boolean |
+
+## DefenseReason
+
+| Field | Type |
+|---|---|
+| `code` | string |
+| `satisfied` | boolean |
+| `documents` | array of [DefenseDocument](#defensedocument) |
+
+## DefenseReasonsResponse
+
+| Field | Type |
+|---|---|
+| `reasons` | array of [DefenseReason](#defensereason) |
+
 ## DisputeCaps
 
 | Field | Type |
@@ -350,6 +380,8 @@ types of the same names in [`adapters/sdk`](../../adapters/sdk) document what ea
 | `evidence` | boolean |
 | `accept` | boolean |
 | `list` | boolean |
+| `reasons` | boolean |
+| `status_by_webhook` | boolean |
 | `rules` | [EvidenceRules](#evidencerules) (optional) |
 
 ## DisputeObservation
@@ -419,6 +451,7 @@ An empty object: `{}`.
 |---|---|
 | `name` | string |
 | `type` | string |
+| `provider_type` | string |
 | `content_type` | string |
 | `data` | string (base64) |
 
@@ -429,6 +462,7 @@ An empty object: `{}`.
 | `ref` | [DisputeRef](#disputeref) |
 | `text` | object of string |
 | `files` | array of [EvidenceFile](#evidencefile) |
+| `reason` | string |
 
 ## EvidenceRules
 
@@ -439,6 +473,8 @@ An empty object: `{}`.
 | `file_required` | boolean |
 | `max_text` | integer |
 | `max_bytes` | integer |
+| `no_text` | boolean |
+| `content_types` | array of string |
 
 ## ExecuteMandateRequest
 
@@ -463,6 +499,19 @@ An empty object: `{}`.
 | `category` | string |
 | `provider_code` | string |
 | `message` | string |
+
+## FetchReportRequest
+
+| Field | Type |
+|---|---|
+| `name` | string |
+| `max` | integer |
+
+## FetchReportResponse
+
+| Field | Type |
+|---|---|
+| `data` | string (base64) |
 
 ## GetInfoResponse
 
@@ -620,6 +669,7 @@ An empty object: `{}`.
 | `dispute` | [DisputeObservation](#disputeobservation) (optional) |
 | `mandate` | [MandateObservation](#mandateobservation) (optional) |
 | `mandate_ref` | [MandateRef](#mandateref) (optional) |
+| `report` | [ReportNotice](#reportnotice) (optional) |
 
 ## Observations
 
@@ -742,11 +792,24 @@ An empty object: `{}`.
 | `provider_refund_id` | string |
 | `payment` | [PaymentRef](#paymentref) |
 
+## ReportNotice
+
+| Field | Type |
+|---|---|
+| `name` | string |
+
 ## ResultCapabilities
 
 | Field | Type |
 |---|---|
 | `result` | [Capabilities](#capabilities) |
+| `error` | [Error](#error) (optional) |
+
+## ResultDefenseReasonsResponse
+
+| Field | Type |
+|---|---|
+| `result` | [DefenseReasonsResponse](#defensereasonsresponse) |
 | `error` | [Error](#error) (optional) |
 
 ## ResultDisputeObservation
@@ -761,6 +824,13 @@ An empty object: `{}`.
 | Field | Type |
 |---|---|
 | `result` | [DisputePage](#disputepage) |
+| `error` | [Error](#error) (optional) |
+
+## ResultFetchReportResponse
+
+| Field | Type |
+|---|---|
+| `result` | [FetchReportResponse](#fetchreportresponse) |
 | `error` | [Error](#error) (optional) |
 
 ## ResultGetInfoResponse
@@ -873,6 +943,7 @@ An empty object: `{}`.
 |---|---|
 | `settlements` | boolean |
 | `transactions` | boolean |
+| `reports` | boolean |
 
 ## SettlementItemPage
 

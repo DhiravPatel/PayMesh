@@ -47,7 +47,7 @@ type CreateParams struct {
 	PeriodStart  time.Time // any time on the first day (UTC)
 	PeriodEnd    time.Time // any time on the last day included (UTC)
 	CreatedBy    string
-	Origin       string // manual (default) | scheduled
+	Origin       string // manual (default) | scheduled | provider_report
 	// Audit, when set, is written in the creating transaction with ObjectID filled in.
 	Audit *audit.Event
 }

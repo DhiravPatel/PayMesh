@@ -15,7 +15,7 @@ import { formatCount, formatDateTime, humanize } from '../../lib/format';
 import { useCan } from '../../lib/permissions';
 import { useConnections } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
-import { runPeriod } from './ReconRunsList';
+import { runOrigin, runPeriod } from './ReconRunsList';
 
 export const RESOLUTIONS: { value: ReconResolution; label: string; effect: string }[] = [
   { value: 'accept_provider', label: 'Accept provider record', effect: 'PayMesh submits an observation (source = manual, your user ID) so the PayMesh record matches the provider. If that implies a state change (e.g. a late success) it goes through the state machine and emits events.' },
@@ -71,6 +71,7 @@ export default function ReconRunDetail() {
         <DescriptionList
           items={[
             ['Source', r.source === 'file' ? `File ${r.file_id ?? ''}` : 'Provider API'],
+            r.origin ? ['Origin', r.origin === 'provider_report' ? 'Provider report (announced by the provider, imported by PayMesh)' : runOrigin(r.origin)] : null,
             ['Created', formatDateTime(r.created_at)],
             ['Completed', formatDateTime(r.completed_at)],
             r.summary && cur ? ['Net settled', <Money key="n" amount={r.summary.net_settled} currency={cur} />] : null,

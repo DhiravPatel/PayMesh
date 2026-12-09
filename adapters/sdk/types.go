@@ -932,15 +932,21 @@ type EvidenceRequest struct {
 	Ref   DisputeRef
 	Text  map[string]string
 	Files []EvidenceFile
+	// Reason is the defence reason code the merchant chose from DefenseReasons (contract 2.10;
+	// empty unless Disputes.Reasons).
+	Reason string
 }
 
 // EvidenceFile is one uploaded evidence document.
 type EvidenceFile struct {
 	Name string
 	// Type says what the document proves (EvidenceReceipt and so on). Contract 2.5.
-	Type        string
-	ContentType string
-	Data        []byte
+	Type string
+	// ProviderType is the provider's document type for this file under EvidenceRequest.Reason
+	// (contract 2.10; empty unless Disputes.Reasons).
+	ProviderType string
+	ContentType  string
+	Data         []byte
 }
 
 // WebhookInput is the raw inbound provider webhook. Nothing in it is trusted before
@@ -979,7 +985,16 @@ const (
 	ObsRefund  ObservationKind = "refund"
 	ObsDispute ObservationKind = "dispute"
 	ObsMandate ObservationKind = "mandate"
+	// ObsReport announces a report file the adapter can download (ReportFetcher). Contract 2.10.
+	ObsReport ObservationKind = "report"
 )
+
+// ReportNotice names a report file that is ready at the provider.
+type ReportNotice struct {
+	// Name is the file name, taken from signed content only. Only settlement reports that the
+	// core can import are announced.
+	Name string
+}
 
 // Observation is one normalized fact from a webhook.
 type Observation struct {
@@ -997,6 +1012,8 @@ type Observation struct {
 
 	Mandate    *MandateObservation
 	MandateRef *MandateRef
+
+	Report *ReportNotice
 }
 
 // CredentialAccessor lazily decrypts connection secrets.

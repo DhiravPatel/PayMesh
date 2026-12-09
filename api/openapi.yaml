@@ -4545,7 +4545,7 @@ paths:
       description: |-
         Saves evidence as a draft, or with `submit: true` sends it to the provider, which is final. The dispute's `answer` says whether the provider takes evidence through PayMesh, and its limits.
 
-        Where it does not, `submit: true` answers `capability_not_supported`: answer in the provider's dashboard and record that with `handled_externally: true`. `provider_timeout` means the provider did not confirm: PayMesh asks it for the dispute's status, and refuses a second submission until then. A submission with many files can take up to 90 seconds.
+        Where it does not, `submit: true` answers `capability_not_supported`: answer in the provider's dashboard and record that with `handled_externally: true`. `provider_timeout` means the provider did not confirm: PayMesh asks it for the dispute's status, and refuses a second submission until then. Adyen cannot be asked: there a second submission is allowed after five minutes, and Adyen's webhooks report the outcome. A submission with many files can take up to 90 seconds.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -4664,6 +4664,88 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dispute'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+  /v1/disputes/{id}/defense_reasons:
+    get:
+      operationId: listDisputeDefenseReasons
+      summary: List a dispute's defence reasons
+      tags:
+      - Disputes
+      x-paymesh-scopes:
+      - disputes:read
+      description: |-
+        Where the dispute's `answer.defense_reasons` is `true` (Adyen), evidence needs one of these reasons as `defense_reason`, and each file one of the reason's document types in `document_types`. A document with requirement `required` or `one_or_more` must be sent unless `available` says the provider already has one, or the reason is `satisfied`. `required` and `optional` take one file, `one_or_more` several. The list comes from the provider each time. Other providers answer `capability_not_supported`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^dsp_
+        description: Dispute ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - object
+                - data
+                - has_more
+                - next_cursor
+                properties:
+                  object:
+                    type: string
+                    const: list
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DisputeDefenseReason'
+                  has_more:
+                    type: boolean
+                  next_cursor:
+                    type:
+                    - string
+                    - 'null'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -17453,6 +17535,14 @@ components:
               description: What each file shows, by file ID.
               additionalProperties:
                 $ref: '#/components/schemas/DisputeFileType'
+            defense_reason:
+              type: string
+              description: The provider's defence reason chosen for this answer.
+            document_types:
+              type: object
+              description: The provider's document type of each file, by file ID.
+              additionalProperties:
+                type: string
             handled_externally:
               type: boolean
               description: 'The merchant answered in the provider''s dashboard: PayMesh sent nothing.'
@@ -17505,6 +17595,55 @@ components:
           type: integer
           format: int64
           description: Most bytes of files, all files together.
+        defense_reasons:
+          type: boolean
+          description: The evidence needs a `defense_reason` from `GET /v1/disputes/{id}/defense_reasons` and a document type for each file (`document_types`).
+        no_text:
+          type: boolean
+          description: The provider takes documents only; evidence text is refused.
+        content_types:
+          type: array
+          description: File content types the provider takes. Empty means every type PayMesh accepts.
+          items:
+            type: string
+    DisputeDefenseReason:
+      type: object
+      required:
+      - object
+      - code
+      - satisfied
+      - documents
+      properties:
+        object:
+          type: string
+          const: defense_reason
+        code:
+          type: string
+          description: The provider's code, sent as `defense_reason`.
+        satisfied:
+          type: boolean
+          description: The provider already has what this reason needs.
+        documents:
+          type: array
+          items:
+            type: object
+            required:
+            - code
+            - requirement
+            properties:
+              code:
+                type: string
+                description: The provider's document type, used in `document_types`.
+              requirement:
+                type: string
+                enum:
+                - required
+                - one_or_more
+                - optional
+                - alternative
+              available:
+                type: boolean
+                description: The provider already holds such a document for this dispute.
     DisputeFileType:
       type: string
       description: What an evidence file shows.
@@ -17545,6 +17684,16 @@ components:
           description: What each file shows, by file ID. Replaces the saved types. A file without a type counts as `other`, which not every provider takes (see the dispute's `answer`).
           additionalProperties:
             $ref: '#/components/schemas/DisputeFileType'
+        defense_reason:
+          type: string
+          maxLength: 100
+          description: Where the dispute's `answer.defense_reasons` is `true`, the code of one of its defence reasons. An empty string removes the saved one.
+        document_types:
+          type: object
+          description: Where the dispute's `answer.defense_reasons` is `true`, the provider's document type of each file, by file ID, from the chosen reason's `documents`. Replaces the saved ones.
+          additionalProperties:
+            type: string
+            maxLength: 100
         handled_externally:
           type: boolean
           default: false
@@ -20185,7 +20334,11 @@ components:
           description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
         origin:
           type: string
-          description: Started by the daily schedule or on request.
+          description: 'Who started the run: `manual` (on request), `scheduled` (the daily schedule) or `provider_report` (a report the provider announced, downloaded and imported by PayMesh).'
+          enum:
+          - manual
+          - scheduled
+          - provider_report
         failure_message:
           type: string
         livemode:

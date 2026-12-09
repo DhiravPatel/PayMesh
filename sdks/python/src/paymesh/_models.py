@@ -41,6 +41,10 @@ __all__ = [
     "PlanChangePreview",
     "Invoice",
     "Dispute",
+    "DisputeEvidence",
+    "DisputeAnswer",
+    "DisputeDefenseReason",
+    "DisputeDefenseReasonDocument",
     "EventData",
     "Event",
     "AdapterRef",
@@ -77,6 +81,7 @@ __all__ = [
     "SubscriptionStatus",
     "InvoiceStatus",
     "DisputeStatus",
+    "DisputeDocumentRequirement",
     "NextActionType",
     "PaymentMethodType",
     "CaptureMethod",
@@ -84,6 +89,7 @@ __all__ = [
     "WebhookEndpointStatus",
     "WebhookDeliveryStatus",
     "ReconciliationRunStatus",
+    "ReconciliationRunOrigin",
     "ApiKeyKind",
     "EventType",
     "construct_object",
@@ -672,6 +678,66 @@ class Invoice(PayMeshObject):
     created_at: str
 
 
+class DisputeEvidence(PayMeshObject):
+    """Saved or submitted evidence."""
+
+    file_ids: List[str]
+    file_types: Optional[Dict[str, str]]
+    evidence: Dict[str, str]
+    # The provider's defence reason chosen for this answer.
+    defense_reason: Optional[str]
+    # The provider's document type of each file, by file ID.
+    document_types: Optional[Dict[str, str]]
+    handled_externally: Optional[bool]
+    submitted_by: Optional[str]
+    accepted_by: Optional[str]
+    submission_pending_since: Optional[str]
+    accept_pending_since: Optional[str]
+
+
+class DisputeAnswer(PayMeshObject):
+    """How a dispute can be answered through PayMesh."""
+
+    evidence: bool
+    accept: bool
+    file_types: List[str]
+    one_file_per_type: bool
+    file_required: bool
+    max_text: int
+    max_file_bytes: int
+    # The evidence needs a ``defense_reason`` from ``disputes.list_defense_reasons`` and a
+    # document type for each file (``document_types``).
+    defense_reasons: Optional[bool]
+    # The provider takes documents only; evidence text is refused.
+    no_text: Optional[bool]
+    # File content types the provider takes. Empty means every type PayMesh accepts.
+    content_types: Optional[List[str]]
+
+
+class DisputeDefenseReasonDocument(PayMeshObject):
+    # The provider's document type, used in ``document_types``.
+    code: str
+    # See ``DisputeDocumentRequirement``.
+    requirement: str
+    # The provider already holds such a document for this dispute.
+    available: Optional[bool]
+
+
+class DisputeDefenseReason(PayMeshObject):
+    """A dispute's defence reason (Adyen). A ``required`` or ``one_or_more`` document must be
+    sent unless it is ``available`` or the reason is ``satisfied``."""
+
+    OBJECT_NAME = "defense_reason"
+    object: str
+    # The provider's code, sent as ``defense_reason``.
+    code: str
+    # The provider already has what this reason needs.
+    satisfied: bool
+    documents: List[DisputeDefenseReasonDocument]
+
+    _nested = {"documents": DisputeDefenseReasonDocument}
+
+
 class Dispute(PayMeshObject):
     OBJECT_NAME = "dispute"
     id: str
@@ -688,12 +754,14 @@ class Dispute(PayMeshObject):
     status: str
     evidence_due_by: Optional[str]
     evidence_submitted_at: Optional[str]
-    evidence: Optional[Dict[str, Any]]
-    answer: Optional[Dict[str, Any]]
+    evidence: Optional[DisputeEvidence]
+    answer: Optional[DisputeAnswer]
     closed_at: Optional[str]
     created_at: str
     updated_at: str
     livemode: bool
+
+    _nested = {"evidence": DisputeEvidence, "answer": DisputeAnswer}
 
 
 class EventData(PayMeshObject):
@@ -937,6 +1005,8 @@ class ReconciliationRun(PayMeshObject):
     period_end: str
     status: str
     summary: Optional[ReconciliationSummary]
+    # See ``ReconciliationRunOrigin``.
+    origin: Optional[str]
     created_at: str
     completed_at: Optional[str]
 
@@ -1088,6 +1158,16 @@ class DisputeStatus:
     WARNING_CLOSED = "warning_closed"
 
 
+class DisputeDocumentRequirement:
+    """How a defence reason needs a document type: ``REQUIRED`` and ``OPTIONAL`` take one
+    file, ``ONE_OR_MORE`` several."""
+
+    REQUIRED = "required"
+    ONE_OR_MORE = "one_or_more"
+    OPTIONAL = "optional"
+    ALTERNATIVE = "alternative"
+
+
 class NextActionType:
     REDIRECT = "redirect"
     UPI_INTENT = "upi_intent"
@@ -1139,6 +1219,15 @@ class ReconciliationRunStatus:
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+
+
+class ReconciliationRunOrigin:
+    """Who started a reconciliation run."""
+
+    MANUAL = "manual"
+    SCHEDULED = "scheduled"
+    # A report the provider announced, downloaded and imported by PayMesh.
+    PROVIDER_REPORT = "provider_report"
 
 
 class ApiKeyKind:

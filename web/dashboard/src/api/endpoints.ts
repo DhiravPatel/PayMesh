@@ -232,6 +232,7 @@ export const disputes = {
   get: (id: string) => api.get<T.Dispute>(`/v1/disputes/${enc(id)}`),
   submitEvidence: (id: string, body: T.DisputeEvidenceRequest, key?: string) =>
     api.post<T.Dispute>(`/v1/disputes/${enc(id)}/evidence`, body, k(key)),
+  defenseReasons: (id: string) => api.get<T.ListResponse<T.DisputeDefenseReason>>(`/v1/disputes/${enc(id)}/defense_reasons`),
   accept: (id: string, handledExternally: boolean, key?: string) =>
     api.post<T.Dispute>(`/v1/disputes/${enc(id)}/accept`, { handled_externally: handledExternally }, k(key)),
 };

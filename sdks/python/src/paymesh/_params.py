@@ -400,6 +400,12 @@ class DisputeListParams(ListParams, total=False):
 class DisputeEvidenceParams(RequestOptions, total=False):
     file_ids: Sequence[str]
     file_types: Mapping[str, str]
+    # Where the dispute's ``answer.defense_reasons`` is true, the code of one of its defence
+    # reasons (``disputes.list_defense_reasons``). An empty string removes the saved one.
+    defense_reason: str
+    # The provider's document type of each file, by file ID, from the chosen reason's
+    # documents. Replaces the saved ones.
+    document_types: Mapping[str, str]
     explanation: str
     evidence: Mapping[str, Optional[str]]
     submit: bool

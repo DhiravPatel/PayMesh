@@ -127,6 +127,10 @@ type Evidence struct {
 	// FileTypes says what a file shows (sdk.EvidenceTypes), by file id.
 	FileTypes map[string]string `json:"file_types,omitempty"`
 	Fields    map[string]string `json:"evidence"`
+	// DefenseReason is the provider's defence reason the merchant chose, and DocumentTypes the
+	// provider's document type of each file, by file id (Disputes.Reasons, contract 2.10).
+	DefenseReason string            `json:"defense_reason,omitempty"`
+	DocumentTypes map[string]string `json:"document_types,omitempty"`
 	// HandledExternally records that the merchant answered in the provider's dashboard (08 §8.3):
 	// PayMesh sent nothing.
 	HandledExternally bool   `json:"handled_externally,omitempty"`
@@ -490,7 +494,7 @@ func (s *Service) schedule(ctx context.Context, tx db.Tx, conn *registry.Conn, d
 		return nil
 	}
 	sc := conn.Scope()
-	if s.disputeAPI(ctx, conn) {
+	if s.disputeAPI(ctx, conn) && !s.statusByWebhook(ctx, conn) {
 		if err := jobs.EnqueueIfAbsent(ctx, tx, jobs.Spec{Kind: JobSync, TenantID: sc.TenantID, Environment: sc.Environment,
 			Payload: map[string]string{"dispute_id": d.ID}, RunAt: s.now().Add(s.sync), UniqueKey: JobSync + ":" + d.ID}); err != nil {
 			return err
@@ -544,6 +548,15 @@ func (s *Service) disputeAPI(ctx context.Context, conn *registry.Conn) bool {
 	}
 	caps, err := s.reg.Capabilities(ctx, conn)
 	return err == nil && caps.Disputes != nil && caps.Disputes.API
+}
+
+// statusByWebhook reports a provider that cannot be asked for a dispute's status (contract 2.10).
+func (s *Service) statusByWebhook(ctx context.Context, conn *registry.Conn) bool {
+	if conn == nil || conn.Adapter == nil {
+		return false
+	}
+	caps, err := s.reg.Capabilities(ctx, conn)
+	return err == nil && caps.Disputes != nil && caps.Disputes.StatusByWebhook
 }
 
 func mustJSON(v any) []byte {

@@ -11,7 +11,7 @@ this. It never moves the money.
 |---|---|
 | Razorpay, Cashfree, PayU | Automatic |
 | Stripe | Automatic. Stripe names the payments only for automatic payouts, not for manual ones |
-| Adyen | Upload its settlement details report |
+| Adyen | [Automatic download](#adyen-automatic-download) of its settlement details report, or upload it |
 | PhonePe | Upload its report as a CSV file in the [layout below](#csv-layout) |
 | Sandbox | Simulated: one payout per day and currency, on the way until the day (UTC) ends |
 
@@ -62,6 +62,25 @@ at most 1 MiB. The file must be text (CSV), not Excel.
 
 **Adyen:** upload the settlement details report as it is. In the Customer Area, include the
 connection's merchant account in the report. Rows of other accounts are refused.
+
+### Adyen: automatic download
+
+PayMesh can download each settlement details report as soon as Adyen announces it:
+
+1. In the Customer Area, set the settlement details report of the merchant account to be generated
+   **at batch close**.
+2. Create an API credential of type **Report user** with the role **Merchant Report Download role**,
+   limited to this merchant account, and copy its API key.
+3. Add that key to the Adyen connection as `report_api_key`.
+4. In the Standard webhook of the connection, turn on the **Report available** event (`REPORT_AVAILABLE`).
+
+Each report then starts a reconciliation run of origin `provider_report`. The run covers the
+days of the report's rows, at most 92. Only batch reports (`settlement_detail_report_batch_N.csv`)
+are downloaded. Without `report_api_key` the event is ignored and you upload reports as before.
+A report that was imported before, by upload or by download, is not imported again.
+
+PayMesh builds the download address from the file name in the signed webhook and the connection's
+merchant account. It does not use the URL in the webhook's `reason`, because Adyen does not sign it.
 
 ### CSV layout
 

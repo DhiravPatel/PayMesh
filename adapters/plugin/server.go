@@ -223,7 +223,8 @@ func (s *server) table() map[string]func(context.Context, []byte) ([]byte, error
 	}
 	for _, m := range []string{MethodCapture, MethodVoid, MethodCancelPending, MethodCreateMandate, MethodGetMandate,
 		MethodExecuteMandate, MethodRevokeMandate, MethodListSettlements, MethodListSettlementItems, MethodListTransactions,
-		MethodGetDispute, MethodSubmitEvidence, MethodAcceptDispute, MethodListDisputes, MethodRemoveMethod, MethodProbe} {
+		MethodGetDispute, MethodSubmitEvidence, MethodAcceptDispute, MethodListDisputes, MethodRemoveMethod, MethodProbe,
+		MethodDefenseReasons, MethodFetchReport} {
 		t[m] = unsupported
 	}
 	if x, ok := p.(sdk.Capturer); ok {
@@ -260,6 +261,18 @@ func (s *server) table() map[string]func(context.Context, []byte) ([]byte, error
 	if x, ok := p.(sdk.DisputeLister); ok {
 		optional(MethodListDisputes, call(s, x.ListDisputes))
 	}
+	if x, ok := p.(sdk.DefenseReasoner); ok {
+		optional(MethodDefenseReasons, call(s, func(ctx context.Context, c sdk.Connection, r sdk.DisputeRef) (DefenseReasonsResponse, error) {
+			reasons, err := x.DefenseReasons(ctx, c, r)
+			return DefenseReasonsResponse{Reasons: reasons}, err
+		}))
+	}
+	if x, ok := p.(sdk.ReportFetcher); ok {
+		optional(MethodFetchReport, call(s, func(ctx context.Context, c sdk.Connection, r FetchReportRequest) (FetchReportResponse, error) {
+			data, err := x.FetchReport(ctx, c, r.Name, r.Max)
+			return FetchReportResponse{Data: data}, err
+		}))
+	}
 	if x, ok := p.(sdk.MethodRemover); ok {
 		optional(MethodRemoveMethod, call(s, func(ctx context.Context, c sdk.Connection, r sdk.SavedMethodRef) (Empty, error) {
 			return Empty{}, x.RemoveMethod(ctx, c, r)
@@ -286,6 +299,8 @@ func Implemented(p sdk.Provider) []string {
 	_, checks["DisputeProvider"] = p.(sdk.DisputeProvider)
 	_, checks["DisputeAccepter"] = p.(sdk.DisputeAccepter)
 	_, checks["DisputeLister"] = p.(sdk.DisputeLister)
+	_, checks["DefenseReasoner"] = p.(sdk.DefenseReasoner)
+	_, checks["ReportFetcher"] = p.(sdk.ReportFetcher)
 	_, checks["MethodRemover"] = p.(sdk.MethodRemover)
 	_, checks["HealthProber"] = p.(sdk.HealthProber)
 	for _, name := range sdk.OptionalInterfaces {

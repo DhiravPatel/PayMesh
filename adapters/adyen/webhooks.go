@@ -125,6 +125,10 @@ func (a *Adapter) ParseWebhook(ctx context.Context, conn sdk.Connection, v sdk.V
 			out = append(out, sdk.Observation{Kind: sdk.ObsPayment, EventType: it.EventCode, Ignored: true})
 			continue
 		}
+		if kind == evReport {
+			out = append(out, reportEvent(ctx, conn, it))
+			continue
+		}
 		if isMandate(it.MerchantReference) {
 			o, err := a.mandateEvent(ctx, conn, kind, it)
 			if err != nil {
@@ -133,7 +137,11 @@ func (a *Adapter) ParseWebhook(ctx context.Context, conn sdk.Connection, v sdk.V
 			out = append(out, o)
 			continue
 		}
-		out = append(out, parseItem(conn, kind, it, observedAt(conn, it, v)))
+		o := parseItem(conn, kind, it, observedAt(conn, it, v))
+		if err := a.attachSavedCard(ctx, conn, kind, it, &o); err != nil { // saved.go
+			return nil, err
+		}
+		out = append(out, o)
 	}
 	return out, nil
 }
@@ -252,6 +260,7 @@ func parseItem(conn sdk.Connection, kind eventKind, it notificationItem, at time
 		if !ok {
 			return ignored
 		}
+		status = disputeStatus(it.EventCode, it.data("disputeStatus"), status)
 		d := &sdk.DisputeObservation{ProviderDisputeID: it.PSPReference, Status: status, ObservedAt: at,
 			Reason: it.Reason, NetworkReasonCode: it.data("chargebackReasonCode"),
 			Payment: sdk.PaymentRef{ProviderReference: reference, ProviderPaymentID: paymentID}}

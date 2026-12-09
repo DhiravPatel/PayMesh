@@ -19,6 +19,9 @@ import io.paymesh.exception.PaymentException;
 import io.paymesh.exception.PermissionException;
 import io.paymesh.exception.RateLimitException;
 import io.paymesh.model.Coupon;
+import io.paymesh.model.Dispute;
+import io.paymesh.model.DisputeDefenseReason;
+import io.paymesh.model.DisputeDocumentRequirement;
 import io.paymesh.model.Invoice;
 import io.paymesh.model.NextAction;
 import io.paymesh.model.NextActionType;
@@ -465,6 +468,55 @@ class PayMeshClientTest {
     assertEquals("{\"active\":false}", server.request(3).body);
     assertEquals("{\"coupon\":\"WELCOME10\"}", server.request(4).body);
     assertEquals("{\"coupon\":null}", server.request(5).body);
+  }
+
+  @Test
+  void disputeDefenseReasons() {
+    server.json(200, "{\"id\":\"dsp_1\",\"object\":\"dispute\",\"status\":\"needs_response\","
+            + "\"evidence\":{\"file_ids\":[\"file_1\"],\"evidence\":{},\"defense_reason\":\"SupplyDefenseMaterial\","
+            + "\"document_types\":{\"file_1\":\"DefenseMaterial\"}},"
+            + "\"answer\":{\"evidence\":true,\"accept\":true,\"file_types\":[],\"one_file_per_type\":false,\"file_required\":true,"
+            + "\"max_text\":0,\"max_file_bytes\":2000000,\"defense_reasons\":true,\"no_text\":true,"
+            + "\"content_types\":[\"application/pdf\",\"image/jpeg\",\"image/tiff\"]}}")
+        .json(200, "{\"object\":\"list\",\"data\":[{\"object\":\"defense_reason\",\"code\":\"SupplyDefenseMaterial\",\"satisfied\":false,"
+            + "\"documents\":[{\"code\":\"GoodsOrServicesProvided\",\"requirement\":\"required\",\"available\":true},"
+            + "{\"code\":\"DefenseMaterial\",\"requirement\":\"one_or_more\"},{\"code\":\"X\",\"requirement\":\"brand_new\"}]},"
+            + "{\"object\":\"defense_reason\",\"code\":\"WithdrawalOfTheDispute\",\"satisfied\":true,\"documents\":[]}],"
+            + "\"has_more\":false,\"next_cursor\":null}")
+        .json(200, "{\"id\":\"dsp_1\",\"object\":\"dispute\"}")
+        .json(200, "{\"id\":\"rr_1\",\"object\":\"reconciliation_run\",\"origin\":\"provider_report\"}");
+    Dispute d = client.disputes().retrieve("dsp_1");
+    assertTrue(d.getAnswer().isDefenseReasons());
+    assertTrue(d.getAnswer().isNoText());
+    assertEquals(Arrays.asList("application/pdf", "image/jpeg", "image/tiff"), d.getAnswer().getContentTypes());
+    assertEquals(2000000L, d.getAnswer().getMaxFileBytes());
+    assertEquals("SupplyDefenseMaterial", d.getEvidence().getDefenseReason());
+    assertEquals("DefenseMaterial", d.getEvidence().getDocumentTypes().get("file_1"));
+    assertFalse(d.getEvidence().isHandledExternally());
+
+    PagedList<DisputeDefenseReason> reasons = client.disputes().listDefenseReasons("dsp_1");
+    assertEquals(2, reasons.getData().size());
+    DisputeDefenseReason first = reasons.getData().get(0);
+    assertEquals("SupplyDefenseMaterial", first.getCode());
+    assertFalse(first.isSatisfied());
+    assertEquals(DisputeDocumentRequirement.REQUIRED, first.getDocuments().get(0).getRequirement());
+    assertTrue(first.getDocuments().get(0).isAvailable());
+    assertEquals(DisputeDocumentRequirement.ONE_OR_MORE, first.getDocuments().get(1).getRequirement());
+    assertFalse(first.getDocuments().get(1).isAvailable());
+    assertEquals(DisputeDocumentRequirement.UNKNOWN, first.getDocuments().get(2).getRequirement());
+    assertTrue(reasons.getData().get(1).isSatisfied());
+
+    Map<String, Object> evidence = new LinkedHashMap<>();
+    evidence.put("file_ids", Arrays.asList("file_1"));
+    evidence.put("defense_reason", "SupplyDefenseMaterial");
+    evidence.put("document_types", Map.of("file_1", "DefenseMaterial"));
+    client.disputes().submitEvidence("dsp_1", evidence);
+    assertEquals("provider_report", client.admin().reconciliation().retrieveRun("rr_1").get("origin").asText());
+
+    assertEquals("GET /v1/disputes/dsp_1/defense_reasons", server.request(1).method + " " + server.request(1).path);
+    assertEquals("POST /v1/disputes/dsp_1/evidence", server.request(2).method + " " + server.request(2).path);
+    assertEquals("{\"file_ids\":[\"file_1\"],\"defense_reason\":\"SupplyDefenseMaterial\",\"document_types\":{\"file_1\":\"DefenseMaterial\"}}",
+        server.request(2).body);
   }
 
   @Test

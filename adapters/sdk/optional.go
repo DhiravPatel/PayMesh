@@ -29,4 +29,5 @@ func Optional[T any](p Provider) (T, bool) {
 // OptionalInterfaces names every optional interface of the contract, as Dynamic.Implements takes
 // them. ManifestProvider is not one: every plugin has a manifest.
 var OptionalInterfaces = []string{"Capturer", "Voider", "Canceller", "MandateProvider", "SettlementReporter",
-	"TransactionLister", "DisputeProvider", "DisputeAccepter", "DisputeLister", "MethodRemover", "HealthProber"}
+	"TransactionLister", "DisputeProvider", "DisputeAccepter", "DisputeLister", "MethodRemover", "HealthProber",
+	"DefenseReasoner", "ReportFetcher"}

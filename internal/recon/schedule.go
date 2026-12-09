@@ -22,6 +22,7 @@ const scheduledBy = "system:scheduler"
 // Register installs the reconciliation job handlers and the scheduling cron.
 func (s *Service) Register(r *jobs.Runner) {
 	r.Handle(JobRun, 15*time.Minute, s.handleRun)
+	r.Handle(JobReport, 5*time.Minute, s.handleReport)
 	r.Handle(JobSchedule, 5*time.Minute, func(ctx context.Context, _ *jobs.Job) error { return s.Schedule(ctx) })
 	r.Every(jobs.Cron{Kind: JobSchedule, Interval: 10 * time.Minute})
 }

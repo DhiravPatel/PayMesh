@@ -9,6 +9,7 @@ import type {
   CustomerUpdateParams,
   DeletedObject,
   Dispute,
+  DisputeDefenseReason,
   DisputeEvidenceParams,
   DisputeListParams,
   CreditNoteCreateParams,
@@ -321,6 +322,14 @@ export class Disputes extends APIResource {
   /** Saves evidence and, with `submit`, sends it to the provider (up to 90 seconds with many files). */
   submitEvidence(id: string, params: DisputeEvidenceParams, options?: RequestOptions): Promise<WithResponse<Dispute>> {
     return this._post<Dispute>(`/v1/disputes/${seg(id)}/evidence`, params, options);
+  }
+
+  /**
+   * Lists the defence reasons the provider offers, where `answer.defense_reasons` is true (Adyen).
+   * Other providers answer `capability_not_supported`.
+   */
+  listDefenseReasons(id: string, options?: RequestOptions): PagePromise<DisputeDefenseReason> {
+    return this._list<DisputeDefenseReason>(`/v1/disputes/${seg(id)}/defense_reasons`, undefined, options);
   }
 
   /** Concedes the dispute at the provider. This cannot be undone. */

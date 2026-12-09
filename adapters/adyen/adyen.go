@@ -5,6 +5,7 @@
 //   - card sdk / wallets / session APMs: POST /sessions → sdk_handoff (Drop-in) with the
 //     session id, sessionData and the public client key;
 //   - card hosted: POST /sessions with mode=hosted → redirect to the Adyen-hosted page;
+//   - saved card (token): POST /payments with the stored card (saved.go);
 //   - redirect APMs: POST /payments → redirect action.
 //
 // The Checkout API has no general "get payment"; Status.ByProviderReference and ByProviderID
@@ -74,6 +75,11 @@ var (
 	_ sdk.Voider           = (*Adapter)(nil)
 	_ sdk.HealthProber     = (*Adapter)(nil)
 	_ sdk.MandateProvider  = (*Adapter)(nil)
+	_ sdk.MethodRemover    = (*Adapter)(nil)
+	_ sdk.DisputeProvider  = (*Adapter)(nil)
+	_ sdk.DisputeAccepter  = (*Adapter)(nil)
+	_ sdk.DefenseReasoner  = (*Adapter)(nil)
+	_ sdk.ReportFetcher    = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -89,7 +95,7 @@ func (a *Adapter) Manifest() sdk.Manifest { return manifest }
 func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capabilities, error) {
 	return sdk.Capabilities{
 		Methods: []sdk.MethodCapability{
-			{Type: sdk.MethodCard, Flows: []string{"hosted", "sdk"},
+			{Type: sdk.MethodCard, Flows: []string{"hosted", "sdk", "token"},
 				Networks: []string{"visa", "mastercard", "amex", "discover", "diners", "jcb"},
 				Verified: sdk.MaturityExperimental},
 			{Type: sdk.MethodWallet, Flows: []string{"sdk"}, Wallets: []string{"apple_pay", "google_pay"},
@@ -99,7 +105,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Currencies: append([]string(nil), currencies...),
 		Payment: sdk.PaymentCaps{
 			ManualCapture: true, PartialCapture: true, MultipleCapture: false, Void: true,
-			CancelPending: false, ThreeDS: true, SaveMethod: false,
+			CancelPending: false, ThreeDS: true, SaveMethod: true, // saved.go; not off-session in INR
 			ProviderReferenceMaxLen: referenceMaxLen,
 		},
 		Refund: sdk.RefundCaps{Supported: true, Partial: true, Multiple: true, Instant: false,
@@ -115,10 +121,12 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		},
 		// No general payment lookup in the Checkout API: unknown outcomes resolve through
 		// idempotent replay (safe: strong) and webhooks.
-		Status:   sdk.StatusCaps{ByProviderReference: false, ByProviderID: false, RefundStatus: false},
-		Disputes: &sdk.DisputeCaps{Webhooks: true, API: false, Evidence: false},
-		Mandates: mandateCaps(conn),
-		Sandbox:  true,
+		Status: sdk.StatusCaps{ByProviderReference: false, ByProviderID: false, RefundStatus: false},
+		Disputes: &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true, Reasons: true,
+			StatusByWebhook: true, Rules: evidenceRules()},
+		Settlement: &sdk.SettlementCaps{Reports: true},
+		Mandates:   mandateCaps(conn),
+		Sandbox:    true,
 	}, nil
 }
 

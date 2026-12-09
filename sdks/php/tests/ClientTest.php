@@ -365,6 +365,41 @@ final class ClientTest extends TestCase
         self::assertSame('{"coupon":null}', (string) $r[5]->getBody());
     }
 
+    public function testDisputeDefenseReasons(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(200, ['id' => 'dsp_1', 'object' => 'dispute', 'evidence' => ['file_ids' => ['file_1'], 'evidence' => [], 'defense_reason' => 'SupplyDefenseMaterial', 'document_types' => ['file_1' => 'DefenseMaterial']], 'answer' => ['evidence' => true, 'accept' => true, 'file_types' => [], 'one_file_per_type' => false, 'file_required' => true, 'max_text' => 0, 'max_file_bytes' => 2000000, 'defense_reasons' => true, 'no_text' => true, 'content_types' => ['application/pdf', 'image/jpeg', 'image/tiff']]]);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [
+            ['object' => 'defense_reason', 'code' => 'SupplyDefenseMaterial', 'satisfied' => false, 'documents' => [['code' => 'GoodsOrServicesProvided', 'requirement' => 'required', 'available' => true], ['code' => 'DefenseMaterial', 'requirement' => 'one_or_more']]],
+            ['object' => 'defense_reason', 'code' => 'WithdrawalOfTheDispute', 'satisfied' => true, 'documents' => []],
+        ], 'has_more' => false, 'next_cursor' => null]);
+        $this->http->queueJson(200, ['id' => 'dsp_1', 'object' => 'dispute']);
+        $this->http->queueJson(200, ['id' => 'rr_1', 'object' => 'reconciliation_run', 'origin' => 'provider_report']);
+
+        $d = $client->disputes->retrieve('dsp_1');
+        self::assertTrue($d->answer->defense_reasons);
+        self::assertTrue($d->answer->no_text);
+        self::assertSame(['application/pdf', 'image/jpeg', 'image/tiff'], $d->answer->content_types);
+        self::assertSame('SupplyDefenseMaterial', $d->evidence->defense_reason);
+        self::assertSame('DefenseMaterial', $d->evidence->document_types->file_1);
+        $reasons = $client->disputes->listDefenseReasons('dsp_1');
+        $codes = [];
+        foreach ($reasons->autoPagingIterator() as $r) {
+            $codes[] = $r->code;
+        }
+        self::assertSame(['SupplyDefenseMaterial', 'WithdrawalOfTheDispute'], $codes);
+        self::assertSame('required', $reasons->data[0]->documents[0]->requirement);
+        self::assertTrue($reasons->data[0]->documents[0]->available);
+        self::assertTrue($reasons->data[1]->satisfied);
+        $client->disputes->submitEvidence('dsp_1', ['file_ids' => ['file_1'], 'defense_reason' => 'SupplyDefenseMaterial', 'document_types' => ['file_1' => 'DefenseMaterial']]);
+        self::assertSame('provider_report', $client->admin->reconciliation->retrieveRun('rr_1')->origin);
+
+        $r = $this->http->requests;
+        self::assertSame('GET /v1/disputes/dsp_1/defense_reasons', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+        self::assertSame('POST /v1/disputes/dsp_1/evidence', $r[2]->getMethod() . ' ' . $r[2]->getUri()->getPath());
+        self::assertSame('{"file_ids":["file_1"],"defense_reason":"SupplyDefenseMaterial","document_types":{"file_1":"DefenseMaterial"}}', (string) $r[2]->getBody());
+    }
+
     public function testPathsForSubresourcesAndAdmin(): void
     {
         $client = $this->client();

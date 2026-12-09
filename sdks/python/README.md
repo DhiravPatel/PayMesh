@@ -146,7 +146,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.payment_links` | `create`, `retrieve`, `list`, `deactivate` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
 | `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |
-| `client.disputes` | `list`, `retrieve`, `submit_evidence`, `accept` |
+| `client.disputes` | `list`, `retrieve`, `submit_evidence`, `list_defense_reasons`, `accept` |
 | `client.events` | `list`, `retrieve` |
 | `client.admin.adapters` | `list` |
 | `client.admin.connections` | `create`, `retrieve`, `list`, `update`, `validate`, `rotate_credentials`, `disable`, `enable`, `health`, `override_health`, `capabilities` |

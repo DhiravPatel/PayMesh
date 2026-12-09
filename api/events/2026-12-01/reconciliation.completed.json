@@ -211,7 +211,12 @@
         },
         "origin": {
           "type": "string",
-          "description": "Started by the daily schedule or on request."
+          "description": "Who started the run: `manual` (on request), `scheduled` (the daily schedule) or `provider_report` (a report the provider announced, downloaded and imported by PayMesh).",
+          "enum": [
+            "manual",
+            "scheduled",
+            "provider_report"
+          ]
         },
         "failure_message": {
           "type": "string"

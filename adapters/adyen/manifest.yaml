@@ -3,19 +3,20 @@
 code: adyen
 display_name: Adyen
 version: 0.4.0
-contract: "2.6"
+contract: "2.10"
 # No Adyen test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
 provider_api_version: "Checkout v71"
 docs_url: https://docs.adyen.com/api-explorer/Checkout/71/overview
-docs_reviewed_at: 2026-12-08
+docs_reviewed_at: 2026-12-09
 maintainer: core-team
 security_contact: security@paymesh.dev
 egress_hosts:
   # Test: fixed host. Live: https://{live_url_prefix}-checkout-live.adyenpayments.com/checkout/v71;
   # the prefix is merchant-specific, hence the wildcard.
-  test: [checkout-test.adyen.com]
-  live: ["*.adyenpayments.com"]
+  # ca-test/ca-live: Disputes API and report downloads (Customer Area hosts).
+  test: [checkout-test.adyen.com, ca-test.adyen.com]
+  live: ["*.adyenpayments.com", ca-live.adyen.com]
 credentials:
   - name: api_key
     label: API key (X-API-Key) of a web service user
@@ -28,6 +29,10 @@ credentials:
     label: HMAC key of the Standard webhook (hex)
     secret: true
     webhook: true
+  - name: report_api_key
+    label: API key of a Report user with the Merchant Report Download role (optional; downloads settlement reports)
+    secret: true
+    optional: true
 settings_schema:
   type: object
   required: [merchant_account]
@@ -46,6 +51,11 @@ settings_schema:
     client_environment:
       type: string
       description: Adyen Web environment passed to the client (test, live, live-us, live-au, live-apse, live-in). Defaults to test/live.
+    one_click_without_cvc:
+      type: string
+      enum: ["true", "false"]
+      default: "false"
+      description: Set to true only after Adyen Support enabled skipCvcForOneClick for the merchant account. Without it, a saved card is charged only off-session (Adyen needs the security code while the customer is present).
 rate_limits:
   # Adyen does not publish fixed per-merchant limits [Unverified: no page found]; conservative defaults.
   create_payment: { rps: 20, burst: 40 }

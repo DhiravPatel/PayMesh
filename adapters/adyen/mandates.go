@@ -207,7 +207,7 @@ func (a *Adapter) ExecuteMandate(ctx context.Context, conn sdk.Connection, req s
 	}
 	obs, err := a.createPayment(ctx, conn, paymentRequest{MerchantAccount: ma, Amount: amt, Reference: req.ProviderReference,
 		PaymentMethod:    map[string]string{"type": "scheme", "storedPaymentMethodId": req.Mandate.ProviderMandateID},
-		Metadata:         metadata(req.ProviderReference, sdk.CaptureAutomatic, nil),
+		Metadata:         metadata(req.ProviderReference, sdk.CaptureAutomatic, false, nil),
 		ShopperReference: req.Mandate.ProviderReference, ShopperInteraction: contAuth, RecurringProcessingModel: onDemand}, idem, req.Amount)
 	if err != nil {
 		return obs, err

@@ -16,6 +16,8 @@ public class Dispute extends ApiResource {
   private DisputeStatus status;
   private String evidenceDueBy;
   private String evidenceSubmittedAt;
+  private DisputeEvidence evidence;
+  private DisputeAnswer answer;
   private String closedAt;
   private String createdAt;
   private String updatedAt;
@@ -75,6 +77,16 @@ public class Dispute extends ApiResource {
 
   public String getEvidenceSubmittedAt() {
     return evidenceSubmittedAt;
+  }
+
+  /** Saved or submitted evidence, or null. */
+  public DisputeEvidence getEvidence() {
+    return evidence;
+  }
+
+  /** How the dispute can be answered; only on a retrieved dispute that needs a response. */
+  public DisputeAnswer getAnswer() {
+    return answer;
   }
 
   public String getClosedAt() {

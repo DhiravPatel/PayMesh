@@ -653,6 +653,49 @@ func TestCoupons(t *testing.T) {
 	}
 }
 
+func TestDisputeDefenseReasons(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: `{"id":"dsp_1","object":"dispute","status":"needs_response","evidence":{"file_ids":["file_1"],"evidence":{},"defense_reason":"SupplyDefenseMaterial","document_types":{"file_1":"GoodsOrServicesProvided"}},"answer":{"evidence":true,"accept":true,"file_types":[],"one_file_per_type":false,"file_required":true,"max_text":0,"max_file_bytes":2000000,"defense_reasons":true,"no_text":true,"content_types":["application/pdf","image/jpeg","image/tiff"]}}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[{"object":"defense_reason","code":"SupplyDefenseMaterial","satisfied":false,"documents":[{"code":"GoodsOrServicesProvided","requirement":"required","available":true},{"code":"DefenseMaterial","requirement":"one_or_more"},{"code":"Other","requirement":"optional"}]},{"object":"defense_reason","code":"WithdrawalOfTheDispute","satisfied":true,"documents":[]}],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 200, body: `{"id":"dsp_1","object":"dispute"}`},
+		fakeResponse{status: 200, body: `{"id":"dsp_1","object":"dispute"}`},
+		fakeResponse{status: 200, body: `{"id":"rr_1","object":"reconciliation_run","origin":"provider_report"}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	d, err := c.Disputes.Retrieve(ctx, "dsp_1")
+	if err != nil || !d.Answer.DefenseReasons || !d.Answer.NoText || len(d.Answer.ContentTypes) != 3 ||
+		d.Evidence.DefenseReason != "SupplyDefenseMaterial" || d.Evidence.DocumentTypes["file_1"] != "GoodsOrServicesProvided" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	page, err := c.Disputes.ListDefenseReasons(ctx, "dsp_1")
+	if err != nil || len(page.Data) != 2 || page.Data[0].Code != "SupplyDefenseMaterial" || page.Data[0].Satisfied ||
+		page.Data[0].Documents[0].Requirement != DocumentRequired || !page.Data[0].Documents[0].Available ||
+		page.Data[0].Documents[1].Requirement != DocumentOneOrMore || page.Data[0].Documents[1].Available || !page.Data[1].Satisfied {
+		t.Fatalf("%+v %v", page, err)
+	}
+	if _, err = c.Disputes.SubmitEvidence(ctx, "dsp_1", &DisputeEvidenceParams{FileIDs: []string{"file_1"}, DefenseReason: String("SupplyDefenseMaterial"), DocumentTypes: map[string]string{"file_1": "DefenseMaterial"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Disputes.SubmitEvidence(ctx, "dsp_1", &DisputeEvidenceParams{DefenseReason: String("")}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := c.Admin.Reconciliation.RetrieveRun(ctx, "rr_1")
+	if err != nil || run.Origin != ReconciliationOriginProviderReport {
+		t.Fatalf("%+v %v", run, err)
+	}
+	r := f.reqs()
+	for i, want := range []struct{ method, path, body string }{
+		{"GET", "/v1/disputes/dsp_1", ""},
+		{"GET", "/v1/disputes/dsp_1/defense_reasons", ""},
+		{"POST", "/v1/disputes/dsp_1/evidence", `{"file_ids":["file_1"],"defense_reason":"SupplyDefenseMaterial","document_types":{"file_1":"DefenseMaterial"}}`},
+		{"POST", "/v1/disputes/dsp_1/evidence", `{"defense_reason":""}`},
+		{"GET", "/v1/admin/reconciliation/runs/rr_1", ""},
+	} {
+		if r[i].Method != want.method || r[i].Path != want.path || r[i].Body != want.body {
+			t.Fatalf("request %d: %+v, want %+v", i, r[i], want)
+		}
+	}
+}
+
 func TestIteratorStopsOnError(t *testing.T) {
 	f := newFake(t, fakeResponse{status: 401, body: errBody("authentication_error", "authentication_failed")})
 	c, _ := testClient(f.URL)

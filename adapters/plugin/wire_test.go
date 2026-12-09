@@ -19,11 +19,11 @@ var wireTypes = []any{
 	Call[sdk.RefundRef]{}, Call[sdk.WebhookInput]{}, Call[sdk.VerifiedWebhook]{}, Call[sdk.CaptureRequest]{},
 	Call[sdk.VoidRequest]{}, Call[sdk.CreateMandateRequest]{}, Call[sdk.MandateRef]{}, Call[sdk.ExecuteMandateRequest]{},
 	Call[sdk.SettlementQuery]{}, Call[SettlementItemsRequest]{}, Call[sdk.TxnQuery]{}, Call[sdk.DisputeRef]{},
-	Call[sdk.EvidenceRequest]{}, Call[sdk.DisputeQuery]{}, Call[sdk.SavedMethodRef]{},
+	Call[sdk.EvidenceRequest]{}, Call[sdk.DisputeQuery]{}, Call[sdk.SavedMethodRef]{}, Call[FetchReportRequest]{},
 	Result[sdk.Capabilities]{}, Result[sdk.PaymentObservation]{}, Result[sdk.RefundObservation]{},
 	Result[sdk.VerifiedWebhook]{}, Result[Observations]{}, Result[sdk.MandateObservation]{}, Result[sdk.SettlementPage]{},
 	Result[sdk.SettlementItemPage]{}, Result[sdk.TxnPage]{}, Result[sdk.DisputeObservation]{}, Result[sdk.DisputePage]{},
-	Result[GetInfoResponse]{},
+	Result[GetInfoResponse]{}, Result[DefenseReasonsResponse]{}, Result[FetchReportResponse]{},
 }
 
 // fill sets every field reachable from v to a non-zero value, so that a field the codec drops

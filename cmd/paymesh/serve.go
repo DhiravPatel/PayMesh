@@ -253,8 +253,11 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.disputes = disputes.New(disputes.Config{DB: d, Registry: s.reg, Files: evidenceStore{s.files}, Log: log})
 	s.hooks = webhooks.New(webhooks.Config{DB: d, Vault: s.v, Registry: s.reg, Log: log,
 		Apply: func(ctx context.Context, conn *registry.Conn, o sdk.Observation) error {
-			if o.Kind == sdk.ObsDispute {
+			switch o.Kind {
+			case sdk.ObsDispute:
 				return s.disputes.Apply(ctx, conn, o)
+			case sdk.ObsReport:
+				return s.recon.ApplyReport(ctx, conn, o)
 			}
 			return s.eng.ApplyObservation(ctx, conn, o)
 		},

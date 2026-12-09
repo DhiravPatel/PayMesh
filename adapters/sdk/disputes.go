@@ -26,6 +26,36 @@ type DisputeLister interface {
 	ListDisputes(ctx context.Context, conn Connection, q DisputeQuery) (DisputePage, error)
 }
 
+// DefenseReasoner lists the defence reasons a dispute can be answered with, and the documents each
+// needs. Implemented iff Capabilities.Disputes.Reasons is declared. Contract 2.10.
+type DefenseReasoner interface {
+	DefenseReasons(ctx context.Context, conn Connection, ref DisputeRef) ([]DefenseReason, error)
+}
+
+// DefenseReason is one way to defend a dispute.
+type DefenseReason struct {
+	Code string `json:"code"`
+	// Satisfied: the provider already has what this reason needs.
+	Satisfied bool              `json:"satisfied,omitempty"`
+	Documents []DefenseDocument `json:"documents"`
+}
+
+// Document requirements of a defence reason.
+const (
+	DocumentRequired    = "required"    // exactly one file
+	DocumentOneOrMore   = "one_or_more" // at least one file
+	DocumentOptional    = "optional"    // at most one file
+	DocumentAlternative = "alternative" // a generic document that may stand in for the required ones
+)
+
+// DefenseDocument is a document type a reason takes (EvidenceFile.ProviderType).
+type DefenseDocument struct {
+	Code        string `json:"code"`
+	Requirement string `json:"requirement"`
+	// Available: the provider already holds such a document for this dispute.
+	Available bool `json:"available,omitempty"`
+}
+
 // DisputeQuery asks for the disputes created since From.
 type DisputeQuery struct {
 	From   time.Time
@@ -73,6 +103,10 @@ type EvidenceRules struct {
 	MaxText int `json:"max_text,omitempty"`
 	// MaxBytes bounds all files together (0: no limit of its own).
 	MaxBytes int64 `json:"max_bytes,omitempty"`
+	// NoText: the provider takes documents only, so evidence text is refused (contract 2.10).
+	NoText bool `json:"no_text,omitempty"`
+	// ContentTypes are the file content types the provider accepts (empty: all; contract 2.10).
+	ContentTypes []string `json:"content_types,omitempty"`
 }
 
 // EvidenceText joins evidence text into one: the explanation first, then the other fields as

@@ -301,7 +301,7 @@ func TestCreateWalletAndSessionAPM(t *testing.T) {
 	n := len(ps.Calls())
 	usd := apmReq("ideal")
 	usd.Amount.Currency = "USD"
-	for _, r := range []sdk.CreatePaymentRequest{usd, apmReq("pix"), cardReq("token")} {
+	for _, r := range []sdk.CreatePaymentRequest{usd, apmReq("pix")} {
 		if _, err := a.CreatePayment(context.Background(), conn, r); adapterErr(t, err).Class != sdk.ErrUnsupported {
 			t.Fatalf("%+v should be unsupported", r.Method)
 		}
