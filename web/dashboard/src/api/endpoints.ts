@@ -194,6 +194,11 @@ export const subscriptions = {
   action: (id: string, action: 'pause' | 'resume' | 'cancel' | 'bill_now', body: { at_period_end?: boolean } = {}, key?: string) =>
     api.post<T.Subscription>(`/v1/subscriptions/${enc(id)}/${action}`, body, k(key)),
   keep: (id: string, key?: string) => api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, { cancel_at_period_end: false }, k(key)),
+  /** `next_payment` adds the price difference for the rest of the period to the next payment. */
+  changePlan: (id: string, body: { plan_id: string; proration: 'none' | 'next_payment' }, key?: string) =>
+    api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, body, k(key)),
+  previewChange: (id: string, planId: string) =>
+    api.get<T.PlanChangePreview>(`/v1/subscriptions/${enc(id)}/plan_change_preview`, { query: { plan_id: planId } }),
   charges: (id: string, q: ListQuery) => list<T.SubscriptionCharge>(`/v1/subscriptions/${enc(id)}/charges`, q),
   chargeAction: (id: string, chargeId: string, action: 'retry' | 'void', key?: string) =>
     api.post<T.SubscriptionCharge>(`/v1/subscriptions/${enc(id)}/charges/${enc(chargeId)}/${action}`, {}, k(key)),

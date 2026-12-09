@@ -62,16 +62,6 @@
     }
   },
   "$defs": {
-    "Amount": {
-      "type": "integer",
-      "format": "int64",
-      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
-      "minimum": 1,
-      "maximum": 1000000000000000,
-      "examples": [
-        250000
-      ]
-    },
     "Currency": {
       "type": "string",
       "description": "ISO 4217 alphabetic code, upper case.",
@@ -93,6 +83,7 @@
         "period_end",
         "amount",
         "currency",
+        "lines",
         "status",
         "attempts",
         "livemode",
@@ -127,10 +118,21 @@
           "format": "date-time"
         },
         "amount": {
-          "$ref": "#/$defs/Amount"
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 1000000000000000,
+          "description": "In minor units. 0: a credit paid it; it is `paid` with no `payment_id`."
         },
         "currency": {
           "$ref": "#/$defs/Currency"
+        },
+        "lines": {
+          "type": "array",
+          "description": "What the charge is made of: the plan, and what plan changes owe or credit. They add up to `amount`. Empty for charges made before lines existed.",
+          "items": {
+            "$ref": "#/$defs/SubscriptionLine"
+          }
         },
         "status": {
           "type": "string",
@@ -181,6 +183,35 @@
         "created_at": {
           "type": "string",
           "format": "date-time"
+        }
+      }
+    },
+    "SubscriptionLine": {
+      "type": "object",
+      "description": "One part of a subscription payment, in minor units. A credit is negative.",
+      "required": [
+        "description",
+        "amount"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "examples": [
+            "Remaining time on Gold (15 Dec – 31 Dec 2026)"
+          ]
+        },
+        "amount": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "period_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Exclusive."
         }
       }
     }

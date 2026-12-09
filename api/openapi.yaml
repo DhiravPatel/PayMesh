@@ -3282,6 +3282,7 @@ paths:
       - mandates:write
       description: |-
         A new plan applies from the next billing date. It must have the same currency and frequency, and an amount the mandate allows.
+        With `proration` `next_payment`, the unused time of the period is credited and the rest of the period is charged at the new price. A mandate allows one debit a period, so the difference waits for the next payment (`pending_amount`, `pending_lines`); the mandate must allow that payment. A credit larger than a payment pays it, and the rest carries over. `GET /v1/subscriptions/{id}/plan_change_preview` shows the amounts first.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -3325,6 +3326,74 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/plan_change_preview:
+    get:
+      operationId: previewSubscriptionPlanChange
+      summary: Preview a change of plan with proration
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:read
+      description: |-
+        What `PATCH /v1/subscriptions/{id}` with this `plan_id` and `proration` `next_payment` would add to the next payment. Changes nothing.
+        The unused time of the period is credited at the price it is paid at, and the rest of the period is charged at the new price. A mandate allows one debit a period, so both wait for the next payment.
+        `proration` is empty when no period is running (a trial, or before the first debit).
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - name: plan_id
+        in: query
+        required: true
+        description: The new plan.
+        schema:
+          type: string
+          pattern: ^plan_
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanChangePreview'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -16229,6 +16298,8 @@ components:
       - cycles
       - cancel_at_period_end
       - notify_customer
+      - pending_amount
+      - pending_lines
       - metadata
       - livemode
       - created_at
@@ -16325,6 +16396,15 @@ components:
           type: string
           format: uri
           description: The customer's page for this subscription. They see their payments, pay a failed one and cancel. Anyone with the link can do this. Returned for one subscription, to callers with `mandates:write`.
+        pending_amount:
+          type: integer
+          format: int64
+          description: 'Added to the next payment, in minor units: what prorated plan changes owe. Negative: a credit, which can pay whole payments and carries over.'
+        pending_lines:
+          type: array
+          description: 'Why: they add up to `pending_amount`.'
+          items:
+            $ref: '#/components/schemas/SubscriptionLine'
         metadata:
           $ref: '#/components/schemas/Metadata'
         livemode:
@@ -16386,6 +16466,14 @@ components:
         plan_id:
           type: string
           pattern: ^plan_[0-9A-Za-z]+$
+        proration:
+          type: string
+          enum:
+          - none
+          - next_payment
+          default: none
+          description: |-
+            Only with `plan_id`. `none`: the new price applies from the next payment. `next_payment`: the price difference for the rest of the period is added to the next payment (a credit when the plan is cheaper). Refused when the mandate debits a fixed amount.
         total_cycles:
           type: integer
           minimum: 1
@@ -16397,6 +16485,64 @@ components:
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
+    SubscriptionLine:
+      type: object
+      description: One part of a subscription payment, in minor units. A credit is negative.
+      required:
+      - description
+      - amount
+      properties:
+        description:
+          type: string
+          examples:
+          - Remaining time on Gold (15 Dec – 31 Dec 2026)
+        amount:
+          type: integer
+          format: int64
+        period_start:
+          type: string
+          format: date-time
+        period_end:
+          type: string
+          format: date-time
+          description: 'Exclusive.'
+    PlanChangePreview:
+      type: object
+      description: What a change of plan with proration would add to the next payment.
+      required:
+      - object
+      - plan_id
+      - proration
+      - proration_amount
+      - next_payment_amount
+      - currency
+      properties:
+        object:
+          type: string
+          const: plan_change_preview
+        plan_id:
+          type: string
+          pattern: ^plan_[0-9A-Za-z]+$
+        proration:
+          type: array
+          description: 'The credit for the unused time and the charge for the rest of the period. Empty when no period is running.'
+          items:
+            $ref: '#/components/schemas/SubscriptionLine'
+        proration_amount:
+          type: integer
+          format: int64
+          description: 'The sum of `proration`. Negative: a credit.'
+        next_payment_amount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 'The next payment after the change: the new plan, what is already pending and `proration_amount`. 0 when a credit covers it.'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        next_billing_at:
+          type: string
+          format: date-time
+          description: 'When the next payment is made. Absent when none is planned.'
     SubscriptionCancelRequest:
       type: object
       properties:
@@ -16420,6 +16566,7 @@ components:
       - period_end
       - amount
       - currency
+      - lines
       - status
       - attempts
       - livemode
@@ -16446,9 +16593,18 @@ components:
           type: string
           format: date-time
         amount:
-          $ref: '#/components/schemas/Amount'
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000000000
+          description: 'In minor units. 0: a credit paid it; it is `paid` with no `payment_id`.'
         currency:
           $ref: '#/components/schemas/Currency'
+        lines:
+          type: array
+          description: 'What the charge is made of: the plan, and what plan changes owe or credit. They add up to `amount`. Empty for charges made before lines existed.'
+          items:
+            $ref: '#/components/schemas/SubscriptionLine'
         status:
           type: string
           enum:

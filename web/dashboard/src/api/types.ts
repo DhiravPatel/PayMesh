@@ -698,8 +698,31 @@ export interface Subscription {
   manage_url?: string;
   /** Page where the customer approves, while the subscription is incomplete. */
   checkout_url?: string;
+  /** Added to the next payment by prorated plan changes. Negative: a credit, which carries over. */
+  pending_amount: number;
+  pending_lines: SubscriptionLine[];
   livemode: boolean;
   created_at: Timestamp;
+}
+
+/** One part of a subscription payment. A credit is negative. */
+export interface SubscriptionLine {
+  description: string;
+  amount: number;
+  period_start?: Timestamp;
+  period_end?: Timestamp;
+}
+
+/** What a change of plan with proration would add to the next payment. */
+export interface PlanChangePreview {
+  object: 'plan_change_preview';
+  plan_id: Id;
+  /** The credit for the unused time and the charge for the rest of the period. Empty when no period is running. */
+  proration: SubscriptionLine[];
+  proration_amount: number;
+  next_payment_amount: number;
+  currency: string;
+  next_billing_at?: Timestamp;
 }
 
 export interface SubscriptionCharge {
@@ -708,8 +731,11 @@ export interface SubscriptionCharge {
   cycle: number;
   period_start: Timestamp;
   period_end: Timestamp;
+  /** 0: a credit paid it, without a debit. */
   amount: number;
   currency: string;
+  /** They add up to the amount. Empty for charges made before plan changes with proration. */
+  lines: SubscriptionLine[];
   status: Open<'processing' | 'retrying' | 'paid' | 'unpaid' | 'void'>;
   attempts: number;
   next_attempt_at?: Timestamp;

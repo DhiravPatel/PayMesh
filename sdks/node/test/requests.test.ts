@@ -179,6 +179,7 @@ describe("resource routes", () => {
     ["subscriptions.create", (p) => p.subscriptions.create({ customer_id: "cus_1", plan_id: "plan_1", method: { type: "upi" } }), "POST", "/v1/subscriptions"],
     ["subscriptions.cancel", (p) => p.subscriptions.cancel("sub_1", { at_period_end: true }), "POST", "/v1/subscriptions/sub_1/cancel"],
     ["subscriptions.retryCharge", (p) => p.subscriptions.retryCharge("sub_1", "sch_1"), "POST", "/v1/subscriptions/sub_1/charges/sch_1/retry"],
+    ["subscriptions.update with proration", (p) => p.subscriptions.update("sub_1", { plan_id: "plan_2", proration: "next_payment" }), "PATCH", "/v1/subscriptions/sub_1", { plan_id: "plan_2", proration: "next_payment" }],
     ["invoices.create", (p) => p.invoices.create("pay_1", { place_of_supply: "KA" }), "POST", "/v1/payments/pay_1/invoice", { place_of_supply: "KA" }],
     ["invoices.create without params", (p) => p.invoices.create("pay_1"), "POST", "/v1/payments/pay_1/invoice", {}],
     ["invoices.retrieve", (p) => p.invoices.retrieve("inv_1"), "GET", "/v1/invoices/inv_1"],
@@ -223,6 +224,17 @@ describe("resource routes", () => {
     expect(calls[0]!.method).toBe(method);
     expect(calls[0]!.url.pathname).toBe(path);
     if (body !== undefined) expect(JSON.parse(calls[0]!.body!)).toEqual(body);
+  });
+
+  it("subscriptions.previewPlanChange sends plan_id and returns the lines", async () => {
+    const preview = { object: "plan_change_preview", plan_id: "plan_2", proration: [{ description: "Unused time on Gold", amount: -24145 }, { description: "Remaining time on Platinum", amount: 38710 }], proration_amount: 14565, next_payment_amount: 94565, currency: "INR" };
+    const { paymesh, calls } = client([{ status: 200, body: preview }]);
+    const p = await paymesh.subscriptions.previewPlanChange("sub_1", { plan_id: "plan_2" });
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/subscriptions/sub_1/plan_change_preview");
+    expect(calls[0]!.url.searchParams.get("plan_id")).toBe("plan_2");
+    expect(p.proration[0]!.amount).toBe(-24145);
+    expect(p.next_payment_amount).toBe(94565);
   });
 
   it("admin.adapters.list accepts a bare array or a list envelope", async () => {

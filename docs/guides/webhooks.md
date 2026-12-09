@@ -399,7 +399,7 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `mandate.requires_action`, `mandate.active`, `mandate.paused`, `mandate.revoked`, `mandate.expired`, `mandate.failed` | Mandate lifecycle | mandate |
 | `subscription.created`, `subscription.active`, `subscription.past_due`, `subscription.unpaid`, `subscription.paused`, `subscription.cancelled`, `subscription.completed` | [Subscription](subscriptions.md) created, or its status changed | subscription |
 | `subscription.updated` | Its plan, number of periods, metadata or planned cancellation changed | subscription |
-| `subscription_charge.paid` | A period was paid: give access until `period_end` | subscription_charge |
+| `subscription_charge.paid` | A period was paid: give access until `period_end`. `amount` 0: a credit paid it, without a debit | subscription_charge |
 | `subscription_charge.failed` | A debit failed. `next_attempt_at` is set if it is tried again, `pay_url` if the customer can pay it themselves | subscription_charge |
 | `subscription_charge.duplicate_payment` | A period was paid twice: refund `duplicate_payment_id` | subscription_charge |
 | `invoice.issued`, `credit_note.issued` | An [invoice](invoices.md) or credit note was issued. The buyer is masked | invoice |

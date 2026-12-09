@@ -14,6 +14,7 @@ import { formatDateTime, humanize } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { ChangePlan, Lines } from './ChangePlan';
 
 type Action = 'pause' | 'resume' | 'cancel' | 'cancel_later';
 type ChargeAction = { charge: SubscriptionCharge; action: 'retry' | 'void' };
@@ -41,6 +42,7 @@ export default function SubscriptionDetail() {
   const { id = '' } = useParams();
   const [pending, setPending] = useState<Action | null>(null);
   const [pendingCharge, setPendingCharge] = useState<ChargeAction | null>(null);
+  const [changing, setChanging] = useState(false);
   const canManage = useCan('mandates:manage');
   const q = useQuery({
     queryKey: ['subscriptions', 'detail', id],
@@ -86,6 +88,7 @@ export default function SubscriptionDetail() {
                   Bill now (test)
                 </Button>
               )}
+              <Button onClick={() => setChanging(true)}>Change plan</Button>
               {billing && <Button onClick={() => setPending('pause')}>Pause</Button>}
               {s.status === 'paused' && s.pause_reason !== 'mandate' && <Button onClick={() => setPending('resume')}>Resume</Button>}
               {billing && s.next_billing_at && <Button onClick={() => setPending('cancel_later')}>Cancel at period end</Button>}
@@ -123,6 +126,7 @@ export default function SubscriptionDetail() {
             ['Periods billed', s.total_cycles ? `${s.cycles} of ${s.total_cycles}` : String(s.cycles)],
             s.current_period_start ? ['Current period', `${formatDateTime(s.current_period_start)} to ${formatDateTime(s.current_period_end)}`] : null,
             ended ? null : ['Next billing', formatDateTime(s.next_billing_at)],
+            !ended && s.pending_lines.length > 0 ? ['Next payment', <Money key="n" amount={Math.max(0, s.amount + s.pending_amount)} currency={s.currency} />] : null,
             s.cancelled_at ? ['Cancelled', formatDateTime(s.cancelled_at)] : null,
             s.cancelled_at && s.cancellation_reason ? ['Reason', humanize(s.cancellation_reason)] : null,
             ['Created', formatDateTime(s.created_at)],
@@ -132,6 +136,12 @@ export default function SubscriptionDetail() {
           <p>
             <CopyButton value={s.manage_url} label="Copy customer page link" /> The customer sees their payments there, and can pay or cancel.
           </p>
+        )}
+        {s.pending_lines.length > 0 && (
+          <>
+            <h3>{s.pending_amount < 0 ? 'Credit for the next payments' : 'Added to the next payment'}</h3>
+            <Lines lines={s.pending_lines} currency={s.currency} caption="Waiting for the next payment" total={['Total', s.pending_amount]} />
+          </>
         )}
       </Section>
       <Section title="Charges" id="subscription-charges">
@@ -144,7 +154,20 @@ export default function SubscriptionDetail() {
             columns={[
               { header: 'No.', cell: (c) => c.cycle },
               { header: 'Period from', cell: (c) => formatDateTime(c.period_start) },
-              { header: 'Amount', align: 'right', cell: (c) => <Money amount={c.amount} currency={c.currency} /> },
+              { header: 'Amount', align: 'right', cell: (c) => (c.amount === 0 && c.status === 'paid' && !c.payment_id ? 'Paid by credit' : <Money amount={c.amount} currency={c.currency} />) },
+              {
+                header: 'Details',
+                cell: (c) =>
+                  c.lines.length > 0 && (
+                    <details className="json-details">
+                      <summary>
+                        {c.lines.length} {c.lines.length === 1 ? 'line' : 'lines'}
+                        <span className="sr-only"> of charge {c.cycle}</span>
+                      </summary>
+                      <Lines lines={c.lines} currency={c.currency} caption={`Charge ${c.cycle}`} total={['Total', c.amount]} />
+                    </details>
+                  ),
+              },
               {
                 header: 'Status',
                 cell: (c) => (
@@ -185,6 +208,7 @@ export default function SubscriptionDetail() {
           <Pagination page={charges.page} hasPrev={charges.hasPrev} hasNext={charges.hasNext} onPrev={charges.prev} onNext={charges.next} isFetching={charges.isFetching} />
         </QueryState>
       </Section>
+      <ChangePlan open={changing} onClose={() => setChanging(false)} sub={s} />
       <ConfirmDialog
         open={pending !== null}
         onClose={() => setPending(null)}

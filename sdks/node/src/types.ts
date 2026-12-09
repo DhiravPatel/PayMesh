@@ -645,6 +645,7 @@ export interface MandateExecutionParams {
 export type PlanFrequency = Loose<"weekly" | "monthly" | "quarterly" | "half_yearly" | "yearly">;
 export type SubscriptionStatus = Loose<"incomplete" | "active" | "past_due" | "unpaid" | "paused" | "cancelled" | "completed">;
 export type SubscriptionChargeStatus = Loose<"processing" | "retrying" | "paid" | "unpaid" | "void">;
+export type SubscriptionProration = "none" | "next_payment";
 
 /** What a subscription costs and how often it is billed. */
 export interface Plan {
@@ -689,10 +690,35 @@ export interface Subscription {
   /** The customer's page: payments, pay a failed one, cancel. */
   manage_url?: string;
   checkout_url?: string;
+  /** Added to the next payment by prorated plan changes; negative: a credit, which carries over. */
+  pending_amount: number;
+  /** Why: they add up to `pending_amount`. */
+  pending_lines: SubscriptionLine[];
   metadata: Metadata;
   livemode: boolean;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+/** One part of a subscription payment. A credit is negative. */
+export interface SubscriptionLine {
+  description: string;
+  amount: number;
+  period_start?: Timestamp;
+  /** Exclusive. */
+  period_end?: Timestamp;
+}
+
+/** What a change of plan with proration would add to the next payment. */
+export interface PlanChangePreview {
+  object: "plan_change_preview";
+  plan_id: string;
+  /** The credit for the unused time and the charge for the rest of the period; empty when no period is running. */
+  proration: SubscriptionLine[];
+  proration_amount: number;
+  next_payment_amount: number;
+  currency: string;
+  next_billing_at?: Timestamp;
 }
 
 /** One billed period of a subscription. */
@@ -704,8 +730,11 @@ export interface SubscriptionCharge {
   cycle: number;
   period_start: Timestamp;
   period_end: Timestamp;
+  /** 0: a credit paid it (`paid`, no `payment_id`). */
   amount: number;
   currency: string;
+  /** Add up to `amount`: the plan, and what plan changes owe or credit. Empty for older charges. */
+  lines: SubscriptionLine[];
   status: SubscriptionChargeStatus;
   attempts: number;
   next_attempt_at?: Timestamp;
@@ -764,6 +793,8 @@ export interface SubscriptionUpdateParams {
   /** Takes back a planned cancellation. */
   cancel_at_period_end?: false;
   plan_id?: string;
+  /** Only with `plan_id`. `next_payment` adds the price difference for the rest of the period to the next payment. */
+  proration?: SubscriptionProration;
   total_cycles?: number;
   metadata?: Metadata;
 }

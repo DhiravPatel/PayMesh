@@ -26,6 +26,7 @@ from ._models import (
     Invoice,
     Mandate,
     Plan,
+    PlanChangePreview,
     Subscription,
     SubscriptionCharge,
     Overview,
@@ -85,6 +86,7 @@ if TYPE_CHECKING:
         PlanCreateParams,
         PlanListParams,
         PlanUpdateParams,
+        PlanChangePreviewParams,
         SubscriptionCancelParams,
         SubscriptionCreateParams,
         SubscriptionListParams,
@@ -301,8 +303,19 @@ class AsyncSubscriptions(AsyncResource):
         return await self._request("GET", "/v1/subscriptions/%s" % _p(id), params, Subscription)
 
     async def update(self, id: str, **params: Unpack[SubscriptionUpdateParams]) -> Subscription:
-        """A new plan applies from the next billing date."""
+        """A new plan applies from the next billing date.
+
+        With ``proration="next_payment"``, the price difference for the rest of the period is
+        added to the next payment (a credit when the plan is cheaper).
+        """
         return await self._request("PATCH", "/v1/subscriptions/%s" % _p(id), params, Subscription)
+
+    async def preview_plan_change(
+        self, id: str, **params: Unpack[PlanChangePreviewParams]
+    ) -> PlanChangePreview:
+        """What ``update(plan_id=..., proration="next_payment")`` would add to the next payment."""
+        path = "/v1/subscriptions/%s/plan_change_preview" % _p(id)
+        return await self._request("GET", path, params, PlanChangePreview)
 
     async def pause(self, id: str, **params: Unpack[RequestOptions]) -> Subscription:
         return await self._request("POST", "/v1/subscriptions/%s/pause" % _p(id), params, Subscription)

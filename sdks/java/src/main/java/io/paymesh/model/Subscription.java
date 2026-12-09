@@ -1,5 +1,6 @@
 package io.paymesh.model;
 
+import java.util.List;
 import java.util.Map;
 
 /** A customer who is billed for a plan on a schedule. */
@@ -28,6 +29,8 @@ public class Subscription extends ApiResource {
   private boolean notifyCustomer;
   private String checkoutUrl;
   private String manageUrl;
+  private Long pendingAmount;
+  private List<SubscriptionLine> pendingLines;
   private Map<String, String> metadata;
   private boolean livemode;
   private String createdAt;
@@ -128,6 +131,16 @@ public class Subscription extends ApiResource {
   /** The customer's page: payments, pay a failed one, cancel. */
   public String getManageUrl() {
     return manageUrl;
+  }
+
+  /** Added to the next payment by prorated plan changes. Negative: a credit, which carries over. */
+  public Long getPendingAmount() {
+    return pendingAmount;
+  }
+
+  /** Why: they add up to the pending amount. */
+  public List<SubscriptionLine> getPendingLines() {
+    return pendingLines;
   }
 
   public Map<String, String> getMetadata() {

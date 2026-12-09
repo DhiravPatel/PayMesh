@@ -763,9 +763,13 @@ type Subscription struct {
 	Livemode           bool              `json:"livemode"`
 	CreatedAt          time.Time         `json:"created_at"`
 	UpdatedAt          time.Time         `json:"updated_at"`
+	// PendingAmount is added to the next payment (a credit when negative); PendingLines say why.
+	PendingAmount int64              `json:"pending_amount"`
+	PendingLines  []SubscriptionLine `json:"pending_lines"`
 }
 
-// SubscriptionCharge: one billed period of a subscription.
+// SubscriptionCharge: one billed period of a subscription. Amount 0: a credit paid it (paid, no
+// PaymentID).
 type SubscriptionCharge struct {
 	ID                 string     `json:"id"`
 	Object             string     `json:"object"`
@@ -788,6 +792,29 @@ type SubscriptionCharge struct {
 	PaidAt         *time.Time `json:"paid_at,omitempty"`
 	Livemode       bool       `json:"livemode"`
 	CreatedAt      time.Time  `json:"created_at"`
+	// Lines add up to Amount: the plan, and what plan changes owe or credit. Empty for older charges.
+	Lines []SubscriptionLine `json:"lines"`
+}
+
+// SubscriptionLine is one part of a subscription payment. A credit is negative.
+type SubscriptionLine struct {
+	Description string     `json:"description"`
+	Amount      int64      `json:"amount"`
+	PeriodStart *time.Time `json:"period_start,omitempty"`
+	PeriodEnd   *time.Time `json:"period_end,omitempty"` // exclusive
+}
+
+// PlanChangePreview is what a change of plan with proration would add to the next payment.
+type PlanChangePreview struct {
+	Object string `json:"object"`
+	PlanID string `json:"plan_id"`
+	// Proration credits the unused time and charges the rest of the period; empty when no period
+	// is running.
+	Proration         []SubscriptionLine `json:"proration"`
+	ProrationAmount   int64              `json:"proration_amount"`
+	NextPaymentAmount int64              `json:"next_payment_amount"`
+	Currency          string             `json:"currency"`
+	NextBillingAt     *time.Time         `json:"next_billing_at,omitempty"`
 }
 
 // Subscription decodes data.object as a Subscription.

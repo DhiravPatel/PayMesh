@@ -23,6 +23,7 @@ import type {
   MandateExecutionParams,
   MandateListParams,
   Plan,
+  PlanChangePreview,
   PlanCreateParams,
   PlanListParams,
   PlanUpdateParams,
@@ -217,6 +218,11 @@ export class Subscriptions extends APIResource {
 
   update(id: string, params: SubscriptionUpdateParams, options?: RequestOptions): Promise<WithResponse<Subscription>> {
     return this._send<Subscription>("PATCH", `/v1/subscriptions/${seg(id)}`, params, options);
+  }
+
+  /** What a change to `plan_id` with `proration: "next_payment"` would add to the next payment. Changes nothing. */
+  previewPlanChange(id: string, params: { plan_id: string }, options?: RequestOptions): Promise<WithResponse<PlanChangePreview>> {
+    return this._get<PlanChangePreview>(`/v1/subscriptions/${seg(id)}/plan_change_preview`, params, options);
   }
 
   list(params?: SubscriptionListParams, options?: RequestOptions): PagePromise<Subscription> {

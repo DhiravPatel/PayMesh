@@ -572,6 +572,33 @@ func TestInvoicesIter(t *testing.T) {
 	}
 }
 
+func TestSubscriptionProration(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: `{"object":"plan_change_preview","plan_id":"plan_2","proration":[{"description":"Unused time on Gold","amount":-24145,"period_start":"2027-01-27T04:30:00.000Z","period_end":"2027-02-11T00:00:00.000Z"},{"description":"Remaining time on Platinum","amount":38710}],"proration_amount":14565,"next_payment_amount":94565,"currency":"INR"}`},
+		fakeResponse{status: 200, body: `{"id":"sub_1","object":"subscription","pending_amount":14565,"pending_lines":[{"description":"Remaining time on Platinum","amount":38710}]}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[{"id":"sch_1","object":"subscription_charge","amount":0,"status":"paid","lines":[{"description":"Gold","amount":1000},{"description":"Credit carried to the next payment","amount":5000}]}],"has_more":false}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	p, err := c.Subscriptions.PreviewPlanChange(ctx, "sub_1", "plan_2")
+	if err != nil || p.ProrationAmount != 14565 || p.NextPaymentAmount != 94565 || len(p.Proration) != 2 || p.Proration[0].Amount != -24145 || p.Proration[0].PeriodStart == nil || p.Proration[1].PeriodEnd != nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	s, err := c.Subscriptions.Update(ctx, "sub_1", &SubscriptionUpdateParams{PlanID: "plan_2", Proration: ProrationNextPayment})
+	if err != nil || s.PendingAmount != 14565 || s.PendingLines[0].Amount != 38710 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	page, err := c.Subscriptions.ListCharges(ctx, "sub_1", nil)
+	if err != nil || page.Data[0].Amount != 0 || len(page.Data[0].Lines) != 2 {
+		t.Fatalf("%+v %v", page, err)
+	}
+	r := f.reqs()
+	if r[0].Method != "GET" || r[0].Path != "/v1/subscriptions/sub_1/plan_change_preview" || r[0].Query != "plan_id=plan_2" {
+		t.Fatalf("%+v", r[0])
+	}
+	if r[1].Method != "PATCH" || r[1].Body != `{"plan_id":"plan_2","proration":"next_payment"}` {
+		t.Fatalf("%+v", r[1])
+	}
+}
+
 func TestIteratorStopsOnError(t *testing.T) {
 	f := newFake(t, fakeResponse{status: 401, body: errBody("authentication_error", "authentication_failed")})
 	c, _ := testClient(f.URL)

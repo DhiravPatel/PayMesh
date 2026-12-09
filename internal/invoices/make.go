@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,6 +106,9 @@ type facts struct {
 	d     *payments.Details
 	cust  *customers.Customer
 	email string
+	items []Item
+	// itemized: the lines are those of the items.
+	itemized bool
 }
 
 // facts reads what an invoice is made from. A credit note (credit) belongs to an invoice that exists, so
@@ -132,6 +137,11 @@ func (s *Service) facts(ctx context.Context, tx db.Tx, sc db.Scope, paymentID st
 	}
 	if f.d.Customer != nil {
 		f.email = f.d.Customer.Email
+	}
+	if s.Items != nil {
+		if f.items, err = s.Items(ctx, tx, sc, paymentID); err != nil {
+			return nil, err
+		}
 	}
 	if f.email == "" && f.cust != nil {
 		f.email = f.cust.Email
@@ -269,6 +279,9 @@ func (f *facts) regime(q *Request, b Party, goods bool) (r regime, reason string
 // lines are those of the request, or one for the whole payment.
 func (f *facts) lines(q *Request, r regime) ([]Line, error) {
 	if q == nil || len(q.Lines) == 0 {
+		if lines := f.itemLines(r); lines != nil {
+			return lines, nil
+		}
 		desc := f.p.Description
 		if desc == "" {
 			desc = "Order " + f.p.OrderID
@@ -295,6 +308,56 @@ func (f *facts) lines(q *Request, r regime) ([]Line, error) {
 		return nil, apierr.Invalid("lines", "the lines add up to %d, the payment to %d", sum, f.p.AmountCaptured)
 	}
 	return out, nil
+}
+
+// itemLines are the lines of the parts of the payment, when it has some that add up to it. An invoice
+// has no negative lines: credits are shared out over the others, in proportion.
+func (f *facts) itemLines(r regime) []Line {
+	var pos, credit int64
+	for _, it := range f.items {
+		if it.Amount > 0 {
+			pos += it.Amount
+		} else {
+			credit -= it.Amount
+		}
+	}
+	if pos == 0 || pos-credit != f.p.AmountCaptured {
+		return nil
+	}
+	var lines []Line
+	var given int64
+	for _, it := range f.items {
+		if it.Amount <= 0 {
+			continue
+		}
+		n := new(big.Int).Mul(big.NewInt(it.Amount), big.NewInt(f.p.AmountCaptured))
+		lines = append(lines, Line{Description: it.Description, Code: f.cfg.Code, Quantity: 1, Amount: n.Div(n, big.NewInt(pos)).Int64(), TaxRate: r.rate(f.cfg)})
+		given += lines[len(lines)-1].Amount
+	}
+	lines[0].Amount += f.p.AmountCaptured - given
+	for n := range lines {
+		if lines[n].Amount <= 0 {
+			return nil // a line taken up by the credit: one line for the whole payment
+		}
+	}
+	f.itemized = true
+	return lines
+}
+
+// itemsNote says that the lines are after a credit.
+func (f *facts) itemsNote() string {
+	var credit int64
+	for _, it := range f.items {
+		credit -= min(it.Amount, 0)
+	}
+	if credit == 0 || !f.itemized {
+		return ""
+	}
+	amount, err := sdk.FormatDecimal(credit, f.p.Currency)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("The amounts include a credit of %s %s for unused time, shared out over the lines.", f.p.Currency, amount)
 }
 
 // goods: one of the lines is not a service (SAC codes start with 99).
@@ -482,7 +545,7 @@ func (s *Service) Make(ctx context.Context, sc db.Scope, paymentID string, q *Re
 		}
 		at := s.now() // after the number: a later number never has an earlier date
 		date := at.In(s.location(f.t))
-		note := strings.Join(append(r.notes(total), f.cfg.Note, noteOf(q)), "\n")
+		note := strings.Join(slices.DeleteFunc(append(r.notes(total), f.itemsNote(), f.cfg.Note, noteOf(q)), func(s string) bool { return s == "" }), "\n")
 		if err := s.issue(ctx, tx, sc, inv.ID, b, issued{number: num, title: r.title(KindInvoice, total), at: at, date: date, lines: lines,
 			parts: parts, taxable: taxable, tax: total, seller: seller(f.cfg, r), place: r.place, note: strings.TrimSpace(note)}); err != nil {
 			return err

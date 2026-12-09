@@ -1752,3 +1752,18 @@ Migration 0035 (granularity `local_day`).
   invoicing was off (the refund job always runs); invoicing cannot be removed once set up; a draft of a payment
   refunded in full is deleted; the `invoices` export reads issued documents by `issued_at` and masks the buyer on
   download.
+
+### 10.35 Plan changes with proration
+
+Migration 0036, `internal/subscriptions/prorate.go`.
+
+- **What a change owes waits for the next payment.** A mandate allows one debit a period (UPI: one a calendar
+  month), so nothing is debited at the change. The unused time of the price the period is paid at
+  (`period_amount`, which a change without proration keeps) is credited, the rest of the period at the new price
+  charged, each rounded half up by seconds left.
+- **The mandate's limit is checked at the change** against the next payment, so its debit can never be refused for
+  its amount. Fixed-amount mandates cannot prorate.
+- **A credit larger than a payment pays it** (amount 0, no debit, no payment) and the rest carries over as a pending
+  line.
+- **Invoices take the lines of the charge** (`invoices.Service.Items`). An invoice has no negative lines: a credit is
+  shared out over the others in proportion, and the note states it.

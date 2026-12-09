@@ -260,7 +260,9 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 				if err != nil {
 					return err
 				}
-				send = append(send, x.debit(c, false))
+				if c.Status != ChargePaid {
+					send = append(send, x.debit(c, false))
+				}
 			}
 		}
 		return s.save(ctx, tx, x)
@@ -363,11 +365,22 @@ func (s *Service) nextCharge(ctx context.Context, tx db.Tx, x *sub, now time.Tim
 	x.NextPeriod++
 	x.PeriodStart, x.PeriodEnd = &start, &end
 	x.schedule()
+	lines, amount, carry := x.chargeLines(start, end)
+	paidAt := x.Amount
+	x.PendingAmount, x.PendingLines, x.PeriodAmount, x.PeriodPlan = carry, nil, &paidAt, x.PlanName
+	if carry < 0 {
+		x.PendingLines = []Line{{Description: "Credit from an earlier payment", Amount: carry}}
+	}
 	c, err := scanCharge(tx.QueryRow(ctx, `INSERT INTO subscription_charges (id, tenant_id, environment, subscription_id, plan_id, cycle,
-		period_start, period_end, amount, currency, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'processing') RETURNING `+chargeCols,
-		ids.New(ids.SubscriptionCharge), x.TenantID, x.Environment, x.ID, x.PlanID, x.Cycles, start, end, x.Amount, x.Currency))
+		period_start, period_end, amount, currency, status, lines) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'processing',$11) RETURNING `+chargeCols,
+		ids.New(ids.SubscriptionCharge), x.TenantID, x.Environment, x.ID, x.PlanID, x.Cycles, start, end, amount, x.Currency, mustJSON(lines)))
 	if err != nil {
 		return nil, err
+	}
+	if amount == 0 { // a credit paid it
+		now := stamp.At(s.now())
+		c.Status, c.PaidAt = ChargePaid, &now
+		return c, s.emitCharge(ctx, tx, x, c, "subscription_charge.paid")
 	}
 	return c, s.newDebit(ctx, tx, x, c)
 }

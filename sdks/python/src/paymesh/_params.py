@@ -298,8 +298,18 @@ class SubscriptionCreateParams(_SubscriptionCreateRequired, RequestOptions, tota
 class SubscriptionUpdateParams(RequestOptions, total=False):
     cancel_at_period_end: bool
     plan_id: str
+    #: Only with ``plan_id``: ``"none"`` (default) or ``"next_payment"``.
+    proration: str
     total_cycles: int
     metadata: Mapping[str, str]
+
+
+class _PlanChangePreviewRequired(TypedDict):
+    plan_id: str
+
+
+class PlanChangePreviewParams(_PlanChangePreviewRequired, RequestOptions, total=False):
+    pass
 
 
 class SubscriptionListParams(ListParams, total=False):

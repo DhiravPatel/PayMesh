@@ -302,6 +302,11 @@ No migration.
   the background, a few thousand attempts a minute; until then older days look empty. If you change the time
   zone later, days counted before keep their dates. Hourly figures stay in UTC hours.
 
+## Changes with migration 0036
+
+- **Plan changes can be prorated** (`"proration": "next_payment"`). Without it nothing changes. Subscription charges
+  gain `lines`, and a charge can be 0 when a credit pays it.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

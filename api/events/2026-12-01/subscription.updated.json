@@ -110,6 +110,8 @@
         "cycles",
         "cancel_at_period_end",
         "notify_customer",
+        "pending_amount",
+        "pending_lines",
         "metadata",
         "livemode",
         "created_at",
@@ -231,6 +233,18 @@
           "format": "uri",
           "description": "The customer's page for this subscription. They see their payments, pay a failed one and cancel. Anyone with the link can do this. Returned for one subscription, to callers with `mandates:write`."
         },
+        "pending_amount": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Added to the next payment, in minor units: what prorated plan changes owe. Negative: a credit, which can pay whole payments and carries over."
+        },
+        "pending_lines": {
+          "type": "array",
+          "description": "Why: they add up to `pending_amount`.",
+          "items": {
+            "$ref": "#/$defs/SubscriptionLine"
+          }
+        },
         "metadata": {
           "$ref": "#/$defs/Metadata"
         },
@@ -244,6 +258,35 @@
         "updated_at": {
           "type": "string",
           "format": "date-time"
+        }
+      }
+    },
+    "SubscriptionLine": {
+      "type": "object",
+      "description": "One part of a subscription payment, in minor units. A credit is negative.",
+      "required": [
+        "description",
+        "amount"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "examples": [
+            "Remaining time on Gold (15 Dec – 31 Dec 2026)"
+          ]
+        },
+        "amount": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "period_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Exclusive."
         }
       }
     }

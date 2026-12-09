@@ -128,7 +128,8 @@ a cancellation.
 ## Change, pause, cancel
 
 - **Change** (`PATCH /v1/subscriptions/{id}`): a new plan applies from the next billing date. It needs the
-  same currency and frequency, and a price the mandate allows.
+  same currency and frequency, and a price the mandate allows. To charge or credit the rest of the running
+  period too, see [Change with proration](#change-with-proration).
 - **Pause** and **resume** (`POST .../pause`, `POST .../resume`): periods that start while you paused are not
   billed later. If the customer paused in their UPI app, only they can resume; the running period is
   then billed.
@@ -136,9 +137,52 @@ a cancellation.
   is refunded. `PATCH` with `{"cancel_at_period_end": false}` takes a planned cancellation back. If the customer had cancelled, `notify_customer` tells them. A mandate made for the subscription is revoked; one you gave as `mandate_id` is not.
 - The subscription also ends when its mandate is revoked or expires, and when the customer is deleted.
 
+### Change with proration
+
+Add `"proration": "next_payment"` to a change of `plan_id`. The unused time of the running period is
+credited, and the rest of the period is charged at the new price. A mandate allows one debit a period, so
+the difference waits for the next payment. Gold costs 49900 a month; 15 of 31 days are left when the
+customer moves to Platinum at 80000:
+
+```http
+GET /v1/subscriptions/{id}/plan_change_preview?plan_id=plan_01JE...
+```
+
+```json
+{
+  "object": "plan_change_preview",
+  "plan_id": "plan_01JE...",
+  "proration": [
+    { "description": "Unused time on Gold (27 Jan – 10 Feb 2027)", "amount": -24145 },
+    { "description": "Remaining time on Platinum (27 Jan – 10 Feb 2027)", "amount": 38710 }
+  ],
+  "proration_amount": 14565,
+  "next_payment_amount": 94565,
+  "currency": "INR",
+  "next_billing_at": "2027-02-11T00:00:00+05:30"
+}
+```
+
+The preview changes nothing. To make the change:
+
+```http
+PATCH /v1/subscriptions/{id}
+Idempotency-Key: ...
+{ "plan_id": "plan_01JE...", "proration": "next_payment" }
+```
+
+- Until the next payment, the subscription shows the difference in `pending_amount` and `pending_lines`.
+  The charge of that payment lists its parts in `lines`; they add up to its `amount`.
+- The mandate must allow the next payment, 94565 here. Set `max_amount` high enough when you subscribe.
+- A move to a cheaper plan gives a credit. A credit larger than a payment pays it: the charge is `paid`
+  with `amount` 0 and no `payment_id`, and the rest carries over to the next payment.
+- Without `proration`, or with `"none"`, the new price simply applies from the next payment.
+- Refused when the mandate debits a fixed amount. Nothing is prorated during a trial.
+
 ## Not possible yet
 
-- Daily plans, partial periods (proration) and coupons. [Invoices](invoices.md) are made per payment.
+- Daily plans and coupons. [Invoices](invoices.md) are made per payment.
+- Paying a credit back. It only pays later payments; nothing is refunded when the subscription ends.
 - Changing the frequency or the mandate: cancel, and create a new subscription with `start_at`.
 - Taking the first payment together with the approval. The providers do not document it well enough to do
   it safely.

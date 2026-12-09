@@ -1,5 +1,7 @@
 package io.paymesh.model;
 
+import java.util.List;
+
 /** One billed period of a subscription. */
 public class SubscriptionCharge extends ApiResource {
   private String id;
@@ -11,6 +13,7 @@ public class SubscriptionCharge extends ApiResource {
   private String periodEnd;
   private Long amount;
   private String currency;
+  private List<SubscriptionLine> lines;
   private String status;
   private Integer attempts;
   private String nextAttemptAt;
@@ -51,12 +54,18 @@ public class SubscriptionCharge extends ApiResource {
     return periodEnd;
   }
 
+  /** 0: a credit paid it; it is paid with no payment ID. */
   public Long getAmount() {
     return amount;
   }
 
   public String getCurrency() {
     return currency;
+  }
+
+  /** Add up to the amount: the plan, and what plan changes owe or credit. Empty for older charges. */
+  public List<SubscriptionLine> getLines() {
+    return lines;
   }
 
   public String getStatus() {

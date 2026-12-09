@@ -42,6 +42,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/subscriptions", s.list)
 	httpx.Route(m, "GET /v1/subscriptions/{id}", s.get)
 	httpx.Route(m, "PATCH /v1/subscriptions/{id}", s.update)
+	httpx.Route(m, "GET /v1/subscriptions/{id}/plan_change_preview", s.previewChange)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/pause", s.pause)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/resume", s.unpause)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/cancel", s.cancel)
@@ -356,7 +357,7 @@ func checkMandate(m *payments.Mandate, caps *sdk.MandateCaps, amount int64, curr
 	case m.Currency != currency:
 		return apierr.Invalid("plan_id", "the plan's currency is %s, the mandate's is %s", currency, m.Currency)
 	case amount > m.MaxAmount || (m.AmountRule == "fixed" && amount != m.MaxAmount):
-		return apierr.Param("mandate_amount_exceeds_limit", "plan_id", "the mandate does not allow debits of the plan's amount of %d", amount)
+		return apierr.Param("mandate_amount_exceeds_limit", "plan_id", "the mandate does not allow a debit of %d", amount)
 	case !covers(m.Frequency, frequency):
 		return apierr.Invalid("plan_id", "a %s mandate does not allow %s debits", m.Frequency, frequency)
 	}
@@ -594,10 +595,49 @@ func (s *Service) change(w http.ResponseWriter, r *http.Request, body any, actio
 	return s.respond(w, r, http.StatusOK, id)
 }
 
+// planChange checks a change of x to plan planID and returns the plan and, with proration, the lines it
+// adds to the next payment. The mandate is locked.
+func (s *Service) planChange(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate, planID, proration string) (*Plan, []Line, error) {
+	if proration != "" && proration != ProrateNone && proration != ProrateNext {
+		return nil, nil, apierr.Invalid("proration", "proration must be none or next_payment")
+	}
+	if x.ended() {
+		return nil, nil, apierr.Transition("subscription %s is %s", x.ID, x.Status)
+	}
+	p, err := readPlan(ctx, tx, x.scope(), planID)
+	if err != nil {
+		return nil, nil, missing(err, "plan", planID)
+	}
+	if !p.Active {
+		return nil, nil, apierr.Invalid("plan_id", "plan %s takes no new subscriptions", p.ID)
+	}
+	if p.Frequency != x.Frequency {
+		return nil, nil, apierr.Invalid("plan_id", "the new plan must be %s too; cancel the subscription and create a new one to change the frequency", x.Frequency)
+	}
+	_, caps, err := s.Engine.LockMandate(ctx, tx, x.scope(), m.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var lines []Line
+	if proration == ProrateNext {
+		if m.AmountRule == "fixed" {
+			return nil, nil, apierr.Invalid("proration", "the mandate debits a fixed amount: a change cannot be prorated")
+		}
+		lines = x.proration(p.Name, p.Amount, s.now())
+	}
+	// The next payment, whose debit the mandate must allow.
+	if err := checkMandate(m, caps, max(p.Amount, p.Amount+x.PendingAmount+sum(lines)), p.Currency, p.Frequency); err != nil {
+		return nil, nil, err
+	}
+	return p, lines, nil
+}
+
 // update changes the plan from the next period on, the number of periods or the metadata.
 func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		PlanID      *string           `json:"plan_id"`
+		PlanID *string `json:"plan_id"`
+		// Proration: none (default; the new price applies from the next payment) or next_payment.
+		Proration   string            `json:"proration"`
 		TotalCycles *int              `json:"total_cycles"`
 		Metadata    map[string]string `json:"metadata"`
 		// Only false: POST .../cancel plans a cancellation.
@@ -621,28 +661,23 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				}
 			}
 		}
+		if req.Proration == ProrateNext && req.PlanID == nil {
+			return apierr.Invalid("proration", "proration applies to a change of plan_id")
+		}
 		if req.PlanID != nil && *req.PlanID != x.PlanID {
-			p, err := readPlan(ctx, tx, x.scope(), *req.PlanID)
-			if err != nil {
-				return missing(err, "plan", *req.PlanID)
-			}
-			if !p.Active {
-				return apierr.Invalid("plan_id", "plan %s takes no new subscriptions", p.ID)
-			}
-			if p.Frequency != x.Frequency {
-				return apierr.Invalid("plan_id", "the new plan must be %s too; cancel the subscription and create a new one to change the frequency", x.Frequency)
-			}
-			_, caps, err := s.Engine.LockMandate(ctx, tx, x.scope(), m.ID)
+			p, lines, err := s.planChange(ctx, tx, x, m, *req.PlanID, req.Proration)
 			if err != nil {
 				return err
 			}
-			if err := checkMandate(m, caps, p.Amount, p.Currency, p.Frequency); err != nil {
-				return err
-			}
-			changed := x.Amount != p.Amount
+			changed := x.Amount != p.Amount || len(lines) > 0
 			x.PlanID, x.PlanName, x.Amount = p.ID, p.Name, p.Amount
+			x.PendingAmount += sum(lines)
+			x.PendingLines = append(x.PendingLines, lines...)
+			if len(lines) > 0 { // the rest of the period is now paid at the new price
+				x.PeriodAmount, x.PeriodPlan = &p.Amount, p.Name
+			}
 			if changed && x.billing() && x.NextBillingAt != nil {
-				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: p.Amount, NewPrice: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
+				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: max(0, p.Amount+x.PendingAmount), NewPrice: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
 					return err
 				}
 			}

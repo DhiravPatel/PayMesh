@@ -2,9 +2,11 @@ package io.paymesh.service;
 
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
+import io.paymesh.model.PlanChangePreview;
 import io.paymesh.model.Subscription;
 import io.paymesh.model.SubscriptionCharge;
 import io.paymesh.net.ApiRequestor;
+import java.util.Collections;
 import java.util.Map;
 
 /** Customers billed for a plan on a schedule. */
@@ -29,12 +31,25 @@ public final class SubscriptionService extends BaseService {
     return request("GET", path("/v1/subscriptions/%s", id), null, opts, Subscription.class);
   }
 
+  /**
+   * A new plan applies from the next billing date. With {@code "proration": "next_payment"} (only with {@code plan_id}), the
+   * price difference for the rest of the period is added to the next payment.
+   */
   public Subscription update(String id, Map<String, Object> params) {
     return update(id, params, RequestOptions.NONE);
   }
 
   public Subscription update(String id, Map<String, Object> params, RequestOptions opts) {
     return request("PATCH", path("/v1/subscriptions/%s", id), params, opts, Subscription.class);
+  }
+
+  /** What a change to the plan with proration {@code next_payment} would add to the next payment. Changes nothing. */
+  public PlanChangePreview previewPlanChange(String id, String planId) {
+    return previewPlanChange(id, planId, RequestOptions.NONE);
+  }
+
+  public PlanChangePreview previewPlanChange(String id, String planId, RequestOptions opts) {
+    return request("GET", path("/v1/subscriptions/%s/plan_change_preview", id), Collections.singletonMap("plan_id", planId), opts, PlanChangePreview.class);
   }
 
   public PagedList<Subscription> list(Map<String, Object> params) {

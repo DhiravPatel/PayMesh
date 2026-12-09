@@ -382,3 +382,27 @@ func TestCustomerDetails(t *testing.T) {
 		return err
 	}))
 }
+
+// The parts of a subscription charge become lines; a credit is shared out over them.
+func TestItemizedCharge(t *testing.T) {
+	h := newHarness(t, indianSeller)
+	p := h.paid(94565, &payments.Address{State: "KA", Country: "IN"})
+	h.svc.Items = func(_ context.Context, _ db.Tx, _ db.Scope, id string) ([]Item, error) {
+		if id != p.ID {
+			return nil, nil
+		}
+		return []Item{{"Gold (11 Feb – 11 Mar 2027)", 80000}, {"Unused time on Silver", -24145}, {"Remaining time on Gold", 38710}}, nil
+	}
+	inv, err := h.svc.Make(h.ctx, h.s, p.ID, nil, false, "system")
+	h.must(err)
+	if len(inv.Lines) != 2 || inv.Lines[0].Amount != 63729 || inv.Lines[1].Amount != 30836 || inv.Lines[0].Description != "Gold (11 Feb – 11 Mar 2027)" ||
+		!strings.Contains(inv.Note, "credit of INR 241.45") {
+		t.Fatalf("%+v %q", inv.Lines, inv.Note)
+	}
+	// Parts that do not add up to the payment are not used.
+	q := h.paid(1000, &payments.Address{State: "KA", Country: "IN"})
+	h.svc.Items = func(context.Context, db.Tx, db.Scope, string) ([]Item, error) { return []Item{{"x", 999}}, nil }
+	if inv, err = h.svc.Make(h.ctx, h.s, q.ID, nil, false, "system"); err != nil || len(inv.Lines) != 1 || inv.Lines[0].Description != "Consulting" {
+		t.Fatalf("%+v %v", inv, err)
+	}
+}

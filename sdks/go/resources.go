@@ -3,6 +3,7 @@ package paymesh
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -480,7 +481,18 @@ type SubscriptionUpdateParams struct {
 	PlanID            string            `json:"plan_id,omitempty"`
 	TotalCycles       int               `json:"total_cycles,omitempty"`
 	Metadata          map[string]string `json:"metadata,omitempty"`
+	// Proration, only with PlanID: ProrationNone (default) or ProrationNextPayment, which adds the
+	// price difference for the rest of the period to the next payment.
+	Proration Proration `json:"proration,omitempty"`
 }
+
+// Proration says what a change of plan does to the running period.
+type Proration string
+
+const (
+	ProrationNone        Proration = "none"
+	ProrationNextPayment Proration = "next_payment"
+)
 
 // SubscriptionListParams filters GET /v1/subscriptions.
 type SubscriptionListParams struct {
@@ -510,6 +522,12 @@ func (s *SubscriptionsService) Retrieve(ctx context.Context, id string, opts ...
 // Update changes a subscription.
 func (s *SubscriptionsService) Update(ctx context.Context, id string, params *SubscriptionUpdateParams, opts ...RequestOption) (*Subscription, error) {
 	return doObj[Subscription](ctx, s.c, http.MethodPatch, pathf("/v1/subscriptions/%s", id), nil, params, opts)
+}
+
+// PreviewPlanChange shows what a change to another plan with ProrationNextPayment would add to the
+// next payment. It changes nothing.
+func (s *SubscriptionsService) PreviewPlanChange(ctx context.Context, id, planID string, opts ...RequestOption) (*PlanChangePreview, error) {
+	return doObj[PlanChangePreview](ctx, s.c, http.MethodGet, pathf("/v1/subscriptions/%s/plan_change_preview", id), url.Values{"plan_id": {planID}}, nil, opts)
 }
 
 // List returns one page of subscriptions.

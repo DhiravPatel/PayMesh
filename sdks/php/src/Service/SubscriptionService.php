@@ -20,9 +20,19 @@ final class SubscriptionService extends AbstractService
         return $this->request('GET', self::path('/v1/subscriptions/%s', $id), null, $opts);
     }
 
+    /**
+     * A new plan applies from the next billing date. With ['proration' => 'next_payment'] (only with plan_id),
+     * the price difference for the rest of the period is added to the next payment.
+     */
     public function update(string $id, array $params, array $opts = []): PayMeshObject
     {
         return $this->request('PATCH', self::path('/v1/subscriptions/%s', $id), $params, $opts);
+    }
+
+    /** What a change to $planId with proration next_payment would add to the next payment. Changes nothing. */
+    public function previewPlanChange(string $id, string $planId, array $opts = []): PayMeshObject
+    {
+        return $this->request('GET', self::path('/v1/subscriptions/%s/plan_change_preview', $id), ['plan_id' => $planId], $opts);
     }
 
     public function list(array $params = [], array $opts = []): Collection

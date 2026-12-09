@@ -269,6 +269,14 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.subs = subscriptions.New(d, s.eng, s.mail, log)
 	s.checkout.Charges, s.checkout.Subscriptions = s.subs, s.subs
 	s.invoices = invoices.New(d, s.eng, s.mail, log)
+	s.invoices.Items = func(ctx context.Context, tx db.Tx, sc db.Scope, paymentID string) ([]invoices.Item, error) {
+		items, err := subscriptions.ChargeItems(ctx, tx, sc, paymentID)
+		out := make([]invoices.Item, 0, len(items))
+		for _, it := range items {
+			out = append(out, invoices.Item{Description: it.Description, Amount: it.Amount})
+		}
+		return out, err
+	}
 	s.checkout.Invoices = s.invoices
 	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Log: log})
 	s.eng.Credentials = s.conns.CredentialsSeen

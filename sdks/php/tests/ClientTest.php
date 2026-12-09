@@ -311,6 +311,26 @@ final class ClientTest extends TestCase
         self::assertSame('expand%5B%5D=customer_pii', $r[4]->getUri()->getQuery());
     }
 
+    public function testSubscriptionProration(): void
+    {
+        $client = $this->client();
+        $lines = [['description' => 'Unused time on Gold', 'amount' => -24145], ['description' => 'Remaining time on Platinum', 'amount' => 38710]];
+        $this->http->queueJson(200, ['object' => 'plan_change_preview', 'plan_id' => 'plan_2', 'proration' => $lines, 'proration_amount' => 14565, 'next_payment_amount' => 94565, 'currency' => 'INR']);
+        $this->http->queueJson(200, ['id' => 'sub_1', 'object' => 'subscription', 'pending_amount' => 14565, 'pending_lines' => $lines]);
+
+        $p = $client->subscriptions->previewPlanChange('sub_1', 'plan_2');
+        self::assertSame(-24145, $p->proration[0]->amount);
+        self::assertSame(94565, $p->next_payment_amount);
+        $s = $client->subscriptions->update('sub_1', ['plan_id' => 'plan_2', 'proration' => 'next_payment']);
+        self::assertSame(14565, $s->pending_amount);
+        self::assertSame('Remaining time on Platinum', $s->pending_lines[1]->description);
+
+        $r = $this->http->requests;
+        self::assertSame('GET /v1/subscriptions/sub_1/plan_change_preview', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('plan_id=plan_2', $r[0]->getUri()->getQuery());
+        self::assertSame('{"plan_id":"plan_2","proration":"next_payment"}', (string) $r[1]->getBody());
+    }
+
     public function testPathsForSubresourcesAndAdmin(): void
     {
         $client = $this->client();

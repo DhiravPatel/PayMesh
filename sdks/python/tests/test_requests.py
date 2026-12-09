@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import datetime, timezone
@@ -235,6 +236,7 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.subscriptions.create(customer_id="cus_1", plan_id="plan_1", mandate_id="mdt_1"), "POST", "/v1/subscriptions"),
         (lambda c: c.subscriptions.cancel("sub_1", at_period_end=True), "POST", "/v1/subscriptions/sub_1/cancel"),
         (lambda c: c.subscriptions.retry_charge("sub_1", "sch_1"), "POST", "/v1/subscriptions/sub_1/charges/sch_1/retry"),
+        (lambda c: c.subscriptions.preview_plan_change("sub_1", plan_id="plan_2"), "GET", "/v1/subscriptions/sub_1/plan_change_preview"),
         (lambda c: c.invoices.create("pay_1"), "POST", "/v1/payments/pay_1/invoice"),
         (lambda c: c.invoices.create("pay_1", place_of_supply="KA", buyer={"name": "Asha"}), "POST", "/v1/payments/pay_1/invoice"),
         (lambda c: c.invoices.retrieve("inv_1", expand=["customer_pii"]), "GET", "/v1/invoices/inv_1"),
@@ -270,3 +272,24 @@ def test_routes(call, method, path) -> None:  # type: ignore[no-untyped-def]
     call(client)
     assert server.requests[0].method == method
     assert server.requests[0].url.path == path
+
+
+def test_subscription_proration() -> None:
+    preview = {
+        "object": "plan_change_preview",
+        "plan_id": "plan_2",
+        "proration": [{"description": "Unused time on Gold", "amount": -24145}, {"description": "Remaining time on Platinum", "amount": 38710}],
+        "proration_amount": 14565,
+        "next_payment_amount": 94565,
+        "currency": "INR",
+    }
+    sub = {"id": "sub_1", "object": "subscription", "pending_amount": 14565, "pending_lines": preview["proration"]}
+    client, server, _ = make_client([json_response(200, preview), json_response(200, sub)])
+    p = client.subscriptions.preview_plan_change("sub_1", plan_id="plan_2")
+    assert isinstance(p, paymesh.PlanChangePreview)
+    assert isinstance(p.proration[0], paymesh.SubscriptionLine)
+    assert p.proration[0].amount == -24145 and p.next_payment_amount == 94565
+    assert server.requests[0].url.params["plan_id"] == "plan_2"
+    s = client.subscriptions.update("sub_1", plan_id="plan_2", proration="next_payment")
+    assert isinstance(s.pending_lines[1], paymesh.SubscriptionLine) and s.pending_amount == 14565
+    assert json.loads(server.requests[1].content) == {"plan_id": "plan_2", "proration": "next_payment"}

@@ -35,7 +35,9 @@ __all__ = [
     "Mandate",
     "Plan",
     "Subscription",
+    "SubscriptionLine",
     "SubscriptionCharge",
+    "PlanChangePreview",
     "Invoice",
     "Dispute",
     "EventData",
@@ -497,8 +499,21 @@ class Plan(PayMeshObject):
     created_at: str
 
 
+class SubscriptionLine(PayMeshObject):
+    """One part of a subscription payment. A credit is negative; ``period_end`` is exclusive."""
+
+    description: str
+    amount: int
+    period_start: Optional[str]
+    period_end: Optional[str]
+
+
 class Subscription(PayMeshObject):
-    """A customer who is billed for a plan on a schedule."""
+    """A customer who is billed for a plan on a schedule.
+
+    ``pending_amount`` is added to the next payment by prorated plan changes (negative: a credit,
+    which carries over); ``pending_lines`` say why.
+    """
 
     OBJECT_NAME = "subscription"
     id: str
@@ -525,14 +540,22 @@ class Subscription(PayMeshObject):
     notify_customer: bool
     manage_url: Optional[str]
     checkout_url: Optional[str]
+    pending_amount: int
+    pending_lines: List[SubscriptionLine]
     metadata: PayMeshObject
     livemode: bool
     created_at: str
     updated_at: str
 
+    _nested = {"pending_lines": SubscriptionLine}
+
 
 class SubscriptionCharge(PayMeshObject):
-    """One billed period of a subscription."""
+    """One billed period of a subscription.
+
+    ``lines`` add up to ``amount``: the plan, and what plan changes owe or credit (empty for older
+    charges). ``amount`` 0: a credit paid it; it is ``paid`` with no ``payment_id``.
+    """
 
     OBJECT_NAME = "subscription_charge"
     id: str
@@ -544,6 +567,7 @@ class SubscriptionCharge(PayMeshObject):
     period_end: str
     amount: int
     currency: str
+    lines: List[SubscriptionLine]
     status: str
     attempts: int
     next_attempt_at: Optional[str]
@@ -555,6 +579,27 @@ class SubscriptionCharge(PayMeshObject):
     paid_at: Optional[str]
     livemode: bool
     created_at: str
+
+    _nested = {"lines": SubscriptionLine}
+
+
+class PlanChangePreview(PayMeshObject):
+    """What a change of plan with proration would add to the next payment.
+
+    ``proration`` credits the unused time and charges the rest of the period; it is empty when no
+    period is running.
+    """
+
+    OBJECT_NAME = "plan_change_preview"
+    object: str
+    plan_id: str
+    proration: List[SubscriptionLine]
+    proration_amount: int
+    next_payment_amount: int
+    currency: str
+    next_billing_at: Optional[str]
+
+    _nested = {"proration": SubscriptionLine}
 
 
 class Invoice(PayMeshObject):

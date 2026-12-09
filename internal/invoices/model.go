@@ -40,6 +40,14 @@ type Service struct {
 	Mail   *notify.Mailer // may be nil
 	Log    *slog.Logger
 	Now    func() time.Time // tests
+	// Items returns the parts of what a payment paid (a subscription charge), or none. Set by serve.
+	Items func(ctx context.Context, tx db.Tx, sc db.Scope, paymentID string) ([]Item, error)
+}
+
+// Item is a part of a payment. A credit is negative.
+type Item struct {
+	Description string
+	Amount      int64
 }
 
 // New returns the service.

@@ -216,7 +216,8 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	if err := s.eng.InquireMandate(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, str(a.call(200, "GET", "/v1/subscriptions/"+subscription, ""), "mandate_id")); err != nil {
 		t.Fatal(err)
 	}
-	a.call(200, "PATCH", "/v1/subscriptions/"+subscription, `{"plan_id":"`+failing+`","total_cycles":24,"metadata":{"k":"w"}}`)
+	a.call(200, "GET", "/v1/subscriptions/"+subscription+"/plan_change_preview?plan_id="+failing, "")
+	a.call(200, "PATCH", "/v1/subscriptions/"+subscription, `{"plan_id":"`+failing+`","proration":"next_payment","total_cycles":24,"metadata":{"k":"w"}}`)
 	if got := a.call(200, "POST", "/v1/subscriptions/"+subscription+"/bill_now", ""); got["status"] != "past_due" {
 		t.Fatalf("declined subscription %v", got)
 	}

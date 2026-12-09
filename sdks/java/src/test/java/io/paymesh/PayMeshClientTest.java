@@ -25,7 +25,10 @@ import io.paymesh.model.PayMeshObject;
 import io.paymesh.model.Payment;
 import io.paymesh.model.PaymentMethod;
 import io.paymesh.model.PaymentStatus;
+import io.paymesh.model.PlanChangePreview;
 import io.paymesh.model.Refund;
+import io.paymesh.model.Subscription;
+import io.paymesh.model.SubscriptionCharge;
 import io.paymesh.model.UpiFlow;
 import io.paymesh.net.Json;
 import io.paymesh.param.PaymentCreateParams;
@@ -383,6 +386,35 @@ class PayMeshClientTest {
     assertEquals("POST /v1/invoices/inv_1/credit_notes", server.request(3).method + " " + server.request(3).path);
     assertEquals("{\"amount\":500,\"reason\":\"Discount\"}", server.request(3).body);
     assertEquals("expand%5B%5D=customer_pii", server.request(4).rawQuery);
+  }
+
+  @Test
+  void subscriptionProration() {
+    String lines = "[{\"description\":\"Unused time on Gold\",\"amount\":-24145,\"period_start\":\"2027-01-27T04:30:00.000Z\"},"
+        + "{\"description\":\"Remaining time on Platinum\",\"amount\":38710}]";
+    server.json(200, "{\"object\":\"plan_change_preview\",\"plan_id\":\"plan_2\",\"proration\":" + lines
+            + ",\"proration_amount\":14565,\"next_payment_amount\":94565,\"currency\":\"INR\"}")
+        .json(200, "{\"id\":\"sub_1\",\"object\":\"subscription\",\"pending_amount\":14565,\"pending_lines\":" + lines + "}")
+        .json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"sch_1\",\"amount\":0,\"status\":\"paid\",\"lines\":" + lines
+            + "}],\"has_more\":false,\"next_cursor\":null}");
+    PlanChangePreview p = client.subscriptions().previewPlanChange("sub_1", "plan_2");
+    assertEquals(14565L, p.getProrationAmount());
+    assertEquals(94565L, p.getNextPaymentAmount());
+    assertEquals(-24145L, p.getProration().get(0).getAmount());
+    assertEquals("2027-01-27T04:30:00.000Z", p.getProration().get(0).getPeriodStart());
+    Map<String, Object> change = new LinkedHashMap<>();
+    change.put("plan_id", "plan_2");
+    change.put("proration", "next_payment");
+    Subscription s = client.subscriptions().update("sub_1", change);
+    assertEquals(14565L, s.getPendingAmount());
+    assertEquals("Remaining time on Platinum", s.getPendingLines().get(1).getDescription());
+    SubscriptionCharge c = client.subscriptions().listCharges("sub_1", null).getData().get(0);
+    assertEquals(0L, c.getAmount());
+    assertEquals(2, c.getLines().size());
+
+    assertEquals("GET /v1/subscriptions/sub_1/plan_change_preview", server.request(0).method + " " + server.request(0).path);
+    assertEquals("plan_id=plan_2", server.request(0).rawQuery);
+    assertEquals("{\"plan_id\":\"plan_2\",\"proration\":\"next_payment\"}", server.request(1).body);
   }
 
   @Test
