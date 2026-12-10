@@ -171,7 +171,7 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `Admin.Events` | `Redeliver` |
 | `Admin.APIKeys` | `Create`, `List`, `Iter`, `Roll`, `Delete` |
 | `Admin.Reconciliation` | `CreateRun`, `RetrieveRun`, `ListRuns`, `IterRuns`, `ListItems`, `IterItems`, `ResolveItem`, `FeeAudit` |
-| `Admin.Analytics` | `Overview`, `Summary`, `Timeseries` |
+| `Admin.Analytics` | `Overview`, `Summary`, `Timeseries`, `SubscriptionMetrics` (MRR, ARR, churn per period), `ListMRRMovements`, `IterMRRMovements` |
 
 Every params struct embeds `paymesh.Params`; `Params.Extra` adds top-level body fields the
 SDK does not model yet. Enum types (`PaymentStatus`, `NextActionType`, ...) are plain

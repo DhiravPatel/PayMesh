@@ -2,7 +2,10 @@ package io.paymesh.service;
 
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
+import io.paymesh.model.MrrMovement;
+import io.paymesh.model.MrrMovementKind;
 import io.paymesh.model.PayMeshObject;
+import io.paymesh.model.SubscriptionMetrics;
 import io.paymesh.net.ApiRequestor;
 import io.paymesh.net.ApiResponse;
 import java.util.LinkedHashMap;
@@ -10,8 +13,9 @@ import java.util.Map;
 
 /**
  * Administration API ({@code /v1/admin}, spec 04 §4.11). Requires a key with the relevant scopes.
- * Admin objects are returned untyped as {@link PayMeshObject}; request bodies are maps with
- * snake_case keys, exactly as documented in the API reference.
+ * Admin objects are returned untyped as {@link PayMeshObject} (subscription metrics and MRR
+ * movements are typed); request bodies are maps with snake_case keys, exactly as documented in
+ * the API reference.
  */
 public final class AdminService {
   private final Adapters adapters;
@@ -802,6 +806,32 @@ public final class AdminService {
 
     public PayMeshObject timeseries(Map<String, Object> params, RequestOptions opts) {
       return requestObject("GET", "/v1/admin/analytics/timeseries", params, opts);
+    }
+
+    /**
+     * {@code GET /v1/admin/analytics/subscriptions}: MRR now and its movements per period. Params:
+     * {@code interval} ({@code day}, {@code week} or {@code month}, the default), {@code currency}
+     * (default: the account's), {@code from}, {@code to}.
+     */
+    public SubscriptionMetrics subscriptionMetrics(Map<String, Object> params) {
+      return subscriptionMetrics(params, RequestOptions.NONE);
+    }
+
+    public SubscriptionMetrics subscriptionMetrics(Map<String, Object> params, RequestOptions opts) {
+      return request("GET", "/v1/admin/analytics/subscriptions", params, opts, SubscriptionMetrics.class);
+    }
+
+    /**
+     * {@code GET /v1/admin/analytics/subscriptions/movements}: every change of a subscription's MRR,
+     * newest first. Params: {@code limit}, {@code starting_after}, {@code currency}, {@code kind}
+     * ({@link MrrMovementKind#getValue()}), {@code subscription_id}, {@code from}, {@code to}.
+     */
+    public PagedList<MrrMovement> listMrrMovements(Map<String, Object> params) {
+      return listMrrMovements(params, RequestOptions.NONE);
+    }
+
+    public PagedList<MrrMovement> listMrrMovements(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/analytics/subscriptions/movements", params, opts, MrrMovement.class);
     }
   }
 

@@ -31,6 +31,9 @@ type UpdateLinkParams struct {
 	MinPartialAmount   json.RawMessage   `json:"min_partial_amount,omitempty"`
 	ReminderDays       json.RawMessage   `json:"reminder_days,omitempty"`
 	RemindBeforeExpiry *bool             `json:"remind_before_expiry,omitempty"`
+	MinAmount          json.RawMessage   `json:"min_amount,omitempty"`
+	MaxAmount          json.RawMessage   `json:"max_amount,omitempty"`
+	Presets            json.RawMessage   `json:"presets,omitempty"`
 }
 
 // nullable decodes a field that may be null: set reports whether it was given at all.
@@ -72,6 +75,18 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 		return nil, err
 	}
 	days, daysSet, err := nullable[[]int](p.ReminderDays, "reminder_days")
+	if err != nil {
+		return nil, err
+	}
+	minA, minASet, err := nullable[int64](p.MinAmount, "min_amount")
+	if err != nil {
+		return nil, err
+	}
+	maxA, maxASet, err := nullable[int64](p.MaxAmount, "max_amount")
+	if err != nil {
+		return nil, err
+	}
+	presets, presetsSet, err := nullable[[]int64](p.Presets, "presets")
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +157,25 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 		if err := checkPartial(l.AcceptPartial, l.MinPartial, l.MaxUses, l.Amount); err != nil {
 			return err
 		}
+		if minASet {
+			l.MinAmount, changed = minA, append(changed, "min_amount")
+		}
+		if maxASet {
+			l.MaxAmount, changed = maxA, append(changed, "max_amount")
+		}
+		if presetsSet {
+			l.Presets, changed = nil, append(changed, "presets")
+			if presets != nil {
+				l.Presets = *presets
+			}
+		}
+		typ := l.AmountType
+		if typ == "" {
+			typ = AmountFixed
+		}
+		if l.Presets, err = checkChoice(typ, l.Amount, l.MinAmount, l.MaxAmount, l.Presets, l.AcceptPartial); err != nil {
+			return err
+		}
 		hasEmail := l.NotifyMasked != nil && l.NotifyMasked.Email != ""
 		var masked, enc []byte
 		if notifySet {
@@ -200,10 +234,11 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 		if _, err := tx.Exec(ctx, `UPDATE payment_links SET description = NULLIF($4,''), expires_at = $5, max_uses = $6, metadata = $7,
 			reference = NULLIF($8,''), min_partial_amount = $9, reminder_days = $10, remind_before_expiry = $11, status = $12, version = $13,
 			customer_notify = CASE WHEN $14 THEN $15::jsonb ELSE customer_notify END,
-			customer_notify_enc = CASE WHEN $14 THEN $16::bytea ELSE customer_notify_enc END
+			customer_notify_enc = CASE WHEN $14 THEN $16::bytea ELSE customer_notify_enc END,
+			min_amount = $17, max_amount = $18, presets = $19
 			WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
 			l.ID, sc.TenantID, sc.Environment, l.Description, l.ExpiresAt, l.MaxUses, mustJSON(l.Metadata), l.Reference, l.MinPartial,
-			l.ReminderDays, l.RemindBeforeExpiry, l.Status, l.Version, notifySet, masked, enc); err != nil {
+			l.ReminderDays, l.RemindBeforeExpiry, l.Status, l.Version, notifySet, masked, enc, l.MinAmount, l.MaxAmount, l.Presets); err != nil {
 			if db.IsUniqueViolation(err, "payment_links_reference") {
 				return apierr.Param("invalid_request", "reference", "a payment link with reference %q already exists", l.Reference)
 			}

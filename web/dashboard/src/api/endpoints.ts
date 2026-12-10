@@ -85,6 +85,12 @@ export interface PaymentLinkInput {
   min_partial_amount?: number;
   reminder_days?: number[];
   remind_before_expiry?: boolean;
+  /** customer_choice: amount is the suggestion, within min_amount and max_amount. Not with accept_partial. */
+  amount_type?: 'fixed' | 'customer_choice';
+  min_amount?: number;
+  max_amount?: number;
+  /** Up to four amounts within the bounds. */
+  presets?: number[];
 }
 
 /** PATCH /v1/payment_links/{id}: absent fields are kept, null clears. Amount, currency and methods never change. */
@@ -97,6 +103,10 @@ export interface PaymentLinkUpdate {
   min_partial_amount?: number | null;
   reminder_days?: number[] | null;
   remind_before_expiry?: boolean;
+  /** customer_choice links only. */
+  min_amount?: number | null;
+  max_amount?: number | null;
+  presets?: number[] | null;
 }
 
 export interface PaymentLinkFilters {
@@ -450,6 +460,12 @@ export const analytics = {
     api.get<T.AnalyticsSummary>('/v1/admin/analytics/summary', { query: q }),
   timeseries: (q: { metric: string; interval: string; connection_id?: string; from?: string; to?: string }) =>
     api.get<T.Timeseries>('/v1/admin/analytics/timeseries', { query: q }),
+  /** MRR now and its movements per period, in one currency (default: the account's). */
+  subscriptions: (q: { interval?: T.SubscriptionMetricsInterval; currency?: string; from?: string; to?: string } = {}) =>
+    api.get<T.SubscriptionMetrics>('/v1/admin/analytics/subscriptions', { query: q }),
+  /** Every change of a subscription's MRR, newest first. */
+  mrrMovements: (q: ListQuery & { currency?: string; kind?: T.MrrMovementKind; subscription_id?: string; from?: string; to?: string } = {}) =>
+    list<T.MrrMovement>('/v1/admin/analytics/subscriptions/movements', q),
 };
 
 // ---------------------------------------------------------------------------

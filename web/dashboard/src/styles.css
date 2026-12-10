@@ -697,6 +697,9 @@ code,
   gap: 1rem;
   margin-bottom: 1.15rem;
 }
+.metrics--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .metric {
   position: relative;
   height: 100%;
@@ -1161,6 +1164,15 @@ select.input {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 0 1rem;
+}
+/* The preset amounts of a link whose customer chooses the amount: four small inputs in a row. */
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0 0.75rem;
+}
+.preset-grid .field {
+  margin-bottom: 0.4rem;
 }
 
 .filters {
@@ -2150,6 +2162,55 @@ select.input {
   font-variant-numeric: tabular-nums;
 }
 
+/* Stacked gains/losses (subscription revenue): black and greys above zero, the danger reds below. */
+.chart__zero {
+  stroke: var(--border-control);
+  stroke-width: 1;
+}
+.chart__hit {
+  fill: transparent;
+}
+.chart__hit:hover {
+  fill: var(--surface-3);
+}
+.chart__seg {
+  stroke: var(--surface);
+  stroke-width: 1;
+}
+.chart__seg--new {
+  fill: var(--primary);
+}
+.chart__seg--expansion {
+  fill: #6b6b6b;
+}
+.chart__seg--reactivation {
+  fill: #b8b8b8;
+}
+.chart__seg--contraction {
+  fill: #f97066;
+}
+.chart__seg--churn {
+  fill: var(--danger);
+}
+.chart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin: 0 0 0.4rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.chart__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.amount--negative {
+  color: var(--danger);
+}
+
 /* ---------- Sign in ---------- */
 .login {
   min-height: 100vh;
@@ -2410,6 +2471,9 @@ select.input {
   .timeline__msg {
     grid-column: 1 / -1;
   }
+  .metrics--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 960px) {
@@ -2473,6 +2537,9 @@ select.input {
   .grid-2,
   .grid-3 {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .col-low {
     display: none;

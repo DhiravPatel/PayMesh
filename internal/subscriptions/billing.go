@@ -79,6 +79,9 @@ func scoped(j *jobs.Job, field string, fn func(sc db.Scope, id string) error) er
 // Sweep queues a billing job for every subscription with something due. It looks at a claimed
 // subscription again after sendLease, in case its job was lost.
 func (s *Service) Sweep(ctx context.Context) error {
+	if err := s.repairMRR(ctx); err != nil { // never in the way of billing
+		s.Log.Error("subscriptions with a stale MRR could not be saved", "error", err)
+	}
 	for {
 		n := 0
 		err := s.DB.System(ctx, func(tx db.Tx) error {

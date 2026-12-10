@@ -176,7 +176,7 @@ const refund = await paymesh.refunds.create({
 | `admin.events` | `redeliver` |
 | `admin.apiKeys` | `create`, `list`, `roll`, `delete` |
 | `admin.reconciliation` | `createRun`, `listRuns`, `retrieveRun`, `listItems`, `resolveItem`, `feeAudit` |
-| `admin.analytics` | `overview`, `summary`, `timeseries` |
+| `admin.analytics` | `overview`, `summary`, `timeseries`, `subscriptionMetrics` (MRR, ARR, churn per period), `listMrrMovements` |
 | `webhooks` | `constructEvent`, `verifySignature`, `generateSignature`, `generateTestHeaders` |
 
 Anything not wrapped is reachable through the same transport:
@@ -196,6 +196,12 @@ await paymesh.paymentLinks.update(link.id, { expires_at: null, reminder_days: nu
 for await (const l of paymesh.paymentLinks.list({ status: "active", accept_partial: true })) {
   console.log(l.reference, l.amount_paid, l.amount_due);
 }
+// The customer chooses the amount (donations, tips): `amount` is the suggestion, within the bounds.
+const tip = await paymesh.paymentLinks.create({
+  amount: 50000, currency: "INR", amount_type: "customer_choice",
+  min_amount: 10000, max_amount: 500000, presets: [25000, 50000, 100000],
+});
+await paymesh.paymentLinks.update(tip.id, { max_amount: null, presets: null });
 ```
 
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown

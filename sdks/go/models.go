@@ -164,6 +164,17 @@ const (
 	CheckoutSessionCancelled CheckoutSessionStatus = "cancelled"
 )
 
+// PaymentLinkAmountType says who sets the amount of a payment link.
+type PaymentLinkAmountType string
+
+// Payment link amount types.
+const (
+	// LinkAmountFixed links take Amount.
+	LinkAmountFixed PaymentLinkAmountType = "fixed"
+	// LinkAmountCustomerChoice links let the customer choose the amount; Amount is the suggestion.
+	LinkAmountCustomerChoice PaymentLinkAmountType = "customer_choice"
+)
+
 // ---- payment method ----
 
 // PaymentMethod is the payment method object (04 §4.3.2). In responses it mirrors
@@ -530,6 +541,12 @@ type PaymentLink struct {
 	RemindBeforeExpiry bool       `json:"remind_before_expiry"`
 	NextReminderAt     *time.Time `json:"next_reminder_at,omitempty"` // nil when none is left
 	RemindersSent      int        `json:"reminders_sent"`
+
+	// AmountType is fixed or customer_choice (Amount is then the suggested amount).
+	AmountType PaymentLinkAmountType `json:"amount_type,omitempty"`
+	MinAmount  *int64                `json:"min_amount,omitempty"` // customer_choice: the least the customer may pay
+	MaxAmount  *int64                `json:"max_amount,omitempty"` // customer_choice: the most the customer may pay
+	Presets    []int64               `json:"presets,omitempty"`    // customer_choice: amounts offered as buttons, smallest first
 }
 
 // ---- mandate ----

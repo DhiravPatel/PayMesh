@@ -23,17 +23,22 @@ import io.paymesh.model.Dispute;
 import io.paymesh.model.DisputeDefenseReason;
 import io.paymesh.model.DisputeDocumentRequirement;
 import io.paymesh.model.Invoice;
+import io.paymesh.model.MrrMovement;
+import io.paymesh.model.MrrMovementKind;
 import io.paymesh.model.NextAction;
 import io.paymesh.model.NextActionType;
 import io.paymesh.model.PayMeshObject;
 import io.paymesh.model.Payment;
 import io.paymesh.model.PaymentLink;
+import io.paymesh.model.PaymentLinkAmountType;
 import io.paymesh.model.PaymentMethod;
 import io.paymesh.model.PaymentStatus;
 import io.paymesh.model.PlanChangePreview;
 import io.paymesh.model.Refund;
 import io.paymesh.model.Subscription;
 import io.paymesh.model.SubscriptionCharge;
+import io.paymesh.model.SubscriptionMetrics;
+import io.paymesh.model.SubscriptionMetricsPeriod;
 import io.paymesh.model.UpiFlow;
 import io.paymesh.net.Json;
 import io.paymesh.param.PaymentCreateParams;
@@ -553,6 +558,52 @@ class PayMeshClientTest {
   }
 
   @Test
+  void paymentLinkCustomerChoice() {
+    String link = "{\"id\":\"plink_2\",\"object\":\"payment_link\",\"amount\":50000,\"currency\":\"INR\",\"status\":\"active\","
+        + "\"accept_partial\":false,\"amount_paid\":0,\"amount_type\":\"customer_choice\",\"min_amount\":10000,"
+        + "\"max_amount\":500000,\"presets\":[25000,50000,100000],\"livemode\":false}";
+    server.json(201, link)
+        .json(200, link)
+        .json(200, "{\"id\":\"plink_2\",\"object\":\"payment_link\",\"amount_type\":\"customer_choice\"}")
+        .json(200, "{\"id\":\"plink_3\",\"object\":\"payment_link\",\"amount_type\":\"fixed\"}");
+    Map<String, Object> create = new LinkedHashMap<>();
+    create.put("amount", 50000);
+    create.put("currency", "INR");
+    create.put("max_uses", 100);
+    create.put("amount_type", PaymentLinkAmountType.CUSTOMER_CHOICE.getValue());
+    create.put("min_amount", 10000);
+    create.put("max_amount", 500000);
+    create.put("presets", Arrays.asList(100000, 25000, 50000));
+    PaymentLink l = client.paymentLinks().create(create);
+    assertEquals(PaymentLinkAmountType.CUSTOMER_CHOICE, l.getAmountType());
+    assertEquals(10000L, l.getMinAmount());
+    assertEquals(500000L, l.getMaxAmount());
+    assertEquals(Arrays.asList(25000L, 50000L, 100000L), l.getPresets());
+
+    Map<String, Object> change = new LinkedHashMap<>();
+    change.put("min_amount", 20000);
+    change.put("max_amount", 400000);
+    change.put("presets", Arrays.asList(30000));
+    client.paymentLinks().update("plink_2", change);
+    Map<String, Object> clear = new LinkedHashMap<>();
+    clear.put("min_amount", null);
+    clear.put("max_amount", null);
+    clear.put("presets", null);
+    PaymentLink cleared = client.paymentLinks().update("plink_2", clear);
+    assertNull(cleared.getMinAmount());
+    assertNull(cleared.getMaxAmount());
+    assertNull(cleared.getPresets());
+    assertEquals(PaymentLinkAmountType.FIXED, client.paymentLinks().retrieve("plink_3").getAmountType());
+
+    assertEquals("{\"amount\":50000,\"currency\":\"INR\",\"max_uses\":100,\"amount_type\":\"customer_choice\","
+        + "\"min_amount\":10000,\"max_amount\":500000,\"presets\":[100000,25000,50000]}", server.request(0).body);
+    assertEquals("PATCH /v1/payment_links/plink_2", server.request(1).method + " " + server.request(1).path);
+    assertEquals("{\"min_amount\":20000,\"max_amount\":400000,\"presets\":[30000]}", server.request(1).body);
+    assertEquals("{\"min_amount\":null,\"max_amount\":null,\"presets\":null}", server.request(2).body);
+    assertEquals(PaymentLinkAmountType.UNKNOWN, PaymentLinkAmountType.fromValue("brand_new"));
+  }
+
+  @Test
   void disputeDefenseReasons() {
     server.json(200, "{\"id\":\"dsp_1\",\"object\":\"dispute\",\"status\":\"needs_response\","
             + "\"evidence\":{\"file_ids\":[\"file_1\"],\"evidence\":{},\"defense_reason\":\"SupplyDefenseMaterial\","
@@ -599,6 +650,77 @@ class PayMeshClientTest {
     assertEquals("POST /v1/disputes/dsp_1/evidence", server.request(2).method + " " + server.request(2).path);
     assertEquals("{\"file_ids\":[\"file_1\"],\"defense_reason\":\"SupplyDefenseMaterial\",\"document_types\":{\"file_1\":\"DefenseMaterial\"}}",
         server.request(2).body);
+  }
+
+  @Test
+  void subscriptionMetricsAndMrrMovements() {
+    server.json(200, "{\"object\":\"subscription_metrics\",\"currency\":\"INR\",\"timezone\":\"Asia/Kolkata\",\"interval\":\"month\","
+            + "\"from\":\"2026-10-31T18:30:00Z\",\"to\":\"2026-12-31T18:30:00Z\","
+            + "\"current\":{\"mrr\":150000,\"arr\":1800000,\"subscriptions\":3,\"customers\":2,\"arpu\":75000},\"periods\":["
+            + "{\"start\":\"2026-10-31T18:30:00Z\",\"end\":\"2026-11-30T18:30:00Z\",\"mrr_start\":0,\"mrr_end\":200000,\"new\":200000,"
+            + "\"expansion\":0,\"reactivation\":0,\"contraction\":0,\"churn\":0,\"net_new\":200000,\"subscriptions_start\":0,"
+            + "\"subscriptions_end\":4,\"new_subscriptions\":4,\"churned_subscriptions\":0,\"subscription_churn_rate\":null,"
+            + "\"revenue_churn_rate\":null},"
+            + "{\"start\":\"2026-11-30T18:30:00Z\",\"end\":\"2026-12-31T18:30:00Z\",\"mrr_start\":200000,\"mrr_end\":150000,\"new\":0,"
+            + "\"expansion\":10000,\"reactivation\":0,\"contraction\":-10000,\"churn\":-50000,\"net_new\":-50000,"
+            + "\"subscriptions_start\":4,\"subscriptions_end\":3,\"new_subscriptions\":0,\"churned_subscriptions\":1,"
+            + "\"subscription_churn_rate\":0.25,\"revenue_churn_rate\":0.3}]}")
+        .json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"mrrm_2\",\"object\":\"mrr_movement\",\"subscription_id\":\"sub_1\","
+            + "\"customer_id\":\"cus_1\",\"plan_id\":\"plan_1\",\"currency\":\"INR\",\"kind\":\"churn\",\"mrr_delta\":-50000,"
+            + "\"mrr_after\":0,\"subscriber_delta\":-1,\"status\":\"cancelled\",\"occurred_at\":\"2026-12-05T10:00:00Z\",\"livemode\":false}],"
+            + "\"has_more\":true,\"next_cursor\":\"mrrm_2\"}")
+        .json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"mrrm_1\",\"object\":\"mrr_movement\",\"kind\":\"downgrade\","
+            + "\"mrr_delta\":-100,\"subscriber_delta\":0}],\"has_more\":false,\"next_cursor\":null}");
+
+    Map<String, Object> params = new LinkedHashMap<>();
+    params.put("interval", "month");
+    params.put("currency", "INR");
+    params.put("from", "2026-11-01T00:00:00Z");
+    params.put("to", "2026-12-31T00:00:00Z");
+    SubscriptionMetrics m = client.admin().analytics().subscriptionMetrics(params);
+    assertEquals("INR", m.getCurrency());
+    assertEquals("Asia/Kolkata", m.getTimezone());
+    assertEquals("2026-10-31T18:30:00Z", m.getFrom());
+    assertEquals(150000L, m.getCurrent().getMrr());
+    assertEquals(1800000L, m.getCurrent().getArr());
+    assertEquals(3, m.getCurrent().getSubscriptions());
+    assertEquals(75000L, m.getCurrent().getArpu());
+    SubscriptionMetricsPeriod first = m.getPeriods().get(0);
+    assertEquals(200000L, first.getNew());
+    assertNull(first.getSubscriptionChurnRate());
+    assertNull(first.getRevenueChurnRate());
+    SubscriptionMetricsPeriod second = m.getPeriods().get(1);
+    assertEquals(-50000L, second.getChurn());
+    assertEquals(-10000L, second.getContraction());
+    assertEquals(-50000L, second.getNetNew());
+    assertEquals(150000L, second.getMrrEnd());
+    assertEquals(0.25, second.getSubscriptionChurnRate());
+    assertEquals(0.3, second.getRevenueChurnRate());
+
+    Map<String, Object> filters = new LinkedHashMap<>();
+    filters.put("limit", 1);
+    filters.put("kind", MrrMovementKind.CHURN.getValue());
+    filters.put("subscription_id", "sub_1");
+    PagedList<MrrMovement> page = client.admin().analytics().listMrrMovements(filters);
+    MrrMovement mv = page.getData().get(0);
+    assertEquals(MrrMovementKind.CHURN, mv.getKind());
+    assertEquals(-50000L, mv.getMrrDelta());
+    assertEquals(-1, mv.getSubscriberDelta());
+    assertEquals("sub_1", mv.getSubscriptionId());
+    List<String> ids = new ArrayList<>();
+    List<MrrMovementKind> kinds = new ArrayList<>();
+    for (MrrMovement x : page.autoPagingIterable()) {
+      ids.add(x.getId());
+      kinds.add(x.getKind());
+    }
+    assertEquals(Arrays.asList("mrrm_2", "mrrm_1"), ids);
+    assertEquals(MrrMovementKind.UNKNOWN, kinds.get(1));
+
+    assertEquals("GET /v1/admin/analytics/subscriptions", server.request(0).method + " " + server.request(0).path);
+    assertEquals("interval=month&currency=INR&from=2026-11-01T00%3A00%3A00Z&to=2026-12-31T00%3A00%3A00Z", server.request(0).rawQuery);
+    assertEquals("GET /v1/admin/analytics/subscriptions/movements", server.request(1).method + " " + server.request(1).path);
+    assertEquals("limit=1&kind=churn&subscription_id=sub_1", server.request(1).rawQuery);
+    assertEquals("limit=1&kind=churn&subscription_id=sub_1&starting_after=mrrm_2", server.request(2).rawQuery);
   }
 
   @Test

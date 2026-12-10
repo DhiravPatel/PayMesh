@@ -557,6 +557,9 @@ export interface PaymentMethodToken {
 
 export type PaymentLinkStatus = Loose<"active" | "inactive" | "expired" | "completed">;
 
+/** `customer_choice`: the customer chooses the amount and `amount` is the suggestion. */
+export type PaymentLinkAmountType = Loose<"fixed" | "customer_choice">;
+
 /** Contacts of a payment link. Returned masked; a live link is e-mailed to `email`, `phone` is only stored. */
 export interface PaymentLinkCustomerNotify {
   email?: string;
@@ -605,6 +608,14 @@ export interface PaymentLink {
   /** When the next reminder is due; `null` when none is left. */
   next_reminder_at?: Timestamp | null;
   reminders_sent?: number;
+  /** `customer_choice`: the customer chooses the amount; `amount` is the suggestion. */
+  amount_type?: PaymentLinkAmountType;
+  /** customer_choice only: the least the customer may pay. */
+  min_amount?: number;
+  /** customer_choice only: the most the customer may pay. */
+  max_amount?: number;
+  /** customer_choice only: amounts offered as buttons on the page, smallest first. */
+  presets?: number[];
 }
 
 export interface PaymentLinkCreateParams {
@@ -629,6 +640,17 @@ export interface PaymentLinkCreateParams {
   reminder_days?: number[];
   /** E-mail an unpaid live link again a day before `expires_at`. Needs `expires_at` and `customer_notify.email`. */
   remind_before_expiry?: boolean;
+  /**
+   * `customer_choice` lets the customer choose the amount (donations, tips, fees): `amount` is then
+   * the suggested amount and must lie within the bounds. Not with `accept_partial`. Default `fixed`.
+   */
+  amount_type?: PaymentLinkAmountType;
+  /** customer_choice only. The least the customer may pay. */
+  min_amount?: number;
+  /** customer_choice only. The most the customer may pay. */
+  max_amount?: number;
+  /** customer_choice only. Up to four amounts offered as buttons, within the bounds. */
+  presets?: number[];
 }
 
 /**
@@ -648,6 +670,11 @@ export interface PaymentLinkUpdateParams {
   min_partial_amount?: number | null;
   reminder_days?: number[] | null;
   remind_before_expiry?: boolean;
+  /** customer_choice links only; the suggested amount must stay within the bounds. */
+  min_amount?: number | null;
+  max_amount?: number | null;
+  /** Up to four amounts within the bounds. */
+  presets?: number[] | null;
 }
 
 export interface PaymentLinkListParams {
@@ -1693,6 +1720,109 @@ export interface AnalyticsOverview {
   unknown_outcomes: number;
   webhook_health: { pending: number; failed_24h: number; dlq: number };
   reconciliation_discrepancies: number;
+}
+
+/** Query of `GET /v1/admin/analytics/subscriptions`. */
+export interface SubscriptionMetricsParams {
+  /** Default `month`; weeks start on Monday. */
+  interval?: Loose<"day" | "week" | "month">;
+  /** ISO 4217 code; default: the account's currency. */
+  currency?: string;
+  /** Default: the last 12 months, or 30 days for `day` and `week`; at most 400 periods. */
+  from?: Timestamp;
+  to?: Timestamp;
+  [k: string]: unknown;
+}
+
+/** MRR at the moment of the request. Amounts in minor units. */
+export interface SubscriptionMetricsCurrent {
+  mrr: number;
+  /** MRR × 12. */
+  arr: number;
+  /** Subscriptions that count in MRR. */
+  subscriptions: number;
+  customers: number;
+  /** MRR per customer, rounded down. */
+  arpu: number;
+}
+
+/**
+ * One day, week or month. Amounts in minor units; `contraction` and `churn` are negative.
+ * `net_new` is the sum of the five movements, so `mrr_end` is `mrr_start` plus `net_new`.
+ */
+export interface SubscriptionMetricsPeriod {
+  start: Timestamp;
+  end: Timestamp;
+  mrr_start: number;
+  mrr_end: number;
+  new: number;
+  expansion: number;
+  reactivation: number;
+  contraction: number;
+  churn: number;
+  net_new: number;
+  subscriptions_start: number;
+  subscriptions_end: number;
+  /** Subscriptions that started counting, new or reactivated. */
+  new_subscriptions: number;
+  churned_subscriptions: number;
+  /** churned_subscriptions ÷ subscriptions_start as a fraction (0.05 is 5 %); null when the period started with none. */
+  subscription_churn_rate: number | null;
+  /** −(churn + contraction) ÷ mrr_start as a positive fraction; null when the period started with no MRR. */
+  revenue_churn_rate: number | null;
+}
+
+/**
+ * Monthly recurring revenue now and its movements per period, in one currency, with periods in the
+ * account's time zone. A subscription counts from its first billed period while it is `active` or
+ * `past_due`, at the price of its next payment after its coupon's discount, normalised to a month.
+ */
+export interface SubscriptionMetrics {
+  object: "subscription_metrics";
+  currency: string;
+  /** The account's time zone; periods start at its midnight. */
+  timezone: string;
+  interval: Loose<"day" | "week" | "month">;
+  /** Start of the first period. */
+  from: Timestamp;
+  /** End of the last period. */
+  to: Timestamp;
+  current: SubscriptionMetricsCurrent;
+  periods: SubscriptionMetricsPeriod[];
+}
+
+/** `churn`: cancelled, completed, unpaid or paused. `reactivation`: counts again after a churn. */
+export type MrrMovementKind = Loose<"new" | "expansion" | "contraction" | "churn" | "reactivation">;
+
+/** One change of a subscription's MRR. */
+export interface MrrMovement {
+  id: string;
+  object: "mrr_movement";
+  subscription_id: string;
+  customer_id: string;
+  plan_id: string;
+  currency: string;
+  kind: MrrMovementKind;
+  /** Change in minor units, never 0. */
+  mrr_delta: number;
+  mrr_after: number;
+  /** 1 when the subscription starts counting, -1 when it stops. */
+  subscriber_delta: -1 | 0 | 1;
+  /** The subscription's status after the change. */
+  status: string;
+  occurred_at: Timestamp;
+  livemode: boolean;
+}
+
+/** Query of `GET /v1/admin/analytics/subscriptions/movements`. */
+export interface MrrMovementListParams {
+  limit?: number;
+  starting_after?: string;
+  currency?: string;
+  kind?: MrrMovementKind;
+  subscription_id?: string;
+  from?: Timestamp;
+  to?: Timestamp;
 }
 
 /** Response of DELETE endpoints that return no object. */

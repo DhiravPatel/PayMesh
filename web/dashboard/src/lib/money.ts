@@ -111,6 +111,19 @@ export function formatMoney(amount: MinorAmount | null | undefined, currency: st
 }
 
 /**
+ * A short money label for chart axes ("₹1.2K", "-$3M"): minor units in compact notation. Not for
+ * figures people read as amounts — those use formatMoney.
+ */
+export function formatMoneyCompact(amount: number, currency: string, locale?: string): string {
+  const major = amount / 10 ** currencyExponent(currency);
+  try {
+    return new Intl.NumberFormat(locale, { style: 'currency', currency: currency.toUpperCase(), notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 1 }).format(major);
+  } catch {
+    return `${currency.toUpperCase()} ${new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(major)}`;
+  }
+}
+
+/**
  * Parses a user-entered major-unit decimal string into integer minor units using string
  * arithmetic. Returns null when invalid or when it has more decimals than the currency allows.
  * Commas and spaces only count between groups of digits (1,234,567 or 12,34,567): "12,50" is

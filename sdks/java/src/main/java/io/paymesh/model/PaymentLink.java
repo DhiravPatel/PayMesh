@@ -26,6 +26,10 @@ public class PaymentLink extends ApiResource {
   private boolean remindBeforeExpiry;
   private String nextReminderAt;
   private Integer remindersSent;
+  private PaymentLinkAmountType amountType;
+  private Long minAmount;
+  private Long maxAmount;
+  private List<Long> presets;
 
   public String getId() {
     return id;
@@ -122,5 +126,25 @@ public class PaymentLink extends ApiResource {
 
   public Integer getRemindersSent() {
     return remindersSent;
+  }
+
+  /** {@link PaymentLinkAmountType#CUSTOMER_CHOICE} when the customer chooses the amount ({@code amount} is then the suggestion). */
+  public PaymentLinkAmountType getAmountType() {
+    return amountType;
+  }
+
+  /** Customer-choice links: the least the customer may pay; null when there is no lower bound. */
+  public Long getMinAmount() {
+    return minAmount;
+  }
+
+  /** Customer-choice links: the most the customer may pay; null when there is no upper bound. */
+  public Long getMaxAmount() {
+    return maxAmount;
+  }
+
+  /** Customer-choice links: up to four amounts offered as buttons, smallest first; null when none. */
+  public List<Long> getPresets() {
+    return presets;
   }
 }

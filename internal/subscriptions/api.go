@@ -36,6 +36,8 @@ const (
 // Routes implements api.Module. Subscriptions debit mandates, so they use the mandates scopes.
 func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/plans", s.createPlan)
+	httpx.Route(m, "GET /v1/admin/analytics/subscriptions", s.handleMetrics)
+	httpx.Route(m, "GET /v1/admin/analytics/subscriptions/movements", s.handleMovements)
 	httpx.Route(m, "GET /v1/plans", s.listPlans)
 	httpx.Route(m, "GET /v1/plans/{id}", s.getPlan)
 	httpx.Route(m, "PATCH /v1/plans/{id}", s.updatePlan)

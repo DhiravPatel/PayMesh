@@ -1170,3 +1170,126 @@ func (s *AnalyticsService) Summary(ctx context.Context, params *AnalyticsSummary
 func (s *AnalyticsService) Timeseries(ctx context.Context, params *AnalyticsTimeseriesParams, opts ...RequestOption) (*AnalyticsTimeseries, error) {
 	return doObj[AnalyticsTimeseries](ctx, s.c, http.MethodGet, "/v1/admin/analytics/timeseries", encodeQuery(params), nil, opts)
 }
+
+// SubscriptionMetrics is GET /v1/admin/analytics/subscriptions: monthly recurring revenue (MRR)
+// now and its movements per period, in one currency, with periods in the account's time zone.
+// A subscription counts from its first billed period while it is active or past due, at the price
+// of its next payment after its coupon's discount, normalised to a month. Amounts are in minor
+// units.
+type SubscriptionMetrics struct {
+	Object   string `json:"object"` // subscription_metrics
+	Currency string `json:"currency"`
+	// Timezone is the account's time zone; periods start at its midnight.
+	Timezone string `json:"timezone"`
+	Interval string `json:"interval"` // day, week or month
+	// From is the start of the first period, To the end of the last.
+	From    time.Time                   `json:"from"`
+	To      time.Time                   `json:"to"`
+	Current SubscriptionMetricsCurrent  `json:"current"`
+	Periods []SubscriptionMetricsPeriod `json:"periods"`
+}
+
+// SubscriptionMetricsCurrent is the state at the moment of the request.
+type SubscriptionMetricsCurrent struct {
+	MRR int64 `json:"mrr"`
+	ARR int64 `json:"arr"` // MRR × 12
+	// Subscriptions that count in MRR.
+	Subscriptions int64 `json:"subscriptions"`
+	Customers     int64 `json:"customers"`
+	ARPU          int64 `json:"arpu"` // MRR per customer, rounded down
+}
+
+// SubscriptionMetricsPeriod is one day, week or month. Contraction and Churn are negative; NetNew
+// is the sum of the five movements, so MRREnd is MRRStart plus NetNew. The rates are fractions
+// (0.05 is 5 %), nil when the period started with nothing to lose.
+type SubscriptionMetricsPeriod struct {
+	Start        time.Time `json:"start"`
+	End          time.Time `json:"end"`
+	MRRStart     int64     `json:"mrr_start"`
+	MRREnd       int64     `json:"mrr_end"`
+	New          int64     `json:"new"`
+	Expansion    int64     `json:"expansion"`
+	Reactivation int64     `json:"reactivation"`
+	Contraction  int64     `json:"contraction"`
+	Churn        int64     `json:"churn"`
+	NetNew       int64     `json:"net_new"`
+	// Subscriptions that count at the start and end of the period.
+	SubscriptionsStart int64 `json:"subscriptions_start"`
+	SubscriptionsEnd   int64 `json:"subscriptions_end"`
+	// NewSubscriptions started counting (new or reactivated), ChurnedSubscriptions stopped.
+	NewSubscriptions     int64 `json:"new_subscriptions"`
+	ChurnedSubscriptions int64 `json:"churned_subscriptions"`
+	// SubscriptionChurnRate is ChurnedSubscriptions ÷ SubscriptionsStart.
+	SubscriptionChurnRate *float64 `json:"subscription_churn_rate"`
+	// RevenueChurnRate is -(Churn + Contraction) ÷ MRRStart, a positive fraction.
+	RevenueChurnRate *float64 `json:"revenue_churn_rate"`
+}
+
+// MRRMovementKind is the kind of an MRR movement. New values may be added: keep a default branch.
+type MRRMovementKind string
+
+// MRR movement kinds. Churn: the subscription was cancelled, completed, became unpaid or was
+// paused. Reactivation: it counts again after a churn.
+const (
+	MRRMovementNew          MRRMovementKind = "new"
+	MRRMovementExpansion    MRRMovementKind = "expansion"
+	MRRMovementContraction  MRRMovementKind = "contraction"
+	MRRMovementChurn        MRRMovementKind = "churn"
+	MRRMovementReactivation MRRMovementKind = "reactivation"
+)
+
+// MRRMovement is one change of a subscription's MRR.
+type MRRMovement struct {
+	ID             string          `json:"id"`
+	Object         string          `json:"object"` // mrr_movement
+	SubscriptionID string          `json:"subscription_id"`
+	CustomerID     string          `json:"customer_id"`
+	PlanID         string          `json:"plan_id"`
+	Currency       string          `json:"currency"`
+	Kind           MRRMovementKind `json:"kind"`
+	// MRRDelta is the change in minor units, never 0; MRRAfter the subscription's MRR after it.
+	MRRDelta int64 `json:"mrr_delta"`
+	MRRAfter int64 `json:"mrr_after"`
+	// SubscriberDelta is 1 when the subscription starts counting, -1 when it stops, else 0.
+	SubscriberDelta int `json:"subscriber_delta"`
+	// Status is the subscription's status after the change.
+	Status     string    `json:"status"`
+	OccurredAt time.Time `json:"occurred_at"`
+	Livemode   bool      `json:"livemode"`
+}
+
+// SubscriptionMetricsParams are query params for GET /v1/admin/analytics/subscriptions.
+type SubscriptionMetricsParams struct {
+	// Interval is day, week (starting Monday) or month (the default).
+	Interval string `query:"interval"`
+	// Currency defaults to the account's.
+	Currency string `query:"currency"`
+	// From and To default to the last 12 months, or 30 days for day and week.
+	From *time.Time `query:"from"`
+	To   *time.Time `query:"to"`
+}
+
+// MRRMovementListParams filters GET /v1/admin/analytics/subscriptions/movements.
+type MRRMovementListParams struct {
+	ListParams
+	Currency       string          `query:"currency"`
+	Kind           MRRMovementKind `query:"kind"`
+	SubscriptionID string          `query:"subscription_id"`
+	From           *time.Time      `query:"from"`
+	To             *time.Time      `query:"to"`
+}
+
+// SubscriptionMetrics returns MRR now and its movements per period.
+func (s *AnalyticsService) SubscriptionMetrics(ctx context.Context, params *SubscriptionMetricsParams, opts ...RequestOption) (*SubscriptionMetrics, error) {
+	return doObj[SubscriptionMetrics](ctx, s.c, http.MethodGet, "/v1/admin/analytics/subscriptions", encodeQuery(params), nil, opts)
+}
+
+// ListMRRMovements returns one page of MRR movements, newest first.
+func (s *AnalyticsService) ListMRRMovements(ctx context.Context, params *MRRMovementListParams, opts ...RequestOption) (*List[MRRMovement], error) {
+	return getList[MRRMovement](ctx, s.c, "/v1/admin/analytics/subscriptions/movements", encodeQuery(params), opts)
+}
+
+// IterMRRMovements iterates over all MRR movements, newest first.
+func (s *AnalyticsService) IterMRRMovements(ctx context.Context, params *MRRMovementListParams, opts ...RequestOption) *Iter[MRRMovement] {
+	return iterList[MRRMovement](ctx, s.c, "/v1/admin/analytics/subscriptions/movements", encodeQuery(params), opts)
+}

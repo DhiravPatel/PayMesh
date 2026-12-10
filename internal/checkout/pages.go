@@ -127,6 +127,7 @@ type pageView struct {
 	Action                            *actionView
 	ReloadURL                         string
 	Partial                           *partialView // a payment link paid in parts
+	Choice                            *choiceView  // a payment link whose customer chooses the amount
 
 	status     int
 	tenant     *tenant.Tenant
@@ -1127,11 +1128,39 @@ func (s *Service) linkPage(w http.ResponseWriter, r *http.Request, l *link, aler
 		v.Partial, v.Alert = p, alert
 		v.AmountLabel = "Total"
 	}
+	if l.chosen() {
+		suggested, _ := sdk.FormatDecimal(l.Amount, l.Currency)
+		if value == "" {
+			value = suggested
+		}
+		c := &choiceView{Value: value, Currency: l.Currency}
+		for _, p := range l.Presets {
+			dec, _ := sdk.FormatDecimal(p, l.Currency)
+			c.Presets = append(c.Presets, choice{Value: dec, Label: formatAmount(p, l.Currency)})
+		}
+		switch {
+		case l.MinAmount != nil && l.MaxAmount != nil:
+			c.Help = "Between " + formatAmount(*l.MinAmount, l.Currency) + " and " + formatAmount(*l.MaxAmount, l.Currency) + "."
+		case l.MinAmount != nil:
+			c.Help = "At least " + formatAmount(*l.MinAmount, l.Currency) + "."
+		case l.MaxAmount != nil:
+			c.Help = "At most " + formatAmount(*l.MaxAmount, l.Currency) + "."
+		}
+		v.Choice, v.Alert, v.AmountLabel = c, alert, "Suggested"
+	}
 	if alert != "" {
 		v.status = http.StatusUnprocessableEntity
 	}
 	s.renderPage(w, v)
 	return nil
+}
+
+// choiceView is the amount field of a link whose customer chooses the amount.
+type choiceView struct {
+	Presets  []choice // Value in major units, Label formatted
+	Value    string
+	Currency string
+	Help     string
 }
 
 // partialView is the amount field of a link paid in parts.

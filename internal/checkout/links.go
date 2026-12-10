@@ -74,7 +74,15 @@ type link struct {
 	NextReminderAt     *time.Time
 	RemindersSent      int
 	Version            int
+
+	AmountType string // fixed or customer_choice (Amount is then the suggestion)
+	MinAmount  *int64 // customer_choice bounds
+	MaxAmount  *int64
+	Presets    []int64 // customer_choice buttons
 }
+
+// chosen reports whether the customer chooses the amount.
+func (l *link) chosen() bool { return l.AmountType == AmountCustomerChoice }
 
 // due is what is left to pay of a link paid in parts.
 func (l *link) due() int64 { return max(l.Amount-l.AmountPaid, 0) }
@@ -116,14 +124,16 @@ type NotifyInput struct {
 
 const linkCols = `id, tenant_id, environment, token, status, amount, currency, coalesce(description,''), allowed_methods, max_uses, uses,
 	customer_notify, coalesce(return_url,''), metadata, expires_at, emailed_at, created_at, coalesce(reference,''), accept_partial,
-	min_partial_amount, amount_paid, reminder_days, remind_before_expiry, next_reminder_at, reminders_sent, version`
+	min_partial_amount, amount_paid, reminder_days, remind_before_expiry, next_reminder_at, reminders_sent, version,
+	amount_type, min_amount, max_amount, presets`
 
 func scanLink(row pgx.Row) (*link, error) {
 	var l link
 	var notify, meta []byte
 	if err := row.Scan(&l.ID, &l.TenantID, &l.Environment, &l.Token, &l.Status, &l.Amount, &l.Currency, &l.Description, &l.AllowedMethods,
 		&l.MaxUses, &l.Uses, &notify, &l.ReturnURL, &meta, &l.ExpiresAt, &l.EmailedAt, &l.CreatedAt, &l.Reference, &l.AcceptPartial,
-		&l.MinPartial, &l.AmountPaid, &l.ReminderDays, &l.RemindBeforeExpiry, &l.NextReminderAt, &l.RemindersSent, &l.Version); err != nil {
+		&l.MinPartial, &l.AmountPaid, &l.ReminderDays, &l.RemindBeforeExpiry, &l.NextReminderAt, &l.RemindersSent, &l.Version,
+		&l.AmountType, &l.MinAmount, &l.MaxAmount, &l.Presets); err != nil {
 		return nil, db.NotFound(err)
 	}
 	l.Currency = strings.TrimSpace(l.Currency)
@@ -170,6 +180,11 @@ type LinkObject struct {
 	RemindBeforeExpiry bool        `json:"remind_before_expiry"`
 	NextReminderAt     *stamp.Time `json:"next_reminder_at"`
 	RemindersSent      int         `json:"reminders_sent"`
+
+	AmountType string  `json:"amount_type"`
+	MinAmount  *int64  `json:"min_amount,omitempty"`
+	MaxAmount  *int64  `json:"max_amount,omitempty"`
+	Presets    []int64 `json:"presets,omitempty"`
 }
 
 func (s *Service) renderLink(l *link) LinkObject {
@@ -195,6 +210,10 @@ func (s *Service) renderLink(l *link) LinkObject {
 		o.ReminderDays = append(o.ReminderDays, int(d))
 	}
 	o.RemindBeforeExpiry, o.RemindersSent = l.RemindBeforeExpiry, l.RemindersSent
+	o.AmountType, o.MinAmount, o.MaxAmount, o.Presets = l.AmountType, l.MinAmount, l.MaxAmount, l.Presets
+	if o.AmountType == "" {
+		o.AmountType = AmountFixed
+	}
 	if l.NextReminderAt != nil {
 		t := ms(*l.NextReminderAt)
 		o.NextReminderAt = stamp.Ptr(&t)
@@ -230,6 +249,11 @@ type CreateLinkParams struct {
 	MinPartialAmount   *int64 `json:"min_partial_amount,omitempty"`
 	ReminderDays       []int  `json:"reminder_days,omitempty"`
 	RemindBeforeExpiry bool   `json:"remind_before_expiry,omitempty"`
+
+	AmountType string  `json:"amount_type,omitempty"`
+	MinAmount  *int64  `json:"min_amount,omitempty"`
+	MaxAmount  *int64  `json:"max_amount,omitempty"`
+	Presets    []int64 `json:"presets,omitempty"`
 }
 
 func validateLink(p *CreateLinkParams, env string, allowedCurrencies []string, now time.Time) error {
@@ -271,6 +295,14 @@ func validateLink(p *CreateLinkParams, env string, allowedCurrencies []string, n
 	if err := checkPartial(p.AcceptPartial, p.MinPartialAmount, p.MaxUses, p.Amount); err != nil {
 		return err
 	}
+	if p.AmountType == "" {
+		p.AmountType = AmountFixed
+	}
+	presets, err := checkChoice(p.AmountType, p.Amount, p.MinAmount, p.MaxAmount, p.Presets, p.AcceptPartial)
+	if err != nil {
+		return err
+	}
+	p.Presets = presets
 	days, err := checkReminders(p.ReminderDays, p.RemindBeforeExpiry, p.ExpiresAt, p.CustomerNotify)
 	p.ReminderDays = days
 	return err
@@ -323,7 +355,8 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 	l := &link{ID: ids.New(ids.PaymentLink), TenantID: sc.TenantID, Environment: sc.Environment, Token: ids.Random(linkTokenLen),
 		Status: LinkActive, Amount: p.Amount, Currency: p.Currency, Description: p.Description, AllowedMethods: p.AllowedMethods,
 		MaxUses: p.MaxUses, ReturnURL: p.ReturnURL, Metadata: p.Metadata, ExpiresAt: p.ExpiresAt, CreatedAt: now,
-		Reference: p.Reference, AcceptPartial: p.AcceptPartial, MinPartial: p.MinPartialAmount, RemindBeforeExpiry: p.RemindBeforeExpiry}
+		Reference: p.Reference, AcceptPartial: p.AcceptPartial, MinPartial: p.MinPartialAmount, RemindBeforeExpiry: p.RemindBeforeExpiry,
+		AmountType: p.AmountType, MinAmount: p.MinAmount, MaxAmount: p.MaxAmount, Presets: p.Presets}
 	for _, d := range p.ReminderDays {
 		l.ReminderDays = append(l.ReminderDays, int32(d))
 	}
@@ -346,11 +379,11 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO payment_links (id, tenant_id, environment, token, status, amount, currency, description,
 			allowed_methods, max_uses, customer_notify, customer_notify_enc, return_url, metadata, expires_at, created_at, updated_at,
-			reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),$14,$15,$16,$16,NULLIF($17,''),$18,$19,$20,$21)`,
+			reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry, amount_type, min_amount, max_amount, presets)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),$14,$15,$16,$16,NULLIF($17,''),$18,$19,$20,$21,$22,$23,$24,$25)`,
 			l.ID, l.TenantID, l.Environment, l.Token, l.Status, l.Amount, l.Currency, l.Description, allowed, l.MaxUses, masked, enc,
 			l.ReturnURL, mustJSON(l.Metadata), l.ExpiresAt, l.CreatedAt, l.Reference, l.AcceptPartial, l.MinPartial, l.ReminderDays,
-			l.RemindBeforeExpiry); err != nil {
+			l.RemindBeforeExpiry, l.AmountType, l.MinAmount, l.MaxAmount, l.Presets); err != nil {
 			if db.IsUniqueViolation(err, "payment_links_reference") {
 				return apierr.Param("invalid_request", "reference", "a payment link with reference %q already exists", l.Reference)
 			}
@@ -406,7 +439,7 @@ func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName strin
 	}
 	err := s.mail.PaymentLink(ctx, tx, notify.PaymentLink{To: n.Email, Tenant: tenantName, Amount: formatAmount(amount, l.Currency),
 		Description: l.Description, URL: s.baseURL + "/pay/" + l.Token, ExpiresAt: l.ExpiresAt, Reminder: reminder,
-		Partial: l.AcceptPartial, Total: formatAmount(l.Amount, l.Currency)})
+		Partial: l.AcceptPartial, Total: formatAmount(l.Amount, l.Currency), Choice: l.chosen()})
 	if errors.Is(err, notify.ErrRecipient) {
 		return false, apierr.Invalid("customer_notify.email", "a valid email address is required")
 	}
@@ -633,14 +666,17 @@ func (s *Service) startLinkSession(ctx context.Context, token, amount string) (*
 		return nil, &pageError{status: http.StatusGone, heading: "This payment link is no longer available", message: linkClosedText(st)}
 	}
 	pay := l.Amount
+	if l.chosen() {
+		if pay, err = typedAmount(l, amount, l.Amount); err != nil {
+			return nil, err
+		}
+		if err := choiceAmount(l, pay); err != nil {
+			return nil, err
+		}
+	}
 	if l.AcceptPartial {
-		pay = l.due()
-		if amount = strings.TrimSpace(amount); amount != "" {
-			digits, ok := ungroup(amount)
-			if pay, err = sdk.ParseDecimal(digits, l.Currency); !ok || err != nil {
-				example, _ := sdk.FormatDecimal(l.due(), l.Currency)
-				return nil, linkAmountError("Enter an amount such as " + example + ".")
-			}
+		if pay, err = typedAmount(l, amount, l.due()); err != nil {
+			return nil, err
 		}
 		if err := partialAmount(l, pay); err != nil {
 			return nil, err
@@ -663,6 +699,22 @@ func (s *Service) startLinkSession(ctx context.Context, token, amount string) (*
 // ungroup removes the digit-grouping commas of an amount typed on a link's page: 1,500.00 and
 // 1,50,000 (lakh grouping). A comma that does not group digits is refused, since in much of the
 // world it is the decimal separator: "1,50" must not become 150.
+// typedAmount reads the amount a customer typed on a link's page, in major units with "." for
+// decimals and commas only to group digits; def when they typed nothing.
+func typedAmount(l *link, text string, def int64) (int64, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return def, nil
+	}
+	digits, ok := ungroup(text)
+	v, err := sdk.ParseDecimal(digits, l.Currency)
+	if !ok || err != nil {
+		example, _ := sdk.FormatDecimal(def, l.Currency)
+		return 0, linkAmountError("Enter an amount such as " + example + ".")
+	}
+	return v, nil
+}
+
 func ungroup(amount string) (string, bool) {
 	whole, frac, dot := strings.Cut(amount, ".")
 	groups := strings.Split(whole, ",")

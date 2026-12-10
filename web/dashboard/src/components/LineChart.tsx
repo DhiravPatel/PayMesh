@@ -15,6 +15,7 @@ export function LineChart({
   title,
   points,
   formatValue,
+  formatTick = formatValue,
   formatTime = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: '2-digit', hour: '2-digit' }),
   yMin,
   yMax,
@@ -23,6 +24,8 @@ export function LineChart({
   title: string;
   points: ChartPoint[];
   formatValue: (v: number) => string;
+  /** Short value label on the y axis (default: formatValue). */
+  formatTick?: (v: number) => string;
   formatTime?: (t: string) => string;
   yMin?: number;
   yMax?: number;
@@ -74,7 +77,7 @@ export function LineChart({
           <g key={i}>
             <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} className="chart__grid" />
             <text x={pad.left - 6} y={y(t)} className="chart__tick" textAnchor="end" dominantBaseline="middle">
-              {formatValue(t)}
+              {formatTick(t)}
             </text>
           </g>
         ))}

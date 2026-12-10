@@ -26,6 +26,8 @@ import type {
   ConnectionVerification,
   DeletedObject,
   FeeAuditParams,
+  MrrMovement,
+  MrrMovementListParams,
   ReconciliationItem,
   ReconciliationItemResolveParams,
   ReconciliationRun,
@@ -37,6 +39,8 @@ import type {
   RoutingSimulateParams,
   Settlement,
   SettlementTransaction,
+  SubscriptionMetrics,
+  SubscriptionMetricsParams,
   ValidationResult,
   WebhookDelivery,
   WebhookEndpoint,
@@ -360,6 +364,16 @@ export class Analytics extends APIResource {
 
   timeseries(params: AnalyticsTimeseriesParams, options?: RequestOptions): Promise<WithResponse<AnalyticsTimeseries>> {
     return this._get<AnalyticsTimeseries>("/v1/admin/analytics/timeseries", params, options);
+  }
+
+  /** Subscription revenue: MRR, ARR and ARPU now, and MRR movements and churn per day, week or month. */
+  subscriptionMetrics(params?: SubscriptionMetricsParams, options?: RequestOptions): Promise<WithResponse<SubscriptionMetrics>> {
+    return this._get<SubscriptionMetrics>("/v1/admin/analytics/subscriptions", params, options);
+  }
+
+  /** Every change of a subscription's MRR, newest first; `for await` iterates over all pages. */
+  listMrrMovements(params?: MrrMovementListParams, options?: RequestOptions): PagePromise<MrrMovement> {
+    return this._list<MrrMovement>("/v1/admin/analytics/subscriptions/movements", params, options);
   }
 }
 

@@ -90,7 +90,7 @@ fuzz: ## Run every Go fuzz target for FUZZTIME each (default 30s)
 	echo "fuzzed $$targets targets"
 
 .PHONY: sdk-test
-sdk-test: ## Test the server SDKs (node, python, go; php and java when their toolchains are installed)
+sdk-test: ## Test the server SDKs (node, python, go, java with a JDK; php when composer is installed)
 	@if [ -f sdks/node/package.json ]; then echo "==> sdks/node"; (cd sdks/node && npm ci --no-audit --no-fund && npm run typecheck && npm test); fi
 	@if [ -f sdks/python/pyproject.toml ]; then echo "==> sdks/python"; \
 	  (cd sdks/python && python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]" && .venv/bin/python -m pytest -q); fi
@@ -98,7 +98,9 @@ sdk-test: ## Test the server SDKs (node, python, go; php and java when their too
 	@if [ -f sdks/php/composer.json ] && command -v composer >/dev/null; then echo "==> sdks/php"; \
 	  (cd sdks/php && composer install -q --no-interaction && vendor/bin/phpunit); else echo "==> sdks/php: composer not found, skipped"; fi
 	@if [ -f sdks/java/pom.xml ] && command -v mvn >/dev/null; then echo "==> sdks/java"; \
-	  (cd sdks/java && mvn -B -q -ntp verify); else echo "==> sdks/java: mvn not found, skipped"; fi
+	  (cd sdks/java && mvn -B -q -ntp verify); \
+	elif [ -f sdks/java/pom.xml ] && command -v javac >/dev/null; then echo "==> sdks/java (without Maven)"; sh scripts/test-java-sdk.sh; \
+	else echo "==> sdks/java: no JDK, skipped"; fi
 
 ## ---------------------------------------------------------------- quality
 

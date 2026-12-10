@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountHelp, currencyExponent, formatBps, formatMoney, minorToDecimalString, parseMajorToMinor, splitMinor } from './money';
+import { amountHelp, currencyExponent, formatBps, formatMoney, formatMoneyCompact, minorToDecimalString, parseMajorToMinor, splitMinor } from './money';
 
 describe('currencyExponent', () => {
   it('uses ISO 4217 exponents', () => {
@@ -109,5 +109,14 @@ describe('formatBps', () => {
     expect(formatBps(1800)).toBe('18.00%');
     expect(formatBps(5)).toBe('0.05%');
     expect(formatBps(0)).toBe('0.00%');
+  });
+});
+
+describe('formatMoneyCompact', () => {
+  it('shortens axis labels in major units', () => {
+    expect(formatMoneyCompact(150000000, 'USD', 'en-US')).toBe('$1.5M');
+    expect(formatMoneyCompact(-250000, 'USD', 'en-US')).toBe('-$2.5K');
+    expect(formatMoneyCompact(1200, 'JPY', 'en-US')).toBe('¥1.2K');
+    expect(formatMoneyCompact(0, 'INR', 'en-US')).toBe('₹0');
   });
 });

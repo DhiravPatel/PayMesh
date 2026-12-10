@@ -330,6 +330,18 @@ No migration.
   was received; before, it was only logged. A payment counts once captured: an authorized payment of a link with
   `max_uses` used it up at once before. `amount_paid` is filled in from the links' completed sessions.
 
+## Changes with migration 0040
+
+- **[Revenue metrics](subscriptions.md#revenue-metrics)** for subscriptions: MRR and its movements. Subscriptions
+  that count at the upgrade get their MRR and one `new` movement at their first charge; their earlier history is
+  not rebuilt. The migration adds a column and a partial index (empty in normal operation) to `subscriptions`. During a rolling upgrade, replicas of the
+  previous version do not record MRR; the billing sweep of the new version corrects what they changed.
+
+## Changes with migration 0041
+
+- **[Payment links](payment-links.md#the-customer-chooses-the-amount)** can let the customer choose the amount
+  (`amount_type: customer_choice`). Existing links are `fixed` and unchanged.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

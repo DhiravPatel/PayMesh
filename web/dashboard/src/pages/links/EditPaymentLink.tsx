@@ -9,9 +9,9 @@ import { CheckboxField, TextField } from '../../components/Field';
 import { isoToLocalInput, localInputToIso } from '../../lib/format';
 import { amountHelp, formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
 import { useApiMutation } from '../../lib/useApiMutation';
-import { LINK_REFERENCE, REFERENCE_HELP, ReminderFields, parseReminderDays } from './linkForm';
+import { ChoiceFields, LINK_REFERENCE, REFERENCE_HELP, ReminderFields, checkChoice, choiceDraftOf, isChoice, parseReminderDays } from './linkForm';
 
-const sameDays = (a: number[] = [], b: number[] = []) => a.length === b.length && a.every((d, i) => d === b[i]);
+const sameList = (a: number[] = [], b: number[] = []) => a.length === b.length && a.every((d, i) => d === b[i]);
 
 /**
  * Changes a payment link that is not completed. Only the fields that changed are sent; an emptied
@@ -31,6 +31,8 @@ export function EditPaymentLink({ open, onClose, link: l, live }: { open: boolea
   }));
   const [removeEmail, setRemoveEmail] = useState(false);
   const [before, setBefore] = useState(Boolean(l.remind_before_expiry));
+  const choice = isChoice(l);
+  const [choiceDraft, setChoiceDraft] = useState(() => choiceDraftOf(l));
   const set = (key: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [key]: e.target.value });
 
   const save = useApiMutation({
@@ -59,7 +61,8 @@ export function EditPaymentLink({ open, onClose, link: l, live }: { open: boolea
     minPartial: f.minPartial.trim() ? (!minPartial ? amountHelp(l.currency) : minPartial > l.amount ? 'At most the amount of the link' : null) : null,
     days: typeof days === 'string' ? days : null,
   };
-  const invalid = Object.values(errors).some(Boolean);
+  const bounds = checkChoice(choiceDraft, l.currency, l.amount);
+  const invalid = Object.values(errors).some(Boolean) || (choice && Object.values(bounds.errors).some(Boolean));
 
   const body = (): PaymentLinkUpdate => {
     const b: PaymentLinkUpdate = {};
@@ -77,8 +80,13 @@ export function EditPaymentLink({ open, onClose, link: l, live }: { open: boolea
     if (newEmail) b.customer_notify = { email: newEmail };
     else if (removeEmail && savedEmail) b.customer_notify = null;
     const newDays = Array.isArray(days) ? days : [];
-    if (!sameDays(newDays, l.reminder_days)) b.reminder_days = newDays.length ? newDays : null;
+    if (!sameList(newDays, l.reminder_days)) b.reminder_days = newDays.length ? newDays : null;
     if (remindBefore !== Boolean(l.remind_before_expiry)) b.remind_before_expiry = remindBefore;
+    if (choice) {
+      if (bounds.min !== (l.min_amount ?? null)) b.min_amount = bounds.min;
+      if (bounds.max !== (l.max_amount ?? null)) b.max_amount = bounds.max;
+      if (!sameList(bounds.presets, l.presets)) b.presets = bounds.presets.length ? bounds.presets : null;
+    }
     return b;
   };
 
@@ -106,6 +114,14 @@ export function EditPaymentLink({ open, onClose, link: l, live }: { open: boolea
           onChange={set('expires')}
           error={errors.expires}
         />
+        {choice && (
+          <>
+            <p className="muted small">
+              The customer chooses the amount. The suggested amount, {formatMoney(l.amount, l.currency)}, must lie within the minimum and maximum.
+            </p>
+            <ChoiceFields draft={choiceDraft} onChange={setChoiceDraft} check={bounds} currency={l.currency} />
+          </>
+        )}
         {l.accept_partial ? (
           <TextField
             label="Smallest part"

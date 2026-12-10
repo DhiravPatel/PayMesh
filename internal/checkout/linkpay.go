@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -54,6 +55,79 @@ func checkPartial(accept bool, minPart *int64, maxUses *int, amount int64) error
 	}
 	if minPart != nil && (*minPart < 1 || *minPart > amount) {
 		return apierr.Invalid("min_partial_amount", "min_partial_amount must be between 1 and the link's amount")
+	}
+	return nil
+}
+
+// Amount types of a payment link.
+const (
+	AmountFixed          = "fixed"
+	AmountCustomerChoice = "customer_choice"
+	maxPresets           = 4
+)
+
+// checkChoice validates a link whose customer chooses the amount: amount is the suggestion and lies
+// within min_amount and max_amount, as every preset does. It returns the presets sorted. Bounds and
+// presets need customer_choice, which does not combine with payment in parts.
+func checkChoice(typ string, amount int64, minA, maxA *int64, presets []int64, partial bool) ([]int64, error) {
+	switch typ {
+	case AmountFixed:
+		if minA != nil || maxA != nil || len(presets) > 0 {
+			param := "presets"
+			if minA != nil {
+				param = "min_amount"
+			} else if maxA != nil {
+				param = "max_amount"
+			}
+			return nil, apierr.Invalid(param, "%s needs amount_type customer_choice", param)
+		}
+		return nil, nil
+	case AmountCustomerChoice:
+	default:
+		return nil, apierr.Invalid("amount_type", "amount_type must be fixed or customer_choice")
+	}
+	if partial {
+		return nil, apierr.Invalid("accept_partial", "a link whose customer chooses the amount cannot also be paid in parts")
+	}
+	for name, v := range map[string]*int64{"min_amount": minA, "max_amount": maxA} {
+		if v != nil && (*v < 1 || sdk.ValidateAmount(*v) != nil) {
+			return nil, apierr.Invalid(name, "%s must be a positive integer in minor units", name)
+		}
+	}
+	if minA != nil && maxA != nil && *minA > *maxA {
+		return nil, apierr.Invalid("min_amount", "min_amount must not be more than max_amount")
+	}
+	inBounds := func(v int64) bool { return (minA == nil || v >= *minA) && (maxA == nil || v <= *maxA) }
+	if !inBounds(amount) {
+		return nil, apierr.Invalid("amount", "the suggested amount must lie within min_amount and max_amount")
+	}
+	if len(presets) > maxPresets {
+		return nil, apierr.Invalid("presets", "presets may list at most %d amounts", maxPresets)
+	}
+	out := slices.Clone(presets)
+	slices.Sort(out)
+	for i, v := range out {
+		if v < 1 || sdk.ValidateAmount(v) != nil || !inBounds(v) {
+			return nil, apierr.Invalid("presets", "each preset must be a positive amount within min_amount and max_amount")
+		}
+		if i > 0 && out[i-1] == v {
+			return nil, apierr.Invalid("presets", "presets lists %d twice", v)
+		}
+	}
+	return out, nil
+}
+
+// choiceAmount checks the amount a customer chose for a link of amount type customer_choice.
+func choiceAmount(l *link, amount int64) error {
+	switch {
+	case amount <= 0:
+		return linkAmountError("Enter the amount you want to pay.")
+	case l.MinAmount != nil && amount < *l.MinAmount:
+		return linkAmountError("Pay at least " + formatAmount(*l.MinAmount, l.Currency) + ".")
+	case l.MaxAmount != nil && amount > *l.MaxAmount:
+		return linkAmountError("You can pay at most " + formatAmount(*l.MaxAmount, l.Currency) + ".")
+	case sdk.ValidateAmount(amount) != nil:
+		return linkAmountError("This amount is too large.")
 	}
 	return nil
 }

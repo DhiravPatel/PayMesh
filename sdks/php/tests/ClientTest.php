@@ -402,6 +402,33 @@ final class ClientTest extends TestCase
         self::assertSame('{}', (string) $r[4]->getBody());
     }
 
+    public function testPaymentLinkCustomerChoice(): void
+    {
+        $client = $this->client();
+        $link = ['id' => 'plink_2', 'object' => 'payment_link', 'amount' => 50000, 'currency' => 'INR', 'status' => 'active', 'accept_partial' => false,
+            'amount_paid' => 0, 'amount_type' => 'customer_choice', 'min_amount' => 10000, 'max_amount' => 500000, 'presets' => [25000, 50000, 100000]];
+        $this->http->queueJson(201, $link);
+        $this->http->queueJson(200, $link);
+        $this->http->queueJson(200, ['id' => 'plink_2', 'object' => 'payment_link', 'amount_type' => 'customer_choice']);
+
+        $l = $client->paymentLinks->create(['amount' => 50000, 'currency' => 'INR', 'max_uses' => 100, 'amount_type' => 'customer_choice',
+            'min_amount' => 10000, 'max_amount' => 500000, 'presets' => [100000, 25000, 50000]]);
+        self::assertSame('customer_choice', $l->amount_type);
+        self::assertSame(10000, $l->min_amount);
+        self::assertSame(500000, $l->max_amount);
+        self::assertSame([25000, 50000, 100000], $l->presets);
+        $client->paymentLinks->update('plink_2', ['min_amount' => 20000, 'max_amount' => 400000, 'presets' => [30000]]);
+        $cleared = $client->paymentLinks->update('plink_2', ['min_amount' => null, 'max_amount' => null, 'presets' => null]);
+        self::assertNull($cleared->presets);
+
+        $r = $this->http->requests;
+        self::assertCount(3, $r);
+        self::assertSame('{"amount":50000,"currency":"INR","max_uses":100,"amount_type":"customer_choice","min_amount":10000,"max_amount":500000,"presets":[100000,25000,50000]}', (string) $r[0]->getBody());
+        self::assertSame('PATCH /v1/payment_links/plink_2', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+        self::assertSame('{"min_amount":20000,"max_amount":400000,"presets":[30000]}', (string) $r[1]->getBody());
+        self::assertSame('{"min_amount":null,"max_amount":null,"presets":null}', (string) $r[2]->getBody());
+    }
+
     public function testDisputeDefenseReasons(): void
     {
         $client = $this->client();
@@ -435,6 +462,62 @@ final class ClientTest extends TestCase
         self::assertSame('GET /v1/disputes/dsp_1/defense_reasons', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
         self::assertSame('POST /v1/disputes/dsp_1/evidence', $r[2]->getMethod() . ' ' . $r[2]->getUri()->getPath());
         self::assertSame('{"file_ids":["file_1"],"defense_reason":"SupplyDefenseMaterial","document_types":{"file_1":"DefenseMaterial"}}', (string) $r[2]->getBody());
+    }
+
+    public function testSubscriptionMetricsAndMrrMovements(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(200, [
+            'object' => 'subscription_metrics', 'currency' => 'INR', 'timezone' => 'Asia/Kolkata', 'interval' => 'month',
+            'from' => '2026-10-31T18:30:00Z', 'to' => '2026-12-31T18:30:00Z',
+            'current' => ['mrr' => 150000, 'arr' => 1800000, 'subscriptions' => 3, 'customers' => 2, 'arpu' => 75000],
+            'periods' => [
+                ['start' => '2026-10-31T18:30:00Z', 'end' => '2026-11-30T18:30:00Z', 'mrr_start' => 0, 'mrr_end' => 200000, 'new' => 200000,
+                    'expansion' => 0, 'reactivation' => 0, 'contraction' => 0, 'churn' => 0, 'net_new' => 200000, 'subscriptions_start' => 0,
+                    'subscriptions_end' => 4, 'new_subscriptions' => 4, 'churned_subscriptions' => 0, 'subscription_churn_rate' => null,
+                    'revenue_churn_rate' => null],
+                ['start' => '2026-11-30T18:30:00Z', 'end' => '2026-12-31T18:30:00Z', 'mrr_start' => 200000, 'mrr_end' => 150000, 'new' => 0,
+                    'expansion' => 10000, 'reactivation' => 0, 'contraction' => -10000, 'churn' => -50000, 'net_new' => -50000,
+                    'subscriptions_start' => 4, 'subscriptions_end' => 3, 'new_subscriptions' => 0, 'churned_subscriptions' => 1,
+                    'subscription_churn_rate' => 0.25, 'revenue_churn_rate' => 0.3],
+            ],
+        ]);
+        $movement = ['id' => 'mrrm_2', 'object' => 'mrr_movement', 'subscription_id' => 'sub_1', 'customer_id' => 'cus_1', 'plan_id' => 'plan_1',
+            'currency' => 'INR', 'kind' => 'churn', 'mrr_delta' => -50000, 'mrr_after' => 0, 'subscriber_delta' => -1, 'status' => 'cancelled',
+            'occurred_at' => '2026-12-05T10:00:00Z', 'livemode' => false];
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [$movement], 'has_more' => true, 'next_cursor' => 'mrrm_2']);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [['id' => 'mrrm_1', 'object' => 'mrr_movement', 'kind' => 'churn', 'mrr_delta' => -100]], 'has_more' => false, 'next_cursor' => null]);
+
+        $m = $client->admin->analytics->subscriptionMetrics(['interval' => 'month', 'currency' => 'INR', 'from' => '2026-11-01T00:00:00Z', 'to' => '2026-12-31T00:00:00Z']);
+        self::assertSame('subscription_metrics', $m->object);
+        self::assertSame('Asia/Kolkata', $m->timezone);
+        self::assertSame(150000, $m->current->mrr);
+        self::assertSame(1800000, $m->current->arr);
+        self::assertSame(75000, $m->current->arpu);
+        self::assertNull($m->periods[0]->subscription_churn_rate);
+        self::assertNull($m->periods[0]->revenue_churn_rate);
+        self::assertSame(200000, $m->periods[0]->new);
+        self::assertSame(-50000, $m->periods[1]->churn);
+        self::assertSame(-10000, $m->periods[1]->contraction);
+        self::assertSame(-50000, $m->periods[1]->net_new);
+        self::assertSame(0.25, $m->periods[1]->subscription_churn_rate);
+        self::assertSame(0.3, $m->periods[1]->revenue_churn_rate);
+
+        $page = $client->admin->analytics->listMrrMovements(['limit' => 1, 'kind' => 'churn', 'subscription_id' => 'sub_1']);
+        self::assertSame(-50000, $page->data[0]->mrr_delta);
+        self::assertSame(-1, $page->data[0]->subscriber_delta);
+        $ids = [];
+        foreach ($page->autoPagingIterator() as $mv) {
+            $ids[] = $mv->id;
+        }
+        self::assertSame(['mrrm_2', 'mrrm_1'], $ids);
+
+        $r = $this->http->requests;
+        self::assertSame('GET /v1/admin/analytics/subscriptions', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('interval=month&currency=INR&from=2026-11-01T00%3A00%3A00Z&to=2026-12-31T00%3A00%3A00Z', $r[0]->getUri()->getQuery());
+        self::assertSame('GET /v1/admin/analytics/subscriptions/movements', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+        self::assertSame('limit=1&kind=churn&subscription_id=sub_1', $r[1]->getUri()->getQuery());
+        self::assertSame('limit=1&kind=churn&subscription_id=sub_1&starting_after=mrrm_2', $r[2]->getUri()->getQuery());
     }
 
     public function testPathsForSubresourcesAndAdmin(): void

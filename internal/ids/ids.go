@@ -13,12 +13,14 @@ import (
 
 // Prefixes for every object type.
 const (
-	Payment      = "pay_"
-	Attempt      = "att_"
-	Refund       = "rfd_"
-	Mandate      = "mdt_"
-	Plan         = "plan_"
-	Coupon       = "cpn_"
+	Payment = "pay_"
+	Attempt = "att_"
+	Refund  = "rfd_"
+	Mandate = "mdt_"
+	Plan    = "plan_"
+	Coupon  = "cpn_"
+	// MRRMovement is one change of a subscription's monthly recurring revenue.
+	MRRMovement  = "mrrm_"
 	Subscription = "sub_"
 	// SubscriptionCharge is one billing period of a subscription.
 	SubscriptionCharge = "sch_"

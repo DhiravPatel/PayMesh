@@ -1219,6 +1219,14 @@ export interface PaymentLink {
   remind_before_expiry?: boolean;
   next_reminder_at?: Timestamp | null;
   reminders_sent?: number;
+  /** customer_choice: the customer chooses the amount and amount is the suggestion. */
+  amount_type?: Open<'fixed' | 'customer_choice'>;
+  /** customer_choice only: the least the customer may pay. */
+  min_amount?: number;
+  /** customer_choice only: the most the customer may pay. */
+  max_amount?: number;
+  /** customer_choice only: up to four amounts offered as buttons, smallest first. */
+  presets?: number[];
 }
 
 export interface Alert {
@@ -1475,6 +1483,64 @@ export interface Timeseries {
   interval: string;
   points: TimeseriesPoint[];
   counted_until?: Timestamp;
+}
+
+/** GET /v1/admin/analytics/subscriptions: one period (day, week or month in the account's time zone). Amounts in minor units. */
+export interface SubscriptionMetricsPeriod {
+  start: Timestamp;
+  end: Timestamp;
+  mrr_start: number;
+  mrr_end: number;
+  new: number;
+  expansion: number;
+  reactivation: number;
+  /** Negative. */
+  contraction: number;
+  /** Negative. */
+  churn: number;
+  net_new: number;
+  subscriptions_start: number;
+  subscriptions_end: number;
+  new_subscriptions: number;
+  churned_subscriptions: number;
+  /** Fraction (0.05 is 5%); null when the period started with no subscriptions. */
+  subscription_churn_rate: number | null;
+  /** (churn + contraction) ÷ mrr_start as a positive fraction; null when the period started with no MRR. */
+  revenue_churn_rate: number | null;
+}
+
+export type SubscriptionMetricsInterval = 'day' | 'week' | 'month';
+
+export interface SubscriptionMetrics {
+  object: 'subscription_metrics';
+  currency: string;
+  timezone: string;
+  interval: SubscriptionMetricsInterval;
+  from: Timestamp;
+  to: Timestamp;
+  current: { mrr: number; arr: number; subscriptions: number; customers: number; arpu: number };
+  periods: SubscriptionMetricsPeriod[];
+}
+
+export type MrrMovementKind = 'new' | 'expansion' | 'contraction' | 'churn' | 'reactivation';
+
+export interface MrrMovement {
+  id: Id;
+  object: 'mrr_movement';
+  subscription_id: Id;
+  customer_id: Id;
+  plan_id: Id;
+  currency: string;
+  kind: MrrMovementKind;
+  /** Change in minor units, never 0. */
+  mrr_delta: number;
+  mrr_after: number;
+  /** 1 when the subscription starts counting, -1 when it stops. */
+  subscriber_delta: number;
+  /** The subscription's status after the change. */
+  status: string;
+  occurred_at: Timestamp;
+  livemode: boolean;
 }
 
 export interface Overview {

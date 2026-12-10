@@ -1920,3 +1920,54 @@ Migration 0039. Guide: `docs/guides/payment-links.md`. Code: `internal/checkout/
   each expiry and its event commit together.
 - **Not done:** SMS or WhatsApp delivery (`customer_notify.phone` is still only stored), a customer-chosen amount
   without a total (donations), and reducing `amount_paid` by refunds.
+
+### 10.41 Subscription revenue metrics (MRR)
+
+Migration 0040, `internal/subscriptions/mrr.go` and `metrics.go`, guide section "Revenue metrics" in
+`docs/guides/subscriptions.md`.
+
+- **A ledger, written where subscriptions are saved.** `save()` is the only path that writes a subscription's
+  status, price, coupon or cycles after its insert (the sweep and customer erasure only set `next_run_at`), so it
+  computes the subscription's MRR and, when that changed, writes one movement (`subscription_mrr_movements`:
+  kind, delta, MRR after, ±1 subscriber) in the same transaction, and stores the new value in
+  `subscriptions.mrr`. Nothing can change a subscription without its movement; MRR at any moment is the sum of
+  the movements before it, so any range is answered from the ledger without snapshots.
+- **One movement per transaction.** One change can save a subscription several times (resume sets it active,
+  then `settle` finds the charge that went unpaid during the pause). A later save replaces the movement the same
+  `*sub` wrote earlier, from the MRR before the transaction, or deletes it when MRR is back where it was: no
+  reactivation and churn pair for a resume that ends unpaid.
+- **Rolling upgrade.** Replicas of the previous version keep saving subscriptions after 0040 without `mrr`. A
+  subscription they end, pause or leave unpaid would keep its MRR for good (nothing saves an ended subscription
+  again), so the billing sweep saves subscriptions with `mrr > 0` and a status that does not count
+  (`repairMRR`, partial index `subscriptions_mrr_stale`, empty in normal operation), which writes their churn
+  when the repair runs. A price or first period they wrote is corrected, late, by the next save.
+- **Definition.** A subscription counts from its first billed period (`cycles > 0`) while `active` or `past_due`,
+  at the price of its next payment after its coupon, normalised to a month with exact fractions (weekly 13/3) and
+  rounding half up. Trials, approvals and prorated differences do not count. Paused, unpaid, cancelled and
+  completed are churn; coming back is reactivation (per subscription). The price of the *next* payment is used
+  because that is what the subscription is worth from now on: the movement of a coupon that ends appears with its
+  last discounted charge.
+- **Backfill in SQL.** Migration 0040 computes the same figure for subscriptions that count (the same coupon and
+  rounding formulas), with one `new` movement at their first charge. `TestMRRBackfillMatchesCode` runs the
+  migration's statement against subscriptions the code priced and compares. Earlier history is not rebuilt:
+  outbox events are pruned, so they cannot be replayed.
+- **Metrics** per day, week (Monday) or month in the account's time zone, one currency at a time, at most 400
+  periods; churn rates are fractions rounded to four places, null when the period started with nothing. Periods
+  are stepped by calendar day, not with `AddDate` from the previous start: where the clocks skip midnight
+  (America/Santiago, Asia/Beirut) a day starts when the offset changes, and the days after it at midnight again.
+
+### 10.42 Customer-chosen link amounts; Java SDK tests without Maven
+
+Migration 0041, `internal/checkout/linkpay.go` (`checkChoice`, `choiceAmount`), guide section "The customer chooses the
+amount" in `docs/guides/payment-links.md`.
+
+- **`amount_type: customer_choice`** keeps `amount` as the suggestion (the column stays NOT NULL and positive, so
+  nothing that reads `amount` changes) and adds optional `min_amount`, `max_amount` and up to four `presets`, all
+  checked to contain the suggestion. The page reuses the amount field of payment in parts; presets are submit
+  buttons named `amount`, so they work without JavaScript, and the browser sends the pressed button's value before
+  the text field's. No holds are needed: every payment is independent. It does not combine with payment in parts
+  (a CHECK in the table); bounds and presets can change later, the suggestion cannot.
+- **Java SDK tests run without Maven.** `scripts/test-java-sdk.sh` downloads the jars `pom.xml` declares (Jackson, and
+  JUnit's console launcher for the declared JUnit version) from Maven Central into `~/.cache/paymesh-sdk-deps`,
+  checks Maven Central's SHA-1, compiles with `--release 11 -Xlint:all -Werror` and runs the tests;
+  `make sdk-test` uses it when Maven is missing. The PHP SDK still needs Composer.

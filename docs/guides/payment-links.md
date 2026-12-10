@@ -35,6 +35,7 @@ of it, as an SVG image.
 | `customer_notify` | `email` and `phone` of the customer. A live link is e-mailed to `email` when it is created; `phone` is only stored. |
 | `reminder_days`, `remind_before_expiry` | [Reminders](#reminders). |
 | `accept_partial`, `min_partial_amount` | [Payment in parts](#payment-in-parts). |
+| `amount_type`, `min_amount`, `max_amount`, `presets` | [The customer chooses the amount](#the-customer-chooses-the-amount). |
 | `allowed_methods`, `return_url`, `metadata` | As for checkout sessions (`api/openapi.yaml`). Payments of the link carry `metadata.payment_link_id`. |
 
 ## What the customer sees
@@ -120,6 +121,26 @@ POST /v1/payment_links
 
 Only a payment that PayMesh had already given up on and that the provider completes later can take a
 link above its `amount`. PayMesh logs a warning; refund the difference.
+
+## The customer chooses the amount
+
+For donations, tips or fees, let the customer type the amount:
+
+```http
+POST /v1/payment_links
+{ "amount": 50000, "currency": "INR", "amount_type": "customer_choice",
+  "min_amount": 10000, "max_amount": 5000000, "presets": [25000, 50000, 100000],
+  "description": "Support our school library" }
+```
+
+- `amount` is the suggestion the field starts with. `min_amount` and `max_amount` bound what the customer may
+  pay; both are optional, and the suggestion must lie within them.
+- `presets` are up to four amounts shown as buttons; one tap continues to the payment.
+- Each payment counts in `uses` and `amount_paid`. The link takes payments until `max_uses`, its expiry or
+  until you deactivate it.
+- You can change `min_amount`, `max_amount` and `presets` later, not the suggestion. It cannot be combined
+  with payment in parts.
+- The e-mail invites the customer to pay an amount of their choice and names the suggestion.
 
 ## Events
 

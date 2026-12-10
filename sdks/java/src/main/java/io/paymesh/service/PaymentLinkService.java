@@ -18,14 +18,18 @@ public final class PaymentLinkService extends BaseService {
 
   /** Fields a {@code null} value clears in {@link #update}. */
   private static final List<String> CLEARABLE =
-      Arrays.asList("expires_at", "max_uses", "customer_notify", "reference", "min_partial_amount", "reminder_days");
+      Arrays.asList("expires_at", "max_uses", "customer_notify", "reference", "min_partial_amount", "reminder_days",
+          "min_amount", "max_amount", "presets");
 
   /**
    * {@code {amount, currency, description, expires_at, max_uses, customer_notify, allowed_methods, return_url, metadata,
-   * reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry}}. With {@code accept_partial} the
-   * customer pays in parts until {@code amount} is paid (not with {@code max_uses}). {@code reminder_days} (up to 3 days
-   * after creation, 1 to 60) and {@code remind_before_expiry} need {@code customer_notify.email}; only live links are
-   * e-mailed.
+   * reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry, amount_type, min_amount, max_amount,
+   * presets}}. With {@code accept_partial} the customer pays in parts until {@code amount} is paid (not with
+   * {@code max_uses}). {@code reminder_days} (up to 3 days after creation, 1 to 60) and {@code remind_before_expiry} need
+   * {@code customer_notify.email}; only live links are e-mailed. With {@code amount_type} {@code customer_choice}
+   * ({@link io.paymesh.model.PaymentLinkAmountType#getValue()}) the customer chooses the amount: {@code amount} is the
+   * suggestion and lies within the optional {@code min_amount} and {@code max_amount}, as do the up to four
+   * {@code presets}; not with {@code accept_partial}.
    */
   public PaymentLink create(Map<String, Object> params) {
     return create(params, RequestOptions.NONE);
@@ -45,9 +49,10 @@ public final class PaymentLinkService extends BaseService {
 
   /**
    * Changes a link that is not {@code completed} (else 409): {@code description, expires_at, max_uses, metadata,
-   * customer_notify, reference, min_partial_amount, reminder_days, remind_before_expiry}. Absent keys are kept; a key mapped
-   * to {@code null} clears {@code expires_at, max_uses, customer_notify, reference, min_partial_amount} or
-   * {@code reminder_days}. The amount, currency, methods and return URL never change.
+   * customer_notify, reference, min_partial_amount, reminder_days, remind_before_expiry, min_amount, max_amount, presets}.
+   * Absent keys are kept; a key mapped to {@code null} clears {@code expires_at, max_uses, customer_notify, reference,
+   * min_partial_amount, reminder_days, min_amount, max_amount} or {@code presets}. The amount, currency, methods and return
+   * URL never change.
    */
   public PaymentLink update(String id, Map<String, Object> params) {
     return update(id, params, RequestOptions.NONE);

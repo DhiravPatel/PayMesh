@@ -272,6 +272,7 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "POST", "/v1/payment_links/"+link+"/deactivate", "")
 	a.call(200, "POST", "/v1/payment_links/"+link+"/activate", "")
 	a.call(201, "POST", "/v1/payment_links", `{"amount":90000,"currency":"INR","accept_partial":true,"min_partial_amount":10000,"reference":"INV-8"}`)
+	a.call(201, "POST", "/v1/payment_links", `{"amount":50000,"currency":"INR","amount_type":"customer_choice","min_amount":10000,"max_amount":500000,"presets":[25000,100000]}`)
 
 	// Alerts.
 	channel := str(a.call(201, "POST", "/v1/admin/alert_channels", `{"type":"email","name":"Ops","email":"ops@example.com","alerts":["breaker_open"]}`), "id")
@@ -329,6 +330,8 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "GET", "/v1/admin/analytics/overview", "")
 	a.call(200, "GET", "/v1/admin/analytics/timeseries?metric=success_rate&"+window, "")
 	a.call(200, "GET", "/v1/admin/analytics/summary?group_by=connection&"+window, "")
+	a.call(200, "GET", "/v1/admin/analytics/subscriptions?interval=week", "")
+	a.call(200, "GET", "/v1/admin/analytics/subscriptions/movements?limit=5&kind=new", "")
 
 	// Every list filter: a value nothing has leaves nothing.
 	a.call(201, "POST", "/v1/admin/webhook_endpoints", `{"url":"http://127.0.0.1:1/hooks","events":["*"],"description":"d","max_concurrency":2}`)

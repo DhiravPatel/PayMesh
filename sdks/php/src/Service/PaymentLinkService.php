@@ -11,8 +11,11 @@ use PayMesh\PayMeshObject;
  * Payment links (04 §4.7). Besides amount and currency, create takes description, expires_at, max_uses,
  * customer_notify, allowed_methods, return_url, metadata, reference (your own, unique among your links),
  * accept_partial (the customer pays in parts until amount is paid; not with max_uses), min_partial_amount,
- * reminder_days (up to 3 days after creation, each 1-60; needs customer_notify.email) and
- * remind_before_expiry (needs expires_at and customer_notify.email).
+ * reminder_days (up to 3 days after creation, each 1-60; needs customer_notify.email),
+ * remind_before_expiry (needs expires_at and customer_notify.email), amount_type ('fixed', the default, or
+ * 'customer_choice': the customer chooses the amount and amount is the suggestion; not with accept_partial),
+ * min_amount and max_amount (customer_choice bounds) and presets (up to four amounts within the bounds,
+ * offered as buttons). Links carry amount_type, and min_amount, max_amount and presets when set.
  */
 final class PaymentLinkService extends AbstractService
 {
@@ -28,9 +31,10 @@ final class PaymentLinkService extends AbstractService
 
     /**
      * Changes a link that is not completed (409 otherwise): description, expires_at, max_uses, metadata,
-     * customer_notify, reference, min_partial_amount, reminder_days, remind_before_expiry. Absent keys are kept;
-     * null clears expires_at, max_uses, customer_notify, reference, min_partial_amount and reminder_days, e.g.
-     * ['expires_at' => null, 'reminder_days' => null]. Amount, currency, methods and return_url never change.
+     * customer_notify, reference, min_partial_amount, reminder_days, remind_before_expiry, min_amount, max_amount,
+     * presets. Absent keys are kept; null clears expires_at, max_uses, customer_notify, reference,
+     * min_partial_amount, reminder_days, min_amount, max_amount and presets, e.g.
+     * ['expires_at' => null, 'presets' => null]. Amount, currency, methods and return_url never change.
      */
     public function update(string $id, array $params, array $opts = []): PayMeshObject
     {

@@ -120,3 +120,5 @@ a { color: var(--pm-primary); text-underline-offset: 0.15em; }
 .pm-totals dd { margin: 0; text-align: right; }
 .pm-total { font-weight: 700; border-top: 1px solid var(--pm-text); padding-top: 0.25rem; }
 @media print { .pm-noprint, .pm-skip, .pm-footer { display: none; } .pm-card { border: 0; margin: 0; max-width: none; } .pm-test { border: 1px solid #000; } }
+.pm-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: 0.5rem; margin-bottom: 1rem; }
+.pm-presets .pm-btn { width: 100%; }

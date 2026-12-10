@@ -213,6 +213,42 @@ open **Subscriptions**, then **Coupons**.
   subscription has that coupon already.
 - A subscription that ends before it is first billed (never approved, or cancelled in its trial) gives its coupon's use back.
 
+## Revenue metrics
+
+`GET /v1/admin/analytics/subscriptions` gives your monthly recurring revenue (MRR) and how it moved, per
+month, week or day in your account's time zone. In the dashboard, open **Subscriptions**, then **Revenue**.
+
+```http
+GET /v1/admin/analytics/subscriptions?interval=month&currency=INR&from=2027-01-01T00:00:00%2B05:30
+```
+
+- **What counts.** A subscription counts from its first billed period (not during a trial or before the
+  customer approved it) while it is `active` or `past_due`, at the price of its next payment after its coupon's
+  discount, normalised to a month: weekly × 52 ÷ 12, quarterly ÷ 3, half-yearly ÷ 6, yearly ÷ 12. Prorated
+  differences are one-off payments and do not count. `current` has MRR, ARR (MRR × 12), the subscriptions that
+  count, their customers and ARPU (MRR per customer).
+- **Movements.** Every change is one movement, with its subscription:
+
+  | Kind | When |
+  |---|---|
+  | `new` | It counts for the first time (a subscription paused or unpaid at the upgrade also counts as `new` when it comes back) |
+  | `expansion` | Its MRR goes up: a dearer plan, or a coupon that ended |
+  | `contraction` | Its MRR goes down: a cheaper plan, or a coupon |
+  | `churn` | It stops counting: cancelled, completed, unpaid or paused, or a 100 % coupon makes its next payments free |
+  | `reactivation` | It counts again after a churn: resumed, or paid after it was unpaid |
+
+  A cancellation at the end of the period churns when the period ends. List the movements with
+  `GET /v1/admin/analytics/subscriptions/movements` (filters `kind`, `subscription_id`, `currency`, `from`, `to`).
+- **Per period:** MRR at its start and end, the five movements (contraction and churn negative), net new MRR,
+  subscriptions at start and end, how many started and stopped counting, the subscription churn rate (stopped ÷
+  at start) and the revenue churn rate ((churn + contraction) ÷ MRR at start), as fractions: 0.05 is 5 %.
+- **One currency at a time**, the account's default unless you ask for another. Amounts are never converted.
+- **History starts with the upgrade** that added these metrics (migration 0040): subscriptions that counted then
+  start with one `new` movement at their first charge, at the price they have then. Earlier plan changes,
+  pauses and cancellations are not known.
+
+You need the `analytics:read` scope.
+
 ## Not possible yet
 
 - Daily plans. [Invoices](invoices.md) are made per payment.

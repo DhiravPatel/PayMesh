@@ -85,6 +85,15 @@ async def test_async_payment_link_update_and_activate() -> None:
     assert server.requests[1].url.path == "/v1/payment_links/plink_1/activate"
 
 
+async def test_async_payment_link_clears_amount_bounds() -> None:
+    link = {"id": "plink_2", "object": "payment_link", "amount_type": "customer_choice", "presets": [500]}
+    client, server, _ = make_async_client([json_response(200, link)])
+    async with client:
+        updated = await client.payment_links.update("plink_2", min_amount=None, max_amount=None, presets=[500])
+    assert updated.amount_type == paymesh.PaymentLinkAmountType.CUSTOMER_CHOICE and updated.presets == [500]
+    assert server.body(0) == {"min_amount": None, "max_amount": None, "presets": [500]}
+
+
 def test_async_resources_are_generated_and_current() -> None:
     import importlib.util
     from pathlib import Path
@@ -120,3 +129,23 @@ def test_sync_and_async_surfaces_match() -> None:
     assert surface(sync) == surface(asy)
     assert "admin.routing_policies.simulate()" in surface(sync)
     assert "checkout.sessions.expire()" in surface(sync)
+
+
+async def test_async_subscription_metrics_and_movements() -> None:
+    from .test_requests import MRR_MOVEMENT, SUBSCRIPTION_METRICS
+
+    client, server, _ = make_async_client(
+        [json_response(200, SUBSCRIPTION_METRICS),
+         json_response(200, {"object": "list", "data": [MRR_MOVEMENT], "has_more": True, "next_cursor": "mrrm_1"}),
+         json_response(200, {"object": "list", "data": [], "has_more": False, "next_cursor": None})]
+    )
+    async with client:
+        m = await client.admin.analytics.subscription_metrics(interval="week")
+        page = await client.admin.analytics.list_mrr_movements(kind="churn")
+        moves = [x async for x in page.auto_paging_iter()]
+    assert isinstance(m, paymesh.SubscriptionMetrics) and m.periods[1].churn == -50000
+    assert m.periods[0].revenue_churn_rate is None
+    assert server.requests[0].url.path == "/v1/admin/analytics/subscriptions"
+    assert server.requests[0].url.params["interval"] == "week"
+    assert [x.id for x in moves] == ["mrrm_1"] and isinstance(moves[0], paymesh.MrrMovement)
+    assert server.requests[2].url.params["starting_after"] == "mrrm_1"

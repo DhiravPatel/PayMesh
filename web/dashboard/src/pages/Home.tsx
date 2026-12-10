@@ -4,8 +4,7 @@ import { alerts as alertsApi, analytics, payments } from '../api/endpoints';
 import { Badge } from '../components/Badge';
 import { BarChart } from '../components/BarChart';
 import { FirstPayment } from '../components/FirstPayment';
-import { Glyph } from '../components/Icon';
-import type { GlyphName } from '../components/Icon';
+import { Metric } from '../components/Metric';
 import { Callout, PageHeader, Section } from '../components/Misc';
 import { EmptyState, Loading, QueryState } from '../components/States';
 import { Table } from '../components/Table';
@@ -13,55 +12,6 @@ import { formatCount, formatDateTime, formatPercent, humanize } from '../lib/for
 import { formatMoney } from '../lib/money';
 import { useConnections, useTenant } from '../lib/queries';
 import { useSession } from '../lib/session';
-
-function Metric({
-  label,
-  value,
-  icon,
-  tone,
-  to,
-  note,
-}: {
-  label: string;
-  value: string;
-  icon: GlyphName;
-  tone?: 'danger' | 'warning' | 'success';
-  to?: string;
-  note?: string;
-}) {
-  const body = (
-    <>
-      <span className="metric__label">{label}</span>
-      <span className="metric__value">{value}</span>
-      <span className="metric__icon">
-        <Glyph name={icon} size={20} />
-      </span>
-      <span className="metric__foot">
-        {tone ? (
-          <Badge tone={tone}>{tone === 'success' ? 'OK' : tone === 'warning' ? 'Needs attention' : 'Action required'}</Badge>
-        ) : (
-          <span>{note}</span>
-        )}
-        {to && (
-          <span className="metric__more">
-            View <Glyph name="arrow" size={14} />
-          </span>
-        )}
-      </span>
-    </>
-  );
-  return (
-    <div className={`metric${tone ? ` metric--${tone}` : ''}`}>
-      {to ? (
-        <Link to={to} className="metric__link">
-          {body}
-        </Link>
-      ) : (
-        <div className="metric__body">{body}</div>
-      )}
-    </div>
-  );
-}
 
 /** Payments created per hour over the last 24 hours (the server's default window for hourly series). */
 function PaymentsTrend() {

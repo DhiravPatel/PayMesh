@@ -234,6 +234,15 @@ class PaymentLinkCreateParams(_PaymentLinkCreateRequired, RequestOptions, total=
     reminder_days: Sequence[int]
     #: E-mail an unpaid live link again a day before ``expires_at``.
     remind_before_expiry: bool
+    #: ``customer_choice`` lets the customer choose the amount; ``amount`` is then the suggested
+    #: amount, within the bounds. Not with ``accept_partial``. Default ``fixed``.
+    amount_type: str
+    #: customer_choice only. The least the customer may pay.
+    min_amount: int
+    #: customer_choice only. The most the customer may pay.
+    max_amount: int
+    #: customer_choice only. Up to four amounts offered as buttons, within the bounds.
+    presets: Sequence[int]
 
 
 class PaymentLinkUpdateParams(RequestOptions, total=False):
@@ -250,6 +259,10 @@ class PaymentLinkUpdateParams(RequestOptions, total=False):
     min_partial_amount: Optional[int]
     reminder_days: Optional[Sequence[int]]
     remind_before_expiry: bool
+    #: customer_choice links only; the suggested amount must stay within the bounds.
+    min_amount: Optional[int]
+    max_amount: Optional[int]
+    presets: Optional[Sequence[int]]
 
 
 class PaymentLinkListParams(ListParams, total=False):
@@ -688,6 +701,28 @@ class AnalyticsParams(RequestOptions, total=False):
     method: str
     metric: str
     interval: str
+
+
+class SubscriptionMetricsParams(RequestOptions, total=False):
+    interval: str
+    """``day``, ``week`` or ``month`` (default). Weeks start on Monday."""
+    currency: str
+    """ISO 4217 code; the account's default currency when omitted."""
+    to: Timestamp
+    from_: Timestamp
+    """Sent as ``from`` (Python keyword)."""
+
+
+class MrrMovementListParams(RequestOptions, total=False):
+    limit: int
+    starting_after: str
+    currency: str
+    kind: str
+    """A :class:`paymesh.MrrMovementKind` value."""
+    subscription_id: str
+    to: Timestamp
+    from_: Timestamp
+    """Sent as ``from`` (Python keyword)."""
 
 
 __all__ = [name for name in list(globals()) if name.endswith("Params") and not name.startswith("_")] + [

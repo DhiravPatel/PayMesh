@@ -21,3 +21,19 @@ func TestPaymentLinkMessages(t *testing.T) {
 		t.Fatalf("reminder: %q %q", m.Subject, m.Text)
 	}
 }
+
+func TestPaymentLinkChoiceMessage(t *testing.T) {
+	m := PaymentLink{To: "a@example.com", Tenant: "Trust", Amount: "₹500.00", Description: "Annual appeal", URL: "https://x", Choice: true}.message()
+	if !containsAll(m.Text, "Trust invites you to pay an amount of your choice (suggested: ₹500.00) for: Annual appeal.") {
+		t.Fatal(m.Text)
+	}
+}
+
+func containsAll(s string, parts ...string) bool {
+	for _, p := range parts {
+		if !strings.Contains(s, p) {
+			return false
+		}
+	}
+	return true
+}

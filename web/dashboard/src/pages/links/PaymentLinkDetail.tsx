@@ -16,7 +16,7 @@ import { useCan } from '../../lib/permissions';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { EditPaymentLink } from './EditPaymentLink';
-import { reminderSchedule } from './linkForm';
+import { isChoice, presetList, reminderSchedule } from './linkForm';
 import { usesOf } from './PaymentLinksList';
 
 const HOUR = 3_600_000;
@@ -54,6 +54,7 @@ export default function PaymentLinkDetail() {
   const email = l.customer_notify?.email;
   // The server sends one link at most once an hour.
   const justSent = Boolean(l.emailed_at) && Date.now() - new Date(l.emailed_at!).getTime() < HOUR;
+  const choice = isChoice(l);
   const qr = l.qr_code ? `data:image/svg+xml,${encodeURIComponent(l.qr_code)}` : null;
 
   return (
@@ -62,7 +63,7 @@ export default function PaymentLinkDetail() {
         breadcrumb={{ to: '/payment-links', label: 'Payment links' }}
         title={
           <>
-            {formatMoney(l.amount, l.currency)} <StatusBadge status={l.status} />
+            {choice ? 'Customer chooses' : formatMoney(l.amount, l.currency)} <StatusBadge status={l.status} />
           </>
         }
         subtitle={<Mono>{l.id}</Mono>}
@@ -112,6 +113,11 @@ export default function PaymentLinkDetail() {
           items={[
             ['Description', l.description || '—'],
             ['Reference', l.reference ? <Mono>{l.reference}</Mono> : '—'],
+            choice ? ['Amount', 'Chosen by the customer'] : null,
+            choice ? ['Suggested amount', formatMoney(l.amount, l.currency)] : null,
+            choice ? ['Minimum', l.min_amount ? formatMoney(l.min_amount, l.currency) : 'None'] : null,
+            choice ? ['Maximum', l.max_amount ? formatMoney(l.max_amount, l.currency) : 'None'] : null,
+            choice ? ['Preset amounts', presetList(l)] : null,
             l.accept_partial
               ? ['Paid in parts', l.min_partial_amount ? `Yes, at least ${formatMoney(l.min_partial_amount, l.currency)} a part, except the last` : 'Yes, any amount a part']
               : null,

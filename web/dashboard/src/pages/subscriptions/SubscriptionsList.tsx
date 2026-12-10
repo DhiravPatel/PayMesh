@@ -34,6 +34,9 @@ export default function SubscriptionsList() {
             <Link to="/subscriptions/coupons" className="btn btn--secondary">
               Coupons
             </Link>
+            <Link to="/subscriptions/revenue" className="btn btn--secondary">
+              Revenue
+            </Link>
             {canManage && (
               <Button variant="primary" onClick={() => setCreating(true)}>
                 Create subscription

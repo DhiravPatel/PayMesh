@@ -191,6 +191,9 @@ describe("resource routes", () => {
     ["paymentLinks.deactivate", (p) => p.paymentLinks.deactivate("plink_1"), "POST", "/v1/payment_links/plink_1/deactivate"],
     ["paymentLinks.send", (p) => p.paymentLinks.send("plink_1"), "POST", "/v1/payment_links/plink_1/send"],
     ["paymentLinks.create paid in parts with reminders", (p) => p.paymentLinks.create({ amount: 500000, currency: "INR", reference: "INV-1042", accept_partial: true, min_partial_amount: 100000, customer_notify: { email: "a@b.c" }, expires_at: "2027-01-31T00:00:00.000Z", reminder_days: [3, 7], remind_before_expiry: true }), "POST", "/v1/payment_links", { amount: 500000, currency: "INR", reference: "INV-1042", accept_partial: true, min_partial_amount: 100000, customer_notify: { email: "a@b.c" }, expires_at: "2027-01-31T00:00:00.000Z", reminder_days: [3, 7], remind_before_expiry: true }],
+    ["paymentLinks.create customer chooses the amount", (p) => p.paymentLinks.create({ amount: 50000, currency: "INR", max_uses: 100, amount_type: "customer_choice", min_amount: 10000, max_amount: 500000, presets: [25000, 50000, 100000] }), "POST", "/v1/payment_links", { amount: 50000, currency: "INR", max_uses: 100, amount_type: "customer_choice", min_amount: 10000, max_amount: 500000, presets: [25000, 50000, 100000] }],
+    ["paymentLinks.update amount bounds and presets", (p) => p.paymentLinks.update("plink_1", { min_amount: 20000, max_amount: 400000, presets: [30000] }), "PATCH", "/v1/payment_links/plink_1", { min_amount: 20000, max_amount: 400000, presets: [30000] }],
+    ["paymentLinks.update clears amount bounds and presets", (p) => p.paymentLinks.update("plink_1", { min_amount: null, max_amount: null, presets: null }), "PATCH", "/v1/payment_links/plink_1", { min_amount: null, max_amount: null, presets: null }],
     ["paymentLinks.update", (p) => p.paymentLinks.update("plink_1", { description: "Invoice 1042", max_uses: 5, remind_before_expiry: false }), "PATCH", "/v1/payment_links/plink_1", { description: "Invoice 1042", max_uses: 5, remind_before_expiry: false }],
     ["paymentLinks.update clears fields with null", (p) => p.paymentLinks.update("plink_1", { expires_at: null, max_uses: null, customer_notify: null, reference: null, min_partial_amount: null, reminder_days: null }), "PATCH", "/v1/payment_links/plink_1", { expires_at: null, max_uses: null, customer_notify: null, reference: null, min_partial_amount: null, reminder_days: null }],
     ["paymentLinks.activate", (p) => p.paymentLinks.activate("plink_1"), "POST", "/v1/payment_links/plink_1/activate"],
@@ -247,6 +250,8 @@ describe("resource routes", () => {
     ["admin.analytics.overview", (p) => p.admin.analytics.overview(), "GET", "/v1/admin/analytics/overview"],
     ["admin.analytics.summary", (p) => p.admin.analytics.summary({ group_by: "connection,method" }), "GET", "/v1/admin/analytics/summary"],
     ["admin.analytics.timeseries", (p) => p.admin.analytics.timeseries({ metric: "success_rate", interval: "hour" }), "GET", "/v1/admin/analytics/timeseries"],
+    ["admin.analytics.subscriptionMetrics", (p) => p.admin.analytics.subscriptionMetrics(), "GET", "/v1/admin/analytics/subscriptions"],
+    ["admin.analytics.listMrrMovements", async (p) => { await p.admin.analytics.listMrrMovements(); }, "GET", "/v1/admin/analytics/subscriptions/movements"],
   ];
 
   it.each(cases)("%s", async (_name, call, method, path, body) => {
@@ -266,6 +271,61 @@ describe("resource routes", () => {
     expect(calls[0]!.url.searchParams.get("plan_id")).toBe("plan_2");
     expect(p.proration[0]!.amount).toBe(-24145);
     expect(p.next_payment_amount).toBe(94565);
+  });
+
+  it("admin.analytics.subscriptionMetrics sends the filters and decodes negative churn and null rates", async () => {
+    const period = {
+      start: "2026-11-30T18:30:00Z", end: "2026-12-07T18:30:00Z", mrr_start: 0, mrr_end: 250000,
+      new: 300000, expansion: 10000, reactivation: 5000, contraction: -15000, churn: -50000, net_new: 250000,
+      subscriptions_start: 0, subscriptions_end: 3, new_subscriptions: 4, churned_subscriptions: 1,
+      subscription_churn_rate: null, revenue_churn_rate: null,
+    };
+    const metrics = {
+      object: "subscription_metrics", currency: "INR", timezone: "Asia/Kolkata", interval: "week",
+      from: "2026-11-30T18:30:00Z", to: "2026-12-14T18:30:00Z",
+      current: { mrr: 200000, arr: 2400000, subscriptions: 2, customers: 2, arpu: 100000 },
+      periods: [period, { ...period, start: period.end, end: "2026-12-14T18:30:00Z", mrr_start: 250000, mrr_end: 200000, new: 0, expansion: 0, reactivation: 0, contraction: 0, net_new: -50000, subscriptions_start: 3, subscriptions_end: 2, new_subscriptions: 0, subscription_churn_rate: 0.3333, revenue_churn_rate: 0.2 }],
+    };
+    const { paymesh, calls } = client([{ status: 200, body: metrics }]);
+    const m = await paymesh.admin.analytics.subscriptionMetrics({ interval: "week", currency: "INR", from: "2026-12-01T00:00:00Z", to: "2026-12-10T00:00:00Z" });
+    const c = calls[0]!;
+    expect(c.method).toBe("GET");
+    expect(c.url.pathname).toBe("/v1/admin/analytics/subscriptions");
+    expect(Object.fromEntries(c.url.searchParams)).toEqual({ interval: "week", currency: "INR", from: "2026-12-01T00:00:00Z", to: "2026-12-10T00:00:00Z" });
+    expect(c.headers["idempotency-key"]).toBeUndefined();
+    expect(m.current.arr).toBe(2400000);
+    expect(m.periods[0]!.churn).toBe(-50000);
+    expect(m.periods[0]!.contraction).toBe(-15000);
+    expect(m.periods[0]!.subscription_churn_rate).toBeNull();
+    expect(m.periods[0]!.revenue_churn_rate).toBeNull();
+    expect(m.periods[1]!.subscription_churn_rate).toBe(0.3333);
+    expect(m.periods[1]!.revenue_churn_rate).toBe(0.2);
+  });
+
+  it("admin.analytics.listMrrMovements filters and auto-pages", async () => {
+    const movement = (id: string) => ({
+      id, object: "mrr_movement", subscription_id: "sub_1", customer_id: "cus_1", plan_id: "plan_1", currency: "INR",
+      kind: "churn", mrr_delta: -50000, mrr_after: 0, subscriber_delta: -1, status: "cancelled", occurred_at: "2026-12-08T10:00:00Z", livemode: false,
+    });
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [movement("mrrm_2")], has_more: true, next_cursor: "mrrm_2" } },
+      { status: 200, body: { object: "list", data: [movement("mrrm_1")], has_more: false, next_cursor: null } },
+    ]);
+    const all = await paymesh.admin.analytics.listMrrMovements({ limit: 1, kind: "churn", currency: "INR", subscription_id: "sub_1", from: "2026-12-01T00:00:00Z" }).toArray();
+    expect(all.map((m) => m.id)).toEqual(["mrrm_2", "mrrm_1"]);
+    expect(all[0]!.mrr_delta).toBe(-50000);
+    expect(all[0]!.subscriber_delta).toBe(-1);
+    expect(calls).toHaveLength(2);
+    for (const c of calls) {
+      expect(c.url.pathname).toBe("/v1/admin/analytics/subscriptions/movements");
+      expect(c.url.searchParams.get("kind")).toBe("churn");
+      expect(c.url.searchParams.get("currency")).toBe("INR");
+      expect(c.url.searchParams.get("subscription_id")).toBe("sub_1");
+      expect(c.url.searchParams.get("from")).toBe("2026-12-01T00:00:00Z");
+      expect(c.url.searchParams.get("limit")).toBe("1");
+    }
+    expect(calls[0]!.url.searchParams.get("starting_after")).toBeNull();
+    expect(calls[1]!.url.searchParams.get("starting_after")).toBe("mrrm_2");
   });
 
   it("disputes.listDefenseReasons returns the reasons and their documents", async () => {

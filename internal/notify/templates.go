@@ -244,6 +244,7 @@ type PaymentLink struct {
 	Reminder    bool   // an automatic reminder of an unpaid link
 	Partial     bool   // the customer may pay in parts; Amount is what is still due
 	Total       string // formatted amount of the whole link, when Partial
+	Choice      bool   // the customer chooses the amount; Amount is the suggestion
 }
 
 // PaymentLink queues the payment request.
@@ -264,6 +265,8 @@ func (in PaymentLink) message() Message {
 		b.WriteString("Hello,\n\n")
 	}
 	switch {
+	case in.Choice:
+		fmt.Fprintf(&b, "%s invites you to pay an amount of your choice (suggested: %s)", tenant, cleanLine(in.Amount, 60))
 	case in.Partial && cleanLine(in.Total, 60) != cleanLine(in.Amount, 60):
 		fmt.Fprintf(&b, "%s asks you to pay %s, which is what is still due of %s", tenant, cleanLine(in.Amount, 60), cleanLine(in.Total, 60))
 	default:

@@ -303,6 +303,15 @@
 <p class="pm-help" id="pm-amount-help">At most {{.Due}}{{if .Min}}, at least {{.Min}} unless you pay what is left{{end}}. You will choose a payment method on the next page.</p>
 <button class="pm-btn pm-btn-block" type="submit">Continue to payment</button>
 </form>
+{{end}}{{else if .Choice}}{{with .Choice}}
+<p>Choose how much you want to pay.</p>
+<form class="pm-form" method="post" action="{{$.FormAction}}" novalidate>
+{{if .Presets}}<div class="pm-presets" role="group" aria-label="Amounts">{{range .Presets}}<button class="pm-btn pm-btn-secondary" type="submit" name="amount" value="{{.Value}}">{{.Label}}</button>{{end}}</div>{{end}}
+<label class="pm-label" for="pm-amount">{{if .Presets}}Or enter an amount{{else}}Amount{{end}} ({{.Currency}})</label>
+<input class="pm-input" id="pm-amount" name="amount" type="text" inputmode="decimal" autocomplete="off" maxlength="20" value="{{.Value}}" aria-describedby="pm-amount-help"{{if $.Alert}} aria-invalid="true"{{end}}>
+<p class="pm-help" id="pm-amount-help">{{if .Help}}{{.Help}} {{end}}You will choose a payment method on the next page.</p>
+<button class="pm-btn pm-btn-block" type="submit">Continue to payment</button>
+</form>
 {{end}}{{else}}
 <p>You will choose a payment method on the next page.</p>
 <form method="post" action="{{.FormAction}}" data-auto-submit>

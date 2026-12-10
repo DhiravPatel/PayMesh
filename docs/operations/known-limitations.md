@@ -51,6 +51,10 @@ updated with every release.
 - **[Invoices](../guides/invoices.md) are not e-invoices.** There is no IRN, e-way bill, cess, reverse
   charge or SEZ supply, and payments in other currencies are not converted to INR. A GSTIN that a
   customer enters on their invoice page is not verified.
+- **[Revenue metrics](../guides/subscriptions.md#revenue-metrics) start at the upgrade** to migration 0040 and
+  are kept per currency, never converted. MRR follows the price of the next payment, so a coupon's last discounted
+  payment already shows the full price. Reactivation is per subscription: a customer who comes back with a new
+  subscription counts as new.
 - **Credits of prorated plan changes do not reduce an earlier invoice.** The credit appears on the next payment's
   invoice, shared out over its lines; a payment that a credit pays in full gets no invoice. A pending
   difference is dropped when a subscription ends. **[Legal review]**
@@ -230,7 +234,9 @@ addition:
 
 - The PHP and Java SDKs were tested on PHP 8.5 and JDK 21 only. The documented minimums (PHP 8.1,
   Java 11) were not run. Java code is compiled with `--release 11`; PHP 8.1 compatibility was
-  reviewed by hand.
+  reviewed by hand. The PHP SDK's tests for payment link changes, payment in parts, chosen amounts and revenue
+  metrics were written but have not run yet (`cd sdks/php && composer install && vendor/bin/phpunit`); the Java
+  SDK's run with `sh scripts/test-java-sdk.sh`, which needs no Maven.
 - Helm chart, Docker Compose stack and goreleaser configuration (not executed end to end).
 - The k6 scripts were not run. The same profiles were run with `tools/loadtest` on one machine
   ([performance](performance.md)); there are no results for separate servers.

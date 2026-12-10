@@ -429,6 +429,54 @@ def test_payment_links() -> None:
     assert paymesh.EventType.PAYMENT_LINK_EXPIRED == "payment_link.expired"
 
 
+def test_payment_link_customer_choice() -> None:
+    link = {
+        "id": "plink_2",
+        "object": "payment_link",
+        "url": "http://paymesh.test/pay/def",
+        "amount": 50000,
+        "currency": "INR",
+        "status": "active",
+        "accept_partial": False,
+        "amount_paid": 0,
+        "amount_type": "customer_choice",
+        "min_amount": 10000,
+        "max_amount": 500000,
+        "presets": [25000, 50000, 100000],
+        "created_at": "2026-12-10T07:00:00.000Z",
+        "livemode": False,
+    }
+    client, server, _ = make_client([json_response(201, link)] + [json_response(200, link)] * 2)
+    created = client.payment_links.create(
+        amount=50000,
+        currency="INR",
+        max_uses=100,
+        amount_type=paymesh.PaymentLinkAmountType.CUSTOMER_CHOICE,
+        min_amount=10000,
+        max_amount=500000,
+        presets=[100000, 25000, 50000],
+    )
+    assert isinstance(created, paymesh.PaymentLink)
+    assert created.amount_type == paymesh.PaymentLinkAmountType.CUSTOMER_CHOICE
+    assert created.min_amount == 10000 and created.max_amount == 500000
+    assert created.presets == [25000, 50000, 100000]
+    client.payment_links.update("plink_2", min_amount=20000, max_amount=400000, presets=[30000])
+    client.payment_links.update("plink_2", min_amount=None, max_amount=None, presets=None)
+    r = server.requests
+    assert json.loads(r[0].content) == {
+        "amount": 50000,
+        "currency": "INR",
+        "max_uses": 100,
+        "amount_type": "customer_choice",
+        "min_amount": 10000,
+        "max_amount": 500000,
+        "presets": [100000, 25000, 50000],
+    }
+    assert json.loads(r[1].content) == {"min_amount": 20000, "max_amount": 400000, "presets": [30000]}
+    assert json.loads(r[2].content) == {"min_amount": None, "max_amount": None, "presets": None}
+    assert paymesh.PaymentLinkAmountType.FIXED == "fixed"
+
+
 def test_dispute_defense_reasons() -> None:
     dispute = {
         "id": "dsp_1",
@@ -477,3 +525,71 @@ def test_dispute_defense_reasons() -> None:
     ]
     assert json.loads(reqs[2].content) == {"file_ids": ["file_1"], "defense_reason": "SupplyDefenseMaterial", "document_types": {"file_1": "DefenseMaterial"}}
     assert json.loads(reqs[3].content) == {"defense_reason": ""}
+
+
+SUBSCRIPTION_METRICS = {
+    "object": "subscription_metrics",
+    "currency": "INR",
+    "timezone": "Asia/Kolkata",
+    "interval": "month",
+    "from": "2026-10-31T18:30:00Z",
+    "to": "2026-12-31T18:30:00Z",
+    "current": {"mrr": 150000, "arr": 1800000, "subscriptions": 3, "customers": 2, "arpu": 75000},
+    "periods": [
+        {"start": "2026-10-31T18:30:00Z", "end": "2026-11-30T18:30:00Z", "mrr_start": 0, "mrr_end": 200000, "new": 200000,
+         "expansion": 0, "reactivation": 0, "contraction": 0, "churn": 0, "net_new": 200000, "subscriptions_start": 0,
+         "subscriptions_end": 4, "new_subscriptions": 4, "churned_subscriptions": 0, "subscription_churn_rate": None,
+         "revenue_churn_rate": None},
+        {"start": "2026-11-30T18:30:00Z", "end": "2026-12-31T18:30:00Z", "mrr_start": 200000, "mrr_end": 150000, "new": 0,
+         "expansion": 10000, "reactivation": 0, "contraction": -10000, "churn": -50000, "net_new": -50000,
+         "subscriptions_start": 4, "subscriptions_end": 3, "new_subscriptions": 0, "churned_subscriptions": 1,
+         "subscription_churn_rate": 0.25, "revenue_churn_rate": 0.3},
+    ],
+}
+
+MRR_MOVEMENT = {
+    "id": "mrrm_1", "object": "mrr_movement", "subscription_id": "sub_1", "customer_id": "cus_1", "plan_id": "plan_1",
+    "currency": "INR", "kind": "churn", "mrr_delta": -50000, "mrr_after": 0, "subscriber_delta": -1, "status": "cancelled",
+    "occurred_at": "2026-12-05T10:00:00Z", "livemode": False,
+}
+
+
+def test_subscription_metrics() -> None:
+    client, server, _ = make_client([json_response(200, SUBSCRIPTION_METRICS)])
+    m = client.admin.analytics.subscription_metrics(
+        interval="month", currency="INR", from_="2026-11-01T00:00:00Z", to=datetime(2026, 12, 31, tzinfo=timezone.utc)
+    )
+    req = server.requests[0]
+    assert req.method == "GET" and req.url.path == "/v1/admin/analytics/subscriptions"
+    assert dict(req.url.params) == {
+        "interval": "month", "currency": "INR", "from": "2026-11-01T00:00:00Z", "to": "2026-12-31T00:00:00.000Z",
+    }
+    assert isinstance(m, paymesh.SubscriptionMetrics)
+    assert isinstance(m.current, paymesh.SubscriptionMetricsCurrent)
+    assert m.current.mrr == 150000 and m.current.arr == 1800000 and m.current.arpu == 75000
+    assert m["from"] == "2026-10-31T18:30:00Z" and m.timezone == "Asia/Kolkata"
+    first, second = m.periods
+    assert isinstance(second, paymesh.SubscriptionMetricsPeriod)
+    assert first.subscription_churn_rate is None and first.revenue_churn_rate is None
+    assert second.churn == -50000 and second.contraction == -10000 and second.net_new == -50000
+    assert second.subscription_churn_rate == 0.25 and second.revenue_churn_rate == 0.3
+
+
+def test_list_mrr_movements() -> None:
+    page1 = {"object": "list", "data": [MRR_MOVEMENT], "has_more": True, "next_cursor": "mrrm_1"}
+    page2 = {"object": "list", "data": [dict(MRR_MOVEMENT, id="mrrm_2", kind="new", mrr_delta=50000, mrr_after=50000, subscriber_delta=1)],
+             "has_more": False, "next_cursor": "mrrm_2"}
+    client, server, _ = make_client([json_response(200, page1), json_response(200, page2)])
+    page = client.admin.analytics.list_mrr_movements(
+        limit=1, kind=paymesh.MrrMovementKind.CHURN, subscription_id="sub_1", currency="INR", from_="2026-12-01T00:00:00Z"
+    )
+    assert isinstance(page.data[0], paymesh.MrrMovement)
+    assert page.data[0].mrr_delta == -50000 and page.data[0].kind == "churn"
+    items = list(page.auto_paging_iter())
+    assert [x.id for x in items] == ["mrrm_1", "mrrm_2"]
+    r = server.requests
+    assert r[0].url.path == "/v1/admin/analytics/subscriptions/movements"
+    assert dict(r[0].url.params) == {
+        "limit": "1", "kind": "churn", "subscription_id": "sub_1", "currency": "INR", "from": "2026-12-01T00:00:00Z",
+    }
+    assert r[1].url.params["starting_after"] == "mrrm_1" and r[1].url.params["kind"] == "churn"

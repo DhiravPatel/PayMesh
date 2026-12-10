@@ -653,6 +653,59 @@ func TestCoupons(t *testing.T) {
 	}
 }
 
+func TestSubscriptionMetrics(t *testing.T) {
+	metrics := `{"object":"subscription_metrics","currency":"INR","timezone":"Asia/Kolkata","interval":"week","from":"2026-11-30T18:30:00Z","to":"2026-12-07T18:30:00Z",
+"current":{"mrr":250000,"arr":3000000,"subscriptions":3,"customers":2,"arpu":125000},
+"periods":[{"start":"2026-11-30T18:30:00Z","end":"2026-12-07T18:30:00Z","mrr_start":0,"mrr_end":250000,"new":300000,"expansion":10000,"reactivation":5000,"contraction":-15000,"churn":-50000,"net_new":250000,
+"subscriptions_start":0,"subscriptions_end":3,"new_subscriptions":4,"churned_subscriptions":1,"subscription_churn_rate":null,"revenue_churn_rate":null},
+{"start":"2026-12-07T18:30:00Z","end":"2026-12-14T18:30:00Z","mrr_start":250000,"mrr_end":200000,"new":0,"expansion":0,"reactivation":0,"contraction":0,"churn":-50000,"net_new":-50000,
+"subscriptions_start":3,"subscriptions_end":2,"new_subscriptions":0,"churned_subscriptions":1,"subscription_churn_rate":0.3333,"revenue_churn_rate":0.2}]}`
+	movement := func(id, kind string, delta int64) string {
+		return fmt.Sprintf(`{"id":%q,"object":"mrr_movement","subscription_id":"sub_1","customer_id":"cus_1","plan_id":"plan_1","currency":"INR","kind":%q,"mrr_delta":%d,"mrr_after":0,"subscriber_delta":-1,"status":"cancelled","occurred_at":"2026-12-08T10:00:00Z","livemode":false}`, id, kind, delta)
+	}
+	f := newFake(t, fakeResponse{status: 200, body: metrics},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + movement("mrrm_2", "churn", -50000) + `],"has_more":true,"next_cursor":"mrrm_2"}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + movement("mrrm_1", "churn", -50000) + `],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[],"has_more":false,"next_cursor":null}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	m, err := c.Admin.Analytics.SubscriptionMetrics(ctx, &SubscriptionMetricsParams{Interval: "week", Currency: "INR", From: &from, To: &to})
+	if err != nil || m.Object != "subscription_metrics" || m.Timezone != "Asia/Kolkata" || m.Current.ARR != 3000000 || m.Current.ARPU != 125000 || len(m.Periods) != 2 {
+		t.Fatalf("%+v %v", m, err)
+	}
+	p0, p1 := m.Periods[0], m.Periods[1]
+	if p0.Contraction != -15000 || p0.Churn != -50000 || p0.NetNew != 250000 || p0.SubscriptionChurnRate != nil || p0.RevenueChurnRate != nil {
+		t.Fatalf("%+v", p0)
+	}
+	if p1.SubscriptionChurnRate == nil || *p1.SubscriptionChurnRate != 0.3333 || *p1.RevenueChurnRate != 0.2 || p1.MRREnd != 200000 || !p1.Start.Equal(m.Periods[0].End) {
+		t.Fatalf("%+v", p1)
+	}
+	all, err := c.Admin.Analytics.IterMRRMovements(ctx, &MRRMovementListParams{ListParams: ListParams{Limit: 1}, Kind: MRRMovementChurn, Currency: "INR", SubscriptionID: "sub_1"}).All()
+	if err != nil || len(all) != 2 || all[0].ID != "mrrm_2" || all[0].Kind != MRRMovementChurn || all[0].MRRDelta != -50000 || all[0].SubscriberDelta != -1 || all[1].ID != "mrrm_1" {
+		t.Fatalf("%+v %v", all, err)
+	}
+	page, err := c.Admin.Analytics.ListMRRMovements(ctx, &MRRMovementListParams{From: &from, To: &to})
+	if err != nil || len(page.Data) != 0 || page.HasMore {
+		t.Fatalf("%+v %v", page, err)
+	}
+	r := f.reqs()
+	for i, want := range []struct{ path, query string }{
+		{"/v1/admin/analytics/subscriptions", "currency=INR&from=2026-12-01T00%3A00%3A00.000Z&interval=week&to=2026-12-10T00%3A00%3A00.000Z"},
+		{"/v1/admin/analytics/subscriptions/movements", "currency=INR&kind=churn&limit=1&subscription_id=sub_1"},
+		{"/v1/admin/analytics/subscriptions/movements", "currency=INR&kind=churn&limit=1&starting_after=mrrm_2&subscription_id=sub_1"},
+		{"/v1/admin/analytics/subscriptions/movements", "from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-10T00%3A00%3A00.000Z"},
+	} {
+		if len(r) <= i || r[i].Method != "GET" || r[i].Path != want.path || r[i].Query != want.query || r[i].Body != "" {
+			t.Fatalf("request %d: %+v, want %+v", i, r[i], want)
+		}
+	}
+	if len(r) != 4 {
+		t.Fatalf("%d requests", len(r))
+	}
+}
+
 func TestPaymentLinkFeatures(t *testing.T) {
 	link := `{"id":"plink_1","object":"payment_link","url":"https://pay.example/pay/x","amount":100000,"currency":"INR","status":"active","active":true,"max_uses":null,"uses":1,"use_count":1,"customer_notify":{"email":"a***@example.com"},"expires_at":"2027-01-10T00:00:00.000Z","emailed_at":null,"metadata":{},"livemode":true,"created_at":"2026-12-10T00:00:00.000Z","reference":"INV-42","accept_partial":true,"min_partial_amount":10000,"amount_paid":40000,"amount_due":60000,"reminder_days":[3,7],"remind_before_expiry":true,"next_reminder_at":"2026-12-13T00:00:00.000Z","reminders_sent":0}`
 	f := newFake(t, fakeResponse{status: 201, body: link},
@@ -881,6 +934,8 @@ func TestRoutesAndBodies(t *testing.T) {
 			return e
 		}, "GET", "/v1/admin/settlements/stl_1/transactions", ``},
 		{func() error { _, e := c.Admin.Analytics.Overview(ctx); return e }, "GET", "/v1/admin/analytics/overview", ``},
+		{func() error { _, e := c.Admin.Analytics.SubscriptionMetrics(ctx, nil); return e }, "GET", "/v1/admin/analytics/subscriptions", ``},
+		{func() error { _, e := c.Admin.Analytics.ListMRRMovements(ctx, nil); return e }, "GET", "/v1/admin/analytics/subscriptions/movements", ``},
 		{func() error { _, e := c.Payments.Retrieve(ctx, "pay/../x", nil); return e }, "GET", "/v1/payments/pay%2F..%2Fx", ``},
 	}
 	for i, tc := range calls {
@@ -942,5 +997,49 @@ func TestContextCancelStopsRetries(t *testing.T) {
 	_, err := c.Payments.Create(ctx, createParams())
 	if !errors.Is(err, ErrAPI) || len(f.reqs()) != 1 {
 		t.Fatalf("err %v attempts %d", err, len(f.reqs()))
+	}
+}
+
+func TestPaymentLinkCustomerChoice(t *testing.T) {
+	link := `{"id":"plink_2","object":"payment_link","url":"https://pay.example/pay/y","amount":50000,"currency":"INR","status":"active","active":true,"use_count":0,"livemode":false,"created_at":"2026-12-10T00:00:00.000Z","accept_partial":false,"amount_paid":0,"remind_before_expiry":false,"reminders_sent":0,"amount_type":"customer_choice","min_amount":10000,"max_amount":500000,"presets":[25000,50000,100000]}`
+	f := newFake(t, fakeResponse{status: 201, body: link},
+		fakeResponse{status: 200, body: link},
+		fakeResponse{status: 200, body: link})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	l, err := c.PaymentLinks.Create(ctx, &PaymentLinkCreateParams{Amount: 50000, Currency: "INR", MaxUses: 100,
+		AmountType: LinkAmountCustomerChoice, MinAmount: 10000, MaxAmount: 500000, Presets: []int64{100000, 25000, 50000}})
+	if err != nil || l.AmountType != LinkAmountCustomerChoice || *l.MinAmount != 10000 || *l.MaxAmount != 500000 ||
+		len(l.Presets) != 3 || l.Presets[0] != 25000 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if _, err := c.PaymentLinks.Update(ctx, "plink_2", &PaymentLinkUpdateParams{MinAmount: Int64(20000), MaxAmount: Int64(400000),
+		Presets: []int64{30000}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PaymentLinks.Update(ctx, "plink_2", &PaymentLinkUpdateParams{ClearMinAmount: true, ClearMaxAmount: true,
+		ClearPresets: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PaymentLinks.Update(ctx, "plink_2", &PaymentLinkUpdateParams{Presets: []int64{1}, ClearPresets: true}); err == nil {
+		t.Fatal("both Presets and ClearPresets were sent")
+	}
+	r := f.reqs()
+	for i, want := range []struct{ method, path, body string }{
+		{"POST", "/v1/payment_links", `{"amount":50000,"currency":"INR","max_uses":100,"amount_type":"customer_choice","min_amount":10000,"max_amount":500000,"presets":[100000,25000,50000]}`},
+		{"PATCH", "/v1/payment_links/plink_2", `{"min_amount":20000,"max_amount":400000,"presets":[30000]}`},
+		{"PATCH", "/v1/payment_links/plink_2", `{"max_amount":null,"min_amount":null,"presets":null}`},
+	} {
+		if len(r) <= i || r[i].Method != want.method || r[i].Path != want.path || r[i].Body != want.body {
+			t.Fatalf("request %d: %+v, want %+v", i, r, want)
+		}
+	}
+	if len(r) != 3 {
+		t.Fatalf("%d requests", len(r))
+	}
+	var fixed PaymentLink
+	if err := json.Unmarshal([]byte(`{"id":"plink_3","amount":100,"currency":"INR","amount_type":"fixed"}`), &fixed); err != nil ||
+		fixed.AmountType != LinkAmountFixed || fixed.MinAmount != nil || fixed.Presets != nil {
+		t.Fatalf("%+v %v", fixed, err)
 	}
 }

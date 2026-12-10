@@ -71,6 +71,10 @@ __all__ = [
     "TimeseriesPoint",
     "Timeseries",
     "Overview",
+    "SubscriptionMetricsCurrent",
+    "SubscriptionMetricsPeriod",
+    "SubscriptionMetrics",
+    "MrrMovement",
     "TimelineEntry",
     "Timeline",
     "PaymentStatus",
@@ -79,7 +83,9 @@ __all__ = [
     "CheckoutSessionStatus",
     "MandateStatus",
     "SubscriptionStatus",
+    "MrrMovementKind",
     "PaymentLinkStatus",
+    "PaymentLinkAmountType",
     "InvoiceStatus",
     "DisputeStatus",
     "DisputeDocumentRequirement",
@@ -453,6 +459,9 @@ class PaymentLink(PayMeshObject):
     once ``max_uses`` payments succeeded or a link paid in parts is paid in full.
     ``reminder_days`` (days after creation) and ``remind_before_expiry`` e-mail an unpaid live
     link to ``customer_notify.email`` again; ``next_reminder_at`` is ``None`` when none is left.
+    With ``amount_type`` ``customer_choice`` the customer chooses the amount: ``amount`` is the
+    suggestion, within the optional ``min_amount`` and ``max_amount``, and ``presets`` (smallest
+    first) are offered as buttons.
     """
 
     OBJECT_NAME = "payment_link"
@@ -483,6 +492,10 @@ class PaymentLink(PayMeshObject):
     remind_before_expiry: bool
     next_reminder_at: Optional[str]
     reminders_sent: int
+    amount_type: str
+    min_amount: Optional[int]
+    max_amount: Optional[int]
+    presets: Optional[List[int]]
     created_at: str
     livemode: bool
 
@@ -1103,6 +1116,78 @@ class Overview(PayMeshObject):
     reconciliation_discrepancies: int
 
 
+class SubscriptionMetricsCurrent(PayMeshObject):
+    """MRR at the moment of the request, in minor units. ``arr`` is ``mrr`` × 12; ``arpu`` is MRR
+    per customer, rounded down; ``subscriptions`` counts those that count in MRR."""
+
+    mrr: int
+    arr: int
+    subscriptions: int
+    customers: int
+    arpu: int
+
+
+class SubscriptionMetricsPeriod(PayMeshObject):
+    """One day, week or month. Amounts in minor units; ``contraction`` and ``churn`` are negative
+    and ``net_new`` is the sum of the five movements. Rates are fractions (0.05 is 5 %), ``None``
+    when the period started with nothing to lose."""
+
+    start: str
+    end: str
+    mrr_start: int
+    mrr_end: int
+    new: int
+    expansion: int
+    reactivation: int
+    contraction: int
+    churn: int
+    net_new: int
+    subscriptions_start: int
+    subscriptions_end: int
+    new_subscriptions: int
+    churned_subscriptions: int
+    subscription_churn_rate: Optional[float]
+    revenue_churn_rate: Optional[float]
+
+
+class SubscriptionMetrics(PayMeshObject):
+    """Monthly recurring revenue in one currency, with periods in the account's time zone.
+
+    ``from`` is a Python keyword: read it as ``metrics["from"]``.
+    """
+
+    OBJECT_NAME = "subscription_metrics"
+    object: str
+    currency: str
+    timezone: str
+    interval: str
+    to: str
+    current: SubscriptionMetricsCurrent
+    periods: List[SubscriptionMetricsPeriod]
+
+    _nested = {"current": SubscriptionMetricsCurrent, "periods": SubscriptionMetricsPeriod}
+
+
+class MrrMovement(PayMeshObject):
+    """One change of a subscription's MRR. ``kind`` is a :class:`MrrMovementKind` value;
+    ``subscriber_delta`` is 1 when the subscription starts counting, -1 when it stops."""
+
+    OBJECT_NAME = "mrr_movement"
+    id: str
+    object: str
+    subscription_id: str
+    customer_id: str
+    plan_id: str
+    currency: str
+    kind: str
+    mrr_delta: int
+    mrr_after: int
+    subscriber_delta: int
+    status: str
+    occurred_at: str
+    livemode: bool
+
+
 # --------------------------------------------------------------------------------------------
 # Known enum values. Fields are typed ``str``: compare against these constants, and always
 # handle values not listed here (the API may add new ones).
@@ -1170,11 +1255,27 @@ class SubscriptionStatus:
     COMPLETED = "completed"
 
 
+class MrrMovementKind:
+    NEW = "new"
+    EXPANSION = "expansion"
+    CONTRACTION = "contraction"
+    CHURN = "churn"
+    """Cancelled, completed, unpaid or paused."""
+    REACTIVATION = "reactivation"
+    """Counts again after a churn."""
+
+
 class PaymentLinkStatus:
     ACTIVE = "active"
     INACTIVE = "inactive"
     EXPIRED = "expired"
     COMPLETED = "completed"
+
+
+class PaymentLinkAmountType:
+    FIXED = "fixed"
+    CUSTOMER_CHOICE = "customer_choice"
+    """The customer chooses the amount; ``amount`` is the suggestion."""
 
 
 class InvoiceStatus:

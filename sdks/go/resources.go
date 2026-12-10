@@ -216,6 +216,16 @@ type PaymentLinkCreateParams struct {
 	// RemindBeforeExpiry e-mails an unpaid live link again a day before ExpiresAt. Needs
 	// ExpiresAt and customer_notify.email.
 	RemindBeforeExpiry bool `json:"remind_before_expiry,omitempty"`
+	// AmountType LinkAmountCustomerChoice lets the customer choose the amount (donations, tips,
+	// fees); Amount is then the suggested amount and must lie within MinAmount and MaxAmount.
+	// Not with AcceptPartial. Empty means fixed.
+	AmountType PaymentLinkAmountType `json:"amount_type,omitempty"`
+	// MinAmount is the least the customer may pay. customer_choice only.
+	MinAmount int64 `json:"min_amount,omitempty"`
+	// MaxAmount is the most the customer may pay. customer_choice only.
+	MaxAmount int64 `json:"max_amount,omitempty"`
+	// Presets are up to four amounts offered as buttons, within the bounds. customer_choice only.
+	Presets []int64 `json:"presets,omitempty"`
 }
 
 // PaymentLinkUpdateParams is the body of PATCH /v1/payment_links/{id}. Nil (zero) fields are
@@ -232,6 +242,11 @@ type PaymentLinkUpdateParams struct {
 	MinPartialAmount   *int64            `json:"min_partial_amount,omitempty"`
 	ReminderDays       []int             `json:"reminder_days,omitempty"`
 	RemindBeforeExpiry *bool             `json:"remind_before_expiry,omitempty"`
+	// MinAmount, MaxAmount and Presets change the bounds and preset amounts of a customer_choice
+	// link; the suggested amount must stay within the bounds.
+	MinAmount *int64  `json:"min_amount,omitempty"`
+	MaxAmount *int64  `json:"max_amount,omitempty"`
+	Presets   []int64 `json:"presets,omitempty"`
 
 	ClearExpiresAt        bool `json:"-"` // no expiry
 	ClearMaxUses          bool `json:"-"` // no use limit
@@ -239,6 +254,9 @@ type PaymentLinkUpdateParams struct {
 	ClearReference        bool `json:"-"`
 	ClearMinPartialAmount bool `json:"-"`
 	ClearReminderDays     bool `json:"-"` // no reminders on days after creation
+	ClearMinAmount        bool `json:"-"` // no lower bound
+	ClearMaxAmount        bool `json:"-"` // no upper bound
+	ClearPresets          bool `json:"-"` // no preset amounts
 }
 
 // MarshalJSON sends null for the Clear* flags.
@@ -259,6 +277,9 @@ func (p PaymentLinkUpdateParams) MarshalJSON() ([]byte, error) {
 		{p.ClearReference, "reference", p.Reference != nil},
 		{p.ClearMinPartialAmount, "min_partial_amount", p.MinPartialAmount != nil},
 		{p.ClearReminderDays, "reminder_days", p.ReminderDays != nil},
+		{p.ClearMinAmount, "min_amount", p.MinAmount != nil},
+		{p.ClearMaxAmount, "max_amount", p.MaxAmount != nil},
+		{p.ClearPresets, "presets", p.Presets != nil},
 	}
 	var m map[string]json.RawMessage
 	for _, c := range clears {

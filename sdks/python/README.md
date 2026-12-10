@@ -156,13 +156,30 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.admin.events` | `redeliver` |
 | `client.admin.api_keys` | `create`, `list`, `roll`, `delete` |
 | `client.admin.reconciliation` | `create_run`, `list_runs`, `retrieve_run`, `list_items`, `resolve_item`, `fee_audit` |
-| `client.admin.analytics` | `overview`, `summary`, `timeseries` |
+| `client.admin.analytics` | `overview`, `summary`, `timeseries`, `subscription_metrics`, `list_mrr_movements` |
 
 API parameters are keyword arguments with the API's `snake_case` names. Nested filters use dicts
 (`created={"gte": "2026-12-01T00:00:00Z"}` → `created[gte]=...`), lists become `key[]=`
 (`expand=["attempts"]` → `expand[]=attempts`), and `datetime` values are sent as RFC 3339 UTC.
 The Python keyword `from` is passed as `from_=` (for example
 `client.admin.analytics.summary(from_="2026-11-01T00:00:00Z", to="2026-12-01T00:00:00Z", group_by="connection,method")`).
+
+### Subscription revenue (MRR)
+
+Needs the `analytics:read` scope. Amounts are integers in minor units, in one currency at a time
+(the account's default when `currency` is omitted); `contraction` and `churn` are negative, and the
+churn rates are fractions (`0.05` is 5 %) or `None` when a period started with nothing to lose.
+
+```python
+m = client.admin.analytics.subscription_metrics(interval="month", currency="INR")  # day | week | month
+print(m.current.mrr, m.current.arr, m.current.subscriptions, m.current.arpu)
+for p in m.periods:
+    print(p.start, p.mrr_start, p.new, p.expansion, p.reactivation, p.contraction, p.churn, p.mrr_end,
+          p.revenue_churn_rate)
+
+for mv in client.admin.analytics.list_mrr_movements(kind=paymesh.MrrMovementKind.CHURN).auto_paging_iter():
+    print(mv.occurred_at, mv.subscription_id, mv.mrr_delta)
+```
 
 ### Payment links
 
@@ -180,10 +197,18 @@ page = client.payment_links.list(status="active", reference="INV-42", accept_par
 client.payment_links.update(link.id, description="December rent", expires_at=None, reminder_days=None)
 client.payment_links.deactivate(link.id)
 client.payment_links.activate(link.id)
+
+# The customer chooses the amount (donations, tips): amount is the suggestion, within the bounds.
+tip = client.payment_links.create(
+    amount=50000, currency="INR", amount_type=paymesh.PaymentLinkAmountType.CUSTOMER_CHOICE,
+    min_amount=10000, max_amount=500000, presets=[25000, 50000, 100000],
+)
+client.payment_links.update(tip.id, max_amount=None, presets=None)
 ```
 
 In `update`, absent arguments are kept and `None` clears `expires_at`, `max_uses`,
-`customer_notify`, `reference`, `min_partial_amount` and `reminder_days` (sent as JSON `null`).
+`customer_notify`, `reference`, `min_partial_amount`, `reminder_days`, `min_amount`,
+`max_amount` and `presets` (sent as JSON `null`).
 The amount, currency, methods and `return_url` cannot change.
 
 ### Models

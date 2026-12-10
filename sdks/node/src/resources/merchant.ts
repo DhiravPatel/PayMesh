@@ -154,7 +154,8 @@ export class PaymentLinks extends APIResource {
 
   /**
    * Change a link that is not `completed` (else `409`). Absent fields are kept; `null` clears
-   * `expires_at`, `max_uses`, `customer_notify`, `reference`, `min_partial_amount` and `reminder_days`.
+   * `expires_at`, `max_uses`, `customer_notify`, `reference`, `min_partial_amount`, `reminder_days`,
+   * `min_amount`, `max_amount` and `presets`.
    */
   update(id: string, params: PaymentLinkUpdateParams, options?: RequestOptions): Promise<WithResponse<PaymentLink>> {
     return this._send<PaymentLink>("PATCH", `/v1/payment_links/${seg(id)}`, params, options);

@@ -29,11 +29,13 @@ from ._models import (
     Event,
     Invoice,
     Mandate,
+    MrrMovement,
     Coupon,
     Plan,
     PlanChangePreview,
     Subscription,
     SubscriptionCharge,
+    SubscriptionMetrics,
     Overview,
     Payment,
     PaymentLink,
@@ -88,6 +90,7 @@ if TYPE_CHECKING:
         MandateCreateParams,
         MandateExecutionCreateParams,
         MandateListParams,
+        MrrMovementListParams,
         CouponCreateParams,
         CouponListParams,
         CouponUpdateParams,
@@ -98,6 +101,7 @@ if TYPE_CHECKING:
         SubscriptionCancelParams,
         SubscriptionCreateParams,
         SubscriptionListParams,
+        SubscriptionMetricsParams,
         SubscriptionUpdateParams,
         PaymentCancelParams,
         PaymentCaptureParams,
@@ -250,6 +254,9 @@ _PAYMENT_LINK_CLEARABLE = (
     "reference",
     "min_partial_amount",
     "reminder_days",
+    "min_amount",
+    "max_amount",
+    "presets",
 )
 
 
@@ -267,8 +274,8 @@ class PaymentLinks(SyncResource):
         """Change a link that is not ``completed``; absent fields are kept.
 
         ``None`` clears ``expires_at``, ``max_uses``, ``customer_notify``, ``reference``,
-        ``min_partial_amount`` and ``reminder_days``. The amount, currency, methods and
-        ``return_url`` never change.
+        ``min_partial_amount``, ``reminder_days``, ``min_amount``, ``max_amount`` and
+        ``presets``. The amount, currency, methods and ``return_url`` never change.
         """
         body: Any = dict(params)
         for key in _PAYMENT_LINK_CLEARABLE:
@@ -788,6 +795,18 @@ class AdminAnalytics(SyncResource):
     def timeseries(self, **params: Unpack[AnalyticsParams]) -> Timeseries:
         """``metric="success_rate"``, ``interval="hour"``, ``connection_id=...``."""
         return self._request("GET", "/v1/admin/analytics/timeseries", params, Timeseries)
+
+    def subscription_metrics(self, **params: Unpack[SubscriptionMetricsParams]) -> SubscriptionMetrics:
+        """MRR now and its movements per period: ``interval="month"``, ``currency="INR"``,
+        ``from_=``/``to=``."""
+        return self._request(
+            "GET", "/v1/admin/analytics/subscriptions", params, SubscriptionMetrics
+        )
+
+    def list_mrr_movements(self, **params: Unpack[MrrMovementListParams]) -> Page[MrrMovement]:
+        """Every change of a subscription's MRR, newest first: ``kind=``, ``subscription_id=``,
+        ``currency=``, ``from_=``/``to=``."""
+        return self._list("/v1/admin/analytics/subscriptions/movements", params, MrrMovement)
 
 
 class Admin(SyncResource):

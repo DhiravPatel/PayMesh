@@ -2301,7 +2301,7 @@ paths:
       x-paymesh-scopes:
       - payments:write
       description: |-
-        Changes a link that is not `completed`. Absent fields are kept; `null` clears `expires_at`, `max_uses`, `customer_notify`, `reference`, `min_partial_amount` and `reminder_days`. The amount, currency, methods and `return_url` never change, because customers may already hold the link. An `expired` link with a later `expires_at` (or none) takes payments again; an `inactive` one needs `activate`. Removing `customer_notify.email` or `expires_at` also stops the reminders that depend on them, unless the request sets them.
+        Changes a link that is not `completed`. Absent fields are kept; `null` clears `expires_at`, `max_uses`, `customer_notify`, `reference`, `min_partial_amount`, `reminder_days`, `min_amount`, `max_amount` and `presets`. The amount, currency, methods and `return_url` never change, because customers may already hold the link. An `expired` link with a later `expires_at` (or none) takes payments again; an `inactive` one needs `activate`. Removing `customer_notify.email` or `expires_at` also stops the reminders that depend on them, unless the request sets them.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -9154,6 +9154,137 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AnalyticsSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/analytics/subscriptions:
+    get:
+      operationId: getSubscriptionMetrics
+      summary: Subscription revenue metrics
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - analytics:read
+      description: |-
+        Monthly recurring revenue (MRR) now, and its movements per day, week or month in the account's time zone. A subscription counts from its first billed period while it is `active` or `past_due`, at the price of its next payment after its coupon's discount, normalised to a month (weekly × 52/12, quarterly ÷ 3, half-yearly ÷ 6, yearly ÷ 12). Prorated differences are one-off and do not count. One currency at a time (default: the account's). History starts with migration 0040: subscriptions that counted then start with one `new` movement at their first charge. Default range: the last 12 months, or 30 days for `day` and `week`; at most 400 periods.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: interval
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+          default: month
+        description: Weeks start on Monday.
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Za-z]{3}$
+      - $ref: '#/components/parameters/From'
+      - $ref: '#/components/parameters/To'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionMetrics'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/analytics/subscriptions/movements:
+    get:
+      operationId: listMrrMovements
+      summary: List MRR movements
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - analytics:read
+      description: Every change of a subscription's MRR, newest first.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Za-z]{3}$
+      - name: kind
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/MrrMovementKind'
+      - name: subscription_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^sub_
+      - $ref: '#/components/parameters/From'
+      - $ref: '#/components/parameters/To'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MrrMovementList'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -16604,6 +16735,22 @@ components:
         reminders_sent:
           type: integer
           minimum: 0
+        amount_type:
+          type: string
+          enum:
+          - fixed
+          - customer_choice
+          description: '`customer_choice`: the customer chooses the amount; `amount` is the suggestion.'
+        min_amount:
+          $ref: '#/components/schemas/Amount'
+        max_amount:
+          $ref: '#/components/schemas/Amount'
+        presets:
+          type: array
+          items:
+            $ref: '#/components/schemas/Amount'
+          maxItems: 4
+          description: Amounts offered as buttons on the page, smallest first.
     CustomerNotify:
       type: object
       description: Contact details for the link. A live link is e-mailed to `email` when the server sends e-mail (at most
@@ -16673,6 +16820,32 @@ components:
         remind_before_expiry:
           type: boolean
           description: E-mail an unpaid live link again a day before `expires_at`. Needs `expires_at` and `customer_notify.email`.
+        amount_type:
+          type: string
+          enum:
+          - fixed
+          - customer_choice
+          default: fixed
+          description: '`customer_choice` lets the customer choose the amount, for donations, tips or fees: `amount` is then the suggested amount on the page. Not with `accept_partial`.'
+        min_amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: customer_choice only. The least the customer may pay.
+        max_amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: customer_choice only. The most the customer may pay.
+        presets:
+          type: array
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+          maxItems: 4
+          uniqueItems: true
+          description: customer_choice only. Up to four amounts offered as buttons, within the bounds.
       additionalProperties: false
     PaymentLinkUpdateRequest:
       type: object
@@ -16722,6 +16895,29 @@ components:
           uniqueItems: true
         remind_before_expiry:
           type: boolean
+        min_amount:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 1
+          description: customer_choice links only; the suggestion must stay within the bounds.
+        max_amount:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 1
+        presets:
+          type:
+          - array
+          - 'null'
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+          maxItems: 4
+          uniqueItems: true
       additionalProperties: false
     Mandate:
       type: object
@@ -22763,6 +22959,228 @@ components:
           - string
           - 'null'
           description: Pass as `starting_after` to fetch the next page.
+    SubscriptionMetrics:
+      type: object
+      required:
+      - object
+      - currency
+      - timezone
+      - interval
+      - from
+      - to
+      - current
+      - periods
+      properties:
+        object:
+          type: string
+          const: subscription_metrics
+        currency:
+          $ref: '#/components/schemas/Currency'
+        timezone:
+          type: string
+          description: The account's time zone; periods start at its midnight.
+        interval:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+        from:
+          type: string
+          format: date-time
+          description: Start of the first period.
+        to:
+          type: string
+          format: date-time
+          description: End of the last period.
+        current:
+          type: object
+          required:
+          - mrr
+          - arr
+          - subscriptions
+          - customers
+          - arpu
+          properties:
+            mrr:
+              type: integer
+              format: int64
+              description: In minor units.
+            arr:
+              type: integer
+              format: int64
+              description: MRR × 12.
+            subscriptions:
+              type: integer
+              description: Subscriptions that count in MRR.
+            customers:
+              type: integer
+            arpu:
+              type: integer
+              format: int64
+              description: MRR per customer, rounded down.
+        periods:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionMetricsPeriod'
+    SubscriptionMetricsPeriod:
+      type: object
+      description: Amounts in minor units; contraction and churn are negative. `net_new` is the sum of the five movements, so `mrr_end` is `mrr_start` plus `net_new`.
+      required:
+      - start
+      - end
+      - mrr_start
+      - mrr_end
+      - new
+      - expansion
+      - reactivation
+      - contraction
+      - churn
+      - net_new
+      - subscriptions_start
+      - subscriptions_end
+      - new_subscriptions
+      - churned_subscriptions
+      - subscription_churn_rate
+      - revenue_churn_rate
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        mrr_start:
+          type: integer
+          format: int64
+        mrr_end:
+          type: integer
+          format: int64
+        new:
+          type: integer
+          format: int64
+        expansion:
+          type: integer
+          format: int64
+        reactivation:
+          type: integer
+          format: int64
+        contraction:
+          type: integer
+          format: int64
+        churn:
+          type: integer
+          format: int64
+        net_new:
+          type: integer
+          format: int64
+        subscriptions_start:
+          type: integer
+        subscriptions_end:
+          type: integer
+        new_subscriptions:
+          type: integer
+          description: Subscriptions that started counting, new or reactivated.
+        churned_subscriptions:
+          type: integer
+        subscription_churn_rate:
+          type:
+          - number
+          - 'null'
+          description: churned_subscriptions ÷ subscriptions_start, as a fraction (0.05 is 5 %); null when the period started with none.
+        revenue_churn_rate:
+          type:
+          - number
+          - 'null'
+          description: (churn + contraction) ÷ mrr_start, as a positive fraction; null when the period started with no MRR.
+    MrrMovementKind:
+      type: string
+      enum:
+      - new
+      - expansion
+      - contraction
+      - churn
+      - reactivation
+      description: '`churn`: the subscription was cancelled, completed, became unpaid or was paused. `reactivation`: it counts again after a churn.'
+    MrrMovement:
+      type: object
+      required:
+      - id
+      - object
+      - subscription_id
+      - customer_id
+      - plan_id
+      - currency
+      - kind
+      - mrr_delta
+      - mrr_after
+      - subscriber_delta
+      - status
+      - occurred_at
+      - livemode
+      properties:
+        id:
+          type: string
+          pattern: ^mrrm_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: mrr_movement
+        subscription_id:
+          type: string
+          pattern: ^sub_[0-9A-Za-z]+$
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        plan_id:
+          type: string
+          pattern: ^plan_[0-9A-Za-z]+$
+        currency:
+          $ref: '#/components/schemas/Currency'
+        kind:
+          $ref: '#/components/schemas/MrrMovementKind'
+        mrr_delta:
+          type: integer
+          format: int64
+          description: Change in minor units, never 0.
+        mrr_after:
+          type: integer
+          format: int64
+          minimum: 0
+        subscriber_delta:
+          type: integer
+          minimum: -1
+          maximum: 1
+          description: 1 when the subscription starts counting, -1 when it stops.
+        status:
+          type: string
+          description: The subscription's status after the change.
+        occurred_at:
+          type: string
+          format: date-time
+        livemode:
+          type: boolean
+    MrrMovementList:
+      type: object
+      description: Cursor-paginated list of MrrMovement objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MrrMovement'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
     CouponList:
       type: object
       description: Cursor-paginated list of Coupon objects.

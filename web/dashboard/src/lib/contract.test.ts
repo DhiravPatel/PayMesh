@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
+import { MRR_KINDS } from '../pages/subscriptions/Revenue';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
 import { currencyExponent } from './money';
 import { METHODS } from './queries';
@@ -36,4 +37,8 @@ it('has the decimals of the server for every currency', () => {
   const table = Array.from(readFileSync('../../adapters/sdk/money.go', 'utf8').matchAll(/"([A-Z]{3})": (\d)/g), (m) => [m[1]!, Number(m[2])] as const);
   expect(table.length).toBeGreaterThan(140);
   for (const [cur, digits] of table) expect([cur, currencyExponent(cur)]).toEqual([cur, digits]);
+});
+
+it('filters by every kind of MRR movement', () => {
+  expect([...MRR_KINDS].sort()).toEqual(enumOf('MrrMovementKind').sort());
 });
