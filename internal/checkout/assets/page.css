@@ -122,3 +122,8 @@ a { color: var(--pm-primary); text-underline-offset: 0.15em; }
 @media print { .pm-noprint, .pm-skip, .pm-footer { display: none; } .pm-card { border: 0; margin: 0; max-width: none; } .pm-test { border: 1px solid #000; } }
 .pm-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: 0.5rem; margin-bottom: 1rem; }
 .pm-presets .pm-btn { width: 100%; }
+.pm-section { margin-top: 1.25rem; }
+.pm-notice { border: 1px solid #d1d5db; border-radius: 0.5rem; padding: 0.6rem 0.75rem; margin: 1rem 0; }
+.pm-list { list-style: none; padding: 0; margin: 0.5rem 0; }
+.pm-list-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.5rem 0; border-bottom: 1px solid #d1d5db; }
+.pm-list-row form { margin: 0; }

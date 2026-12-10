@@ -194,6 +194,9 @@ addition:
   records. Payments in flight lose the customer data failover would need. Payment data given
   inline without a customer object is removed only by the retention period, not by a DELETE.
   An erasure that is interrupted is completed in the background.
+- **[Customer portal](../guides/customer-portal.md) links lead to longer-lived pages.** Expiring or revoking a
+  portal does not end the subscription, receipt and invoice page links it showed. The customer cannot change their
+  contact or tax details there, nor add a payment method. There is no list of a customer's open portal links.
 - **Customer retention counts from the last change.** Editing a customer or a payment starts the
   period again. Free text (`description`, `metadata`) is not searched for personal data.
 - **Client secrets in checkout links.** A hosted page moves the secret from its link to a cookie,

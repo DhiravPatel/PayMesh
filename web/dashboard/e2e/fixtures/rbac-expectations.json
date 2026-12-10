@@ -1868,6 +1868,36 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/v1/customer_portal/sessions/{id}/expire",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/customer_portal/sessions",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
       "method": "DELETE",
       "path": "/v1/customers/{id}/payment_methods/{pmt_id}",
       "allowed": {

@@ -177,6 +177,18 @@ export const customers = {
     api.delete<void>(`/v1/customers/${enc(id)}/payment_methods/${enc(pmtId)}`, k(key)),
 };
 
+export interface CustomerPortalInput {
+  customer: string;
+  return_url?: string;
+  /** Seconds the link works, 300 to 86400 (default 3600). */
+  expires_in?: number;
+}
+
+export const customerPortal = {
+  create: (body: CustomerPortalInput, key?: string) => api.post<T.CustomerPortalSession>('/v1/customer_portal/sessions', body, k(key)),
+  expire: (id: string, key?: string) => api.post<T.CustomerPortalSession>(`/v1/customer_portal/sessions/${enc(id)}/expire`, {}, k(key)),
+};
+
 export interface MandateInput {
   customer_id: string;
   method: { type: string; apm?: { type: string } };

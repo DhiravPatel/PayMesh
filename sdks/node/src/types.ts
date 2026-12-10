@@ -552,6 +552,33 @@ export interface PaymentMethodToken {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Customer portal
+// ---------------------------------------------------------------------------------------------
+
+/** A link to one customer's portal (`cps_`): subscriptions, payments, invoices, saved methods. */
+export interface CustomerPortalSession {
+  id: string;
+  object: "customer_portal_session";
+  customer_id: string;
+  /** The link with its secret; only in the create response (only a hash is stored). */
+  url?: string;
+  return_url?: string;
+  expires_at: Timestamp;
+  revoked_at: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+export interface CustomerPortalSessionCreateParams {
+  /** `cus_` ID. */
+  customer: string;
+  /** Where the page's "Return" button leads; https, on one of the account's `return_url_domains` when that list is set. */
+  return_url?: string;
+  /** Seconds the link works: 300 to 86400 (default 3600). */
+  expires_in?: number;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Payment links
 // ---------------------------------------------------------------------------------------------
 

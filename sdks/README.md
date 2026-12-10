@@ -63,6 +63,7 @@ mvn -f /path/to/paymesh/sdks/java/pom.xml install
 |---|---|---|---|
 | Create payment | `paymesh.payments.create({...})` | `client.Payments.Create(ctx, &paymesh.PaymentCreateParams{...})` | `client.payments.create(amount=..., ...)` |
 | Checkout session | `paymesh.checkout.sessions.create` | `client.Checkout.Sessions.Create` | `client.checkout.sessions.create` |
+| Customer portal link (`url` only in the create response; `expire` revokes it) | `paymesh.customerPortal.sessions.create` | `client.CustomerPortal.Sessions.Create` | `client.customer_portal.sessions.create` |
 | Mandate debit | `paymesh.mandates.createExecution` | `client.Mandates.CreateExecution` | `client.mandates.create_execution` |
 | Dispute evidence (send `submit: true` to submit it to the provider; otherwise it is saved as a draft) | `paymesh.disputes.submitEvidence` | `client.Disputes.SubmitEvidence` | `client.disputes.submit_evidence` |
 | Dispute defence reasons (Adyen: send one as `defense_reason`, with `document_types` for the files) | `paymesh.disputes.listDefenseReasons` | `client.Disputes.ListDefenseReasons` | `client.disputes.list_defense_reasons` |

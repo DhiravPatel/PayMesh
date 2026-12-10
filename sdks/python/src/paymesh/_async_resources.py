@@ -22,6 +22,7 @@ from ._models import (
     Connection,
     ConnectionHealth,
     Customer,
+    CustomerPortalSession,
     Dispute,
     DisputeDefenseReason,
     Event,
@@ -73,6 +74,7 @@ if TYPE_CHECKING:
         ConnectionUpdateParams,
         CustomerCreateParams,
         CustomerListParams,
+        CustomerPortalSessionCreateParams,
         CustomerRetrieveParams,
         CustomerUpdateParams,
         CreditNoteCreateParams,
@@ -244,6 +246,29 @@ class AsyncCustomers(AsyncResource):
             PaymentMethodToken,
         )
 
+
+
+class AsyncCustomerPortalSessions(AsyncResource):
+    async def create(self, **params: Unpack[CustomerPortalSessionCreateParams]) -> CustomerPortalSession:
+        """``POST /v1/customer_portal/sessions``; ``url`` is only present in this response."""
+        return await self._request(
+            "POST", "/v1/customer_portal/sessions", params, CustomerPortalSession
+        )
+
+    async def expire(self, id: str, **params: Unpack[RequestOptions]) -> CustomerPortalSession:
+        """The link stops working at once."""
+        return await self._request(
+            "POST",
+            "/v1/customer_portal/sessions/%s/expire" % _p(id),
+            params,
+            CustomerPortalSession,
+        )
+
+
+class AsyncCustomerPortal(AsyncResource):
+    def __init__(self, client: Any) -> None:
+        super().__init__(client)
+        self.sessions = AsyncCustomerPortalSessions(client)
 
 _PAYMENT_LINK_CLEARABLE = (
     "expires_at",

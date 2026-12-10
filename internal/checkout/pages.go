@@ -128,6 +128,7 @@ type pageView struct {
 	ReloadURL                         string
 	Partial                           *partialView // a payment link paid in parts
 	Choice                            *choiceView  // a payment link whose customer chooses the amount
+	Portal                            *portalView  // the customer portal (portal.go)
 
 	status     int
 	tenant     *tenant.Tenant

@@ -19,6 +19,7 @@ import io.paymesh.exception.PaymentException;
 import io.paymesh.exception.PermissionException;
 import io.paymesh.exception.RateLimitException;
 import io.paymesh.model.Coupon;
+import io.paymesh.model.CustomerPortalSession;
 import io.paymesh.model.Dispute;
 import io.paymesh.model.DisputeDefenseReason;
 import io.paymesh.model.DisputeDocumentRequirement;
@@ -41,6 +42,7 @@ import io.paymesh.model.SubscriptionMetrics;
 import io.paymesh.model.SubscriptionMetricsPeriod;
 import io.paymesh.model.UpiFlow;
 import io.paymesh.net.Json;
+import io.paymesh.param.CustomerPortalSessionCreateParams;
 import io.paymesh.param.PaymentCreateParams;
 import io.paymesh.param.RefundCreateParams;
 import java.net.ServerSocket;
@@ -721,6 +723,37 @@ class PayMeshClientTest {
     assertEquals("GET /v1/admin/analytics/subscriptions/movements", server.request(1).method + " " + server.request(1).path);
     assertEquals("limit=1&kind=churn&subscription_id=sub_1", server.request(1).rawQuery);
     assertEquals("limit=1&kind=churn&subscription_id=sub_1&starting_after=mrrm_2", server.request(2).rawQuery);
+  }
+
+  @Test
+  void customerPortalSessions() {
+    server.json(201, "{\"id\":\"cps_1\",\"object\":\"customer_portal_session\",\"customer_id\":\"cus_1\","
+            + "\"url\":\"https://pay.example/portal/cps_1?token=tok\",\"return_url\":\"https://shop.example/account\","
+            + "\"expires_at\":\"2026-12-10T01:00:00.000Z\",\"revoked_at\":null,\"livemode\":false,"
+            + "\"created_at\":\"2026-12-10T00:00:00.000Z\"}")
+        .json(200, "{\"id\":\"cps_1\",\"object\":\"customer_portal_session\",\"customer_id\":\"cus_1\","
+            + "\"expires_at\":\"2026-12-10T01:00:00.000Z\",\"revoked_at\":\"2026-12-10T00:05:00.000Z\",\"livemode\":false,"
+            + "\"created_at\":\"2026-12-10T00:00:00.000Z\"}");
+    CustomerPortalSession s = client.customerPortalSessions().create(CustomerPortalSessionCreateParams.builder()
+        .customer("cus_1").returnUrl("https://shop.example/account").expiresIn(86400).build());
+    assertEquals("cps_1", s.getId());
+    assertEquals("cus_1", s.getCustomerId());
+    assertEquals("https://pay.example/portal/cps_1?token=tok", s.getUrl());
+    assertEquals("https://shop.example/account", s.getReturnUrl());
+    assertEquals("2026-12-10T01:00:00.000Z", s.getExpiresAt());
+    assertNull(s.getRevokedAt());
+    assertFalse(s.isLivemode());
+    CustomerPortalSession e = client.customerPortalSessions().expire("cps_1");
+    assertNull(e.getUrl());
+    assertEquals("2026-12-10T00:05:00.000Z", e.getRevokedAt());
+
+    assertEquals("POST /v1/customer_portal/sessions", server.request(0).method + " " + server.request(0).path);
+    assertEquals("{\"customer\":\"cus_1\",\"return_url\":\"https://shop.example/account\",\"expires_in\":86400}",
+        server.request(0).body);
+    assertTrue(server.request(0).header("Idempotency-Key") != null);
+    assertEquals("POST /v1/customer_portal/sessions/cps_1/expire", server.request(1).method + " " + server.request(1).path);
+    assertEquals("{}", server.request(1).body);
+    assertThrows(IllegalArgumentException.class, () -> CustomerPortalSessionCreateParams.builder().expiresIn(3600).build());
   }
 
   @Test

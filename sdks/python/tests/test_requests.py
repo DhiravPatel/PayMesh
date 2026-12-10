@@ -222,6 +222,8 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         (lambda c: c.checkout.sessions.create(amount=1, currency="INR", order_id="o"), "POST", "/v1/checkout/sessions"),
         (lambda c: c.checkout.sessions.expire("cs_1"), "POST", "/v1/checkout/sessions/cs_1/expire"),
+        (lambda c: c.customer_portal.sessions.create(customer="cus_1"), "POST", "/v1/customer_portal/sessions"),
+        (lambda c: c.customer_portal.sessions.expire("cps_1"), "POST", "/v1/customer_portal/sessions/cps_1/expire"),
         (lambda c: c.payments.confirm("pay_1"), "POST", "/v1/payments/pay_1/confirm"),
         (lambda c: c.payments.cancel("pay_1", reason="duplicate"), "POST", "/v1/payments/pay_1/cancel"),
         (lambda c: c.payments.review("pay_1", decision="approve"), "POST", "/v1/payments/pay_1/review"),
@@ -593,3 +595,44 @@ def test_list_mrr_movements() -> None:
         "limit": "1", "kind": "churn", "subscription_id": "sub_1", "currency": "INR", "from": "2026-12-01T00:00:00Z",
     }
     assert r[1].url.params["starting_after"] == "mrrm_1" and r[1].url.params["kind"] == "churn"
+
+
+PORTAL_SESSION = {
+    "id": "cps_1",
+    "object": "customer_portal_session",
+    "customer_id": "cus_1",
+    "url": "https://pay.example/portal/cps_1?token=tok",
+    "return_url": "https://shop.example/account",
+    "expires_at": "2026-12-10T01:00:00.000Z",
+    "revoked_at": None,
+    "livemode": False,
+    "created_at": "2026-12-10T00:00:00.000Z",
+}
+
+
+def test_customer_portal_sessions_create_and_expire() -> None:
+    expired = {k: v for k, v in PORTAL_SESSION.items() if k != "url"}
+    expired["revoked_at"] = "2026-12-10T00:05:00.000Z"
+    client, server, _ = make_client([json_response(201, PORTAL_SESSION), json_response(200, expired)])
+    s = client.customer_portal.sessions.create(
+        customer="cus_1", return_url="https://shop.example/account", expires_in=86400
+    )
+    req = server.requests[0]
+    assert req.method == "POST" and req.url.path == "/v1/customer_portal/sessions"
+    assert server.body(0) == {
+        "customer": "cus_1",
+        "return_url": "https://shop.example/account",
+        "expires_in": 86400,
+    }
+    assert UUID4.match(req.headers["Idempotency-Key"])
+    assert isinstance(s, paymesh.CustomerPortalSession)
+    assert s.url == "https://pay.example/portal/cps_1?token=tok"
+    assert s.revoked_at is None and s.livemode is False
+
+    e = client.customer_portal.sessions.expire("cps_1")
+    req = server.requests[1]
+    assert req.method == "POST" and req.url.path == "/v1/customer_portal/sessions/cps_1/expire"
+    assert server.body(1) == {}
+    assert isinstance(e, paymesh.CustomerPortalSession)
+    assert e.url is None
+    assert e.revoked_at == "2026-12-10T00:05:00.000Z"

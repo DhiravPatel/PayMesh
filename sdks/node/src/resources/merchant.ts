@@ -6,6 +6,8 @@ import type {
   Customer,
   CustomerCreateParams,
   CustomerListParams,
+  CustomerPortalSession,
+  CustomerPortalSessionCreateParams,
   CustomerUpdateParams,
   DeletedObject,
   Dispute,
@@ -135,6 +137,27 @@ export class Customers extends APIResource {
       undefined,
       options,
     );
+  }
+}
+
+/** `/v1/customer_portal/sessions` (scope `customers:write`). */
+export class CustomerPortalSessions extends APIResource {
+  /** Open the portal for one customer; send them to `url`, which only this response carries. */
+  create(params: CustomerPortalSessionCreateParams, options?: RequestOptions): Promise<WithResponse<CustomerPortalSession>> {
+    return this._post<CustomerPortalSession>("/v1/customer_portal/sessions", params, options);
+  }
+
+  /** The link stops working at once. */
+  expire(id: string, options?: RequestOptions): Promise<WithResponse<CustomerPortalSession>> {
+    return this._post<CustomerPortalSession>(`/v1/customer_portal/sessions/${seg(id)}/expire`, undefined, options);
+  }
+}
+
+/** Namespace for `paymesh.customerPortal.sessions`. */
+export class CustomerPortal {
+  readonly sessions: CustomerPortalSessions;
+  constructor(client: ConstructorParameters<typeof CustomerPortalSessions>[0]) {
+    this.sessions = new CustomerPortalSessions(client);
   }
 }
 

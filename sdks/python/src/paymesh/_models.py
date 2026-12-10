@@ -30,6 +30,7 @@ __all__ = [
     "Refund",
     "CheckoutSession",
     "Customer",
+    "CustomerPortalSession",
     "PaymentMethodToken",
     "PaymentLink",
     "Mandate",
@@ -438,6 +439,25 @@ class Customer(PayMeshObject):
     anonymised: bool
     created_at: str
     livemode: bool
+
+
+class CustomerPortalSession(PayMeshObject):
+    """A link to one customer's portal (``cps_...``).
+
+    ``url`` carries the link's secret and is present only in the response that created the
+    session; ``revoked_at`` is set once the session was expired.
+    """
+
+    OBJECT_NAME = "customer_portal_session"
+    id: str
+    object: str
+    customer_id: str
+    url: Optional[str]
+    return_url: Optional[str]
+    expires_at: str
+    revoked_at: Optional[str]
+    livemode: bool
+    created_at: str
 
 
 class PaymentMethodToken(PayMeshObject):

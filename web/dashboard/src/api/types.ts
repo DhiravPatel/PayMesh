@@ -516,6 +516,20 @@ export interface Customer {
   livemode?: boolean;
 }
 
+/** A link to one customer's portal (POST /v1/customer_portal/sessions). */
+export interface CustomerPortalSession {
+  id: Id;
+  object: 'customer_portal_session';
+  customer_id: Id;
+  /** The link with its secret; only in the answer that created the session. */
+  url?: string;
+  return_url?: string;
+  expires_at: Timestamp;
+  revoked_at: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
 export interface Address {
   line1?: string;
   line2?: string;

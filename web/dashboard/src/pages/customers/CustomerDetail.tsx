@@ -16,6 +16,7 @@ import { useConnections } from '../../lib/queries';
 import { CreateMandate } from '../mandates/CreateMandate';
 import { CreateSubscription } from '../subscriptions/CreateSubscription';
 import { formatAddress } from '../../lib/invoices';
+import { CustomerPortalDialog } from './CustomerPortalDialog';
 import { CustomerTaxDialog } from './CustomerTaxDialog';
 
 export function maskedMethod(m: PaymentMethodToken): string {
@@ -37,6 +38,7 @@ export default function CustomerDetail() {
   const canPii = useCan('customers:read_pii');
   const [showPii, setShowPii] = useState(false);
   const [editing, setEditing] = useState({ key: 0, open: false }); // a new key each time: the dialog starts from the saved values
+  const [portal, setPortal] = useState({ key: 0, open: false }); // a new key each time: a link is shown only once
   const q = useQuery({ queryKey: ['customers', 'detail', id, showPii], queryFn: () => customers.get(id, showPii), placeholderData: (prev) => prev });
   const methods = useQuery({ queryKey: ['customers', 'methods', id], queryFn: () => customers.paymentMethods(id), enabled: q.isSuccess });
   const [subscribing, setSubscribing] = useState(false);
@@ -70,6 +72,11 @@ export default function CustomerDetail() {
             {canManage && !c.anonymised && (
               <Button size="sm" onClick={() => setEditing({ key: Date.now(), open: true })}>
                 Edit tax details
+              </Button>
+            )}
+            {canManage && !c.anonymised && (
+              <Button size="sm" onClick={() => setPortal({ key: Date.now(), open: true })}>
+                Open customer portal
               </Button>
             )}
           </>
@@ -196,6 +203,7 @@ export default function CustomerDetail() {
       </Section>
 
       <CustomerTaxDialog key={editing.key} open={editing.open} onClose={() => setEditing((e) => ({ ...e, open: false }))} customer={c} full={showPii} />
+      <CustomerPortalDialog key={`portal-${portal.key}`} open={portal.open} onClose={() => setPortal((p) => ({ ...p, open: false }))} customerId={id} />
       <CreateSubscription open={subscribing} onClose={() => setSubscribing(false)} customerId={id} />
       <CreateMandate open={creating} onClose={() => setCreating(false)} customerId={id} />
       <ConfirmDialog

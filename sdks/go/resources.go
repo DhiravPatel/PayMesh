@@ -187,6 +187,38 @@ func (s *CustomersService) DeletePaymentMethod(ctx context.Context, customerID, 
 	return s.c.call(ctx, http.MethodDelete, pathf("/v1/customers/%s/payment_methods/%s", customerID, paymentMethodID), nil, nil, nil, opts)
 }
 
+// ===================== Customer portal =====================
+
+// CustomerPortalService groups customer portal resources.
+type CustomerPortalService struct {
+	Sessions *CustomerPortalSessionsService
+}
+
+// CustomerPortalSessionsService accesses /v1/customer_portal/sessions.
+type CustomerPortalSessionsService struct{ c *Client }
+
+// CustomerPortalSessionCreateParams is the body of POST /v1/customer_portal/sessions.
+type CustomerPortalSessionCreateParams struct {
+	Params   `json:"-"`
+	Customer string `json:"customer"`
+	// ReturnURL is where the page's "Return" button leads (https, on one of the account's
+	// return URL domains when that list is set).
+	ReturnURL string `json:"return_url,omitempty"`
+	// ExpiresIn is how many seconds the link works (300-86400; 0 means the default, 3600).
+	ExpiresIn int `json:"expires_in,omitempty"`
+}
+
+// Create opens the customer portal for one customer. Send the customer to session.URL; it is
+// returned only by this call.
+func (s *CustomerPortalSessionsService) Create(ctx context.Context, params *CustomerPortalSessionCreateParams, opts ...RequestOption) (*CustomerPortalSession, error) {
+	return doObj[CustomerPortalSession](ctx, s.c, http.MethodPost, "/v1/customer_portal/sessions", nil, params, opts)
+}
+
+// Expire revokes a portal session; its link stops working at once.
+func (s *CustomerPortalSessionsService) Expire(ctx context.Context, id string, opts ...RequestOption) (*CustomerPortalSession, error) {
+	return doObj[CustomerPortalSession](ctx, s.c, http.MethodPost, pathf("/v1/customer_portal/sessions/%s/expire", id), nil, nil, opts)
+}
+
 // ===================== Payment links =====================
 
 // PaymentLinksService accesses /v1/payment_links.

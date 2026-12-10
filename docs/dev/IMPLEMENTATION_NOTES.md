@@ -1999,3 +1999,25 @@ Settings → Security.
   sessions signed in. Adding a passkey sends its own notice ("signs in without your password").
 - **Not done:** autofill (conditional mediation) would spend the sign-in rate limit and a stored challenge on every
   page load; stateless MAC-signed challenges would allow it later. Passkeys are not removed on a password reset.
+
+### 10.44 Customer portal
+
+Migration 0043, `internal/checkout/portal.go`, template "portal", guide `docs/guides/customer-portal.md`, threat model
+T36.
+
+- **A short-lived bearer link to one customer.** `POST /v1/customer_portal/sessions` stores a hash of a 40-character
+  secret; the link works up to 24 hours (default one hour) or until revoked. The page reuses the hosted-page access
+  helpers: the secret moves into a path-scoped cookie on the first visit, and the remove forms carry it, so a cookie
+  alone cannot remove anything.
+- **A hub, not a copy.** The portal lists subscriptions, payments and invoices of the session's customer only, and links
+  to their existing pages (subscription page, receipt, invoice) with those pages' own tokens, so cancelling, paying a
+  failed charge and completing invoice details work exactly as before. Saved methods are removed with the same
+  `DetachToken` as the API, which also removes them at the provider. Queries are scoped by tenant, environment and
+  customer; checkout reads the subscriptions and invoices tables directly (it serves those pages already).
+- **It hands out nothing its creator lacks** (review): opening a portal needs `customers:write`, `payments:read` and
+  `mandates:write`; invoice links appear only when the creator had `customers:read_pii` (`invoice_links`). The stored
+  idempotent response drops the link's query, so a replay returns no working secret. Authorized payments show as
+  pending without a receipt; amounts are the captured ones.
+- **Retention:** sessions are deleted with abandoned checkout sessions, 30 days after their link stopped working.
+- **Not done:** portal-bound expiring tokens for the linked pages, a list of a customer's portal links, a
+  `payment_method.detached` webhook, editing contact or tax details, adding a payment method.

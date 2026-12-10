@@ -6,6 +6,7 @@ import io.paymesh.net.ApiResponse;
 import io.paymesh.net.Sleeper;
 import io.paymesh.service.AdminService;
 import io.paymesh.service.CheckoutSessionService;
+import io.paymesh.service.CustomerPortalSessionService;
 import io.paymesh.service.CustomerService;
 import io.paymesh.service.DisputeService;
 import io.paymesh.service.EventService;
@@ -55,6 +56,7 @@ public final class PayMeshClient {
   private final CheckoutSessionService checkoutSessions;
   private final RefundService refunds;
   private final CustomerService customers;
+  private final CustomerPortalSessionService customerPortalSessions;
   private final MandateService mandates;
   private final PlanService plans;
   private final CouponService coupons;
@@ -93,6 +95,7 @@ public final class PayMeshClient {
     this.checkoutSessions = new CheckoutSessionService(requestor);
     this.refunds = new RefundService(requestor);
     this.customers = new CustomerService(requestor);
+    this.customerPortalSessions = new CustomerPortalSessionService(requestor);
     this.mandates = new MandateService(requestor);
     this.plans = new PlanService(requestor);
     this.coupons = new CouponService(requestor);
@@ -123,6 +126,11 @@ public final class PayMeshClient {
 
   public CustomerService customers() {
     return customers;
+  }
+
+  /** Customer portal links ({@code /v1/customer_portal/sessions}). */
+  public CustomerPortalSessionService customerPortalSessions() {
+    return customerPortalSessions;
   }
 
   public PlanService plans() {

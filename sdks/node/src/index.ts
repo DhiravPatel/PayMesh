@@ -33,7 +33,7 @@ export { encodeQuery } from "./query.js";
 export { VERSION, DEFAULT_API_VERSION } from "./version.js";
 export * from "./types.js";
 export { Payments } from "./resources/payments.js";
-export { Checkout, CheckoutSessions, Coupons, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, Plans, Refunds, Subscriptions } from "./resources/merchant.js";
+export { Checkout, CheckoutSessions, Coupons, CustomerPortal, CustomerPortalSessions, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, Plans, Refunds, Subscriptions } from "./resources/merchant.js";
 export {
   Admin,
   Adapters,

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/paymesh/paymesh/internal/apierr"
@@ -346,12 +347,21 @@ var unreplayableFields = []string{"secret", "invite_url", "client_secret"}
 // secretQuery marks a URL that carries a checkout client secret.
 const secretQuery = "client_secret="
 
+// secretURLObjects are objects whose "url" carries a secret in its query under another name (a
+// customer portal session's ?token=, of which only a hash is stored).
+var secretURLObjects = []string{"customer_portal_session"}
+
 // scrubStored removes unreplayableFields from a stored JSON object response.
 func scrubStored(b []byte) []byte {
 	if len(b) == 0 || b[0] != '{' {
 		return b
 	}
 	found := bytes.Contains(b, []byte(secretQuery))
+	for _, o := range secretURLObjects {
+		if bytes.Contains(b, []byte(`"`+o+`"`)) {
+			found = true
+		}
+	}
 	for _, f := range unreplayableFields {
 		if bytes.Contains(b, []byte(`"`+f+`"`)) {
 			found = true
@@ -371,8 +381,11 @@ func scrubStored(b []byte) []byte {
 			changed = true
 		}
 	}
-	var u string
-	if raw, ok := m["url"]; ok && json.Unmarshal(raw, &u) == nil && strings.Contains(u, secretQuery) {
+	var u, object string
+	if raw, ok := m["object"]; ok {
+		_ = json.Unmarshal(raw, &object)
+	}
+	if raw, ok := m["url"]; ok && json.Unmarshal(raw, &u) == nil && (strings.Contains(u, secretQuery) || slices.Contains(secretURLObjects, object)) {
 		if i := strings.IndexByte(u, '?'); i >= 0 {
 			u = u[:i]
 		}

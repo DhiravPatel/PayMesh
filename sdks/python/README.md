@@ -143,6 +143,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.checkout.sessions` | `create`, `retrieve`, `expire` |
 | `client.refunds` | `create`, `retrieve`, `list`, `sync`, `cancel` |
 | `client.customers` | `create`, `retrieve`, `update`, `delete`, `list`, `list_payment_methods`, `delete_payment_method` |
+| `client.customer_portal.sessions` | `create`, `expire` |
 | `client.payment_links` | `create`, `retrieve`, `list`, `update`, `deactivate`, `activate`, `send` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
 | `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |

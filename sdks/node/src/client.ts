@@ -1,6 +1,6 @@
 import { ApiClient, type PayMeshOptions } from "./core.js";
 import { Admin } from "./resources/admin.js";
-import { Checkout, Coupons, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, Plans, Refunds, Subscriptions } from "./resources/merchant.js";
+import { Checkout, Coupons, CustomerPortal, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, Plans, Refunds, Subscriptions } from "./resources/merchant.js";
 import { Payments } from "./resources/payments.js";
 import { Webhooks } from "./webhooks.js";
 
@@ -18,6 +18,7 @@ export class PayMesh extends ApiClient {
   readonly checkout: Checkout;
   readonly refunds: Refunds;
   readonly customers: Customers;
+  readonly customerPortal: CustomerPortal;
   readonly paymentLinks: PaymentLinks;
   readonly mandates: Mandates;
   readonly plans: Plans;
@@ -39,6 +40,7 @@ export class PayMesh extends ApiClient {
     this.checkout = new Checkout(this);
     this.refunds = new Refunds(this);
     this.customers = new Customers(this);
+    this.customerPortal = new CustomerPortal(this);
     this.paymentLinks = new PaymentLinks(this);
     this.mandates = new Mandates(this);
     this.plans = new Plans(this);

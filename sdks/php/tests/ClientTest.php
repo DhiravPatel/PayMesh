@@ -520,6 +520,33 @@ final class ClientTest extends TestCase
         self::assertSame('limit=1&kind=churn&subscription_id=sub_1&starting_after=mrrm_2', $r[2]->getUri()->getQuery());
     }
 
+    public function testCustomerPortalSessions(): void
+    {
+        $client = $this->client();
+        $session = ['id' => 'cps_1', 'object' => 'customer_portal_session', 'customer_id' => 'cus_1', 'url' => 'https://pay.example/portal/cps_1?token=tok',
+            'return_url' => 'https://shop.example/account', 'expires_at' => '2026-12-10T01:00:00.000Z', 'revoked_at' => null, 'livemode' => false,
+            'created_at' => '2026-12-10T00:00:00.000Z'];
+        $expired = $session;
+        unset($expired['url']);
+        $expired['revoked_at'] = '2026-12-10T00:05:00.000Z';
+        $this->http->queueJson(201, $session);
+        $this->http->queueJson(200, $expired);
+
+        $s = $client->customerPortalSessions->create(['customer' => 'cus_1', 'return_url' => 'https://shop.example/account', 'expires_in' => 86400]);
+        self::assertSame('cps_1', $s->id);
+        self::assertSame('https://pay.example/portal/cps_1?token=tok', $s->url);
+        self::assertNull($s->revoked_at);
+        $e = $client->customerPortalSessions->expire('cps_1');
+        self::assertSame('2026-12-10T00:05:00.000Z', $e->revoked_at);
+
+        $r = $this->http->requests;
+        self::assertSame('POST /v1/customer_portal/sessions', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('{"customer":"cus_1","return_url":"https://shop.example/account","expires_in":86400}', (string) $r[0]->getBody());
+        self::assertTrue($r[0]->hasHeader('Idempotency-Key'));
+        self::assertSame('POST /v1/customer_portal/sessions/cps_1/expire', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+        self::assertSame('{}', (string) $r[1]->getBody());
+    }
+
     public function testPathsForSubresourcesAndAdmin(): void
     {
         $client = $this->client();

@@ -52,7 +52,8 @@ type Config struct {
 	// SandboxObjects: simulated provider-side objects of the test environment that have no
 	// pending transition or webhook.
 	SandboxObjects time.Duration
-	// CheckoutSessions: checkout sessions that expired (or were cancelled) without any payment.
+	// CheckoutSessions: checkout sessions that expired (or were cancelled) without any payment, and
+	// customer portal sessions whose link stopped working.
 	// Payment links open one per visit and nothing else references them; sessions with a
 	// payment are kept with the payment.
 	CheckoutSessions time.Duration
@@ -204,6 +205,10 @@ func (s *Service) tasks() []task {
 			AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.tenant_id = cs.tenant_id AND p.environment = cs.environment
 				AND p.checkout_session_id = cs.id)
 			ORDER BY cs.expires_at LIMIT $2)`, c.CheckoutSessions)})
+	// Customer portal sessions, a while after their link stopped working (the audit log keeps their ids).
+	add(c.CheckoutSessions, task{name: "customer_portal_sessions", step: s.deleteOlder(
+		`DELETE FROM customer_portal_sessions WHERE id IN (SELECT id FROM customer_portal_sessions
+			WHERE least(expires_at, coalesce(revoked_at, expires_at)) < $1 ORDER BY expires_at LIMIT $2)`, c.CheckoutSessions)})
 	// "auth.password_reset" is the job kind of auth.Users.RequestPasswordReset.
 	add(c.FailedMailJobs, task{name: "failed_mail_jobs", step: s.deleteOlder(
 		`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE kind IN ('`+notify.JobKind+`','auth.password_reset') AND failed_at < $1

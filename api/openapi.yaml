@@ -2045,6 +2045,138 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
       description: Newest first. Without `limit` the whole list is returned.
+  /v1/customer_portal/sessions:
+    post:
+      operationId: createCustomerPortalSession
+      summary: Open the customer portal
+      tags:
+      - Customers
+      x-paymesh-scopes:
+      - customers:write
+      - payments:read
+      - mandates:write
+      description: |-
+        Returns a link (`url`) to one customer's portal, for a "Manage billing" button in your app. The page lists the customer's subscriptions (each with a link to its own page, where they can cancel), payments with receipts, invoices and credit notes, and saved payment methods, which they can remove. The link hands its holder what these scopes allow, so the caller needs all three; invoices and credit notes link to their own pages (which show the buyer's details) only when the caller also has `customers:read_pii`. The link works until `expires_at` (one hour by default, from 5 minutes to 24 hours) or until you expire it; only a hash of its secret is stored, so `url` is returned only now: an idempotent replay of the create returns `url` without its query. On the first visit the secret moves from the link to a cookie. Audited as `customer_portal_session.create`; a removal by the customer as `payment_method.detached` with `via` `customer_portal`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerPortalSessionCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPortalSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/customer_portal/sessions/{id}/expire:
+    post:
+      operationId: expireCustomerPortalSession
+      summary: Expire a customer portal link
+      tags:
+      - Customers
+      x-paymesh-scopes:
+      - customers:write
+      description: The link stops working at once. Audited as `customer_portal_session.expire`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^cps_
+        description: Customer portal session ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyObject'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPortalSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/customers/{id}/payment_methods/{pmt_id}:
     delete:
       operationId: deleteCustomerPaymentMethod
@@ -16621,6 +16753,65 @@ components:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
       minProperties: 1
+    CustomerPortalSessionCreateRequest:
+      type: object
+      required:
+      - customer
+      properties:
+        customer:
+          type: string
+          pattern: ^cus_
+        return_url:
+          type: string
+          format: uri
+          description: Where the page's "Return" button leads; https, on one of the account's `return_url_domains` when that list is set.
+        expires_in:
+          type: integer
+          minimum: 300
+          maximum: 86400
+          default: 3600
+          description: Seconds the link works.
+      additionalProperties: false
+    CustomerPortalSession:
+      type: object
+      required:
+      - id
+      - object
+      - customer_id
+      - expires_at
+      - revoked_at
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^cps_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: customer_portal_session
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        url:
+          type: string
+          format: uri
+          description: The portal link with its secret; only in the answer that created the session (an idempotent replay
+            returns it without its query).
+        return_url:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
     PaymentMethodToken:
       type: object
       required:

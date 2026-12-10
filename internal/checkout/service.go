@@ -131,6 +131,8 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/payment_links/{id}/send", s.handleSendLink)
 	httpx.Route(m, "PATCH /v1/payment_links/{id}", s.handleUpdateLink)
 	httpx.Route(m, "POST /v1/payment_links/{id}/activate", s.handleActivateLink)
+	httpx.Route(m, "POST /v1/customer_portal/sessions", s.handleCreatePortal)
+	httpx.Route(m, "POST /v1/customer_portal/sessions/{id}/expire", s.handleExpirePortal)
 	httpx.Route(m, "GET /v1/payment_methods", s.handlePaymentMethods)
 
 	// Browser API (client secret, optional publishable key), with CORS.
@@ -165,6 +167,8 @@ func (s *Service) Routes(m httpx.Mux) {
 	m.Handle("GET /checkout/return/{attempt_id}/done", s.pageHandler(s.handleReturn))
 	m.Handle("POST /checkout/return/{attempt_id}/done", s.pageHandler(s.handleReturn))
 	m.Handle("GET /checkout/assets/{file}", assetHandler())
+	m.Handle("GET /portal/{cps_id}", s.pageHandler(s.handlePortal))
+	m.Handle("POST /portal/{cps_id}/methods/{pmt_id}/remove", s.pageHandler(s.handlePortalRemove))
 	m.Handle("GET /pay/{token}", s.pageHandler(s.handleLinkLanding))
 	m.Handle("POST /pay/{token}", s.pageHandler(s.handleLinkStart))
 }

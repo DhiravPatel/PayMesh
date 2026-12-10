@@ -29,7 +29,7 @@
 <div id="pm-root" data-kind="{{.Root.Kind}}" data-poll="{{.Root.Poll}}" data-poll-src="{{.Root.PollURL}}" data-client-secret="{{.Root.ClientSecret}}" data-session-id="{{.Root.SessionID}}" data-session-status="{{.Root.SessionStatus}}" data-payment-id="{{.Root.PaymentID}}" data-payment-status="{{.Root.PaymentStatus}}" data-action-ref="{{.Root.ActionRef}}" data-reload-href="{{.Root.ReloadURL}}"{{if .Root.Done}} data-done="1"{{end}}>
 <div id="pm-live" class="pm-sr" role="status" aria-live="polite" aria-atomic="true"></div>
 {{if .Alert}}<div class="pm-alert" role="alert"><span class="pm-alert-icon" aria-hidden="true">!</span><p><span class="pm-sr">Error: </span>{{.Alert}}</p></div>{{end}}
-{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "start"}}{{template "start" .}}{{else if eq .State "subscription"}}{{template "subscription" .}}{{else if eq .State "receipt"}}{{template "receipt" .}}{{else if eq .State "invoice"}}{{template "invoice" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
+{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "start"}}{{template "start" .}}{{else if eq .State "subscription"}}{{template "subscription" .}}{{else if eq .State "receipt"}}{{template "receipt" .}}{{else if eq .State "invoice"}}{{template "invoice" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "portal"}}{{template "portal" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
 </div>
 </main>
 </div>
@@ -318,6 +318,39 @@
 <button class="pm-btn pm-btn-block" type="submit">Continue to payment</button>
 </form>
 {{end}}
+{{end}}
+
+{{define "portal"}}
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+{{with .Portal}}
+{{if .Email}}<p class="pm-help">Signed in with the link sent for {{.Email}}. The link works until {{.ExpiresOn}}.</p>{{end}}
+{{if .Notice}}<p class="pm-notice" role="status">{{.Notice}}</p>{{end}}
+<section class="pm-section" aria-labelledby="pm-subs">
+<h2 class="pm-subheading" id="pm-subs">Subscriptions</h2>
+{{if .Subscriptions}}<div class="pm-table-wrap"><table class="pm-table"><thead><tr><th scope="col">Plan</th><th scope="col">Price</th><th scope="col">Status</th><th scope="col">Next payment</th><th scope="col"><span class="pm-sr">Manage</span></th></tr></thead><tbody>
+{{range .Subscriptions}}<tr><td>{{.Plan}}</td><td>{{.Amount}}</td><td>{{.Status}}</td><td>{{if .Next}}{{.Next}}{{else}}—{{end}}</td><td><a href="{{.URL}}">Manage</a></td></tr>
+{{end}}</tbody></table></div>{{else}}<p class="pm-help">You have no subscriptions.</p>{{end}}
+</section>
+<section class="pm-section" aria-labelledby="pm-payments">
+<h2 class="pm-subheading" id="pm-payments">Payments</h2>
+{{if .Payments}}<div class="pm-table-wrap"><table class="pm-table"><thead><tr><th scope="col">Date</th><th scope="col">Amount</th><th scope="col">For</th><th scope="col">Status</th><th scope="col"><span class="pm-sr">Receipt</span></th></tr></thead><tbody>
+{{range .Payments}}<tr><td>{{.Date}}</td><td>{{.Amount}}</td><td>{{.Description}}</td><td>{{.Status}}</td><td>{{if .ReceiptURL}}<a href="{{.ReceiptURL}}">Receipt</a>{{end}}</td></tr>
+{{end}}</tbody></table></div>{{else}}<p class="pm-help">No payments yet.</p>{{end}}
+</section>
+{{if .Invoices}}<section class="pm-section" aria-labelledby="pm-invoices">
+<h2 class="pm-subheading" id="pm-invoices">Invoices</h2>
+<div class="pm-table-wrap"><table class="pm-table"><thead><tr><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Number</th><th scope="col">Amount</th><th scope="col"><span class="pm-sr">Open</span></th></tr></thead><tbody>
+{{range .Invoices}}<tr><td>{{.Date}}</td><td>{{.Kind}}</td><td>{{.Number}}</td><td>{{.Amount}}</td><td>{{if .URL}}<a href="{{.URL}}">Open</a>{{end}}</td></tr>
+{{end}}</tbody></table></div>
+</section>{{end}}
+<section class="pm-section" aria-labelledby="pm-methods">
+<h2 class="pm-subheading" id="pm-methods">Saved payment methods</h2>
+{{if .Methods}}<ul class="pm-list">{{range .Methods}}<li class="pm-list-row"><span>{{.Label}}{{if .Expiry}} <span class="pm-help-inline">expires {{.Expiry}}</span>{{end}}</span>
+<form method="post" action="{{.Action}}"><input type="hidden" name="token" value="{{$.Portal.Secret}}"><button class="pm-btn pm-btn-secondary" type="submit">Remove</button></form></li>
+{{end}}</ul>{{else}}<p class="pm-help">No saved payment methods.</p>{{end}}
+</section>
+{{end}}
+{{if .ReturnURL}}<p><a class="pm-btn pm-btn-secondary pm-btn-block" href="{{.ReturnURL}}">Return to {{.MerchantOr}}</a></p>{{end}}
 {{end}}
 
 {{define "error"}}

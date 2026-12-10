@@ -190,6 +190,18 @@ class CustomerCreateParams(RequestOptions, total=False):
 CustomerUpdateParams = CustomerCreateParams
 
 
+class _CustomerPortalSessionCreateRequired(TypedDict):
+    customer: str
+    """``cus_`` ID."""
+
+
+class CustomerPortalSessionCreateParams(_CustomerPortalSessionCreateRequired, RequestOptions, total=False):
+    return_url: str
+    """Where the page's "Return" button leads; https, on one of the account's return URL domains."""
+    expires_in: int
+    """Seconds the link works: 300 to 86400 (default 3600)."""
+
+
 class CustomerRetrieveParams(RetrieveParams, total=False):
     pass
 

@@ -487,6 +487,20 @@ type Customer struct {
 	Livemode   bool              `json:"livemode"`
 }
 
+// CustomerPortalSession is a link to one customer's portal (cps_...).
+type CustomerPortalSession struct {
+	ID         string `json:"id"`
+	Object     string `json:"object"`
+	CustomerID string `json:"customer_id"`
+	// URL holds the link's secret; it is returned only by the create call.
+	URL       string     `json:"url,omitempty"`
+	ReturnURL string     `json:"return_url,omitempty"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+	Livemode  bool       `json:"livemode"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
 // PaymentMethodToken is a saved payment method (pmt_..., 04 §4.6).
 type PaymentMethodToken struct {
 	ID                string            `json:"id"`

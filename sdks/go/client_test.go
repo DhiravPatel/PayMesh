@@ -1043,3 +1043,38 @@ func TestPaymentLinkCustomerChoice(t *testing.T) {
 		t.Fatalf("%+v %v", fixed, err)
 	}
 }
+
+func TestCustomerPortalSessions(t *testing.T) {
+	created := `{"id":"cps_1","object":"customer_portal_session","customer_id":"cus_1","url":"https://pay.example/portal/cps_1?token=tok","return_url":"https://shop.example/account","expires_at":"2026-12-10T01:00:00.000Z","revoked_at":null,"livemode":false,"created_at":"2026-12-10T00:00:00.000Z"}`
+	expired := `{"id":"cps_1","object":"customer_portal_session","customer_id":"cus_1","return_url":"https://shop.example/account","expires_at":"2026-12-10T01:00:00.000Z","revoked_at":"2026-12-10T00:05:00.000Z","livemode":false,"created_at":"2026-12-10T00:00:00.000Z"}`
+	f := newFake(t, fakeResponse{status: 201, body: created}, fakeResponse{status: 200, body: `{"id":"cps_2","object":"customer_portal_session","customer_id":"cus_1","expires_at":"2026-12-10T01:00:00.000Z","revoked_at":null,"livemode":false,"created_at":"2026-12-10T00:00:00.000Z"}`},
+		fakeResponse{status: 200, body: expired})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	s, err := c.CustomerPortal.Sessions.Create(ctx, &CustomerPortalSessionCreateParams{Customer: "cus_1",
+		ReturnURL: "https://shop.example/account", ExpiresIn: 86400})
+	if err != nil || s.ID != "cps_1" || s.URL != "https://pay.example/portal/cps_1?token=tok" || s.RevokedAt != nil ||
+		!s.ExpiresAt.Equal(time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC)) {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if _, err := c.CustomerPortal.Sessions.Create(ctx, &CustomerPortalSessionCreateParams{Customer: "cus_1"}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := c.CustomerPortal.Sessions.Expire(ctx, "cps_1")
+	if err != nil || e.URL != "" || e.RevokedAt == nil || !e.RevokedAt.Equal(time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC)) {
+		t.Fatalf("%+v %v", e, err)
+	}
+	r := f.reqs()
+	for i, want := range []struct{ method, path, body string }{
+		{"POST", "/v1/customer_portal/sessions", `{"customer":"cus_1","return_url":"https://shop.example/account","expires_in":86400}`},
+		{"POST", "/v1/customer_portal/sessions", `{"customer":"cus_1"}`},
+		{"POST", "/v1/customer_portal/sessions/cps_1/expire", `{}`},
+	} {
+		if len(r) <= i || r[i].Method != want.method || r[i].Path != want.path || r[i].Body != want.body {
+			t.Fatalf("request %d: %+v, want %+v", i, r, want)
+		}
+	}
+	if r[0].Header.Get("Idempotency-Key") == "" || r[2].Header.Get("Idempotency-Key") == "" {
+		t.Fatal("mutating calls need an Idempotency-Key")
+	}
+}

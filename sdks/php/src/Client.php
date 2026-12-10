@@ -51,6 +51,7 @@ final class Client
     public readonly Service\CheckoutSessionService $checkoutSessions;
     public readonly Service\RefundService $refunds;
     public readonly Service\CustomerService $customers;
+    public readonly Service\CustomerPortalSessionService $customerPortalSessions;
     public readonly Service\MandateService $mandates;
     public readonly Service\PlanService $plans;
     public readonly Service\CouponService $coupons;
@@ -113,6 +114,7 @@ final class Client
         $this->checkoutSessions = new Service\CheckoutSessionService($this->requestor);
         $this->refunds = new Service\RefundService($this->requestor);
         $this->customers = new Service\CustomerService($this->requestor);
+        $this->customerPortalSessions = new Service\CustomerPortalSessionService($this->requestor);
         $this->mandates = new Service\MandateService($this->requestor);
         $this->plans = new Service\PlanService($this->requestor);
         $this->coupons = new Service\CouponService($this->requestor);

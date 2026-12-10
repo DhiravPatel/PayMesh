@@ -262,6 +262,25 @@ describe("resource routes", () => {
     if (body !== undefined) expect(JSON.parse(calls[0]!.body!)).toEqual(body);
   });
 
+  it("customerPortal.sessions.create sends the body and returns the one-time url; expire revokes", async () => {
+    const created = { id: "cps_1", object: "customer_portal_session", customer_id: "cus_1", url: "https://pay.example/portal/cps_1?token=tok", return_url: "https://shop.example/account", expires_at: "2026-12-10T01:00:00.000Z", revoked_at: null, livemode: false, created_at: "2026-12-10T00:00:00.000Z" };
+    const { url: _url, ...expired } = { ...created, revoked_at: "2026-12-10T00:05:00.000Z" };
+    const { paymesh, calls } = client([{ status: 201, body: created }, { status: 200, body: expired }]);
+    const s = await paymesh.customerPortal.sessions.create({ customer: "cus_1", return_url: "https://shop.example/account", expires_in: 86400 });
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.url.pathname).toBe("/v1/customer_portal/sessions");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ customer: "cus_1", return_url: "https://shop.example/account", expires_in: 86400 });
+    expect(calls[0]!.headers["idempotency-key"]).toBeTruthy();
+    expect(s.url).toBe("https://pay.example/portal/cps_1?token=tok");
+    expect(s.revoked_at).toBeNull();
+    const e = await paymesh.customerPortal.sessions.expire("cps_1");
+    expect(calls[1]!.method).toBe("POST");
+    expect(calls[1]!.url.pathname).toBe("/v1/customer_portal/sessions/cps_1/expire");
+    expect(JSON.parse(calls[1]!.body!)).toEqual({});
+    expect(e.url).toBeUndefined();
+    expect(e.revoked_at).toBe("2026-12-10T00:05:00.000Z");
+  });
+
   it("subscriptions.previewPlanChange sends plan_id and returns the lines", async () => {
     const preview = { object: "plan_change_preview", plan_id: "plan_2", proration: [{ description: "Unused time on Gold", amount: -24145 }, { description: "Remaining time on Platinum", amount: 38710 }], proration_amount: 14565, next_payment_amount: 94565, currency: "INR" };
     const { paymesh, calls } = client([{ status: 200, body: preview }]);

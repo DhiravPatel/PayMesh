@@ -12,6 +12,7 @@ import httpx
 from ._async_resources import (
     AsyncAdmin,
     AsyncCheckout,
+    AsyncCustomerPortal,
     AsyncCustomers,
     AsyncDisputes,
     AsyncEvents,
@@ -37,6 +38,7 @@ from ._pagination import AsyncPage, Page
 from ._resources import (
     Admin,
     Checkout,
+    CustomerPortal,
     Customers,
     Disputes,
     Events,
@@ -94,6 +96,7 @@ class Client(BaseClient):
         self.checkout = Checkout(self)
         self.refunds = Refunds(self)
         self.customers = Customers(self)
+        self.customer_portal = CustomerPortal(self)
         self.payment_links = PaymentLinks(self)
         self.mandates = Mandates(self)
         self.plans = Plans(self)
@@ -211,6 +214,7 @@ class AsyncClient(BaseClient):
         self.checkout = AsyncCheckout(self)
         self.refunds = AsyncRefunds(self)
         self.customers = AsyncCustomers(self)
+        self.customer_portal = AsyncCustomerPortal(self)
         self.payment_links = AsyncPaymentLinks(self)
         self.mandates = AsyncMandates(self)
         self.plans = AsyncPlans(self)

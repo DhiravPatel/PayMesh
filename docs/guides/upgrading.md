@@ -348,6 +348,11 @@ No migration.
   address or password. Security keys added before stay second factors only; add them again as a passkey to sign
   in with them. Nothing changes for users who do not add one.
 
+## Changes with migration 0043
+
+- **[Customer portal](customer-portal.md):** `POST /v1/customer_portal/sessions` opens a page where one customer
+  sees their subscriptions, payments and invoices and removes saved cards. Nothing changes until you use it.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

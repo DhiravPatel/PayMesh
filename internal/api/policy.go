@@ -139,6 +139,11 @@ var publicLimits = map[string][]PublicLimit{
 	"GET /checkout/invoice/{invoice_id}":          {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
 	"POST /checkout/invoice/{invoice_id}/details": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "invoice_id", Limit: RateLimit{Rate: 6.0 / 3600, Burst: 6}}},
 	"GET /checkout/subscription/{sub_id}":         {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	// The customer portal: page loads like the other pages; removing a saved method writes and
+	// may call the provider.
+	"GET /portal/{cps_id}": {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
+	"POST /portal/{cps_id}/methods/{pmt_id}/remove": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}},
+		{By: "cps_id", Limit: RateLimit{Rate: 10.0 / 3600, Burst: 10}}},
 	// Every change sends an event and can send an e-mail.
 	"POST /checkout/subscription/{sub_id}/{action}":    {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "sub_id", Limit: RateLimit{Rate: 6.0 / 3600, Burst: 6}}},
 	"GET /checkout/mandate/{mandate_id}":               {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},

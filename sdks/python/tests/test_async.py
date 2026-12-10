@@ -129,6 +129,8 @@ def test_sync_and_async_surfaces_match() -> None:
     assert surface(sync) == surface(asy)
     assert "admin.routing_policies.simulate()" in surface(sync)
     assert "checkout.sessions.expire()" in surface(sync)
+    assert "customer_portal.sessions.create()" in surface(sync)
+    assert "customer_portal.sessions.expire()" in surface(sync)
 
 
 async def test_async_subscription_metrics_and_movements() -> None:
@@ -149,3 +151,15 @@ async def test_async_subscription_metrics_and_movements() -> None:
     assert server.requests[0].url.params["interval"] == "week"
     assert [x.id for x in moves] == ["mrrm_1"] and isinstance(moves[0], paymesh.MrrMovement)
     assert server.requests[2].url.params["starting_after"] == "mrrm_1"
+
+
+async def test_async_customer_portal_sessions() -> None:
+    from .test_requests import PORTAL_SESSION
+
+    client, server, _ = make_async_client([json_response(201, PORTAL_SESSION), json_response(200, PORTAL_SESSION)])
+    async with client:
+        s = await client.customer_portal.sessions.create(customer="cus_1", expires_in=3600)
+        await client.customer_portal.sessions.expire("cps_1")
+    assert isinstance(s, paymesh.CustomerPortalSession) and s.url is not None
+    assert server.body(0) == {"customer": "cus_1", "expires_in": 3600}
+    assert server.requests[1].url.path == "/v1/customer_portal/sessions/cps_1/expire"
