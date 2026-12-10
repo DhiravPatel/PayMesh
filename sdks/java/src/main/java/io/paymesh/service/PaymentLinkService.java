@@ -1,9 +1,13 @@
 package io.paymesh.service;
 
+import com.fasterxml.jackson.databind.node.NullNode;
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.model.PaymentLink;
 import io.paymesh.net.ApiRequestor;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Payment links (spec 04 §4.7). */
@@ -12,7 +16,17 @@ public final class PaymentLinkService extends BaseService {
     super(requestor);
   }
 
-  /** {@code {amount, currency, description, expires_at, max_uses, customer_notify}}. */
+  /** Fields a {@code null} value clears in {@link #update}. */
+  private static final List<String> CLEARABLE =
+      Arrays.asList("expires_at", "max_uses", "customer_notify", "reference", "min_partial_amount", "reminder_days");
+
+  /**
+   * {@code {amount, currency, description, expires_at, max_uses, customer_notify, allowed_methods, return_url, metadata,
+   * reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry}}. With {@code accept_partial} the
+   * customer pays in parts until {@code amount} is paid (not with {@code max_uses}). {@code reminder_days} (up to 3 days
+   * after creation, 1 to 60) and {@code remind_before_expiry} need {@code customer_notify.email}; only live links are
+   * e-mailed.
+   */
   public PaymentLink create(Map<String, Object> params) {
     return create(params, RequestOptions.NONE);
   }
@@ -29,6 +43,38 @@ public final class PaymentLinkService extends BaseService {
     return request("GET", path("/v1/payment_links/%s", id), null, opts, PaymentLink.class);
   }
 
+  /**
+   * Changes a link that is not {@code completed} (else 409): {@code description, expires_at, max_uses, metadata,
+   * customer_notify, reference, min_partial_amount, reminder_days, remind_before_expiry}. Absent keys are kept; a key mapped
+   * to {@code null} clears {@code expires_at, max_uses, customer_notify, reference, min_partial_amount} or
+   * {@code reminder_days}. The amount, currency, methods and return URL never change.
+   */
+  public PaymentLink update(String id, Map<String, Object> params) {
+    return update(id, params, RequestOptions.NONE);
+  }
+
+  public PaymentLink update(String id, Map<String, Object> params, RequestOptions opts) {
+    if (params != null) {
+      Map<String, Object> body = null;
+      for (String key : CLEARABLE) {
+        if (params.containsKey(key) && params.get(key) == null) {
+          if (body == null) {
+            body = new LinkedHashMap<>(params);
+          }
+          body.put(key, NullNode.getInstance()); // null values are left out
+        }
+      }
+      if (body != null) {
+        params = body;
+      }
+    }
+    return request("PATCH", path("/v1/payment_links/%s", id), params, opts, PaymentLink.class);
+  }
+
+  /**
+   * Filters: {@code status} (active, inactive, expired, completed), {@code reference}, {@code accept_partial} and
+   * {@code created} ({@code {gte=..., lt=...}}).
+   */
   public PagedList<PaymentLink> list(Map<String, Object> params) {
     return list(params, RequestOptions.NONE);
   }
@@ -43,6 +89,15 @@ public final class PaymentLinkService extends BaseService {
 
   public PaymentLink deactivate(String id, RequestOptions opts) {
     return request("POST", path("/v1/payment_links/%s/deactivate", id), null, opts, PaymentLink.class);
+  }
+
+  /** Lets a deactivated link take payments again; 409 when it has expired or completed meanwhile. */
+  public PaymentLink activate(String id) {
+    return activate(id, RequestOptions.NONE);
+  }
+
+  public PaymentLink activate(String id, RequestOptions opts) {
+    return request("POST", path("/v1/payment_links/%s/activate", id), null, opts, PaymentLink.class);
   }
 
   /** E-mails an active live link to its {@code customer_notify.email} again (at most once an hour). */

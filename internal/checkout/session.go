@@ -715,10 +715,10 @@ func (s *Service) ExpireDue(ctx context.Context) error {
 		id string
 	}
 	var list []due
+	if err := s.expireLinks(ctx, now); err != nil {
+		return err
+	}
 	err := s.db.System(ctx, func(tx db.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE payment_links SET status='expired' WHERE status='active' AND expires_at <= $1`, now); err != nil {
-			return err
-		}
 		rows, err := tx.Query(ctx, `SELECT cs.id, cs.tenant_id, cs.environment FROM checkout_sessions cs
 			WHERE cs.status = 'open' AND cs.expires_at <= $1
 			AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.id = cs.payment_id

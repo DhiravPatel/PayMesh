@@ -163,7 +163,7 @@ const refund = await paymesh.refunds.create({
 | `checkout.sessions` | `create`, `retrieve`, `expire` |
 | `refunds` | `create`, `retrieve`, `list`, `sync`, `cancel` |
 | `customers` | `create`, `retrieve`, `update`, `delete`, `list`, `listPaymentMethods`, `deletePaymentMethod` |
-| `paymentLinks` | `create`, `retrieve`, `list`, `deactivate` |
+| `paymentLinks` | `create`, `retrieve`, `list`, `update`, `deactivate`, `activate`, `send` |
 | `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |
 | `invoices` | `create(paymentId, ...)`, `retrieve`, `list`, `createCreditNote` |
 | `disputes` | `list`, `retrieve`, `submitEvidence`, `listDefenseReasons`, `accept`, `recordAccepted` |
@@ -181,6 +181,22 @@ const refund = await paymesh.refunds.create({
 
 Anything not wrapped is reachable through the same transport:
 `await paymesh.request({ method: "GET", path: "/v1/admin/license" })`.
+
+In `update` calls, an absent field is kept and `null` clears it, for example a payment link's expiry
+and reminders:
+
+```ts
+const link = await paymesh.paymentLinks.create({
+  amount: 500000, currency: "INR", reference: "INV-1042",
+  accept_partial: true, min_partial_amount: 100000, // the customer pays in parts, at least ₹1,000 each
+  customer_notify: { email: "customer@example.com" },
+  reminder_days: [3, 7], // e-mailed again 3 and 7 days after creation while unpaid (live links only)
+});
+await paymesh.paymentLinks.update(link.id, { expires_at: null, reminder_days: null });
+for await (const l of paymesh.paymentLinks.list({ status: "active", accept_partial: true })) {
+  console.log(l.reference, l.amount_paid, l.amount_due);
+}
+```
 
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown
 response fields are kept, so new server values never break your code.

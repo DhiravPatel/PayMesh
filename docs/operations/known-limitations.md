@@ -113,8 +113,12 @@ updated with every release.
   webhook [alert channel](../guides/alerts.md), and alert on the warning log line `webhook endpoint
   disabled automatically`. A message that cannot be delivered
   is retried for about a day and then stays, encrypted, as a failed job (`jobs_dead`).
-- **Payment links are e-mailed at creation and when you send them again**, in live mode only. There
-  are no automatic reminders, and `customer_notify.phone` is only stored.
+- **[Payment links](../guides/payment-links.md) are e-mailed only**, in live mode: at creation, when you send
+  them again, and as reminders. `customer_notify.phone` is only stored; there is no SMS or WhatsApp. Refunds do
+  not reduce a link's `amount_paid`, and a payment PayMesh had given up on that succeeds later can take a link
+  paid in parts above its amount. A link paid in parts holds a payment's amount from its start until it fails, so
+  anyone with the link can hold what is due for as long as their payment runs. Reminders stop when customer
+  retention erases the link's contacts.
 - **Alerts come from the worker and the database.** When the worker, PostgreSQL or the whole server
   is down, no alert is sent: monitor those from outside ([metrics](../reference/metrics.md)). Slack
   and Teams messages were tested against a local server, not the real services.

@@ -102,6 +102,8 @@ if TYPE_CHECKING:
         PaymentConfirmParams,
         PaymentCreateParams,
         PaymentLinkCreateParams,
+        PaymentLinkListParams,
+        PaymentLinkUpdateParams,
         PaymentListParams,
         PaymentReviewParams,
         ReconciliationItemListParams,
@@ -239,6 +241,16 @@ class AsyncCustomers(AsyncResource):
         )
 
 
+_PAYMENT_LINK_CLEARABLE = (
+    "expires_at",
+    "max_uses",
+    "customer_notify",
+    "reference",
+    "min_partial_amount",
+    "reminder_days",
+)
+
+
 class AsyncPaymentLinks(AsyncResource):
     async def create(self, **params: Unpack[PaymentLinkCreateParams]) -> PaymentLink:
         return await self._request("POST", "/v1/payment_links", params, PaymentLink)
@@ -246,12 +258,31 @@ class AsyncPaymentLinks(AsyncResource):
     async def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:
         return await self._request("GET", "/v1/payment_links/%s" % _p(id), params, PaymentLink)
 
-    async def list(self, **params: Unpack[ListParams]) -> AsyncPage[PaymentLink]:
+    async def list(self, **params: Unpack[PaymentLinkListParams]) -> AsyncPage[PaymentLink]:
         return await self._list("/v1/payment_links", params, PaymentLink)
+
+    async def update(self, id: str, **params: Unpack[PaymentLinkUpdateParams]) -> PaymentLink:
+        """Change a link that is not ``completed``; absent fields are kept.
+
+        ``None`` clears ``expires_at``, ``max_uses``, ``customer_notify``, ``reference``,
+        ``min_partial_amount`` and ``reminder_days``. The amount, currency, methods and
+        ``return_url`` never change.
+        """
+        body: Any = dict(params)
+        for key in _PAYMENT_LINK_CLEARABLE:
+            if key in body and body[key] is None:
+                body[key] = _NULL
+        return await self._request("PATCH", "/v1/payment_links/%s" % _p(id), body, PaymentLink)
 
     async def deactivate(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:
         return await self._request(
             "POST", "/v1/payment_links/%s/deactivate" % _p(id), params, PaymentLink
+        )
+
+    async def activate(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:
+        """Let a deactivated link take payments again (``409`` once it expired or completed)."""
+        return await self._request(
+            "POST", "/v1/payment_links/%s/activate" % _p(id), params, PaymentLink
         )
 
     async def send(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:

@@ -207,12 +207,57 @@ class _PaymentLinkCreateRequired(TypedDict):
     currency: str
 
 
+class CustomerNotifyParam(TypedDict, total=False):
+    """Contacts of a payment link. A live link is e-mailed to ``email``; ``phone`` is only stored."""
+
+    email: str
+    phone: str
+
+
 class PaymentLinkCreateParams(_PaymentLinkCreateRequired, RequestOptions, total=False):
     description: str
     expires_at: Timestamp
+    #: Not with ``accept_partial``.
     max_uses: int
-    customer_notify: Union[bool, Mapping[str, Any]]
+    customer_notify: Union[CustomerNotifyParam, Mapping[str, Any]]
+    allowed_methods: Sequence[str]
+    return_url: str
     metadata: Mapping[str, str]
+    #: Your own reference, such as an invoice number; unique among your links.
+    reference: str
+    #: The customer chooses how much to pay, until ``amount`` is paid.
+    accept_partial: bool
+    #: The least one part may be, except the last. Needs ``accept_partial``.
+    min_partial_amount: int
+    #: Up to 3 days (1 to 60) after creation on which an unpaid live link is e-mailed again.
+    #: Needs ``customer_notify.email``.
+    reminder_days: Sequence[int]
+    #: E-mail an unpaid live link again a day before ``expires_at``.
+    remind_before_expiry: bool
+
+
+class PaymentLinkUpdateParams(RequestOptions, total=False):
+    """Absent fields are kept; ``None`` clears the ``Optional`` ones (sent as JSON ``null``)."""
+
+    description: str
+    #: ``None`` removes the expiry.
+    expires_at: Optional[Timestamp]
+    max_uses: Optional[int]
+    metadata: Mapping[str, str]
+    #: Replaces the contacts; ``None`` removes them.
+    customer_notify: Optional[Union[CustomerNotifyParam, Mapping[str, Any]]]
+    reference: Optional[str]
+    min_partial_amount: Optional[int]
+    reminder_days: Optional[Sequence[int]]
+    remind_before_expiry: bool
+
+
+class PaymentLinkListParams(ListParams, total=False):
+    #: ``active``, ``inactive``, ``expired`` or ``completed``.
+    status: str
+    reference: str
+    #: Only links paid in parts (``True``) or only the others (``False``).
+    accept_partial: bool
 
 
 # ---------------------------------------------------------------------------- mandates

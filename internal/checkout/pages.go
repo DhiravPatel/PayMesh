@@ -126,6 +126,7 @@ type pageView struct {
 	AgainSessionID, AgainURL          string
 	Action                            *actionView
 	ReloadURL                         string
+	Partial                           *partialView // a payment link paid in parts
 
 	status     int
 	tenant     *tenant.Tenant
@@ -1096,6 +1097,12 @@ func (s *Service) handleLinkLanding(w http.ResponseWriter, r *http.Request) erro
 	if st := l.effectiveStatus(s.now()); st != LinkActive {
 		return &pageError{status: http.StatusGone, heading: "This payment link is no longer available", message: linkClosedText(st)}
 	}
+	return s.linkPage(w, r, l, "", "")
+}
+
+// linkPage shows a link before its session opens. A link paid in parts asks how much to pay (value,
+// with alert after a refused amount); the others continue at once.
+func (s *Service) linkPage(w http.ResponseWriter, r *http.Request, l *link, alert, value string) error {
 	t, err := s.tenants.Get(r.Context(), l.TenantID)
 	if err != nil {
 		return err
@@ -1105,13 +1112,46 @@ func (s *Service) handleLinkLanding(w http.ResponseWriter, r *http.Request) erro
 	v.State, v.Heading = "link", "Pay "+v.MerchantOr
 	v.FormAction = s.basePath() + "/pay/" + l.Token
 	v.Root = rootData{Kind: "link"}
+	if l.AcceptPartial {
+		due, _ := sdk.FormatDecimal(l.due(), l.Currency)
+		if value == "" {
+			value = due
+		}
+		p := &partialView{Due: formatAmount(l.due(), l.Currency), Value: value, Currency: l.Currency}
+		if l.AmountPaid > 0 {
+			p.Paid = formatAmount(l.AmountPaid, l.Currency)
+		}
+		if l.MinPartial != nil && *l.MinPartial < l.due() {
+			p.Min = formatAmount(*l.MinPartial, l.Currency)
+		}
+		v.Partial, v.Alert = p, alert
+		v.AmountLabel = "Total"
+	}
+	if alert != "" {
+		v.status = http.StatusUnprocessableEntity
+	}
 	s.renderPage(w, v)
 	return nil
 }
 
+// partialView is the amount field of a link paid in parts.
+type partialView struct {
+	Due, Paid, Min string // formatted
+	Value          string // the input's value, in major units
+	Currency       string
+}
+
 // handleLinkStart is POST /pay/{token}: opens a checkout session and redirects to it.
 func (s *Service) handleLinkStart(w http.ResponseWriter, r *http.Request) error {
-	o, err := s.startLinkSession(r.Context(), r.PathValue("token"))
+	o, err := s.startLinkSession(r.Context(), r.PathValue("token"), r.PostFormValue("amount"))
+	var bad linkAmountError
+	if errors.As(err, &bad) {
+		l, lerr := s.linkByToken(r.Context(), r.PathValue("token"))
+		if lerr != nil {
+			return lerr
+		}
+		return s.linkPage(w, r, l, string(bad), r.PostFormValue("amount"))
+	}
 	if errors.Is(err, db.ErrNotFound) {
 		var page string
 		if o, page, err = s.startCharge(r.Context(), r.PathValue("token")); page != "" {

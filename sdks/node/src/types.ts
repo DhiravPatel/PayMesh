@@ -154,6 +154,9 @@ export type EventType = Loose<
   | "dispute.evidence_due_soon"
   | "checkout_session.completed"
   | "checkout_session.expired"
+  | "payment_link.paid"
+  | "payment_link.completed"
+  | "payment_link.expired"
   | "connection.health_changed"
   | "connection.credentials_invalid"
   | "reconciliation.completed"
@@ -552,6 +555,14 @@ export interface PaymentMethodToken {
 // Payment links
 // ---------------------------------------------------------------------------------------------
 
+export type PaymentLinkStatus = Loose<"active" | "inactive" | "expired" | "completed">;
+
+/** Contacts of a payment link. Returned masked; a live link is e-mailed to `email`, `phone` is only stored. */
+export interface PaymentLinkCustomerNotify {
+  email?: string;
+  phone?: string;
+}
+
 export interface PaymentLink {
   id: string;
   object: "payment_link";
@@ -559,17 +570,41 @@ export interface PaymentLink {
   amount: number;
   currency: string;
   description?: string;
-  status?: Loose<"active" | "inactive" | "expired" | "completed">;
+  /** `completed` once `max_uses` payments succeeded, or a link paid in parts is paid in full. */
+  status?: PaymentLinkStatus;
   active?: boolean;
-  max_uses?: number;
+  max_uses?: number | null;
   uses?: number;
-  customer_notify?: unknown;
+  /** Same as `uses`. */
+  use_count?: number;
+  /** Masked copy. */
+  customer_notify?: PaymentLinkCustomerNotify | null;
   /** When the link was last e-mailed to the customer. */
   emailed_at?: Timestamp | null;
-  expires_at?: Timestamp;
+  expires_at?: Timestamp | null;
+  /** A QR code of `url` as an SVG image; only with `expand: ["qr_code"]`. */
+  qr_code?: string;
+  allowed_methods?: PaymentMethodType[];
+  return_url?: string;
   created_at: Timestamp;
   livemode?: boolean;
   metadata?: Metadata;
+  /** Your own reference, such as an invoice number; unique among your links in the environment. */
+  reference?: string;
+  /** The customer chooses how much to pay, until `amount` is paid. */
+  accept_partial?: boolean;
+  min_partial_amount?: number;
+  /** What the link's successful payments add up to, refunds not deducted. */
+  amount_paid?: number;
+  /** Links paid in parts only: `amount` less `amount_paid`, at least 0. */
+  amount_due?: number;
+  /** Days after creation on which an unpaid live link is e-mailed again. */
+  reminder_days?: number[];
+  /** E-mail an unpaid live link again a day before `expires_at`. */
+  remind_before_expiry?: boolean;
+  /** When the next reminder is due; `null` when none is left. */
+  next_reminder_at?: Timestamp | null;
+  reminders_sent?: number;
 }
 
 export interface PaymentLinkCreateParams {
@@ -577,9 +612,54 @@ export interface PaymentLinkCreateParams {
   currency: string;
   description?: string;
   expires_at?: Timestamp;
+  /** Not with `accept_partial`. */
   max_uses?: number;
-  customer_notify?: unknown;
+  customer_notify?: PaymentLinkCustomerNotify;
+  allowed_methods?: PaymentMethodType[];
+  /** Must be on one of the account's `return_url_domains` when that list is set. */
+  return_url?: string;
   metadata?: Metadata;
+  /** 1–64 printable characters without spaces; unique among your links in this environment. */
+  reference?: string;
+  /** Let the customer pay in parts, choosing each amount, until `amount` is paid. Not with `max_uses`. */
+  accept_partial?: boolean;
+  /** The least one part may be, except the last. Needs `accept_partial`; at most `amount`. */
+  min_partial_amount?: number;
+  /** Up to 3 days (1–60) after creation on which an unpaid live link is e-mailed again. Needs `customer_notify.email`. */
+  reminder_days?: number[];
+  /** E-mail an unpaid live link again a day before `expires_at`. Needs `expires_at` and `customer_notify.email`. */
+  remind_before_expiry?: boolean;
+}
+
+/**
+ * Changes a link that is not `completed`. Absent fields are kept; `null` clears the field.
+ * The amount, currency, methods and `return_url` never change.
+ */
+export interface PaymentLinkUpdateParams {
+  description?: string;
+  /** A later time takes an `expired` link back; `null` removes the expiry. */
+  expires_at?: Timestamp | null;
+  /** More than the uses so far. Not for links paid in parts. */
+  max_uses?: number | null;
+  metadata?: Metadata;
+  /** Replaces the contacts. The link is not e-mailed to a new address until you `send` it. */
+  customer_notify?: PaymentLinkCustomerNotify | null;
+  reference?: string | null;
+  min_partial_amount?: number | null;
+  reminder_days?: number[] | null;
+  remind_before_expiry?: boolean;
+}
+
+export interface PaymentLinkListParams {
+  limit?: number;
+  starting_after?: string;
+  /** A link past its `expires_at` counts as `expired` at once. */
+  status?: PaymentLinkStatus;
+  reference?: string;
+  /** Only links paid in parts (`true`) or only the others (`false`). */
+  accept_partial?: boolean;
+  /** `gte` and `lt` are supported. */
+  created?: RangeFilter<string>;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -158,7 +158,7 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `Checkout.Sessions` | `Create`, `Retrieve`, `Expire` |
 | `Refunds` | `Create`, `Retrieve`, `List`, `Iter`, `Sync`, `Cancel` |
 | `Customers` | `Create`, `Retrieve`, `Update`, `Delete`, `List`, `Iter`, `ListPaymentMethods`, `IterPaymentMethods`, `DeletePaymentMethod` |
-| `PaymentLinks` | `Create`, `Retrieve`, `List`, `Iter`, `Deactivate` |
+| `PaymentLinks` | `Create`, `Retrieve`, `Update`, `List`, `Iter`, `Activate`, `Deactivate`, `Send` |
 | `Mandates` | `Create`, `Retrieve`, `List`, `Iter`, `CreateExecution`, `Pause`, `Resume`, `Revoke` |
 | `Invoices` | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `CreateCreditNote` |
 | `Disputes` | `List`, `Iter`, `Retrieve`, `SubmitEvidence`, `ListDefenseReasons`, `Accept`, `RecordAccepted` |

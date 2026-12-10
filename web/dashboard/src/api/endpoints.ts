@@ -80,14 +80,39 @@ export interface PaymentLinkInput {
   expires_at?: string;
   max_uses?: number;
   customer_notify?: { email: string };
+  reference?: string;
+  accept_partial?: boolean;
+  min_partial_amount?: number;
+  reminder_days?: number[];
+  remind_before_expiry?: boolean;
+}
+
+/** PATCH /v1/payment_links/{id}: absent fields are kept, null clears. Amount, currency and methods never change. */
+export interface PaymentLinkUpdate {
+  description?: string;
+  expires_at?: string | null;
+  max_uses?: number | null;
+  customer_notify?: { email: string } | null;
+  reference?: string | null;
+  min_partial_amount?: number | null;
+  reminder_days?: number[] | null;
+  remind_before_expiry?: boolean;
+}
+
+export interface PaymentLinkFilters {
+  status?: string;
+  reference?: string;
+  accept_partial?: boolean;
 }
 
 export const paymentLinks = {
-  list: (q: ListQuery = {}) => list<T.PaymentLink>('/v1/payment_links', q),
+  list: (q: PaymentLinkFilters & ListQuery = {}) => list<T.PaymentLink>('/v1/payment_links', q),
   get: (id: string) => api.get<T.PaymentLink>(`/v1/payment_links/${enc(id)}`, { query: { 'expand[]': ['qr_code'] } }),
   create: (body: PaymentLinkInput, key?: string) => api.post<T.PaymentLink>('/v1/payment_links', body, k(key)),
+  update: (id: string, body: PaymentLinkUpdate, key?: string) => api.patch<T.PaymentLink>(`/v1/payment_links/${enc(id)}`, body, k(key)),
   send: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/send`, {}, k(key)),
   deactivate: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/deactivate`, {}, k(key)),
+  activate: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/activate`, {}, k(key)),
 };
 
 export const refunds = {

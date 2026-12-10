@@ -79,6 +79,7 @@ __all__ = [
     "CheckoutSessionStatus",
     "MandateStatus",
     "SubscriptionStatus",
+    "PaymentLinkStatus",
     "InvoiceStatus",
     "DisputeStatus",
     "DisputeDocumentRequirement",
@@ -445,6 +446,15 @@ class PaymentMethodToken(PayMeshObject):
 
 
 class PaymentLink(PayMeshObject):
+    """A link customers pay through a hosted checkout page.
+
+    ``accept_partial`` links are paid in parts: ``amount_paid`` adds up the successful payments
+    and ``amount_due`` is what is left (only on such links). ``status`` becomes ``completed``
+    once ``max_uses`` payments succeeded or a link paid in parts is paid in full.
+    ``reminder_days`` (days after creation) and ``remind_before_expiry`` e-mail an unpaid live
+    link to ``customer_notify.email`` again; ``next_reminder_at`` is ``None`` when none is left.
+    """
+
     OBJECT_NAME = "payment_link"
     id: str
     object: str
@@ -454,8 +464,25 @@ class PaymentLink(PayMeshObject):
     description: Optional[str]
     expires_at: Optional[str]
     max_uses: Optional[int]
+    use_count: int
+    uses: int
+    active: bool
     status: Optional[str]
+    customer_notify: Optional[PayMeshObject]
     emailed_at: Optional[str]
+    qr_code: Optional[str]
+    allowed_methods: Optional[List[str]]
+    return_url: Optional[str]
+    metadata: Dict[str, str]
+    reference: Optional[str]
+    accept_partial: bool
+    min_partial_amount: Optional[int]
+    amount_paid: int
+    amount_due: Optional[int]
+    reminder_days: Optional[List[int]]
+    remind_before_expiry: bool
+    next_reminder_at: Optional[str]
+    reminders_sent: int
     created_at: str
     livemode: bool
 
@@ -1143,6 +1170,13 @@ class SubscriptionStatus:
     COMPLETED = "completed"
 
 
+class PaymentLinkStatus:
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    EXPIRED = "expired"
+    COMPLETED = "completed"
+
+
 class InvoiceStatus:
     DRAFT = "draft"
     ISSUED = "issued"
@@ -1279,6 +1313,9 @@ class EventType:
     DISPUTE_EVIDENCE_DUE_SOON = "dispute.evidence_due_soon"
     CHECKOUT_SESSION_COMPLETED = "checkout_session.completed"
     CHECKOUT_SESSION_EXPIRED = "checkout_session.expired"
+    PAYMENT_LINK_PAID = "payment_link.paid"
+    PAYMENT_LINK_COMPLETED = "payment_link.completed"
+    PAYMENT_LINK_EXPIRED = "payment_link.expired"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"
     CONNECTION_CREDENTIALS_INVALID = "connection.credentials_invalid"
     RECONCILIATION_COMPLETED = "reconciliation.completed"

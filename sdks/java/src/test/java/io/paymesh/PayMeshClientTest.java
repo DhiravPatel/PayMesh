@@ -27,6 +27,7 @@ import io.paymesh.model.NextAction;
 import io.paymesh.model.NextActionType;
 import io.paymesh.model.PayMeshObject;
 import io.paymesh.model.Payment;
+import io.paymesh.model.PaymentLink;
 import io.paymesh.model.PaymentMethod;
 import io.paymesh.model.PaymentStatus;
 import io.paymesh.model.PlanChangePreview;
@@ -468,6 +469,87 @@ class PayMeshClientTest {
     assertEquals("{\"active\":false}", server.request(3).body);
     assertEquals("{\"coupon\":\"WELCOME10\"}", server.request(4).body);
     assertEquals("{\"coupon\":null}", server.request(5).body);
+  }
+
+  @Test
+  void paymentLinks() {
+    String link = "{\"id\":\"plink_1\",\"object\":\"payment_link\",\"amount\":100000,\"currency\":\"INR\",\"status\":\"active\","
+        + "\"reference\":\"INV-42\",\"accept_partial\":true,\"min_partial_amount\":20000,\"amount_paid\":30000,"
+        + "\"amount_due\":70000,\"reminder_days\":[3,7],\"remind_before_expiry\":true,"
+        + "\"next_reminder_at\":\"2026-12-13T07:00:00.000Z\",\"reminders_sent\":1,\"livemode\":true}";
+    server.json(201, link)
+        .json(200, "{\"object\":\"list\",\"data\":[" + link + "],\"has_more\":false,\"next_cursor\":null}")
+        .json(200, link)
+        .json(200, "{\"id\":\"plink_1\",\"object\":\"payment_link\",\"status\":\"active\",\"accept_partial\":false,"
+            + "\"amount_paid\":0,\"remind_before_expiry\":false,\"next_reminder_at\":null,\"reminders_sent\":0}")
+        .json(200, link);
+    Map<String, Object> create = new LinkedHashMap<>();
+    create.put("amount", 100000);
+    create.put("currency", "INR");
+    create.put("reference", "INV-42");
+    create.put("accept_partial", true);
+    create.put("min_partial_amount", 20000);
+    create.put("customer_notify", Map.of("email", "a@example.com"));
+    create.put("reminder_days", Arrays.asList(3, 7));
+    create.put("remind_before_expiry", true);
+    create.put("expires_at", "2027-01-01T00:00:00.000Z");
+    PaymentLink l = client.paymentLinks().create(create);
+    assertEquals("INV-42", l.getReference());
+    assertTrue(l.isAcceptPartial());
+    assertEquals(20000L, l.getMinPartialAmount());
+    assertEquals(30000L, l.getAmountPaid());
+    assertEquals(70000L, l.getAmountDue());
+    assertEquals(Arrays.asList(3, 7), l.getReminderDays());
+    assertTrue(l.isRemindBeforeExpiry());
+    assertEquals("2026-12-13T07:00:00.000Z", l.getNextReminderAt());
+    assertEquals(1, l.getRemindersSent());
+
+    Map<String, Object> filter = new LinkedHashMap<>();
+    filter.put("status", "active");
+    filter.put("reference", "INV-42");
+    filter.put("accept_partial", true);
+    Map<String, Object> created = new LinkedHashMap<>();
+    created.put("gte", "2026-12-01T00:00:00.000Z");
+    created.put("lt", "2027-01-01T00:00:00.000Z");
+    filter.put("created", created);
+    assertEquals("plink_1", client.paymentLinks().list(filter).getData().get(0).getId());
+
+    Map<String, Object> change = new LinkedHashMap<>();
+    change.put("description", "Invoice 42");
+    change.put("max_uses", 5);
+    change.put("reminder_days", Arrays.asList(10));
+    change.put("remind_before_expiry", false);
+    client.paymentLinks().update("plink_1", change);
+    Map<String, Object> clear = new LinkedHashMap<>();
+    clear.put("expires_at", null);
+    clear.put("max_uses", null);
+    clear.put("customer_notify", null);
+    clear.put("reference", null);
+    clear.put("min_partial_amount", null);
+    clear.put("reminder_days", null);
+    PaymentLink cleared = client.paymentLinks().update("plink_1", clear);
+    assertNull(cleared.getReference());
+    assertNull(cleared.getAmountDue());
+    assertNull(cleared.getNextReminderAt());
+    assertFalse(cleared.isAcceptPartial());
+    assertTrue(clear.containsKey("reference") && clear.get("reference") == null); // caller's map unchanged
+    assertEquals("active", client.paymentLinks().activate("plink_1").getStatus());
+
+    assertEquals("POST /v1/payment_links", server.request(0).method + " " + server.request(0).path);
+    assertEquals("{\"amount\":100000,\"currency\":\"INR\",\"reference\":\"INV-42\",\"accept_partial\":true,"
+        + "\"min_partial_amount\":20000,\"customer_notify\":{\"email\":\"a@example.com\"},\"reminder_days\":[3,7],"
+        + "\"remind_before_expiry\":true,\"expires_at\":\"2027-01-01T00:00:00.000Z\"}", server.request(0).body);
+    assertEquals("GET /v1/payment_links", server.request(1).method + " " + server.request(1).path);
+    assertEquals("status=active&reference=INV-42&accept_partial=true&created%5Bgte%5D=2026-12-01T00%3A00%3A00.000Z"
+        + "&created%5Blt%5D=2027-01-01T00%3A00%3A00.000Z", server.request(1).rawQuery);
+    assertEquals("PATCH /v1/payment_links/plink_1", server.request(2).method + " " + server.request(2).path);
+    assertEquals("{\"description\":\"Invoice 42\",\"max_uses\":5,\"reminder_days\":[10],\"remind_before_expiry\":false}",
+        server.request(2).body);
+    assertEquals("PATCH /v1/payment_links/plink_1", server.request(3).method + " " + server.request(3).path);
+    assertEquals("{\"expires_at\":null,\"max_uses\":null,\"customer_notify\":null,\"reference\":null,"
+        + "\"min_partial_amount\":null,\"reminder_days\":null}", server.request(3).body);
+    assertEquals("POST /v1/payment_links/plink_1/activate", server.request(4).method + " " + server.request(4).path);
+    assertEquals("{}", server.request(4).body);
   }
 
   @Test

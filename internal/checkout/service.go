@@ -129,6 +129,8 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/payment_links/{id}", s.handleGetLink)
 	httpx.Route(m, "POST /v1/payment_links/{id}/deactivate", s.handleDeactivateLink)
 	httpx.Route(m, "POST /v1/payment_links/{id}/send", s.handleSendLink)
+	httpx.Route(m, "PATCH /v1/payment_links/{id}", s.handleUpdateLink)
+	httpx.Route(m, "POST /v1/payment_links/{id}/activate", s.handleActivateLink)
 	httpx.Route(m, "GET /v1/payment_methods", s.handlePaymentMethods)
 
 	// Browser API (client secret, optional publishable key), with CORS.
@@ -176,6 +178,8 @@ const (
 func (s *Service) Register(r *jobs.Runner) {
 	r.Handle(JobSessionsExpire, 100*time.Second, func(ctx context.Context, _ *jobs.Job) error { return s.ExpireDue(ctx) })
 	r.Every(jobs.Cron{Kind: JobSessionsExpire, Interval: 30 * time.Second})
+	r.Handle(JobLinkReminders, 100*time.Second, func(ctx context.Context, _ *jobs.Job) error { return s.SendReminders(ctx) })
+	r.Every(jobs.Cron{Kind: JobLinkReminders, Interval: time.Minute})
 }
 
 // ---------------- per-session serialisation ----------------

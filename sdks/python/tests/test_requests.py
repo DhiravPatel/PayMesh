@@ -330,6 +330,105 @@ def test_coupons() -> None:
     assert json.loads(r[6].content) == {"coupon": None, "metadata": {"k": "v"}}
 
 
+def test_payment_links() -> None:
+    link = {
+        "id": "plink_1",
+        "object": "payment_link",
+        "url": "http://paymesh.test/pay/abc",
+        "amount": 100000,
+        "currency": "INR",
+        "status": "active",
+        "reference": "INV-42",
+        "accept_partial": True,
+        "min_partial_amount": 10000,
+        "amount_paid": 25000,
+        "amount_due": 75000,
+        "reminder_days": [3, 7],
+        "remind_before_expiry": True,
+        "next_reminder_at": "2026-12-13T07:00:00.000Z",
+        "reminders_sent": 0,
+        "created_at": "2026-12-10T07:00:00.000Z",
+        "livemode": True,
+    }
+    page = {"object": "list", "data": [link], "has_more": False, "next_cursor": None}
+    client, server, _ = make_client(
+        [json_response(201, link), json_response(200, page)] + [json_response(200, link)] * 3
+    )
+    created = client.payment_links.create(
+        amount=100000,
+        currency="INR",
+        expires_at="2026-12-31T00:00:00.000Z",
+        customer_notify={"email": "asha@example.com"},
+        reference="INV-42",
+        accept_partial=True,
+        min_partial_amount=10000,
+        reminder_days=[3, 7],
+        remind_before_expiry=True,
+    )
+    assert isinstance(created, paymesh.PaymentLink)
+    assert created.amount_due == 75000 and created.amount_paid == 25000
+    assert created.reminder_days == [3, 7] and created.reminders_sent == 0
+    assert created.max_uses is None and created.customer_notify is None
+    listed = client.payment_links.list(
+        status=paymesh.PaymentLinkStatus.ACTIVE,
+        reference="INV-42",
+        accept_partial=True,
+        created={"gte": "2026-12-01T00:00:00Z", "lt": "2027-01-01T00:00:00Z"},
+    )
+    assert [x.id for x in listed.auto_paging_iter()] == ["plink_1"]
+    client.payment_links.update(
+        "plink_1", description="December rent", max_uses=None, expires_at=None,
+        reference=None, min_partial_amount=None, reminder_days=None, customer_notify=None,
+        remind_before_expiry=False,
+    )
+    client.payment_links.update(
+        "plink_1", reminder_days=[5], customer_notify={"email": "b@example.com"}, metadata={"k": "v"}
+    )
+    client.payment_links.activate("plink_1")
+    r = server.requests
+    assert [(x.method, x.url.path) for x in r] == [
+        ("POST", "/v1/payment_links"),
+        ("GET", "/v1/payment_links"),
+        ("PATCH", "/v1/payment_links/plink_1"),
+        ("PATCH", "/v1/payment_links/plink_1"),
+        ("POST", "/v1/payment_links/plink_1/activate"),
+    ]
+    assert json.loads(r[0].content) == {
+        "amount": 100000,
+        "currency": "INR",
+        "expires_at": "2026-12-31T00:00:00.000Z",
+        "customer_notify": {"email": "asha@example.com"},
+        "reference": "INV-42",
+        "accept_partial": True,
+        "min_partial_amount": 10000,
+        "reminder_days": [3, 7],
+        "remind_before_expiry": True,
+    }
+    q = r[1].url.params
+    assert q["status"] == "active" and q["reference"] == "INV-42" and q["accept_partial"] == "true"
+    assert q["created[gte]"] == "2026-12-01T00:00:00Z" and q["created[lt]"] == "2027-01-01T00:00:00Z"
+    assert json.loads(r[2].content) == {
+        "description": "December rent",
+        "max_uses": None,
+        "expires_at": None,
+        "reference": None,
+        "min_partial_amount": None,
+        "reminder_days": None,
+        "customer_notify": None,
+        "remind_before_expiry": False,
+    }
+    assert json.loads(r[3].content) == {
+        "reminder_days": [5],
+        "customer_notify": {"email": "b@example.com"},
+        "metadata": {"k": "v"},
+    }
+    assert r[4].content == b"" or json.loads(r[4].content) == {}
+    assert "Idempotency-Key" in r[2].headers and "Idempotency-Key" in r[4].headers
+    assert paymesh.EventType.PAYMENT_LINK_PAID == "payment_link.paid"
+    assert paymesh.EventType.PAYMENT_LINK_COMPLETED == "payment_link.completed"
+    assert paymesh.EventType.PAYMENT_LINK_EXPIRED == "payment_link.expired"
+
+
 def test_dispute_defense_reasons() -> None:
     dispute = {
         "id": "dsp_1",

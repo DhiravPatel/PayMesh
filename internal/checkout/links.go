@@ -12,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	sdk "github.com/paymesh/paymesh/adapters/sdk"
+
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/auth"
@@ -62,7 +64,20 @@ type link struct {
 	ExpiresAt      *time.Time
 	EmailedAt      *time.Time
 	CreatedAt      time.Time
+
+	Reference          string
+	AcceptPartial      bool   // the customer chooses how much to pay, until Amount is paid
+	MinPartial         *int64 // the least one payment may be, except the last
+	AmountPaid         int64  // payment_link_payments
+	ReminderDays       []int32
+	RemindBeforeExpiry bool
+	NextReminderAt     *time.Time
+	RemindersSent      int
+	Version            int
 }
+
+// due is what is left to pay of a link paid in parts.
+func (l *link) due() int64 { return max(l.Amount-l.AmountPaid, 0) }
 
 func (l *link) scope() db.Scope { return db.Scope{TenantID: l.TenantID, Environment: l.Environment} }
 
@@ -71,7 +86,7 @@ func (l *link) effectiveStatus(now time.Time) string {
 	if l.Status == LinkActive && l.ExpiresAt != nil && !now.Before(*l.ExpiresAt) {
 		return LinkExpired
 	}
-	if l.Status == LinkActive && l.MaxUses != nil && l.Uses >= *l.MaxUses {
+	if l.Status == LinkActive && (l.MaxUses != nil && l.Uses >= *l.MaxUses || l.AcceptPartial && l.due() == 0) {
 		return LinkCompleted
 	}
 	return l.Status
@@ -100,13 +115,15 @@ type NotifyInput struct {
 }
 
 const linkCols = `id, tenant_id, environment, token, status, amount, currency, coalesce(description,''), allowed_methods, max_uses, uses,
-	customer_notify, coalesce(return_url,''), metadata, expires_at, emailed_at, created_at`
+	customer_notify, coalesce(return_url,''), metadata, expires_at, emailed_at, created_at, coalesce(reference,''), accept_partial,
+	min_partial_amount, amount_paid, reminder_days, remind_before_expiry, next_reminder_at, reminders_sent, version`
 
 func scanLink(row pgx.Row) (*link, error) {
 	var l link
 	var notify, meta []byte
 	if err := row.Scan(&l.ID, &l.TenantID, &l.Environment, &l.Token, &l.Status, &l.Amount, &l.Currency, &l.Description, &l.AllowedMethods,
-		&l.MaxUses, &l.Uses, &notify, &l.ReturnURL, &meta, &l.ExpiresAt, &l.EmailedAt, &l.CreatedAt); err != nil {
+		&l.MaxUses, &l.Uses, &notify, &l.ReturnURL, &meta, &l.ExpiresAt, &l.EmailedAt, &l.CreatedAt, &l.Reference, &l.AcceptPartial,
+		&l.MinPartial, &l.AmountPaid, &l.ReminderDays, &l.RemindBeforeExpiry, &l.NextReminderAt, &l.RemindersSent, &l.Version); err != nil {
 		return nil, db.NotFound(err)
 	}
 	l.Currency = strings.TrimSpace(l.Currency)
@@ -143,6 +160,16 @@ type LinkObject struct {
 	Metadata       map[string]string `json:"metadata"`
 	Livemode       bool              `json:"livemode"`
 	CreatedAt      stamp.Time        `json:"created_at"`
+
+	Reference          string      `json:"reference,omitempty"`
+	AcceptPartial      bool        `json:"accept_partial"`
+	MinPartialAmount   *int64      `json:"min_partial_amount,omitempty"`
+	AmountPaid         int64       `json:"amount_paid"`
+	AmountDue          *int64      `json:"amount_due,omitempty"` // links paid in parts
+	ReminderDays       []int       `json:"reminder_days,omitempty"`
+	RemindBeforeExpiry bool        `json:"remind_before_expiry"`
+	NextReminderAt     *stamp.Time `json:"next_reminder_at"`
+	RemindersSent      int         `json:"reminders_sent"`
 }
 
 func (s *Service) renderLink(l *link) LinkObject {
@@ -158,6 +185,19 @@ func (s *Service) renderLink(l *link) LinkObject {
 	if l.EmailedAt != nil {
 		t := ms(*l.EmailedAt)
 		o.EmailedAt = stamp.Ptr(&t)
+	}
+	o.Reference, o.AcceptPartial, o.MinPartialAmount, o.AmountPaid = l.Reference, l.AcceptPartial, l.MinPartial, l.AmountPaid
+	if l.AcceptPartial {
+		due := l.due()
+		o.AmountDue = &due
+	}
+	for _, d := range l.ReminderDays {
+		o.ReminderDays = append(o.ReminderDays, int(d))
+	}
+	o.RemindBeforeExpiry, o.RemindersSent = l.RemindBeforeExpiry, l.RemindersSent
+	if l.NextReminderAt != nil {
+		t := ms(*l.NextReminderAt)
+		o.NextReminderAt = stamp.Ptr(&t)
 	}
 	return o
 }
@@ -184,6 +224,12 @@ type CreateLinkParams struct {
 	AllowedMethods []string          `json:"allowed_methods,omitempty"`
 	ReturnURL      string            `json:"return_url,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
+
+	Reference          string `json:"reference,omitempty"`
+	AcceptPartial      bool   `json:"accept_partial,omitempty"`
+	MinPartialAmount   *int64 `json:"min_partial_amount,omitempty"`
+	ReminderDays       []int  `json:"reminder_days,omitempty"`
+	RemindBeforeExpiry bool   `json:"remind_before_expiry,omitempty"`
 }
 
 func validateLink(p *CreateLinkParams, env string, allowedCurrencies []string, now time.Time) error {
@@ -213,25 +259,52 @@ func validateLink(p *CreateLinkParams, env string, allowedCurrencies []string, n
 	if p.MaxUses != nil && (*p.MaxUses < 1 || *p.MaxUses > maxLinkUses) {
 		return apierr.Invalid("max_uses", "max_uses must be between 1 and %d", maxLinkUses)
 	}
-	if n := p.CustomerNotify; n != nil {
-		cp := customers.Params{}
-		if n.Email != "" {
-			cp.Email = &n.Email
-		}
-		if n.Phone != "" {
-			cp.Phone = &n.Phone
-		}
-		if err := cp.Validate(); err != nil {
-			if ae, ok := apierr.As(err); ok && ae.Param != "" {
-				ae.Param = "customer_notify." + ae.Param
-			}
-			return err
-		}
-		if *n == (NotifyInput{}) {
-			p.CustomerNotify = nil
-		}
+	if err := validateNotify(p.CustomerNotify); err != nil {
+		return err
 	}
-	return nil
+	if p.CustomerNotify != nil && *p.CustomerNotify == (NotifyInput{}) {
+		p.CustomerNotify = nil
+	}
+	if err := checkReference(p.Reference); err != nil {
+		return err
+	}
+	if err := checkPartial(p.AcceptPartial, p.MinPartialAmount, p.MaxUses, p.Amount); err != nil {
+		return err
+	}
+	days, err := checkReminders(p.ReminderDays, p.RemindBeforeExpiry, p.ExpiresAt, p.CustomerNotify)
+	p.ReminderDays = days
+	return err
+}
+
+// validateNotify checks the contacts of customer_notify.
+func validateNotify(n *NotifyInput) error {
+	if n == nil {
+		return nil
+	}
+	cp := customers.Params{}
+	if n.Email != "" {
+		cp.Email = &n.Email
+	}
+	if n.Phone != "" {
+		cp.Phone = &n.Phone
+	}
+	err := cp.Validate()
+	if ae, ok := apierr.As(err); ok && ae.Param != "" {
+		ae.Param = "customer_notify." + ae.Param
+	}
+	return err
+}
+
+// maskNotify is the stored, masked copy of customer_notify.
+func maskNotify(n *NotifyInput) *NotifyInput {
+	m := &NotifyInput{}
+	if n.Email != "" {
+		m.Email = customers.MaskEmail(strings.ToLower(n.Email))
+	}
+	if n.Phone != "" {
+		m.Phone = customers.MaskPhone(customers.NormalizePhone(n.Phone))
+	}
+	return m
 }
 
 // CreateLink creates a payment link. actor is recorded in the audit log.
@@ -249,20 +322,18 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 	}
 	l := &link{ID: ids.New(ids.PaymentLink), TenantID: sc.TenantID, Environment: sc.Environment, Token: ids.Random(linkTokenLen),
 		Status: LinkActive, Amount: p.Amount, Currency: p.Currency, Description: p.Description, AllowedMethods: p.AllowedMethods,
-		MaxUses: p.MaxUses, ReturnURL: p.ReturnURL, Metadata: p.Metadata, ExpiresAt: p.ExpiresAt, CreatedAt: now}
+		MaxUses: p.MaxUses, ReturnURL: p.ReturnURL, Metadata: p.Metadata, ExpiresAt: p.ExpiresAt, CreatedAt: now,
+		Reference: p.Reference, AcceptPartial: p.AcceptPartial, MinPartial: p.MinPartialAmount, RemindBeforeExpiry: p.RemindBeforeExpiry}
+	for _, d := range p.ReminderDays {
+		l.ReminderDays = append(l.ReminderDays, int32(d))
+	}
 	if l.Metadata == nil {
 		l.Metadata = map[string]string{}
 	}
 	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		var masked, enc []byte
 		if n := p.CustomerNotify; n != nil {
-			l.NotifyMasked = &NotifyInput{}
-			if n.Email != "" {
-				l.NotifyMasked.Email = customers.MaskEmail(strings.ToLower(n.Email))
-			}
-			if n.Phone != "" {
-				l.NotifyMasked.Phone = customers.MaskPhone(customers.NormalizePhone(n.Phone))
-			}
+			l.NotifyMasked = maskNotify(n)
 			masked = mustJSON(l.NotifyMasked)
 			var err error
 			if enc, err = s.vault.EncryptField(ctx, tx, sc, "payment_links", l.ID, "customer_notify_enc", mustJSON(n)); err != nil {
@@ -274,17 +345,25 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 			allowed = l.AllowedMethods
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO payment_links (id, tenant_id, environment, token, status, amount, currency, description,
-			allowed_methods, max_uses, customer_notify, customer_notify_enc, return_url, metadata, expires_at, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),$14,$15,$16,$16)`,
+			allowed_methods, max_uses, customer_notify, customer_notify_enc, return_url, metadata, expires_at, created_at, updated_at,
+			reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),$14,$15,$16,$16,NULLIF($17,''),$18,$19,$20,$21)`,
 			l.ID, l.TenantID, l.Environment, l.Token, l.Status, l.Amount, l.Currency, l.Description, allowed, l.MaxUses, masked, enc,
-			l.ReturnURL, mustJSON(l.Metadata), l.ExpiresAt, l.CreatedAt); err != nil {
+			l.ReturnURL, mustJSON(l.Metadata), l.ExpiresAt, l.CreatedAt, l.Reference, l.AcceptPartial, l.MinPartial, l.ReminderDays,
+			l.RemindBeforeExpiry); err != nil {
+			if db.IsUniqueViolation(err, "payment_links_reference") {
+				return apierr.Param("invalid_request", "reference", "a payment link with reference %q already exists", l.Reference)
+			}
 			return err
 		}
 		if err := idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), l.ID); err != nil {
 			return err
 		}
-		notified, err := s.notifyCustomer(ctx, tx, t.Name, l, p.CustomerNotify)
+		notified, err := s.notifyCustomer(ctx, tx, t.Name, l, p.CustomerNotify, false)
 		if err != nil {
+			return err
+		}
+		if err := s.scheduleReminder(ctx, tx, l); err != nil {
 			return err
 		}
 		return writeAudit(ctx, tx, actor, "payment_link.create", l.ID, map[string]any{"amount": l.Amount, "currency": l.Currency,
@@ -307,7 +386,7 @@ const linkEmailInterval = time.Hour
 
 // notifyCustomer queues the e-mail of a link to its customer_notify.email, in the caller's
 // transaction. Test links are never sent: their addresses are often made up.
-func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName string, l *link, n *NotifyInput) (bool, error) {
+func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName string, l *link, n *NotifyInput, reminder bool) (bool, error) {
 	if n == nil || n.Email == "" || l.Environment != "live" || !s.mail.Enabled() {
 		return false, nil
 	}
@@ -321,8 +400,13 @@ func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName strin
 		return false, apierr.Param("rate_limited", "customer_notify.email",
 			"at most %d payment links an hour can be e-mailed to customers; try later, or create the link without customer_notify.email", maxLinkEmailsPerHour)
 	}
-	err := s.mail.PaymentLink(ctx, tx, notify.PaymentLink{To: n.Email, Tenant: tenantName, Amount: formatAmount(l.Amount, l.Currency),
-		Description: l.Description, URL: s.baseURL + "/pay/" + l.Token, ExpiresAt: l.ExpiresAt})
+	amount := l.Amount
+	if l.AcceptPartial {
+		amount = l.due()
+	}
+	err := s.mail.PaymentLink(ctx, tx, notify.PaymentLink{To: n.Email, Tenant: tenantName, Amount: formatAmount(amount, l.Currency),
+		Description: l.Description, URL: s.baseURL + "/pay/" + l.Token, ExpiresAt: l.ExpiresAt, Reminder: reminder,
+		Partial: l.AcceptPartial, Total: formatAmount(l.Amount, l.Currency)})
 	if errors.Is(err, notify.ErrRecipient) {
 		return false, apierr.Invalid("customer_notify.email", "a valid email address is required")
 	}
@@ -377,7 +461,7 @@ func (s *Service) SendLink(ctx context.Context, sc db.Scope, id string, actor *a
 		if n.Email == "" {
 			return apierr.New("invalid_request", "the payment link has no customer_notify.email; share its url instead")
 		}
-		if _, err := s.notifyCustomer(ctx, tx, t.Name, l, &n); err != nil {
+		if _, err := s.notifyCustomer(ctx, tx, t.Name, l, &n, false); err != nil {
 			return err
 		}
 		return writeAudit(ctx, tx, actor, "payment_link.send", id, nil)
@@ -422,20 +506,44 @@ func (s *Service) GetLink(ctx context.Context, sc db.Scope, id string) (*LinkObj
 }
 
 // ListLinks lists payment links newest first (keyset pagination on created_at, id).
-func (s *Service) ListLinks(ctx context.Context, sc db.Scope, pg httpx.Page) ([]LinkObject, bool, error) {
+func (s *Service) ListLinks(ctx context.Context, sc db.Scope, pg httpx.Page, f LinkFilter) ([]LinkObject, bool, error) {
 	out := []LinkObject{}
 	var hasMore bool
 	err := s.db.TenantRead(ctx, sc, func(tx db.Tx) error {
 		q := `SELECT ` + linkCols + ` FROM payment_links WHERE tenant_id = $1 AND environment = $2`
 		args := []any{sc.TenantID, sc.Environment}
+		arg := func(v any) string {
+			args = append(args, v)
+			return fmt.Sprintf("$%d", len(args))
+		}
 		if pg.StartingAfter != "" {
 			var at time.Time
 			if err := tx.QueryRow(ctx, `SELECT created_at FROM payment_links WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
 				pg.StartingAfter, sc.TenantID, sc.Environment).Scan(&at); err != nil {
 				return apierr.Invalid("starting_after", "unknown cursor")
 			}
-			args = append(args, at, pg.StartingAfter)
-			q += ` AND (created_at, id) < ($3, $4)`
+			q += ` AND (created_at, id) < (` + arg(at) + `, ` + arg(pg.StartingAfter) + `)`
+		}
+		now := s.now()
+		switch f.Status { // as effectiveStatus shows it, before the expiry job has stored it
+		case LinkActive:
+			q += ` AND status = 'active' AND (expires_at IS NULL OR expires_at > ` + arg(now) + `)`
+		case LinkExpired:
+			q += ` AND (status = 'expired' OR status = 'active' AND expires_at <= ` + arg(now) + `)`
+		case LinkInactive, LinkCompleted:
+			q += ` AND status = ` + arg(f.Status)
+		}
+		if f.Reference != "" {
+			q += ` AND reference = ` + arg(f.Reference)
+		}
+		if f.CreatedFrom != nil {
+			q += ` AND created_at >= ` + arg(*f.CreatedFrom)
+		}
+		if f.CreatedTo != nil {
+			q += ` AND created_at <= ` + arg(*f.CreatedTo)
+		}
+		if f.AcceptsPartial != nil {
+			q += ` AND accept_partial = ` + arg(*f.AcceptsPartial)
 		}
 		q += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT %d`, pg.Limit+1)
 		rows, err := tx.Query(ctx, q, args...)
@@ -467,7 +575,9 @@ func (s *Service) DeactivateLink(ctx context.Context, sc db.Scope, id string, ac
 	var l *link
 	err := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		var err error
-		l, err = scanLink(tx.QueryRow(ctx, `UPDATE payment_links SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE status END WHERE id = $1 AND tenant_id = $2 AND environment = $3 RETURNING `+linkCols,
+		l, err = scanLink(tx.QueryRow(ctx, `UPDATE payment_links SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE status END,
+			version = version + CASE WHEN status = 'active' THEN 1 ELSE 0 END, next_reminder_at = NULL
+			WHERE id = $1 AND tenant_id = $2 AND environment = $3 RETURNING `+linkCols,
 			id, sc.TenantID, sc.Environment))
 		if err != nil {
 			return err
@@ -505,20 +615,36 @@ func (s *Service) linkByToken(ctx context.Context, token string) (*link, error) 
 // so max_uses can be overshot by the payments in flight at that moment. Unpaid sessions are
 // purged 30 days after they expire (internal/retention).
 func (s *Service) StartLinkCheckout(ctx context.Context, token string) (string, error) {
-	o, err := s.startLinkSession(ctx, token)
+	o, err := s.startLinkSession(ctx, token, "")
 	if err != nil {
 		return "", err
 	}
 	return o.URL, nil
 }
 
-func (s *Service) startLinkSession(ctx context.Context, token string) (*SessionObject, error) {
+// amount is what the customer typed on the page of a link paid in parts, in major units ("" for
+// all that is due).
+func (s *Service) startLinkSession(ctx context.Context, token, amount string) (*SessionObject, error) {
 	l, err := s.linkByToken(ctx, token)
 	if err != nil {
 		return nil, err
 	}
 	if st := l.effectiveStatus(s.now()); st != LinkActive {
 		return nil, &pageError{status: http.StatusGone, heading: "This payment link is no longer available", message: linkClosedText(st)}
+	}
+	pay := l.Amount
+	if l.AcceptPartial {
+		pay = l.due()
+		if amount = strings.TrimSpace(amount); amount != "" {
+			digits, ok := ungroup(amount)
+			if pay, err = sdk.ParseDecimal(digits, l.Currency); !ok || err != nil {
+				example, _ := sdk.FormatDecimal(l.due(), l.Currency)
+				return nil, linkAmountError("Enter an amount such as " + example + ".")
+			}
+		}
+		if err := partialAmount(l, pay); err != nil {
+			return nil, err
+		}
 	}
 	ttl := linkSessionTTL
 	if l.ExpiresAt != nil && l.ExpiresAt.Sub(s.now()) < ttl {
@@ -529,9 +655,34 @@ func (s *Service) startLinkSession(ctx context.Context, token string) (*SessionO
 		meta[k] = v
 	}
 	meta["payment_link_id"] = l.ID
-	return s.CreateSession(ctx, l.scope(), CreateSessionParams{Amount: l.Amount, Currency: l.Currency,
+	return s.CreateSession(ctx, l.scope(), CreateSessionParams{Amount: pay, Currency: l.Currency,
 		OrderID: l.ID + "_" + ids.Random(10), AllowedMethods: l.AllowedMethods, ReturnURL: l.ReturnURL, Description: l.Description,
 		ExpiresIn: int(ttl / time.Second), Metadata: meta, paymentLinkID: l.ID})
+}
+
+// ungroup removes the digit-grouping commas of an amount typed on a link's page: 1,500.00 and
+// 1,50,000 (lakh grouping). A comma that does not group digits is refused, since in much of the
+// world it is the decimal separator: "1,50" must not become 150.
+func ungroup(amount string) (string, bool) {
+	whole, frac, dot := strings.Cut(amount, ".")
+	groups := strings.Split(whole, ",")
+	if len(groups) == 1 {
+		return amount, true
+	}
+	first := strings.TrimLeft(groups[0], "+-")
+	if len(first) < 1 || len(first) > 3 || len(groups[len(groups)-1]) != 3 {
+		return "", false
+	}
+	for _, g := range groups[1 : len(groups)-1] {
+		if len(g) != 2 && len(g) != 3 {
+			return "", false
+		}
+	}
+	out := strings.Join(groups, "")
+	if dot {
+		out += "." + frac
+	}
+	return out, true
 }
 
 func linkClosedText(status string) string {
@@ -587,7 +738,11 @@ func (s *Service) handleListLinks(w http.ResponseWriter, r *http.Request) error 
 	if pg.StartingAfter != "" && !ids.Valid(pg.StartingAfter, ids.PaymentLink) {
 		return apierr.Invalid("starting_after", "starting_after must be a plink_ id")
 	}
-	out, more, err := s.ListLinks(r.Context(), httpx.Scope(r), pg)
+	f, err := linkFilter(r)
+	if err != nil {
+		return err
+	}
+	out, more, err := s.ListLinks(r.Context(), httpx.Scope(r), pg, f)
 	if err != nil {
 		return err
 	}

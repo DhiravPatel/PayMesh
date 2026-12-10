@@ -316,6 +316,20 @@ No migration.
 
 - **[Coupons](subscriptions.md#coupons)** for subscriptions. Nothing changes until you create one.
 
+## Changes with migration 0038
+
+- **Adyen settlement reports are downloaded** when a connection has a Report user's key (`report_api_key`).
+  Reconciliation runs gain the origin `provider_report`.
+
+## Changes with migration 0039
+
+- **[Payment links](payment-links.md)** gain `reference`, payment in parts, reminders, `PATCH`, `activate`,
+  list filters and the events `payment_link.paid`, `payment_link.completed` and `payment_link.expired`.
+  Existing links keep working unchanged.
+- A link's `uses` now also counts a payment that succeeded after its checkout session had expired, as the money
+  was received; before, it was only logged. A payment counts once captured: an authorized payment of a link with
+  `max_uses` used it up at once before. `amount_paid` is filled in from the links' completed sessions.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

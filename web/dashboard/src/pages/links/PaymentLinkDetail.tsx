@@ -15,6 +15,8 @@ import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { EditPaymentLink } from './EditPaymentLink';
+import { reminderSchedule } from './linkForm';
 import { usesOf } from './PaymentLinksList';
 
 const HOUR = 3_600_000;
@@ -24,6 +26,7 @@ export default function PaymentLinkDetail() {
   const { environment } = useSession();
   const canManage = useCan('payment_links:manage');
   const [dialog, setDialog] = useState<null | 'send' | 'deactivate'>(null);
+  const [editing, setEditing] = useState({ key: 0, open: false }); // a new key each time: the form starts from the saved values
   const q = useQuery({ queryKey: ['payment_links', 'detail', id], queryFn: () => paymentLinks.get(id) });
   const paid = useCursorList<Payment>(['payments', 'of_link', id], (c) => payments.list({ ...c, payment_link_id: id }), { enabled: q.isSuccess });
   const send = useApiMutation({
@@ -37,6 +40,11 @@ export default function PaymentLinkDetail() {
     invalidate: [['payment_links']],
     silentError: true,
     successMessage: 'Payment link deactivated.',
+  });
+  const activate = useApiMutation({
+    fn: (_: void, key) => paymentLinks.activate(id, key),
+    invalidate: [['payment_links']],
+    successMessage: 'Payment link activated.',
   });
 
   if (q.isPending) return <Loading label="Loading payment link…" />;
@@ -60,16 +68,24 @@ export default function PaymentLinkDetail() {
         subtitle={<Mono>{l.id}</Mono>}
         actions={
           canManage &&
-          active && (
+          l.status !== 'completed' && (
             <>
-              {environment === 'live' && email && (
+              <Button onClick={() => setEditing({ key: Date.now(), open: true })}>Edit</Button>
+              {active && environment === 'live' && email && (
                 <Button onClick={() => setDialog('send')} disabled={justSent} title={justSent ? 'A link can be e-mailed once an hour' : undefined}>
                   {l.emailed_at ? 'Send again by e-mail' : 'Send by e-mail'}
                 </Button>
               )}
-              <Button variant="danger" onClick={() => setDialog('deactivate')}>
-                Deactivate
-              </Button>
+              {active && (
+                <Button variant="danger" onClick={() => setDialog('deactivate')}>
+                  Deactivate
+                </Button>
+              )}
+              {l.status === 'inactive' && (
+                <Button variant="primary" onClick={() => activate.mutate()} loading={activate.isPending}>
+                  Activate
+                </Button>
+              )}
             </>
           )
         }
@@ -95,6 +111,12 @@ export default function PaymentLinkDetail() {
         <DescriptionList
           items={[
             ['Description', l.description || '—'],
+            ['Reference', l.reference ? <Mono>{l.reference}</Mono> : '—'],
+            l.accept_partial
+              ? ['Paid in parts', l.min_partial_amount ? `Yes, at least ${formatMoney(l.min_partial_amount, l.currency)} a part, except the last` : 'Yes, any amount a part']
+              : null,
+            ['Amount paid', formatMoney(l.amount_paid ?? 0, l.currency)],
+            l.accept_partial ? ['Amount due', formatMoney(l.amount_due ?? Math.max(l.amount - (l.amount_paid ?? 0), 0), l.currency)] : null,
             ['Times paid', usesOf(l)],
             ['Expires', l.expires_at ? formatDateTime(l.expires_at) : 'Never'],
             l.allowed_methods && l.allowed_methods.length > 0 ? ['Methods', l.allowed_methods.map(humanize).join(', ')] : null,
@@ -104,6 +126,18 @@ export default function PaymentLinkDetail() {
           ]}
         />
       </Section>
+      {(email || (l.reminder_days?.length ?? 0) > 0 || l.remind_before_expiry || (l.reminders_sent ?? 0) > 0) && (
+        <Section title="Reminders" id="link-reminders">
+          <DescriptionList
+            items={[
+              ['Schedule', reminderSchedule(l)],
+              ['Next reminder', l.next_reminder_at ? formatDateTime(l.next_reminder_at) : 'None'],
+              ['Reminders sent', String(l.reminders_sent ?? 0)],
+            ]}
+          />
+          {environment !== 'live' && <p className="muted small">Reminders go to live links only; this test link is never e-mailed.</p>}
+        </Section>
+      )}
       <Section title="Payments" id="link-payments">
         <QueryState query={paid} isEmpty={paid.items.length === 0} empty={<EmptyState title="No payments yet">Payments made through this link appear here.</EmptyState>}>
           <Table
@@ -136,8 +170,9 @@ export default function PaymentLinkDetail() {
         title="Deactivate payment link"
         confirmLabel="Deactivate link"
         onConfirm={() => deactivate.mutateAsync()}
-        effect={<p>Nobody can start a new payment with this link, including from a printed QR code. This cannot be undone.</p>}
+        effect={<p>Nobody can start a new payment with this link, including from a printed QR code, and no reminders are sent. You can activate it again later.</p>}
       />
+      <EditPaymentLink key={editing.key} open={editing.open} onClose={() => setEditing((e) => ({ ...e, open: false }))} link={l} live={environment === 'live'} />
     </>
   );
 }

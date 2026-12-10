@@ -20,6 +20,7 @@ export const EVENT_CATALOGUE: Record<string, string[]> = {
   subscription_charge: ['subscription_charge.paid', 'subscription_charge.failed', 'subscription_charge.duplicate_payment'],
   dispute: ['dispute.created', 'dispute.updated', 'dispute.closed', 'dispute.evidence_due_soon'],
   checkout_session: ['checkout_session.completed', 'checkout_session.expired'],
+  payment_link: ['payment_link.paid', 'payment_link.completed', 'payment_link.expired'],
   connection: ['connection.health_changed', 'connection.credentials_invalid'],
   reconciliation: ['reconciliation.completed', 'reconciliation.discrepancy_detected'],
   settlement: ['settlement.reported'],

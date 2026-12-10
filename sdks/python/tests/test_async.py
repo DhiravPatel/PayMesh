@@ -71,6 +71,20 @@ async def test_async_namespaces() -> None:
     assert server.requests[1].url.path == "/v1/admin/connections/conn_1/health"
 
 
+async def test_async_payment_link_update_and_activate() -> None:
+    link = {"id": "plink_1", "object": "payment_link", "status": "active", "amount_paid": 0}
+    client, server, _ = make_async_client([json_response(200, link)] * 2)
+    async with client:
+        updated = await client.payment_links.update("plink_1", expires_at=None, reference="INV-7")
+        await client.payment_links.activate("plink_1")
+    assert isinstance(updated, paymesh.PaymentLink) and updated.amount_paid == 0
+    assert server.requests[0].method == "PATCH"
+    assert server.requests[0].url.path == "/v1/payment_links/plink_1"
+    assert server.body(0) == {"expires_at": None, "reference": "INV-7"}
+    assert server.requests[1].method == "POST"
+    assert server.requests[1].url.path == "/v1/payment_links/plink_1/activate"
+
+
 def test_async_resources_are_generated_and_current() -> None:
     import importlib.util
     from pathlib import Path

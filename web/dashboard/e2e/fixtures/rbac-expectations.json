@@ -2331,6 +2331,23 @@
     },
     {
       "method": "POST",
+      "path": "/v1/payment_links/{id}/activate",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
       "path": "/v1/payment_links/{id}/deactivate",
       "allowed": {
         "live": [
@@ -2384,6 +2401,23 @@
           "support",
           "read_only",
           "auditor"
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/payment_links/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
         ]
       }
     },

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -201,6 +202,95 @@ type PaymentLinkCreateParams struct {
 	MaxUses        int               `json:"max_uses,omitempty"`
 	CustomerNotify any               `json:"customer_notify,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
+	// Reference is your own reference, such as an invoice number; unique among your links in
+	// the environment (at most 64 printable characters, no spaces).
+	Reference string `json:"reference,omitempty"`
+	// AcceptPartial lets the customer pay in parts, choosing each amount, until Amount is paid.
+	// Not with MaxUses.
+	AcceptPartial bool `json:"accept_partial,omitempty"`
+	// MinPartialAmount is the least one part may be, except the last. Needs AcceptPartial.
+	MinPartialAmount int64 `json:"min_partial_amount,omitempty"`
+	// ReminderDays are days after creation (at most 3, each 1-60) on which an unpaid live link
+	// is e-mailed to customer_notify.email again. Needs that address.
+	ReminderDays []int `json:"reminder_days,omitempty"`
+	// RemindBeforeExpiry e-mails an unpaid live link again a day before ExpiresAt. Needs
+	// ExpiresAt and customer_notify.email.
+	RemindBeforeExpiry bool `json:"remind_before_expiry,omitempty"`
+}
+
+// PaymentLinkUpdateParams is the body of PATCH /v1/payment_links/{id}. Nil (zero) fields are
+// kept. The Clear* flags send null, which removes the value; a Clear* flag cannot be combined
+// with a value for the same field. The amount, currency, methods and return_url never change.
+type PaymentLinkUpdateParams struct {
+	Params             `json:"-"`
+	Description        *string           `json:"description,omitempty"`
+	ExpiresAt          *time.Time        `json:"expires_at,omitempty"`
+	MaxUses            *int              `json:"max_uses,omitempty"`
+	Metadata           map[string]string `json:"metadata,omitempty"`
+	CustomerNotify     any               `json:"customer_notify,omitempty"` // replaces the contacts
+	Reference          *string           `json:"reference,omitempty"`
+	MinPartialAmount   *int64            `json:"min_partial_amount,omitempty"`
+	ReminderDays       []int             `json:"reminder_days,omitempty"`
+	RemindBeforeExpiry *bool             `json:"remind_before_expiry,omitempty"`
+
+	ClearExpiresAt        bool `json:"-"` // no expiry
+	ClearMaxUses          bool `json:"-"` // no use limit
+	ClearCustomerNotify   bool `json:"-"` // no contacts (stops reminders)
+	ClearReference        bool `json:"-"`
+	ClearMinPartialAmount bool `json:"-"`
+	ClearReminderDays     bool `json:"-"` // no reminders on days after creation
+}
+
+// MarshalJSON sends null for the Clear* flags.
+func (p PaymentLinkUpdateParams) MarshalJSON() ([]byte, error) {
+	type plain PaymentLinkUpdateParams
+	b, err := json.Marshal(plain(p))
+	if err != nil {
+		return nil, err
+	}
+	clears := []struct {
+		on    bool
+		field string
+		given bool
+	}{
+		{p.ClearExpiresAt, "expires_at", p.ExpiresAt != nil},
+		{p.ClearMaxUses, "max_uses", p.MaxUses != nil},
+		{p.ClearCustomerNotify, "customer_notify", p.CustomerNotify != nil},
+		{p.ClearReference, "reference", p.Reference != nil},
+		{p.ClearMinPartialAmount, "min_partial_amount", p.MinPartialAmount != nil},
+		{p.ClearReminderDays, "reminder_days", p.ReminderDays != nil},
+	}
+	var m map[string]json.RawMessage
+	for _, c := range clears {
+		if !c.on {
+			continue
+		}
+		if c.given {
+			return nil, fmt.Errorf("paymesh: give %s or clear it, not both", c.field)
+		}
+		if m == nil {
+			if err := json.Unmarshal(b, &m); err != nil {
+				return nil, err
+			}
+		}
+		m[c.field] = json.RawMessage("null")
+	}
+	if m == nil {
+		return b, nil
+	}
+	return json.Marshal(m)
+}
+
+// PaymentLinkListParams filters GET /v1/payment_links.
+type PaymentLinkListParams struct {
+	ListParams
+	// Status is active, inactive, expired or completed. A link past its expires_at counts as
+	// expired at once.
+	Status    string `query:"status"`
+	Reference string `query:"reference"`
+	// AcceptPartial selects only links paid in parts (true) or only the others (false).
+	AcceptPartial *bool      `query:"accept_partial"`
+	Created       *TimeRange `query:"created"`
 }
 
 // Create creates a payment link.
@@ -214,13 +304,25 @@ func (s *PaymentLinksService) Retrieve(ctx context.Context, id string, opts ...R
 }
 
 // List returns one page of payment links.
-func (s *PaymentLinksService) List(ctx context.Context, params *ListParams, opts ...RequestOption) (*List[PaymentLink], error) {
+func (s *PaymentLinksService) List(ctx context.Context, params *PaymentLinkListParams, opts ...RequestOption) (*List[PaymentLink], error) {
 	return getList[PaymentLink](ctx, s.c, "/v1/payment_links", encodeQuery(params), opts)
 }
 
 // Iter iterates over all payment links.
-func (s *PaymentLinksService) Iter(ctx context.Context, params *ListParams, opts ...RequestOption) *Iter[PaymentLink] {
+func (s *PaymentLinksService) Iter(ctx context.Context, params *PaymentLinkListParams, opts ...RequestOption) *Iter[PaymentLink] {
 	return iterList[PaymentLink](ctx, s.c, "/v1/payment_links", encodeQuery(params), opts)
+}
+
+// Update changes a payment link that is not completed (409 otherwise). An expired link with a
+// later ExpiresAt (or ClearExpiresAt) takes payments again; an inactive one needs Activate.
+func (s *PaymentLinksService) Update(ctx context.Context, id string, params *PaymentLinkUpdateParams, opts ...RequestOption) (*PaymentLink, error) {
+	return doObj[PaymentLink](ctx, s.c, http.MethodPatch, pathf("/v1/payment_links/%s", id), nil, params, opts)
+}
+
+// Activate lets a deactivated link take payments again (409 when it has expired or completed
+// meanwhile: change ExpiresAt or MaxUses first).
+func (s *PaymentLinksService) Activate(ctx context.Context, id string, opts ...RequestOption) (*PaymentLink, error) {
+	return doObj[PaymentLink](ctx, s.c, http.MethodPost, pathf("/v1/payment_links/%s/activate", id), nil, nil, opts)
 }
 
 // Deactivate deactivates a payment link.

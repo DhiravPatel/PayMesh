@@ -653,6 +653,59 @@ func TestCoupons(t *testing.T) {
 	}
 }
 
+func TestPaymentLinkFeatures(t *testing.T) {
+	link := `{"id":"plink_1","object":"payment_link","url":"https://pay.example/pay/x","amount":100000,"currency":"INR","status":"active","active":true,"max_uses":null,"uses":1,"use_count":1,"customer_notify":{"email":"a***@example.com"},"expires_at":"2027-01-10T00:00:00.000Z","emailed_at":null,"metadata":{},"livemode":true,"created_at":"2026-12-10T00:00:00.000Z","reference":"INV-42","accept_partial":true,"min_partial_amount":10000,"amount_paid":40000,"amount_due":60000,"reminder_days":[3,7],"remind_before_expiry":true,"next_reminder_at":"2026-12-13T00:00:00.000Z","reminders_sent":0}`
+	f := newFake(t, fakeResponse{status: 201, body: link},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + link + `],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 200, body: link},
+		fakeResponse{status: 200, body: link},
+		fakeResponse{status: 200, body: link})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	exp := time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
+	l, err := c.PaymentLinks.Create(ctx, &PaymentLinkCreateParams{Amount: 100000, Currency: "INR", ExpiresAt: &exp,
+		CustomerNotify: map[string]string{"email": "a@example.com"}, Reference: "INV-42", AcceptPartial: true, MinPartialAmount: 10000,
+		ReminderDays: []int{3, 7}, RemindBeforeExpiry: true})
+	if err != nil || l.Reference != "INV-42" || !l.AcceptPartial || *l.MinPartialAmount != 10000 || l.AmountPaid != 40000 ||
+		*l.AmountDue != 60000 || len(l.ReminderDays) != 2 || !l.RemindBeforeExpiry || l.NextReminderAt == nil || l.RemindersSent != 0 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	gte := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := c.PaymentLinks.List(ctx, &PaymentLinkListParams{Status: "active", Reference: "INV-42", AcceptPartial: Bool(true),
+		Created: &TimeRange{Gte: &gte}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PaymentLinks.Update(ctx, "plink_1", &PaymentLinkUpdateParams{Description: String("Rent"), MaxUses: Int(5),
+		Reference: String("INV-43"), ReminderDays: []int{5}, RemindBeforeExpiry: Bool(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PaymentLinks.Update(ctx, "plink_1", &PaymentLinkUpdateParams{ClearExpiresAt: true, ClearMaxUses: true,
+		ClearCustomerNotify: true, ClearReference: true, ClearMinPartialAmount: true, ClearReminderDays: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PaymentLinks.Update(ctx, "plink_1", &PaymentLinkUpdateParams{Reference: String("x"), ClearReference: true}); err == nil {
+		t.Fatal("both Reference and ClearReference were sent")
+	}
+	if _, err := c.PaymentLinks.Activate(ctx, "plink_1"); err != nil {
+		t.Fatal(err)
+	}
+	r := f.reqs()
+	for i, want := range []struct{ method, path, query, body string }{
+		{"POST", "/v1/payment_links", "", `{"amount":100000,"currency":"INR","expires_at":"2027-01-10T00:00:00Z","customer_notify":{"email":"a@example.com"},"reference":"INV-42","accept_partial":true,"min_partial_amount":10000,"reminder_days":[3,7],"remind_before_expiry":true}`},
+		{"GET", "/v1/payment_links", "accept_partial=true&created%5Bgte%5D=2026-12-01T00%3A00%3A00.000Z&reference=INV-42&status=active", ""},
+		{"PATCH", "/v1/payment_links/plink_1", "", `{"description":"Rent","max_uses":5,"reference":"INV-43","reminder_days":[5],"remind_before_expiry":false}`},
+		{"PATCH", "/v1/payment_links/plink_1", "", `{"customer_notify":null,"expires_at":null,"max_uses":null,"min_partial_amount":null,"reference":null,"reminder_days":null}`},
+		{"POST", "/v1/payment_links/plink_1/activate", "", `{}`},
+	} {
+		if len(r) <= i || r[i].Method != want.method || r[i].Path != want.path || r[i].Query != want.query || r[i].Body != want.body {
+			t.Fatalf("request %d: %+v, want %+v", i, r, want)
+		}
+	}
+	if len(r) != 5 {
+		t.Fatalf("%d requests", len(r))
+	}
+}
+
 func TestDisputeDefenseReasons(t *testing.T) {
 	f := newFake(t, fakeResponse{status: 200, body: `{"id":"dsp_1","object":"dispute","status":"needs_response","evidence":{"file_ids":["file_1"],"evidence":{},"defense_reason":"SupplyDefenseMaterial","document_types":{"file_1":"GoodsOrServicesProvided"}},"answer":{"evidence":true,"accept":true,"file_types":[],"one_file_per_type":false,"file_required":true,"max_text":0,"max_file_bytes":2000000,"defense_reasons":true,"no_text":true,"content_types":["application/pdf","image/jpeg","image/tiff"]}}`},
 		fakeResponse{status: 200, body: `{"object":"list","data":[{"object":"defense_reason","code":"SupplyDefenseMaterial","satisfied":false,"documents":[{"code":"GoodsOrServicesProvided","requirement":"required","available":true},{"code":"DefenseMaterial","requirement":"one_or_more"},{"code":"Other","requirement":"optional"}]},{"object":"defense_reason","code":"WithdrawalOfTheDispute","satisfied":true,"documents":[]}],"has_more":false,"next_cursor":null}`},

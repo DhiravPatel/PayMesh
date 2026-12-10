@@ -267,8 +267,11 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	}
 	a.call(200, "GET", "/v1/payments?payment_link_id="+link, "")
 	a.call(400, "POST", "/v1/payment_links/"+link+"/send", "") // test links are not e-mailed
-	a.call(200, "GET", "/v1/payment_links?limit=2", "")
+	a.call(200, "GET", "/v1/payment_links?limit=2&status=active&reference=INV-7", "")
+	a.call(200, "PATCH", "/v1/payment_links/"+link, `{"description":"d2","reference":"INV-7","reminder_days":[2,5],"remind_before_expiry":true,"max_uses":null}`)
 	a.call(200, "POST", "/v1/payment_links/"+link+"/deactivate", "")
+	a.call(200, "POST", "/v1/payment_links/"+link+"/activate", "")
+	a.call(201, "POST", "/v1/payment_links", `{"amount":90000,"currency":"INR","accept_partial":true,"min_partial_amount":10000,"reference":"INV-8"}`)
 
 	// Alerts.
 	channel := str(a.call(201, "POST", "/v1/admin/alert_channels", `{"type":"email","name":"Ops","email":"ops@example.com","alerts":["breaker_open"]}`), "id")

@@ -218,14 +218,22 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 				return s.PublicSession(ctx, sc, id)
 			}
 		}
+		if err := s.reserveLinkAmount(ctx, sc, cs); err != nil {
+			return nil, err
+		}
 		if err := s.newPayment(ctx, sc, cs, pm, o); err != nil {
+			s.releaseUnstarted(ctx, sc, cs)
 			return nil, err
 		}
 	case cur.Status == string(sm.PaymentCreated):
 		if err := s.claim(ctx, sc, cs); err != nil {
 			return nil, err
 		}
+		if err := s.reserveLinkAmount(ctx, sc, cs); err != nil {
+			return nil, err
+		}
 		if _, err := s.engine.Confirm(ctx, sc, cur.ID, payments.ConfirmParams{Method: pm, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo}); err != nil {
+			s.releaseUnstarted(ctx, sc, cs)
 			return nil, err
 		}
 	case cur.Status == string(sm.PaymentRequiresCustomerAction):

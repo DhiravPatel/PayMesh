@@ -619,7 +619,7 @@ func TestPaymentLinkUses(t *testing.T) {
 	if w := h.do("GET", "/pay/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", nil, nil); w.Code != 404 {
 		t.Fatalf("unknown link: %d", w.Code)
 	}
-	list, more, err := h.svc.ListLinks(h.ctx, h.s, httpx.Page{Limit: 10})
+	list, more, err := h.svc.ListLinks(h.ctx, h.s, httpx.Page{Limit: 10}, LinkFilter{})
 	if err != nil || len(list) != 2 || more {
 		t.Fatalf("list: %v %d %v", err, len(list), more)
 	}

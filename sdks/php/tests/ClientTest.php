@@ -365,6 +365,43 @@ final class ClientTest extends TestCase
         self::assertSame('{"coupon":null}', (string) $r[5]->getBody());
     }
 
+    public function testPaymentLinkFeatures(): void
+    {
+        $client = $this->client();
+        $link = ['id' => 'plink_1', 'object' => 'payment_link', 'amount' => 100000, 'currency' => 'INR', 'status' => 'active', 'reference' => 'INV-42',
+            'accept_partial' => true, 'min_partial_amount' => 10000, 'amount_paid' => 40000, 'amount_due' => 60000, 'reminder_days' => [3, 7],
+            'remind_before_expiry' => true, 'next_reminder_at' => '2026-12-13T00:00:00.000Z', 'reminders_sent' => 0];
+        $this->http->queueJson(201, $link);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [$link], 'has_more' => false, 'next_cursor' => null]);
+        $this->http->queueJson(200, $link);
+        $this->http->queueJson(200, $link);
+        $this->http->queueJson(200, $link);
+
+        $l = $client->paymentLinks->create(['amount' => 100000, 'currency' => 'INR', 'expires_at' => '2027-01-10T00:00:00.000Z',
+            'customer_notify' => ['email' => 'a@example.com'], 'reference' => 'INV-42', 'accept_partial' => true, 'min_partial_amount' => 10000,
+            'reminder_days' => [3, 7], 'remind_before_expiry' => true]);
+        self::assertSame(60000, $l->amount_due);
+        self::assertSame([3, 7], $l->reminder_days);
+        $client->paymentLinks->list(['status' => 'active', 'reference' => 'INV-42', 'accept_partial' => true, 'created' => ['gte' => '2026-12-01T00:00:00.000Z', 'lt' => '2027-01-01T00:00:00.000Z']]);
+        $client->paymentLinks->update('plink_1', ['description' => 'Rent', 'reference' => 'INV-43', 'reminder_days' => [5], 'remind_before_expiry' => false]);
+        $client->paymentLinks->update('plink_1', ['expires_at' => null, 'max_uses' => null, 'customer_notify' => null, 'reference' => null,
+            'min_partial_amount' => null, 'reminder_days' => null]);
+        self::assertSame('active', $client->paymentLinks->activate('plink_1')->status);
+
+        $r = $this->http->requests;
+        self::assertCount(5, $r);
+        self::assertSame('POST /v1/payment_links', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('{"amount":100000,"currency":"INR","expires_at":"2027-01-10T00:00:00.000Z","customer_notify":{"email":"a@example.com"},"reference":"INV-42","accept_partial":true,"min_partial_amount":10000,"reminder_days":[3,7],"remind_before_expiry":true}', (string) $r[0]->getBody());
+        self::assertSame('GET /v1/payment_links', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+        self::assertSame('status=active&reference=INV-42&accept_partial=true&created%5Bgte%5D=2026-12-01T00%3A00%3A00.000Z&created%5Blt%5D=2027-01-01T00%3A00%3A00.000Z', $r[1]->getUri()->getQuery());
+        self::assertSame('PATCH /v1/payment_links/plink_1', $r[2]->getMethod() . ' ' . $r[2]->getUri()->getPath());
+        self::assertSame('{"description":"Rent","reference":"INV-43","reminder_days":[5],"remind_before_expiry":false}', (string) $r[2]->getBody());
+        self::assertSame('PATCH /v1/payment_links/plink_1', $r[3]->getMethod() . ' ' . $r[3]->getUri()->getPath());
+        self::assertSame('{"expires_at":null,"max_uses":null,"customer_notify":null,"reference":null,"min_partial_amount":null,"reminder_days":null}', (string) $r[3]->getBody());
+        self::assertSame('POST /v1/payment_links/plink_1/activate', $r[4]->getMethod() . ' ' . $r[4]->getUri()->getPath());
+        self::assertSame('{}', (string) $r[4]->getBody());
+    }
+
     public function testDisputeDefenseReasons(): void
     {
         $client = $this->client();

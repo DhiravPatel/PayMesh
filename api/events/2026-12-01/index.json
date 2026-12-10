@@ -254,6 +254,24 @@
       "schema": "checkout_session.expired.json"
     },
     {
+      "type": "payment_link.paid",
+      "object": "PaymentLink",
+      "when": "A payment of the link succeeded (data.payment: its id and amount)",
+      "schema": "payment_link.paid.json"
+    },
+    {
+      "type": "payment_link.completed",
+      "object": "PaymentLink",
+      "when": "The link takes no more payments: max_uses reached, or paid in full",
+      "schema": "payment_link.completed.json"
+    },
+    {
+      "type": "payment_link.expired",
+      "object": "PaymentLink",
+      "when": "The link passed its expires_at",
+      "schema": "payment_link.expired.json"
+    },
+    {
       "type": "connection.health_changed",
       "object": "Connection",
       "when": "Breaker opened/closed/degraded (no secrets)",

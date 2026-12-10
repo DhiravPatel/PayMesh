@@ -295,10 +295,20 @@
 
 {{define "link"}}
 <h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+{{if .Partial}}{{with .Partial}}
+<p>You can pay this in parts. {{if .Paid}}{{.Paid}} has been paid so far; {{end}}{{.Due}} is still due.</p>
+<form class="pm-form" method="post" action="{{$.FormAction}}" novalidate>
+<label class="pm-label" for="pm-amount">Amount to pay ({{.Currency}})</label>
+<input class="pm-input" id="pm-amount" name="amount" type="text" inputmode="decimal" autocomplete="off" maxlength="20" value="{{.Value}}" aria-describedby="pm-amount-help"{{if $.Alert}} aria-invalid="true"{{end}} required>
+<p class="pm-help" id="pm-amount-help">At most {{.Due}}{{if .Min}}, at least {{.Min}} unless you pay what is left{{end}}. You will choose a payment method on the next page.</p>
+<button class="pm-btn pm-btn-block" type="submit">Continue to payment</button>
+</form>
+{{end}}{{else}}
 <p>You will choose a payment method on the next page.</p>
 <form method="post" action="{{.FormAction}}" data-auto-submit>
 <button class="pm-btn pm-btn-block" type="submit">Continue to payment</button>
 </form>
+{{end}}
 {{end}}
 
 {{define "error"}}

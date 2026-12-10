@@ -1883,3 +1883,40 @@ Each finding has a test in a `review31_test.go` file of its package. No migratio
 - **Migration 0038's comment is wrong** and stays: it says the NOT VALID check avoids a write lock, but the DROP
   in the same transaction takes one anyway. The table has one row per run, so the lock is short. The file was
   released with 3072fea and migrations are checksummed, so it is not edited.
+
+### 10.40 Payment links: reference, payment in parts, reminders, changes
+
+Migration 0039. Guide: `docs/guides/payment-links.md`. Code: `internal/checkout/links.go`, `linkpay.go`, `linkupdate.go`,
+`reminders.go`.
+
+- **A ledger counts link payments** (`payment_link_payments`, keyed by payment). `uses` and `amount_paid` follow it,
+  so a success seen twice counts once, and a payment that succeeds after its session expired now counts too: the
+  money was received. Before, it was only logged. Only captured payments count (before, an authorization did): an
+  authorization may still be voided, and a link paid in parts would complete unpaid. While it is not captured its
+  amount stays held. Refunds do not reduce `amount_paid`.
+- **Review** (independent, this phase): five defects fixed with tests in `internal/checkout/review32_test.go`: a deadlock
+  when two payments of one link were counted at once (link rows are now locked `FOR NO KEY UPDATE`, which the ledger's
+  foreign key does not conflict with), opposite lock orders between holding an amount and the payment hook (session
+  row first now), a postponed last reminder dropped, a comma read as a thousands separator ("1,50" became 150.00), and
+  a link used up while expired or inactive never completing. Then: a payment that could not be started gives its
+  hold back at once (`releaseUnstarted`), and a reminder that keeps failing is retried hourly instead of blocking the
+  batch.
+- **Payment in parts reserves before it pays.** The customer types the amount on `/pay/{token}` (at least
+  `min_partial_amount` unless it is what is left, at most what is due). The session is created for that amount.
+  When the payment starts, `reserveLinkAmount` locks the link row and checks that what is paid plus what other open
+  sessions hold (`checkout_sessions.link_reserved`) leaves room. A failed payment gives its amount back; a session
+  that closes stops holding it. Links not paid in parts are not locked. Only a late success of a payment PayMesh
+  had given up on can overpay; it is logged. `max_uses` and parts do not combine (a CHECK in the table).
+- **Reminders** are days after creation (up to three, 1–60) and/or a day before expiry, e-mailed to
+  `customer_notify.email` for live links by the cron `checkout.link_reminders` (every minute) through the same path as
+  the first e-mail, so the per-link hour and the tenant's 500 an hour apply; over the tenant limit a reminder waits
+  an hour. `next_reminder_at` is stored and recomputed after every send, change or payment. After an outage the
+  missed reminder goes once, late. Test links are never e-mailed, so they get no schedule.
+- **PATCH changes what customers do not hold.** Amount, currency, methods and `return_url` are fixed; a completed
+  link is final; an expired link with a later (or no) expiry takes payments again; an inactive one needs
+  `activate`. Removing the address or the expiry drops the reminders that need them unless the request sets them.
+- **Events** `payment_link.paid` (with `data.payment`), `payment_link.completed` and `payment_link.expired`, sequenced
+  by the link's new `version`. Expiry moved from one system-wide UPDATE to one tenant transaction per link, so that
+  each expiry and its event commit together.
+- **Not done:** SMS or WhatsApp delivery (`customer_notify.phone` is still only stored), a customer-chosen amount
+  without a total (donations), and reducing `amount_paid` by refunds.

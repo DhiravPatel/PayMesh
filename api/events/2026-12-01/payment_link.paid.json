@@ -1,0 +1,310 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/payment_link.paid.json",
+  "title": "payment_link.paid",
+  "description": "A payment of the link succeeded; data.payment carries its id and amount. Envelope per spec 07 §7.2.1; `data.object` is a PaymentLink rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "payment_link.paid"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object",
+        "payment"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/PaymentLink"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        },
+        "payment": {
+          "type": "object",
+          "required": [
+            "id",
+            "amount"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^pay_[0-9A-Za-z]+$"
+            },
+            "amount": {
+              "$ref": "#/$defs/Amount"
+            }
+          }
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Amount": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
+      "minimum": 1,
+      "maximum": 1000000000000000,
+      "examples": [
+        250000
+      ]
+    },
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "CustomerNotify": {
+      "type": "object",
+      "description": "Contact details for the link. A live link is e-mailed to `email` when the server sends e-mail (at most 500 an hour per account, then `429 rate_limited`); `phone` is only stored.",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "phone": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Metadata": {
+      "type": "object",
+      "description": "Merchant key/value data. ≤ 50 keys, string values ≤ 500 characters, ≤ 8 KiB total. Values that look like card numbers (Luhn-valid 13–19 digits) are rejected (REQ-PCI-001).",
+      "maxProperties": 50,
+      "propertyNames": {
+        "maxLength": 40
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "PaymentLink": {
+      "type": "object",
+      "required": [
+        "id",
+        "object",
+        "url",
+        "amount",
+        "currency",
+        "status",
+        "use_count",
+        "created_at",
+        "livemode"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^plink_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "payment_link"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "description": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "max_uses": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "use_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "inactive",
+            "expired",
+            "completed"
+          ],
+          "description": "`completed` once `max_uses` payments succeeded, or a link paid in parts is paid in full."
+        },
+        "customer_notify": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CustomerNotify"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Masked copy."
+        },
+        "emailed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the link was last e-mailed to `customer_notify.email`."
+        },
+        "qr_code": {
+          "type": "string",
+          "description": "A QR code of `url` as an SVG image; only with `expand[]=qr_code` on one payment link."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "uses": {
+          "type": "integer",
+          "description": "Same as `use_count`.",
+          "minimum": 0
+        },
+        "active": {
+          "type": "boolean",
+          "description": "`true` while the link accepts payments."
+        },
+        "allowed_methods": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PaymentMethodType"
+          }
+        },
+        "return_url": {
+          "type": "string"
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "reference": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Your own reference, such as an invoice number; unique among your links."
+        },
+        "accept_partial": {
+          "type": "boolean",
+          "description": "The customer chooses how much to pay, until `amount` is paid."
+        },
+        "min_partial_amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "amount_paid": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "description": "What the link's successful payments add up to, refunds not deducted. A payment that succeeds after PayMesh gave up on it is counted too, so a link paid in parts can show more than `amount`."
+        },
+        "amount_due": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "description": "Links paid in parts only. `amount` less `amount_paid`, at least 0."
+        },
+        "reminder_days": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "maxItems": 3,
+          "description": "Days after creation on which an unpaid live link is e-mailed again."
+        },
+        "remind_before_expiry": {
+          "type": "boolean",
+          "description": "E-mail an unpaid live link again a day before `expires_at`."
+        },
+        "next_reminder_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the next reminder is due; `null` when none is left."
+        },
+        "reminders_sent": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "PaymentMethodType": {
+      "type": "string",
+      "enum": [
+        "upi",
+        "card",
+        "netbanking",
+        "wallet",
+        "emi",
+        "bnpl",
+        "bank_transfer",
+        "paylater",
+        "international_apm"
+      ],
+      "description": "Normalized payment method type."
+    }
+  }
+}

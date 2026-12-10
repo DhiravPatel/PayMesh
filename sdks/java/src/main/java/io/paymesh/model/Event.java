@@ -78,11 +78,16 @@ public final class Event extends ApiResource {
     return getDataObject(Refund.class);
   }
 
-  /** {@code data}: the object plus optional previous attributes / attempt. */
+  public PaymentLink getDataObjectAsPaymentLink() {
+    return getDataObject(PaymentLink.class);
+  }
+
+  /** {@code data}: the object plus optional previous attributes / attempt / payment. */
   public static final class Data {
     private JsonNode object;
     private JsonNode previousAttributes;
     private JsonNode attempt;
+    private JsonNode payment;
 
     public JsonNode getObject() {
       return object;
@@ -94,6 +99,11 @@ public final class Event extends ApiResource {
 
     public JsonNode getAttempt() {
       return attempt;
+    }
+
+    /** {@code payment_link.paid}: the payment that succeeded, {@code {id, amount}}. */
+    public JsonNode getPayment() {
+      return payment;
     }
   }
 }

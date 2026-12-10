@@ -1203,6 +1203,22 @@ export interface PaymentLink {
   qr_code?: string;
   expires_at?: Timestamp | null;
   created_at: Timestamp;
+  /** The merchant's own reference, such as an invoice number; unique among its links. */
+  reference?: string;
+  /** The customer chooses how much to pay, until amount is paid. */
+  accept_partial?: boolean;
+  /** The least one part may be, except the last. */
+  min_partial_amount?: number;
+  /** What the link's successful payments add up to. */
+  amount_paid?: number;
+  /** Links paid in parts only: amount less amount_paid, at least 0. */
+  amount_due?: number;
+  /** Days after creation on which an unpaid live link is e-mailed again. */
+  reminder_days?: number[];
+  /** E-mail an unpaid live link again a day before expires_at. */
+  remind_before_expiry?: boolean;
+  next_reminder_at?: Timestamp | null;
+  reminders_sent?: number;
 }
 
 export interface Alert {

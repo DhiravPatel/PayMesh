@@ -2181,6 +2181,32 @@ paths:
       parameters:
       - $ref: '#/components/parameters/Limit'
       - $ref: '#/components/parameters/StartingAfter'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - active
+          - inactive
+          - expired
+          - completed
+        description: Links in this status. A link past its `expires_at` counts as `expired` at once.
+      - name: reference
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+        description: The link with this `reference`.
+      - name: accept_partial
+        in: query
+        required: false
+        schema:
+          type: boolean
+        description: Only links paid in parts (`true`) or only the others (`false`).
+      - $ref: '#/components/parameters/CreatedGte'
+      - $ref: '#/components/parameters/CreatedLt'
       - $ref: '#/components/parameters/PayMeshVersion'
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
@@ -2267,10 +2293,140 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updatePaymentLink
+      summary: Update a payment link
+      tags:
+      - Payment links
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Changes a link that is not `completed`. Absent fields are kept; `null` clears `expires_at`, `max_uses`, `customer_notify`, `reference`, `min_partial_amount` and `reminder_days`. The amount, currency, methods and `return_url` never change, because customers may already hold the link. An `expired` link with a later `expires_at` (or none) takes payments again; an `inactive` one needs `activate`. Removing `customer_notify.email` or `expires_at` also stops the reminders that depend on them, unless the request sets them.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^plink_
+        description: Payment link ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentLinkUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentLink'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/payment_links/{id}/deactivate:
     post:
       operationId: deactivatePaymentLink
       summary: Deactivate a payment link
+      tags:
+      - Payment links
+      x-paymesh-scopes:
+      - payments:write
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^plink_
+        description: Payment link ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentLink'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_links/{id}/activate:
+    post:
+      operationId: activatePaymentLink
+      summary: Activate a payment link
+      description: Lets a deactivated link take payments again. Refused (`409`) when it has expired or completed meanwhile; change `expires_at` or `max_uses` first.
       tags:
       - Payment links
       x-paymesh-scopes:
@@ -13442,6 +13598,143 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  payment_link.paid:
+    post:
+      operationId: event_payment_link_paid
+      summary: '`payment_link.paid` — A payment of the link succeeded (data.payment: its id and amount)'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: payment_link.paid
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/PaymentLink'
+                    payment:
+                      type: object
+                      required:
+                      - id
+                      - amount
+                      properties:
+                        id:
+                          type: string
+                          pattern: ^pay_[0-9A-Za-z]+$
+                        amount:
+                          $ref: '#/components/schemas/Amount'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  payment_link.completed:
+    post:
+      operationId: event_payment_link_completed
+      summary: '`payment_link.completed` — The link takes no more payments: max_uses reached, or paid in full'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: payment_link.completed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/PaymentLink'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  payment_link.expired:
+    post:
+      operationId: event_payment_link_expired
+      summary: '`payment_link.expired` — The link passed its expires_at'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: payment_link.expired
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/PaymentLink'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   connection.health_changed:
     post:
       operationId: event_connection_health_changed
@@ -14409,6 +14702,9 @@ components:
       - dispute.evidence_due_soon
       - checkout_session.completed
       - checkout_session.expired
+      - payment_link.paid
+      - payment_link.completed
+      - payment_link.expired
       - connection.health_changed
       - connection.credentials_invalid
       - reconciliation.completed
@@ -16232,7 +16528,7 @@ components:
           - inactive
           - expired
           - completed
-          description: '`completed` once `max_uses` payments succeeded.'
+          description: '`completed` once `max_uses` payments succeeded, or a link paid in parts is paid in full.'
         customer_notify:
           oneOf:
           - $ref: '#/components/schemas/CustomerNotify'
@@ -16269,6 +16565,45 @@ components:
           type: string
         metadata:
           $ref: '#/components/schemas/Metadata'
+        reference:
+          type: string
+          maxLength: 64
+          description: Your own reference, such as an invoice number; unique among your links.
+        accept_partial:
+          type: boolean
+          description: The customer chooses how much to pay, until `amount` is paid.
+        min_partial_amount:
+          $ref: '#/components/schemas/Amount'
+        amount_paid:
+          type: integer
+          format: int64
+          minimum: 0
+          description: What the link's successful payments add up to, refunds not deducted. A payment that succeeds after PayMesh gave up on it is counted too, so a link paid in parts can show more than `amount`.
+        amount_due:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Links paid in parts only. `amount` less `amount_paid`, at least 0.
+        reminder_days:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 60
+          maxItems: 3
+          description: Days after creation on which an unpaid live link is e-mailed again.
+        remind_before_expiry:
+          type: boolean
+          description: E-mail an unpaid live link again a day before `expires_at`.
+        next_reminder_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: When the next reminder is due; `null` when none is left.
+        reminders_sent:
+          type: integer
+          minimum: 0
     CustomerNotify:
       type: object
       description: Contact details for the link. A live link is e-mailed to `email` when the server sends e-mail (at most
@@ -16312,6 +16647,81 @@ components:
           description: Must be on one of the account's `return_url_domains` when that list is set.
         metadata:
           $ref: '#/components/schemas/Metadata'
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[!-~]+$
+          description: Your own reference, such as an invoice number; unique among your links in this environment.
+        accept_partial:
+          type: boolean
+          description: Let the customer pay in parts, choosing each amount, until `amount` is paid. Not with `max_uses`.
+        min_partial_amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The least one part may be, except the last. Needs `accept_partial`; at most `amount`.
+        reminder_days:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 60
+          maxItems: 3
+          uniqueItems: true
+          description: Days after creation on which an unpaid live link is e-mailed to `customer_notify.email` again. Needs that address.
+        remind_before_expiry:
+          type: boolean
+          description: E-mail an unpaid live link again a day before `expires_at`. Needs `expires_at` and `customer_notify.email`.
+      additionalProperties: false
+    PaymentLinkUpdateRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 255
+        expires_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: A later time takes an `expired` link back; `null` removes the expiry.
+        max_uses:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          description: More than the uses so far. Not for links paid in parts.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        customer_notify:
+          oneOf:
+          - $ref: '#/components/schemas/CustomerNotify'
+          - type: 'null'
+          description: Replaces the contacts. The link is not e-mailed to a new address until you `send` it.
+        reference:
+          type:
+          - string
+          - 'null'
+          maxLength: 64
+        min_partial_amount:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 1
+        reminder_days:
+          type:
+          - array
+          - 'null'
+          items:
+            type: integer
+            minimum: 1
+            maximum: 60
+          maxItems: 3
+          uniqueItems: true
+        remind_before_expiry:
+          type: boolean
       additionalProperties: false
     Mandate:
       type: object

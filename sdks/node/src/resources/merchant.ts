@@ -41,6 +41,8 @@ import type {
   Payment,
   PaymentLink,
   PaymentLinkCreateParams,
+  PaymentLinkListParams,
+  PaymentLinkUpdateParams,
   PaymentMethodToken,
   Refund,
   RefundCreateParams,
@@ -146,12 +148,25 @@ export class PaymentLinks extends APIResource {
     return this._get<PaymentLink>(`/v1/payment_links/${seg(id)}`, undefined, options);
   }
 
-  list(params?: ListParams, options?: RequestOptions): PagePromise<PaymentLink> {
+  list(params?: PaymentLinkListParams, options?: RequestOptions): PagePromise<PaymentLink> {
     return this._list<PaymentLink>("/v1/payment_links", params, options);
+  }
+
+  /**
+   * Change a link that is not `completed` (else `409`). Absent fields are kept; `null` clears
+   * `expires_at`, `max_uses`, `customer_notify`, `reference`, `min_partial_amount` and `reminder_days`.
+   */
+  update(id: string, params: PaymentLinkUpdateParams, options?: RequestOptions): Promise<WithResponse<PaymentLink>> {
+    return this._send<PaymentLink>("PATCH", `/v1/payment_links/${seg(id)}`, params, options);
   }
 
   deactivate(id: string, options?: RequestOptions): Promise<WithResponse<PaymentLink>> {
     return this._post<PaymentLink>(`/v1/payment_links/${seg(id)}/deactivate`, undefined, options);
+  }
+
+  /** Let a deactivated link take payments again; `409` when it has expired or completed meanwhile. */
+  activate(id: string, options?: RequestOptions): Promise<WithResponse<PaymentLink>> {
+    return this._post<PaymentLink>(`/v1/payment_links/${seg(id)}/activate`, undefined, options);
   }
 
   /** E-mail an active live link to its `customer_notify.email` again (at most once an hour). */

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/payments"
 )
@@ -47,6 +45,9 @@ func (s *Service) onPayment(ctx context.Context, tx db.Tx, p *payments.Payment) 
 			s.log.Warn("payment succeeded for a checkout session that is no longer open",
 				"payment_id", p.ID, "checkout_session_id", cs.ID, "session_status", cs.Status, "session_payment_id", cs.PaymentID)
 		}
+		if paymentSuccess(status) && cs.PaymentLinkID != "" { // the link received the money all the same
+			return s.countLinkUse(ctx, tx, cs, p)
+		}
 		return nil
 	}
 	if paymentSuccess(status) {
@@ -54,10 +55,18 @@ func (s *Service) onPayment(ctx context.Context, tx db.Tx, p *payments.Payment) 
 		if err := s.transition(ctx, tx, cs, StatusComplete); err != nil {
 			return err
 		}
+		if err := releaseLinkAmount(ctx, tx, cs); err != nil {
+			return err
+		}
 		if cs.PaymentLinkID != "" {
-			return s.countLinkUse(ctx, tx, cs)
+			return s.countLinkUse(ctx, tx, cs, p)
 		}
 		return nil
+	}
+	if terminalFailure(status) && (cs.PaymentID == "" || cs.PaymentID == p.ID) {
+		if err := releaseLinkAmount(ctx, tx, cs); err != nil {
+			return err
+		}
 	}
 	current := cs.PaymentID == "" || cs.PaymentID == p.ID || !p.Status.Terminal()
 	if !current {
@@ -74,22 +83,17 @@ func (s *Service) onPayment(ctx context.Context, tx db.Tx, p *payments.Payment) 
 	return nil
 }
 
-// countLinkUse records the completed payment of session cs on its payment link; the link
-// completes when it reaches max_uses. The link's other open sessions are then expired unless a
+// countLinkUse records the successful payment p of session cs on its payment link
+// (countLinkPayment); the link completes when it reaches max_uses or is paid in full. The link's
+// other open sessions are then expired unless a
 // payment of theirs is in flight, so a single-use link cannot be paid again through sessions
 // opened earlier (Pay also refuses them; a payment still `created` was never sent and is left
 // to the payment expiry job). A payment already in flight may still succeed and count another
 // use: that overshoot is bounded by the sessions paying at the same moment.
-func (s *Service) countLinkUse(ctx context.Context, tx db.Tx, cs *session) error {
+func (s *Service) countLinkUse(ctx context.Context, tx db.Tx, cs *session, p *payments.Payment) error {
 	sc := cs.scope()
-	var status string
-	err := tx.QueryRow(ctx, `UPDATE payment_links SET uses = uses + 1,
-		status = CASE WHEN status = 'active' AND max_uses IS NOT NULL AND uses + 1 >= max_uses THEN 'completed' ELSE status END
-		WHERE id = $1 AND tenant_id = $2 AND environment = $3 RETURNING status`, cs.PaymentLinkID, sc.TenantID, sc.Environment).Scan(&status)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != LinkCompleted) {
-		return nil
-	}
-	if err != nil {
+	completed, err := s.countLinkPayment(ctx, tx, sc, cs.PaymentLinkID, p)
+	if err != nil || !completed {
 		return err
 	}
 	// SKIP LOCKED: a session locked elsewhere is being paid right now (its payment hook holds

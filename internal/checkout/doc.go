@@ -7,7 +7,7 @@
 //	svc, err := checkout.New(checkout.Config{DB: database, Engine: engine})
 //	engine.SessionHook = svc.Hook() // completes sessions when their payment succeeds
 //	svc.Routes(mux)                 // API routes, browser API and hosted pages
-//	svc.Register(runner)            // checkout.sessions_expire cron (every 30 s)
+//	svc.Register(runner)            // checkout.sessions_expire (every 30 s) and checkout.link_reminders (every minute) crons
 //
 // Registry, Health, Tenants, Vault and BaseURL default to the engine's.
 //
@@ -20,7 +20,10 @@
 //	POST /v1/checkout/sessions/{id}/expire      payments:write or checkout:write
 //	POST /v1/payment_links                      payments:write or payment_links:write
 //	GET  /v1/payment_links[/{id}]               payments:read or payment_links:read
+//	PATCH /v1/payment_links/{id}                payments:write or payment_links:write
 //	POST /v1/payment_links/{id}/deactivate      payments:write or payment_links:write
+//	POST /v1/payment_links/{id}/activate        payments:write or payment_links:write
+//	POST /v1/payment_links/{id}/send            payments:write or payment_links:write
 //	GET  /v1/payment_methods                    payments:read, checkout:write, or a publishable key
 //
 // Browser API (IsPublicAPIPath reports these paths):

@@ -517,6 +517,19 @@ type PaymentLink struct {
 	CreatedAt      time.Time         `json:"created_at"`
 	Livemode       bool              `json:"livemode"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
+
+	Reference     string `json:"reference,omitempty"`
+	AcceptPartial bool   `json:"accept_partial"` // the customer pays in parts until Amount is paid
+	// MinPartialAmount is the least one part may be, except the last.
+	MinPartialAmount *int64 `json:"min_partial_amount,omitempty"`
+	// AmountPaid is what the link's successful payments add up to, refunds not deducted.
+	AmountPaid int64 `json:"amount_paid"`
+	// AmountDue is Amount less AmountPaid (at least 0); only for links paid in parts.
+	AmountDue          *int64     `json:"amount_due,omitempty"`
+	ReminderDays       []int      `json:"reminder_days,omitempty"` // days after creation
+	RemindBeforeExpiry bool       `json:"remind_before_expiry"`
+	NextReminderAt     *time.Time `json:"next_reminder_at,omitempty"` // nil when none is left
+	RemindersSent      int        `json:"reminders_sent"`
 }
 
 // ---- mandate ----

@@ -143,7 +143,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.checkout.sessions` | `create`, `retrieve`, `expire` |
 | `client.refunds` | `create`, `retrieve`, `list`, `sync`, `cancel` |
 | `client.customers` | `create`, `retrieve`, `update`, `delete`, `list`, `list_payment_methods`, `delete_payment_method` |
-| `client.payment_links` | `create`, `retrieve`, `list`, `deactivate` |
+| `client.payment_links` | `create`, `retrieve`, `list`, `update`, `deactivate`, `activate`, `send` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
 | `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |
 | `client.disputes` | `list`, `retrieve`, `submit_evidence`, `list_defense_reasons`, `accept` |
@@ -163,6 +163,28 @@ API parameters are keyword arguments with the API's `snake_case` names. Nested f
 (`expand=["attempts"]` → `expand[]=attempts`), and `datetime` values are sent as RFC 3339 UTC.
 The Python keyword `from` is passed as `from_=` (for example
 `client.admin.analytics.summary(from_="2026-11-01T00:00:00Z", to="2026-12-01T00:00:00Z", group_by="connection,method")`).
+
+### Payment links
+
+```python
+link = client.payment_links.create(
+    amount=100000, currency="INR", reference="INV-42",
+    accept_partial=True, min_partial_amount=10000,          # the customer pays in parts
+    customer_notify={"email": "asha@example.com"},
+    expires_at="2026-12-31T00:00:00.000Z",
+    reminder_days=[3, 7], remind_before_expiry=True,        # reminders: live links only
+)
+print(link.amount_paid, link.amount_due, link.next_reminder_at)
+
+page = client.payment_links.list(status="active", reference="INV-42", accept_partial=True)
+client.payment_links.update(link.id, description="December rent", expires_at=None, reminder_days=None)
+client.payment_links.deactivate(link.id)
+client.payment_links.activate(link.id)
+```
+
+In `update`, absent arguments are kept and `None` clears `expires_at`, `max_uses`,
+`customer_notify`, `reference`, `min_partial_amount` and `reminder_days` (sent as JSON `null`).
+The amount, currency, methods and `return_url` cannot change.
 
 ### Models
 

@@ -33,6 +33,7 @@ var EventTypes = []string{
 	"invoice.issued", "credit_note.issued",
 	"dispute.created", "dispute.updated", "dispute.closed", "dispute.evidence_due_soon",
 	"checkout_session.completed", "checkout_session.expired",
+	"payment_link.paid", "payment_link.completed", "payment_link.expired",
 	"connection.health_changed", "connection.credentials_invalid",
 	"reconciliation.completed", "reconciliation.discrepancy_detected",
 	"settlement.reported",

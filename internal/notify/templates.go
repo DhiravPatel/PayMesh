@@ -241,22 +241,47 @@ type PaymentLink struct {
 	Description string
 	URL         string
 	ExpiresAt   *time.Time
+	Reminder    bool   // an automatic reminder of an unpaid link
+	Partial     bool   // the customer may pay in parts; Amount is what is still due
+	Total       string // formatted amount of the whole link, when Partial
 }
 
 // PaymentLink queues the payment request.
 func (m *Mailer) PaymentLink(ctx context.Context, tx db.Tx, in PaymentLink) error {
+	msg := in.message()
+	return m.Enqueue(ctx, tx, msg)
+}
+
+// message writes the e-mail of in.
+func (in PaymentLink) message() Message {
 	tenant := cleanLine(in.Tenant, 100)
 	var b strings.Builder
-	fmt.Fprintf(&b, "Hello,\n\n%s asks you to pay %s", tenant, cleanLine(in.Amount, 60))
+	subject := tenant + " sent you a payment request"
+	if in.Reminder {
+		subject = "Reminder: " + tenant + " is waiting for your payment"
+		b.WriteString("Hello,\n\nthis is a reminder: ")
+	} else {
+		b.WriteString("Hello,\n\n")
+	}
+	switch {
+	case in.Partial && cleanLine(in.Total, 60) != cleanLine(in.Amount, 60):
+		fmt.Fprintf(&b, "%s asks you to pay %s, which is what is still due of %s", tenant, cleanLine(in.Amount, 60), cleanLine(in.Total, 60))
+	default:
+		fmt.Fprintf(&b, "%s asks you to pay %s", tenant, cleanLine(in.Amount, 60))
+	}
 	if d := cleanLine(in.Description, 300); d != "" {
 		fmt.Fprintf(&b, " for: %s", d)
 	}
-	fmt.Fprintf(&b, ".\n\nPay securely:\n%s\n\n", in.URL)
+	b.WriteString(".")
+	if in.Partial {
+		b.WriteString(" You can pay it in parts.")
+	}
+	fmt.Fprintf(&b, "\n\nPay securely:\n%s\n\n", in.URL)
 	if in.ExpiresAt != nil {
 		fmt.Fprintf(&b, "The link expires on %s.\n", stamp(*in.ExpiresAt))
 	}
 	b.WriteString("If you do not recognise this request, do not pay it and contact the sender.\n")
-	return m.Enqueue(ctx, tx, Message{To: in.To, Kind: "payment_link", Subject: tenant + " sent you a payment request", Text: b.String()})
+	return Message{To: in.To, Kind: "payment_link", Subject: subject, Text: b.String()}
 }
 
 // Subscription asks a customer to approve a subscription, or tells them that it started (StartsAt),

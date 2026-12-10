@@ -124,6 +124,25 @@ describe("request building", () => {
     expect(q.get("outcome_uncertain")).toBe("false");
   });
 
+  it("filters payment links by status, reference, accept_partial and created", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: { object: "list", data: [], has_more: false, next_cursor: null } }]);
+    await paymesh.paymentLinks.list({
+      status: "completed",
+      reference: "INV-1042",
+      accept_partial: true,
+      created: { gte: "2026-12-01T00:00:00Z", lt: "2026-12-02T00:00:00Z" },
+    });
+    const c = calls[0]!;
+    expect(c.method).toBe("GET");
+    expect(c.url.pathname).toBe("/v1/payment_links");
+    const q = c.url.searchParams;
+    expect(q.get("status")).toBe("completed");
+    expect(q.get("reference")).toBe("INV-1042");
+    expect(q.get("accept_partial")).toBe("true");
+    expect(q.get("created[gte]")).toBe("2026-12-01T00:00:00Z");
+    expect(q.get("created[lt]")).toBe("2026-12-02T00:00:00Z");
+  });
+
   it("escapes IDs in paths and rejects empty IDs", async () => {
     const { paymesh, calls } = client([{ status: 200, body: payment }]);
     await paymesh.payments.retrieve("pay/../x");
@@ -171,6 +190,10 @@ describe("resource routes", () => {
     ["paymentLinks.create", (p) => p.paymentLinks.create({ amount: 1, currency: "INR" }), "POST", "/v1/payment_links"],
     ["paymentLinks.deactivate", (p) => p.paymentLinks.deactivate("plink_1"), "POST", "/v1/payment_links/plink_1/deactivate"],
     ["paymentLinks.send", (p) => p.paymentLinks.send("plink_1"), "POST", "/v1/payment_links/plink_1/send"],
+    ["paymentLinks.create paid in parts with reminders", (p) => p.paymentLinks.create({ amount: 500000, currency: "INR", reference: "INV-1042", accept_partial: true, min_partial_amount: 100000, customer_notify: { email: "a@b.c" }, expires_at: "2027-01-31T00:00:00.000Z", reminder_days: [3, 7], remind_before_expiry: true }), "POST", "/v1/payment_links", { amount: 500000, currency: "INR", reference: "INV-1042", accept_partial: true, min_partial_amount: 100000, customer_notify: { email: "a@b.c" }, expires_at: "2027-01-31T00:00:00.000Z", reminder_days: [3, 7], remind_before_expiry: true }],
+    ["paymentLinks.update", (p) => p.paymentLinks.update("plink_1", { description: "Invoice 1042", max_uses: 5, remind_before_expiry: false }), "PATCH", "/v1/payment_links/plink_1", { description: "Invoice 1042", max_uses: 5, remind_before_expiry: false }],
+    ["paymentLinks.update clears fields with null", (p) => p.paymentLinks.update("plink_1", { expires_at: null, max_uses: null, customer_notify: null, reference: null, min_partial_amount: null, reminder_days: null }), "PATCH", "/v1/payment_links/plink_1", { expires_at: null, max_uses: null, customer_notify: null, reference: null, min_partial_amount: null, reminder_days: null }],
+    ["paymentLinks.activate", (p) => p.paymentLinks.activate("plink_1"), "POST", "/v1/payment_links/plink_1/activate"],
     ["mandates.createExecution", (p) => p.mandates.createExecution("mdt_1", { amount: 49900, order_id: "o" }), "POST", "/v1/mandates/mdt_1/executions"],
     ["mandates.pause", (p) => p.mandates.pause("mdt_1"), "POST", "/v1/mandates/mdt_1/pause"],
     ["mandates.resume", (p) => p.mandates.resume("mdt_1"), "POST", "/v1/mandates/mdt_1/resume"],
