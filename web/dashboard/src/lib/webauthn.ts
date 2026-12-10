@@ -129,6 +129,8 @@ export function creationOptionsFromJSON(o: WebAuthnCreationOptionsJSON): PublicK
   if (exclude) out.excludeCredentials = exclude;
   if (o.authenticatorSelection) out.authenticatorSelection = o.authenticatorSelection as AuthenticatorSelectionCriteria;
   if (o.attestation) out.attestation = o.attestation as AttestationConveyancePreference;
+  // Only JSON-valued inputs are used (credProps: true), so they pass through unchanged.
+  if (o.extensions) out.extensions = o.extensions as AuthenticationExtensionsClientInputs;
   return out;
 }
 

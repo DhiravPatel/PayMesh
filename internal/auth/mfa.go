@@ -27,6 +27,9 @@ type SecurityKey struct {
 	// BackedUp: a passkey synced by its provider, not bound to one device.
 	BackedUp   bool
 	Transports []string
+	// Passkey: registered as a discoverable credential with user verification; it also signs in
+	// without a password (passkeys.go).
+	Passkey bool
 }
 
 // MFAStatus lists an account's second factors.
@@ -37,7 +40,7 @@ type MFAStatus struct {
 	WebAuthnAvailable bool
 }
 
-const securityKeyCols = `id, name, created_at, last_used_at, backed_up, transports`
+const securityKeyCols = `id, name, created_at, last_used_at, backed_up, transports, passkey`
 
 // MFAStatus returns the caller's second factors.
 func (u *Users) MFAStatus(ctx context.Context, p *Principal) (*MFAStatus, error) {
@@ -54,7 +57,7 @@ func (u *Users) MFAStatus(ctx context.Context, p *Principal) (*MFAStatus, error)
 		defer rows.Close()
 		for rows.Next() {
 			var k SecurityKey
-			if err := rows.Scan(&k.ID, &k.Name, &k.CreatedAt, &k.LastUsedAt, &k.BackedUp, &k.Transports); err != nil {
+			if err := rows.Scan(&k.ID, &k.Name, &k.CreatedAt, &k.LastUsedAt, &k.BackedUp, &k.Transports, &k.Passkey); err != nil {
 				return err
 			}
 			st.SecurityKeys = append(st.SecurityKeys, k)
@@ -135,7 +138,10 @@ func (u *Users) RegenerateRecoveryCodes(ctx context.Context, p *Principal) ([]st
 
 // SecurityKeyOptions starts the registration of a security key: the options for
 // navigator.credentials.create, with a stored single-use challenge.
-func (u *Users) SecurityKeyOptions(ctx context.Context, p *Principal) (*webauthn.CreationOptions, error) {
+//
+// With passkey the authenticator is asked for a discoverable credential with user verification,
+// which can then sign in without a password.
+func (u *Users) SecurityKeyOptions(ctx context.Context, p *Principal, passkey bool) (*webauthn.CreationOptions, error) {
 	if u.WebAuthn == nil {
 		return nil, ErrWebAuthnUnavailable
 	}
@@ -158,7 +164,12 @@ func (u *Users) SecurityKeyOptions(ctx context.Context, p *Principal) (*webauthn
 		if err := storeChallenge(ctx, tx, p.UserID, purposeRegister, ch, u.now()); err != nil {
 			return err
 		}
-		out = u.WebAuthn.CreationOptions(ch, webauthn.User{Handle: handle, Name: p.Email, DisplayName: p.Email}, have)
+		user := webauthn.User{Handle: handle, Name: p.Email, DisplayName: p.Email}
+		if passkey {
+			out = u.WebAuthn.PasskeyCreationOptions(ch, user, have)
+		} else {
+			out = u.WebAuthn.CreationOptions(ch, user, have)
+		}
 		return nil
 	})
 	if err != nil {
@@ -177,7 +188,10 @@ func ValidSecurityKeyName(name string) (string, bool) {
 // RegisterSecurityKey verifies the browser's registration response and stores the key. With
 // the account's first factor it also returns recovery codes (shown once). A response that does
 // not verify, or whose challenge is unknown, used or expired, is ErrBadRegistration.
-func (u *Users) RegisterSecurityKey(ctx context.Context, p *Principal, name string, resp *webauthn.RegistrationResponse) (*SecurityKey, []string, error) {
+//
+// A passkey must have verified the user and must not be reported as non-discoverable, or the
+// registration is ErrNotPasskey (the key can be added as a plain security key instead).
+func (u *Users) RegisterSecurityKey(ctx context.Context, p *Principal, name string, resp *webauthn.RegistrationResponse, passkey bool) (*SecurityKey, []string, error) {
 	if u.WebAuthn == nil {
 		return nil, nil, ErrWebAuthnUnavailable
 	}
@@ -202,7 +216,11 @@ func (u *Users) RegisterSecurityKey(ctx context.Context, p *Principal, name stri
 		u.log().Info("security key registration refused", "user_id", p.UserID, "error", err)
 		return nil, nil, ErrBadRegistration
 	}
-	key := &SecurityKey{ID: ids.New(ids.SecurityKey), Name: name, BackedUp: cred.BackedUp, Transports: cred.Transports}
+	if passkey && (!cred.UserVerified || !resp.Discoverable()) {
+		u.log().Info("passkey registration refused", "user_id", p.UserID, "user_verified", cred.UserVerified, "discoverable", resp.Discoverable())
+		return nil, nil, ErrNotPasskey
+	}
+	key := &SecurityKey{ID: ids.New(ids.SecurityKey), Name: name, BackedUp: cred.BackedUp, Transports: cred.Transports, Passkey: passkey}
 	if key.Transports == nil {
 		key.Transports = []string{}
 	}
@@ -218,9 +236,9 @@ func (u *Users) RegisterSecurityKey(ctx context.Context, p *Principal, name stri
 			return ErrTooManyKeys
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, algorithm, sign_count, aaguid, transports,
-				backup_eligible, backed_up, name, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING created_at`, key.ID, p.UserID, cred.ID, cred.PublicKey, cred.Algorithm,
-			int64(cred.SignCount), cred.AAGUID, key.Transports, cred.BackupEligible, cred.BackedUp, name, now).Scan(&key.CreatedAt); err != nil {
+				backup_eligible, backed_up, name, created_at, passkey)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING created_at`, key.ID, p.UserID, cred.ID, cred.PublicKey, cred.Algorithm,
+			int64(cred.SignCount), cred.AAGUID, key.Transports, cred.BackupEligible, cred.BackedUp, name, now, passkey).Scan(&key.CreatedAt); err != nil {
 			if db.IsUniqueViolation(err) {
 				return ErrKeyRegistered
 			}
@@ -233,7 +251,11 @@ func (u *Users) RegisterSecurityKey(ctx context.Context, p *Principal, name stri
 		if codes, err = u.factorAdded(ctx, tx, p); err != nil {
 			return err
 		}
-		return u.notice(ctx, tx, p.UserID, p.Email, notify.EventSecurityKeyAdded, name)
+		event := notify.EventSecurityKeyAdded
+		if passkey {
+			event = notify.EventPasskeyAdded
+		}
+		return u.notice(ctx, tx, p.UserID, p.Email, event, name)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -245,7 +267,8 @@ func (u *Users) RegisterSecurityKey(ctx context.Context, p *Principal, name stri
 var ErrKeyNotFound = errors.New("security key not found")
 
 // RemoveSecurityKey deletes one of the caller's security keys. Another user's key and an
-// unknown id are both ErrKeyNotFound.
+// unknown id are both ErrKeyNotFound. The other sessions a passkey opened end with it, as other
+// sessions end with a password change: whoever used a lost passkey is signed out.
 func (u *Users) RemoveSecurityKey(ctx context.Context, p *Principal, id string) error {
 	return u.DB.System(ctx, func(tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, p.UserID); err != nil {
@@ -257,6 +280,10 @@ func (u *Users) RemoveSecurityKey(ctx context.Context, p *Principal, id string) 
 			return ErrKeyNotFound
 		}
 		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND passkey_id = $2 AND revoked_at IS NULL AND id_hash <> $3`,
+			p.UserID, id, p.SessionHash); err != nil {
 			return err
 		}
 		if err := factorRemoved(ctx, tx, p.UserID); err != nil {

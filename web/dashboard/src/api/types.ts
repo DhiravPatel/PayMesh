@@ -126,6 +126,8 @@ export interface WebAuthnCreationOptionsJSON {
   excludeCredentials?: WebAuthnCredentialDescriptorJSON[];
   authenticatorSelection?: { authenticatorAttachment?: string; residentKey?: string; requireResidentKey?: boolean; userVerification?: string };
   attestation?: string;
+  /** Client extension inputs; the dashboard adds credProps when it creates a passkey. */
+  extensions?: Record<string, unknown>;
 }
 
 /** A new credential (navigator.credentials.create), serialised for POST /v1/auth/webauthn/register. */
@@ -207,6 +209,8 @@ export interface SecurityKey {
   /** The credential is synced (a passkey backed up by its provider). */
   backed_up: boolean;
   transports: string[];
+  /** Added as a passkey: it also signs in without a password (POST /v1/auth/passkey/login). */
+  passkey?: boolean;
 }
 
 /** GET /v1/auth/mfa */
@@ -221,6 +225,23 @@ export interface MfaStatus {
 
 export interface WebAuthnRegisterOptionsResponse {
   publicKey: WebAuthnCreationOptionsJSON;
+}
+
+export interface WebAuthnRegisterRequest {
+  name: string;
+  credential: WebAuthnRegistrationJSON;
+  /** The credential was created with the passkey options (POST /v1/auth/webauthn/register/options with passkey: true). */
+  passkey: boolean;
+}
+
+/** POST /v1/auth/passkey/options: the options of navigator.credentials.get for a passkey sign-in. */
+export interface PasskeyOptionsResponse {
+  publicKey: WebAuthnRequestOptionsJSON;
+}
+
+/** POST /v1/auth/passkey/login */
+export interface PasskeyLoginRequest {
+  credential: WebAuthnAssertionJSON;
 }
 
 export interface WebAuthnRegisterResponse {

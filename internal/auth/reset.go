@@ -284,6 +284,9 @@ func purgeRecovery(ctx context.Context, tx db.Tx) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM webauthn_challenges WHERE expires_at < now()`); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM webauthn_login_challenges WHERE expires_at < now()`); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'`)
 	return err
 }

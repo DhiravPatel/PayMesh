@@ -213,11 +213,12 @@ type securityKeyOut struct {
 	LastUsedAt *Time    `json:"last_used_at"`
 	BackedUp   bool     `json:"backed_up"`
 	Transports []string `json:"transports"`
+	Passkey    bool     `json:"passkey"`
 }
 
 func renderSecurityKey(k auth.SecurityKey) securityKeyOut {
 	return securityKeyOut{ID: k.ID, Object: "security_key", Name: k.Name, CreatedAt: Time(k.CreatedAt), LastUsedAt: tptr(k.LastUsedAt),
-		BackedUp: k.BackedUp, Transports: k.Transports}
+		BackedUp: k.BackedUp, Transports: k.Transports, Passkey: k.Passkey}
 }
 
 func (s *Server) mfaStatus(w http.ResponseWriter, r *http.Request) error {
@@ -299,7 +300,7 @@ func securityKeyError(err error) error {
 		return apierr.New("service_unavailable", "%s", err.Error())
 	case errors.Is(err, auth.ErrTooManyKeys):
 		return apierr.Transition("%s", err.Error())
-	case errors.Is(err, auth.ErrBadRegistration), errors.Is(err, auth.ErrKeyRegistered):
+	case errors.Is(err, auth.ErrBadRegistration), errors.Is(err, auth.ErrKeyRegistered), errors.Is(err, auth.ErrNotPasskey):
 		return apierr.Invalid("credential", "%s", err.Error())
 	}
 	return err
@@ -310,10 +311,13 @@ func (s *Server) webauthnOptions(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := httpx.Decode(w, r, &struct{}{}); err != nil {
+	var req struct {
+		Passkey bool `json:"passkey"`
+	}
+	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
 	}
-	opts, err := s.cfg.Users.SecurityKeyOptions(r.Context(), p)
+	opts, err := s.cfg.Users.SecurityKeyOptions(r.Context(), p, req.Passkey)
 	if err != nil {
 		return securityKeyError(err)
 	}
@@ -325,6 +329,8 @@ func (s *Server) webauthnOptions(w http.ResponseWriter, r *http.Request) error {
 type webauthnRegisterRequest struct {
 	Name       string                         `json:"name"`
 	Credential *webauthn.RegistrationResponse `json:"credential"`
+	// Passkey: the credential was created with the passkey options and may sign in on its own.
+	Passkey bool `json:"passkey"`
 }
 
 // webauthnRegister stores a security key. The single-use challenge comes from webauthnOptions,
@@ -345,11 +351,11 @@ func (s *Server) webauthnRegister(w http.ResponseWriter, r *http.Request) error 
 	if req.Credential == nil {
 		return apierr.Invalid("credential", "credential is required")
 	}
-	k, codes, err := s.cfg.Users.RegisterSecurityKey(r.Context(), p, name, req.Credential)
+	k, codes, err := s.cfg.Users.RegisterSecurityKey(r.Context(), p, name, req.Credential, req.Passkey)
 	if err != nil {
 		return securityKeyError(err)
 	}
-	s.audit(r, "user.security_key_added", "user", p.UserID, map[string]any{"security_key_id": k.ID})
+	s.audit(r, "user.security_key_added", "user", p.UserID, map[string]any{"security_key_id": k.ID, "passkey": k.Passkey})
 	if len(codes) > 0 {
 		s.audit(r, "user.recovery_codes_generated", "user", p.UserID, nil)
 	}

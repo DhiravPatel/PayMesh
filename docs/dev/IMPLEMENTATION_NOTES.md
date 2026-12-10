@@ -1971,3 +1971,31 @@ amount" in `docs/guides/payment-links.md`.
   JUnit's console launcher for the declared JUnit version) from Maven Central into `~/.cache/paymesh-sdk-deps`,
   checks Maven Central's SHA-1, compiles with `--release 11 -Xlint:all -Werror` and runs the tests;
   `make sdk-test` uses it when Maven is missing. The PHP SDK still needs Composer.
+
+### 10.43 Passkey sign-in
+
+Migration 0042, `internal/auth/passkeys.go`, `internal/webauthn` (`PasskeyCreationOptions`, `PasskeyRequestOptions`,
+`Discoverable`), routes `POST /v1/auth/passkey/options` and `/v1/auth/passkey/login`, dashboard sign-in page and
+Settings → Security.
+
+- **A passkey is a security key added with `passkey: true`.** The options ask for a discoverable credential with
+  user verification; registration refuses one whose authenticator did not verify the user or says (`credProps.rk`)
+  it does not keep the credential. With attestation "none" these answers are the authenticator's own, so the
+  protection is who may register: a session re-authenticated with its second factor, as for any security key.
+  Keys added before stay second factors; nothing converts them.
+- **Sign-in names no account.** The options carry no `allowCredentials`; the challenge belongs to no user
+  (`webauthn_login_challenges`, single use, five minutes, at most 20 open per client address and no table-wide
+  cap, so nobody can fill it for everyone). The account is the passkey's owner, and the returned user handle must
+  equal its handle (WebAuthn §7.2 step 6); user verification is required at every sign-in, and the signature
+  counter is checked for clones (`passkey_cloned`).
+- **It counts as two-step verified and skips the password lockout:** possession plus PIN or biometric, and nothing
+  to guess, so others cannot keep the owner out with wrong passwords. Every other gate stays: disabled users,
+  inactive tenants, removed memberships, the password-change gate. Failures answer like a wrong password and are
+  audited as `user.login_failed` with `via` `passkey`.
+- **Sessions remember their passkey** (`user_sessions.passkey_id`): removing a passkey ends the other sessions it
+  opened, as a password change ends the other sessions.
+- **Review** (independent, this phase): two defects fixed with tests in `internal/api/review35_test.go`: a
+  table-wide cap on open challenges let one attacker refuse every passkey sign-in, and removing a passkey left its
+  sessions signed in. Adding a passkey sends its own notice ("signs in without your password").
+- **Not done:** autofill (conditional mediation) would spend the sign-in rate limit and a stored challenge on every
+  page load; stateless MAC-signed challenges would allow it later. Passkeys are not removed on a password reset.

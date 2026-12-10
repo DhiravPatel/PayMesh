@@ -31,6 +31,8 @@ const anonymous: RequestOptions = { skipAuthRedirect: true, skipReauth: true };
 export const auth = {
   session: () => api.get<T.SessionResponse>('/v1/auth/session', { skipAuthRedirect: true }),
   login: (body: T.LoginRequest) => api.post<T.SessionResponse>('/v1/auth/login', body, anonymous),
+  passkeyOptions: () => api.post<T.PasskeyOptionsResponse>('/v1/auth/passkey/options', {}, anonymous),
+  passkeyLogin: (body: T.PasskeyLoginRequest) => api.post<T.SessionResponse>('/v1/auth/passkey/login', body, anonymous),
   logout: () => api.post<void>('/v1/auth/logout', undefined, anonymous),
   reauth: (body: T.ReauthRequest) => api.post<T.ReauthResponse>('/v1/auth/reauth', body, anonymous),
   changePassword: (body: { current_password: string; new_password: string }) =>
@@ -45,9 +47,9 @@ export const auth = {
   mfaDisable: () => api.post<void>('/v1/auth/mfa/disable', {}),
   /** Replaces every earlier recovery code (recent re-authentication required). */
   regenerateRecoveryCodes: () => api.post<T.RecoveryCodesResponse>('/v1/auth/mfa/recovery-codes', {}),
-  webauthnRegisterOptions: () => api.post<T.WebAuthnRegisterOptionsResponse>('/v1/auth/webauthn/register/options', {}),
-  webauthnRegister: (body: { name: string; credential: T.WebAuthnRegistrationJSON }) =>
-    api.post<T.WebAuthnRegisterResponse>('/v1/auth/webauthn/register', body),
+  /** passkey: ask for a discoverable credential with user verification, which can also sign in on its own. */
+  webauthnRegisterOptions: (passkey: boolean) => api.post<T.WebAuthnRegisterOptionsResponse>('/v1/auth/webauthn/register/options', { passkey }),
+  webauthnRegister: (body: T.WebAuthnRegisterRequest) => api.post<T.WebAuthnRegisterResponse>('/v1/auth/webauthn/register', body),
   deleteSecurityKey: (id: string) => api.delete<void>(`/v1/auth/webauthn/credentials/${enc(id)}`),
   sessions: () => api.get<T.ListResponse<T.DashboardSession>>('/v1/auth/sessions'),
   revokeSession: (id: string) => api.delete<void>(`/v1/auth/sessions/${enc(id)}`),

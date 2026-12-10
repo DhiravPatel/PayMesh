@@ -33,17 +33,17 @@ access control, cryptography or a public endpoint. The
 
 | Status | Before fixes | Now |
 |---|---|---|
-| Pass | 119 | 199 |
+| Pass | 119 | 202 |
 | Partial | 69 | 19 |
 | Fail | 25 | 0 |
-| N/A | 37 | 32 |
+| N/A | 37 | 29 |
 | Process | 9 | 9 |
 | **Total** | 259 | 259 |
 
 | Chapter | Pass | Partial | Fail | N/A | Process |
 |---|---|---|---|---|---|
 | V1 Architecture, Design and Threat Modeling | 32 | 0 | 0 | 0 | 6 |
-| V2 Authentication | 36 | 0 | 0 | 16 | 1 |
+| V2 Authentication | 39 | 0 | 0 | 13 | 1 |
 | V3 Session Management | 14 | 1 | 0 | 3 | 0 |
 | V4 Access Control | 8 | 1 | 0 | 0 | 0 |
 | V5 Validation, Sanitization and Encoding | 26 | 0 | 0 | 4 | 0 |
@@ -195,11 +195,11 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V2.1.10 | Password Security | Pass | no rotation/history code |  |
 | V2.1.11 | Password Security | Pass | pages/Login.tsx, AcceptInvite.tsx (`autoComplete` set, no paste blocking) |  |
 | V2.1.12 | Password Security | Pass | web/dashboard/src/components/PasswordField.tsx (Show/Hide toggle with aria-pressed); PasswordField.test.tsx | Login, re-authentication, change password and invitation acceptance let the user view the password (A-14). |
-| V2.2.1 | General Authenticator Security | Pass | internal/auth/users.go; internal/api/authapi.go; TestSecondFactorFailuresLockAccount, TestReauthAndMFAFailuresCountTowardsLockout | Ten failures of any check (password, TOTP at login, re-auth password or code, current password at change, MFA enable code) lock the account for 15 minutes; login is also limited per IP and per address (A-6). |
+| V2.2.1 | General Authenticator Security | Pass | internal/auth/users.go; internal/api/authapi.go; TestSecondFactorFailuresLockAccount, TestReauthAndMFAFailuresCountTowardsLockout | Ten failures of any check (password, TOTP at login, re-auth password or code, current password at change, MFA enable code) lock the account for 15 minutes; login is also limited per IP and per address (A-6). Passkey sign-in is exempt from the lockout by design (nothing to guess) and limited per address, with at most 20 open challenges per address (TestReview35OpenChallengesAreBoundedPerClient). |
 | V2.2.2 | General Authenticator Security | N/A | no SMS/e-mail authenticators |  |
 | V2.2.3 | General Authenticator Security | Pass | internal/notify; internal/auth `notice`; TestSecondFactorsOverHTTP | Users are e-mailed about password, second-factor and recovery-code changes, lockouts and sign-ins from a new browser. Needs `PAYMESH_EMAIL_TRANSPORT=smtp`, which is off by default. |
 | V2.3.1 | Authenticator Lifecycle | Pass | cmd/paymesh/init.go; internal/api/mfaapi.go sessionGate; TestInitPasswordAndUsersCLI, TestPasswordChangeGate | A generated owner password can only be used to choose a new one. Local `sandbox start` installs are exempt. Unused invitations end after 72 hours (A-2 fixed). |
-| V2.3.2 | Authenticator Lifecycle | Pass | internal/webauthn; internal/auth/mfa.go; TestSecondFactorsOverHTTP; web/dashboard/e2e/account-security.spec.ts | Users can register their own FIDO2 security keys and passkeys as a second factor. |
+| V2.3.2 | Authenticator Lifecycle | Pass | internal/webauthn; internal/auth/mfa.go; TestSecondFactorsOverHTTP; web/dashboard/e2e/account-security.spec.ts | Users can register their own FIDO2 security keys as a second factor, and passkeys that also sign in without a password (internal/auth/passkeys.go; TestPasskeySignInOverHTTP). Removing a passkey ends the sessions it opened. |
 | V2.3.3 | Authenticator Lifecycle | N/A | no time-bound authenticators needing renewal |  |
 | V2.4.1 | Credential Storage | Pass | internal/auth/users.go Argon2id m=64 MiB, t=3, p=2; TestArgon2idParametersMeetREQSEC004 | REQ-SEC-004 is asserted by a unit test (A-14). |
 | V2.4.2 | Credential Storage | Pass | users.go (16-byte crypto/rand salt per hash) |  |
@@ -229,9 +229,9 @@ Requirements still marked Fail or Partial, with the reason. Accepted limitations
 | V2.8.5 | One Time Verifier | Pass | internal/auth/users.go; TestReusedTOTPCodeIsReported | A code used twice is refused, audited as `totp_reused`, counted, and e-mailed to the account owner when e-mail is on. |
 | V2.8.6 | One Time Verifier | N/A | soft TOTP only | Note: no way to revoke/reset a TOTP factor at all. |
 | V2.8.7 | One Time Verifier | N/A | no biometrics |  |
-| V2.9.1 | Cryptographic Verifier | N/A | no cryptographic authenticators (API keys are verifier secrets: HMAC-SHA256 with pepper keys.go, constant-time compare keys.go) |  |
-| V2.9.2 | Cryptographic Verifier | N/A | no challenge/response authenticators |  |
-| V2.9.3 | Cryptographic Verifier | N/A | no cryptographic authenticators |  |
+| V2.9.1 | Cryptographic Verifier | Pass | internal/webauthn; internal/auth/passkeys.go | Passkeys and security keys are WebAuthn credentials: their private keys stay on the authenticator; PayMesh stores only public keys. API keys are verifier secrets (HMAC-SHA256 with pepper, constant-time compare, keys.go). |
+| V2.9.2 | Cryptographic Verifier | Pass | internal/webauthn/webauthn.go NewChallenge; internal/auth/factors.go, passkeys.go; TestReview35ConcurrentUseOfOneChallenge, TestReview35ChallengesDoNotCrossCeremonies | Challenges are 32 random bytes, single use, valid five minutes, and bound to their ceremony. |
+| V2.9.3 | Cryptographic Verifier | Pass | internal/webauthn/cose.go, verify.go | Signatures are ES256, EdDSA or RS256 (standard library), with the signature counter checked for clones; passkey sign-in requires user verification. |
 | V2.10.1 | Service Authentication | Pass | application role (docs/operations/database-roles.md); deploy/compose/.env.example (separate owner and application passwords) | The shared superuser account is no longer what PayMesh runs as (A-3, D-5). |
 | V2.10.2 | Service Authentication | Pass | Makefile `compose-up` (random owner and application database passwords and pepper in a new.env); deploy/compose/README.md; database port not published | The example passwords are placeholders that `make compose-up` replaces; the manual steps say to replace them. |
 | V2.10.3 | Service Authentication | Process | config.go (pepper required in production), cmd/paymesh/ops.go (master key 0400 check), Helm secretKeyRef | Storage of service secrets is the operator's (env/Secret/file). |

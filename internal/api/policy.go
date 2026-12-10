@@ -168,6 +168,9 @@ func builtinPolicies() map[string]RoutePolicy {
 	// Login, invitation acceptance and logout set or clear the session cookie without a CSRF
 	// token, so they refuse cross-site requests (and non-JSON bodies, like every /v1 route).
 	m[normalizePattern("POST /v1/auth/login")] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
+	for _, p := range []string{"POST /v1/auth/passkey/options", "POST /v1/auth/passkey/login"} {
+		m[normalizePattern(p)] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
+	}
 	m[normalizePattern("POST /v1/auth/invitations/accept")] = RoutePolicy{Auth: AuthNone, Idempotency: IdemNone, NoRateLimit: true, SameOrigin: true}
 	// Password reset works without a session; like sign-in it refuses cross-site requests.
 	for _, p := range []string{"POST /v1/auth/password/forgot", "POST /v1/auth/password/reset"} {

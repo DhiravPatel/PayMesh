@@ -105,7 +105,7 @@ describe('Two-step verification gate', () => {
     await user.type(await screen.findByLabelText(/^Password/), PASSWORD);
     await user.click(screen.getByRole('button', { name: 'Confirm and continue' }));
     expect(await screen.findByText(CODES[0]!)).toBeInTheDocument();
-    expect(calls.find((c) => c.url.pathname === '/v1/auth/webauthn/register')!.body).toEqual({ name: 'YubiKey', credential: REGISTRATION_JSON });
+    expect(calls.find((c) => c.url.pathname === '/v1/auth/webauthn/register')!.body).toEqual({ name: 'YubiKey', credential: REGISTRATION_JSON, passkey: false });
   });
 
   it('asks someone who already has a factor to confirm with it instead of enrolling', async () => {

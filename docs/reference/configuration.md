@@ -108,7 +108,7 @@ payment links with `customer_notify.email`. Messages are queued in PostgreSQL, e
 | `PAYMESH_SMTP_ADDR` | — (required for `smtp`) | **Notes** | Mail relay, `host:port`. |
 | `PAYMESH_SMTP_USERNAME`, `PAYMESH_SMTP_PASSWORD` | — | **Notes** | Relay credentials, both or neither. Sent over TLS only. |
 | `PAYMESH_SMTP_TLS` | `starttls` | **Notes** | `starttls` (required, never skipped), `implicit` (port 465) or `none` (a relay on the same host only). The relay's certificate is verified. |
-| `PAYMESH_WEBAUTHN_RP_ID` | host of `PAYMESH_PUBLIC_BASE_URL` | **Notes** | Domain security keys and passkeys are bound to: that host or a parent domain of it. Empty, with security keys off, when the host is an IP address. Changing it makes every registered key unusable. |
+| `PAYMESH_WEBAUTHN_RP_ID` | host of `PAYMESH_PUBLIC_BASE_URL` | **Notes** | Domain security keys and passkeys are bound to: that host or a parent domain of it. Empty, with security keys and passkey sign-in off, when the host is an IP address. Changing it makes every registered key unusable. |
 
 ### Redis and RabbitMQ (not used in this release)
 

@@ -44,12 +44,63 @@ describe('Settings → Security: two-step verification', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Add security key' }));
     expect(await screen.findByText(CODES[0]!)).toBeInTheDocument();
     expect(create).toHaveBeenCalledTimes(1);
-    expect(calls.find((c) => c.url.pathname === '/v1/auth/webauthn/register')!.body).toEqual({ name: 'Work laptop', credential: REGISTRATION_JSON });
+    expect(calls.find((c) => c.url.pathname === '/v1/auth/webauthn/register/options')!.body).toEqual({ passkey: false });
+    expect(calls.find((c) => c.url.pathname === '/v1/auth/webauthn/register')!.body).toEqual({ name: 'Work laptop', credential: REGISTRATION_JSON, passkey: false });
     await user.click(screen.getByLabelText('I have saved my recovery codes'));
     await user.click(screen.getByRole('button', { name: 'Done' }));
     const row = within(await screen.findByRole('table', { name: 'Security keys' })).getByRole('row', { name: /Work laptop/ });
-    expect(row).toHaveTextContent('Synced passkey');
+    expect(row).toHaveTextContent('Synced');
+    expect(row).not.toHaveTextContent('Passkey');
     expect(row).toHaveTextContent('Never');
+  });
+
+  it('adds a passkey, asking for one in both requests, and marks it in the list', async () => {
+    const user = userEvent.setup();
+    const { create } = mockWebAuthn();
+    const passkey: SecurityKey = { ...KEY, id: 'wac_2', name: 'iCloud Keychain', passkey: true };
+    let status = ON;
+    const { calls } = mockFetch(
+      routes(() => status, {
+        'POST /v1/auth/webauthn/register/options': { body: OPTIONS },
+        'POST /v1/auth/webauthn/register': () => {
+          status = { ...ON, security_keys: [passkey] };
+          return { status: 201, body: { security_key: passkey } };
+        },
+      }),
+    );
+    renderApp('/settings/security');
+    expect(await screen.findByText(/A passkey signs you in without a password/)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Add a passkey' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add a passkey' });
+    await user.type(within(dialog).getByLabelText(/^Name/), 'iCloud Keychain');
+    await user.click(within(dialog).getByRole('button', { name: 'Add passkey' }));
+    expect(await screen.findByText('Passkey iCloud Keychain added.')).toBeInTheDocument();
+    expect(calls.find((c) => c.url.pathname === '/v1/auth/webauthn/register/options')!.body).toEqual({ passkey: true });
+    expect(calls.find((c) => c.url.pathname === '/v1/auth/webauthn/register')!.body).toEqual({ name: 'iCloud Keychain', credential: REGISTRATION_JSON, passkey: true });
+    const { publicKey } = (create.mock.calls as unknown[][])[0]![0] as { publicKey: PublicKeyCredentialCreationOptions };
+    expect(publicKey.extensions).toEqual({ credProps: true });
+    const row = within(await screen.findByRole('table', { name: 'Security keys' })).getByRole('row', { name: /iCloud Keychain/ });
+    expect(within(row).getByText('Passkey')).toBeInTheDocument();
+    expect(screen.queryByTestId('recovery-codes')).not.toBeInTheDocument();
+  });
+
+  it('shows why an authenticator cannot hold a passkey', async () => {
+    const user = userEvent.setup();
+    mockWebAuthn();
+    const message = 'this authenticator cannot hold a passkey: it did not verify you, or it does not keep the sign-in; add it as a security key instead';
+    mockFetch(
+      routes(() => ON, {
+        'POST /v1/auth/webauthn/register/options': { body: OPTIONS },
+        'POST /v1/auth/webauthn/register': { status: 400, body: { error: { type: 'invalid_request_error', code: 'invalid_request', param: 'credential', message } } },
+      }),
+    );
+    renderApp('/settings/security');
+    await user.click(await screen.findByRole('button', { name: 'Add a passkey' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add a passkey' });
+    await user.type(within(dialog).getByLabelText(/^Name/), 'Old key{Enter}');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'This authenticator cannot hold a passkey: it did not verify you, or it does not keep the sign-in; add it as a security key instead.',
+    );
   });
 
   it('replaces the authenticator app', async () => {

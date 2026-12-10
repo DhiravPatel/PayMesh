@@ -78,6 +78,7 @@ const (
 	EventTOTPEnabled            = "totp_enabled"
 	EventTOTPDisabled           = "totp_disabled"
 	EventSecurityKeyAdded       = "security_key_added"
+	EventPasskeyAdded           = "passkey_added"
 	EventSecurityKeyRemoved     = "security_key_removed"
 	EventRecoveryCodesGenerated = "recovery_codes_generated"
 	EventRecoveryCodeUsed       = "recovery_code_used"
@@ -111,6 +112,8 @@ func (n SecurityNotice) sentence() (subject, text string) {
 		return "Your authenticator app was turned off", "The authenticator app was removed from two-step verification on your PayMesh account."
 	case EventSecurityKeyAdded:
 		return "A security key was added", fmt.Sprintf("The security key %q was added to your PayMesh account.", d)
+	case EventPasskeyAdded:
+		return "A passkey was added", fmt.Sprintf("The passkey %q was added to your PayMesh account. It signs in without your password. If this was not you, remove it under Settings, Security, and change your password.", d)
 	case EventSecurityKeyRemoved:
 		return "A security key was removed", fmt.Sprintf("The security key %q was removed from your PayMesh account.", d)
 	case EventRecoveryCodesGenerated:

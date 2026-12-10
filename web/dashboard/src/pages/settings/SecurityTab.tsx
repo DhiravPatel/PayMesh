@@ -63,6 +63,7 @@ function TwoStepVerification() {
   const [setup, setSetup] = useState<MfaSetupResponse | null>(null);
   const [turningOff, setTurningOff] = useState(false);
   const [addingKey, setAddingKey] = useState(false);
+  const [addingPasskey, setAddingPasskey] = useState(false);
   const [removing, setRemoving] = useState<SecurityKey | null>(null);
   const [regenerating, setRegenerating] = useState(false);
   const [codes, setCodes] = useState<string[] | null>(null);
@@ -169,13 +170,19 @@ function TwoStepVerification() {
         id="sec-keys"
         actions={
           keysUsable && (
-            <Button variant={on ? 'secondary' : 'primary'} size="sm" onClick={() => setAddingKey(true)}>
-              Add security key
-            </Button>
+            <span className="btn-group">
+              <Button variant={on ? 'secondary' : 'primary'} size="sm" onClick={() => setAddingKey(true)}>
+                Add security key
+              </Button>
+              <Button size="sm" onClick={() => setAddingPasskey(true)}>
+                Add a passkey
+              </Button>
+            </span>
           )
         }
       >
         <p className="muted">A hardware key, or a passkey stored on your phone, computer or password manager.</p>
+        <p className="muted small">A passkey signs you in without a password, and also works as the second step after your password.</p>
         {!keysUsable && (
           <Callout tone="info">
             {s.webauthn_available
@@ -192,7 +199,30 @@ function TwoStepVerification() {
             rows={s.security_keys}
             rowKey={(k) => k.id}
             columns={[
-              { header: 'Name', cell: (k) => <>{k.name}{k.backed_up && <> <Badge tone="info" title="Backed up by your passkey provider, such as iCloud Keychain or Google Password Manager">Synced passkey</Badge></>}</> },
+              {
+                header: 'Name',
+                cell: (k) => (
+                  <>
+                    {k.name}
+                    {k.passkey && (
+                      <>
+                        {' '}
+                        <Badge tone="info" title="Signs you in without a password, and works as the second step">
+                          Passkey
+                        </Badge>
+                      </>
+                    )}
+                    {k.backed_up && (
+                      <>
+                        {' '}
+                        <Badge tone="neutral" title="Backed up by your passkey provider, such as iCloud Keychain or Google Password Manager">
+                          Synced
+                        </Badge>
+                      </>
+                    )}
+                  </>
+                ),
+              },
               { header: 'Added', cell: (k) => formatDate(k.created_at) },
               { header: 'Last used', cell: (k) => (k.last_used_at ? formatDateTime(k.last_used_at) : <span className="muted">Never</span>) },
               {
@@ -240,6 +270,16 @@ function TwoStepVerification() {
           onAdded={(r) => {
             setAddingKey(false);
             enabled(r.recovery_codes ?? null, `Security key ${r.security_key.name} added.`);
+          }}
+        />
+      </Dialog>
+      <Dialog open={addingPasskey} onClose={() => setAddingPasskey(false)} title="Add a passkey" size="sm">
+        <AddSecurityKeyForm
+          passkey
+          onCancel={() => setAddingPasskey(false)}
+          onAdded={(r) => {
+            setAddingPasskey(false);
+            enabled(r.recovery_codes ?? null, `Passkey ${r.security_key.name} added.`);
           }}
         />
       </Dialog>

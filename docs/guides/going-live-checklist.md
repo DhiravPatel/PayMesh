@@ -71,7 +71,9 @@ need your counsel or your providers' confirmation; PayMesh cannot answer them fo
 ## Access control
 
 - [ ] "Require two-step verification" (Settings → Account) is on for owners and admins, or for
-      everyone, and each user keeps their recovery codes somewhere safe.
+      everyone, and each user keeps their recovery codes somewhere safe. Encourage passkeys (Settings →
+      Security → Add a passkey): they sign in without a password, cannot be phished, and others cannot
+      lock them out by typing wrong passwords.
 - [ ] Every dashboard user has the least-privileged role
       (owner, admin, developer, finance, support, read_only, auditor).
 - [ ] Test keys and test-only users are not used for live operations; unused keys are revoked.

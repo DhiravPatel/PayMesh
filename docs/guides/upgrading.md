@@ -342,6 +342,12 @@ No migration.
 - **[Payment links](payment-links.md#the-customer-chooses-the-amount)** can let the customer choose the amount
   (`amount_type: customer_choice`). Existing links are `fixed` and unchanged.
 
+## Changes with migration 0042
+
+- **Passkeys.** Dashboard users can add a passkey (Settings → Security) and sign in with it, without their
+  address or password. Security keys added before stay second factors only; add them again as a passkey to sign
+  in with them. Nothing changes for users who do not add one.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

@@ -98,19 +98,32 @@ export function TotpEnableForm({
   );
 }
 
+/** The server's sentence as a message: capital first letter and a full stop. */
+function sentence(text: string): string {
+  const t = text.trim();
+  const s = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
 /**
  * Adds a security key or passkey: a name, then POST /v1/auth/webauthn/register/options (recent
  * re-authentication required: the client opens the re-authentication dialog),
  * navigator.credentials.create and POST /v1/auth/webauthn/register.
+ *
+ * With `passkey` the server asks for a discoverable credential with user verification, the create
+ * call adds the credProps extension (so the browser reports whether the authenticator keeps the
+ * credential), and the registration says passkey: true; such a key also signs in without a password.
  */
 export function AddSecurityKeyForm({
   onAdded,
   onCancel,
   cancelLabel = 'Cancel',
+  passkey = false,
 }: {
   onAdded: (r: WebAuthnRegisterResponse) => void;
   onCancel?: () => void;
   cancelLabel?: string;
+  passkey?: boolean;
 }) {
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
@@ -133,23 +146,26 @@ export function AddSecurityKeyForm({
     setBusy(true);
     try {
       // The challenge is single use: every attempt starts with fresh options.
-      const { publicKey } = await auth.webauthnRegisterOptions();
+      const { publicKey } = await auth.webauthnRegisterOptions(passkey);
+      const options = passkey ? { ...publicKey, extensions: { ...publicKey.extensions, credProps: true } } : publicKey;
       setWaiting(true);
       let credential;
       try {
         prompt.current = new AbortController();
-        credential = await createCredential(publicKey, prompt.current.signal);
+        credential = await createCredential(options, prompt.current.signal);
       } finally {
         setWaiting(false);
       }
-      const r = await auth.webauthnRegister({ name: trimmed, credential });
+      const r = await auth.webauthnRegister({ name: trimmed, credential, passkey });
       onAdded(r);
     } catch (err) {
       if (err instanceof WebAuthnError) setError(err.message);
       else if (isApiError(err) && err.param === 'name') setNameError(err.message);
+      // For a passkey the server says why (the authenticator did not verify you, or does not keep the sign-in).
+      else if (isApiError(err) && err.param === 'credential' && passkey) setError(sentence(err.message));
       else if (isApiError(err) && err.param === 'credential') setError('PayMesh could not verify this security key. Try again, or try another key.');
       else if (isApiError(err) && err.status === 503) setError('Security keys are not set up on this server. Use the authenticator app instead.');
-      else if (isApiError(err) && err.isReauthRequired) setError('Confirm it is you to add a security key.');
+      else if (isApiError(err) && err.isReauthRequired) setError(`Confirm it is you to add a ${passkey ? 'passkey' : 'security key'}.`);
       else setError(describeError(err));
     } finally {
       setBusy(false);
@@ -160,7 +176,7 @@ export function AddSecurityKeyForm({
     <form className="form" onSubmit={submit} noValidate>
       <TextField
         label="Name"
-        hint="To tell your keys apart, such as YubiKey or Work laptop."
+        hint={passkey ? 'To tell your passkeys apart, such as iCloud Keychain or Work laptop.' : 'To tell your keys apart, such as YubiKey or Work laptop.'}
         maxLength={100}
         value={name}
         onChange={(e) => setName(e.target.value)}
@@ -169,7 +185,11 @@ export function AddSecurityKeyForm({
         autoFocus
       />
       <p className={waiting ? 'field__hint' : 'sr-only'} role="status" aria-live="polite">
-        {waiting ? 'Follow the prompt from your browser: insert or touch your key, or confirm on your device.' : ''}
+        {waiting
+          ? passkey
+            ? 'Follow the prompt from your browser: confirm with your fingerprint, face or device PIN.'
+            : 'Follow the prompt from your browser: insert or touch your key, or confirm on your device.'
+          : ''}
       </p>
       {error && (
         <p className="form-error" role="alert">
@@ -183,7 +203,7 @@ export function AddSecurityKeyForm({
           </Button>
         )}
         <Button type="submit" variant="primary" loading={busy}>
-          Add security key
+          {passkey ? 'Add passkey' : 'Add security key'}
         </Button>
       </div>
     </form>

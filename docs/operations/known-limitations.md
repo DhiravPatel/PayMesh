@@ -137,13 +137,17 @@ updated with every release.
 The [ASVS Level 2 checklist](../security/asvs-l2.md) lists the requirements still open. In
 addition:
 
-- **Security keys are a second factor only.** There is no passwordless sign-in, and attestation
-  is not used to restrict which keys are accepted. Changing the public domain makes registered
-  keys unusable (`PAYMESH_WEBAUTHN_RP_ID`); recovery codes still work.
-- **Lockout can be caused by others, for new browsers.** Anyone who knows a user's address can
-  lock the account for 15 minutes with ten wrong passwords. Browsers the user signed in from
-  before keep working: they have a lockout of their own. Failed sign-ins are audited only in the
-  user's default tenant.
+- **Passkeys.** Only keys added as a passkey sign in without a password; keys added earlier stay
+  second factors. Attestation is not used to restrict which authenticators are accepted, so the
+  "user verified" and "keeps the credential" answers of a passkey registration are the
+  authenticator's own. Passkeys survive a password change or reset: remove unknown ones under
+  Settings, Security. There is no autofill (conditional mediation) on the sign-in page. Changing the
+  public domain makes registered keys and passkeys unusable (`PAYMESH_WEBAUTHN_RP_ID`); recovery codes
+  still work.
+- **Password lockout can be caused by others, for new browsers.** Anyone who knows a user's address
+  can lock password sign-in for 15 minutes with ten wrong passwords. Passkey sign-in and browsers the
+  user signed in from before keep working. Failed sign-ins are audited only in the user's default
+  tenant.
 - **A pepper rotation leaves unused values behind.** API keys, dashboard passwords and blocklist
   entries move to a new `PAYMESH_SECRET_PEPPER` only when they are used, because the values they
   were computed from are not stored ([rotating the secret pepper](pepper-rotation.md)). When the

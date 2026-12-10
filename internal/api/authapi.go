@@ -17,12 +17,15 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/webauthn"
 )
 
 // Dashboard authentication (09 §9.5, IMPLEMENTATION_NOTES §2). These endpoints use the session
 // cookie only (no API keys) and take no Idempotency-Key.
 func (s *Server) authRoutes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/auth/login", s.login)
+	httpx.Route(m, "POST /v1/auth/passkey/options", s.passkeyOptions)
+	httpx.Route(m, "POST /v1/auth/passkey/login", s.passkeyLogin)
 	httpx.Route(m, "POST /v1/auth/logout", s.logout)
 	httpx.Route(m, "GET /v1/auth/session", s.session)
 	httpx.Route(m, "GET /v1/auth/sessions", s.listSessions)
@@ -232,7 +235,7 @@ func (s *Server) auditAuthFailure(r *http.Request, action string, err error, ema
 		return e
 	}
 	details := map[string]any{"reason": f.Reason}
-	if f.UserID == "" {
+	if f.UserID == "" && email != "" {
 		details["identifier_hmac"] = s.identifierHMAC(email)
 	}
 	s.writeAudit(r, event(action, details))
@@ -290,6 +293,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return err
 	}
+	return s.signedIn(w, r, res)
+}
+
+// signedIn answers a successful sign-in (password or passkey): session and device cookies, the
+// session view, and the audit entry.
+func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, res *auth.LoginResult) error {
 	sum := sha256.Sum256([]byte(res.Session.Token))
 	csrf, err := s.bindCSRF(r, sum[:])
 	if err != nil {
@@ -317,6 +326,62 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.OK(w, out)
 	return nil
+}
+
+// passkeyOptions starts a passkey sign-in (no address, no password).
+func (s *Server) passkeyOptions(w http.ResponseWriter, r *http.Request) error {
+	if err := s.limitLogin(w, "ip|"+clientBlock(r)); err != nil {
+		return err
+	}
+	if err := httpx.Decode(w, r, &struct{}{}); err != nil {
+		return err
+	}
+	opts, err := s.cfg.Users.PasskeyOptions(r.Context(), clientBlock(r))
+	switch {
+	case errors.Is(err, auth.ErrWebAuthnUnavailable):
+		return apierr.New("service_unavailable", "%s", err.Error())
+	case err != nil:
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.OK(w, map[string]any{"publicKey": opts})
+	return nil
+}
+
+type passkeyLoginRequest struct {
+	Credential *webauthn.AssertionResponse `json:"credential"`
+}
+
+// passkeyLogin signs in with a passkey. Failures answer like a wrong password, without telling
+// whether the passkey is known.
+func (s *Server) passkeyLogin(w http.ResponseWriter, r *http.Request) error {
+	if err := s.limitLogin(w, "ip|"+clientBlock(r)); err != nil {
+		return err
+	}
+	var req passkeyLoginRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return err
+	}
+	if req.Credential == nil {
+		return apierr.Invalid("credential", "credential is required")
+	}
+	device := ""
+	if c, err := r.Cookie(s.deviceCookieName(r)); err == nil {
+		device = c.Value
+	}
+	res, err := s.cfg.Users.SignInWithPasskey(r.Context(), auth.PasskeySignIn{Credential: req.Credential, IP: httpx.ClientIP(r),
+		UserAgent: truncate(r.UserAgent(), 512), Device: device})
+	s.auditAuthFailure(r, "user.login_failed", err, "", "passkey")
+	switch {
+	case err == nil:
+	case errors.Is(err, auth.ErrWebAuthnUnavailable):
+		return apierr.New("service_unavailable", "%s", err.Error())
+	case errors.Is(err, auth.ErrBadCredentials):
+		return apierr.New("authentication_failed", "this passkey could not sign you in")
+	default:
+		return err
+	}
+	return s.signedIn(w, r, res)
 }
 
 // writeAudit writes a prepared event in its own transaction (failures are logged). The write

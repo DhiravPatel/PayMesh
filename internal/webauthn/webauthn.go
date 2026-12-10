@@ -161,6 +161,35 @@ func (rp RelyingParty) RequestOptions(challenge []byte, allow []CredentialDescri
 	}
 }
 
+// PasskeyCreationOptions is CreationOptions for a passkey: a discoverable credential with user
+// verification, which can sign in on its own (the authenticator keeps the account and checks a PIN
+// or biometric).
+func (rp RelyingParty) PasskeyCreationOptions(challenge []byte, u User, exclude []CredentialDescriptor) CreationOptions {
+	o := rp.CreationOptions(challenge, u, exclude)
+	o.AuthenticatorSelection = AuthenticatorSelection{ResidentKey: "required", RequireResidentKey: true, UserVerification: "required"}
+	return o
+}
+
+// PasskeyRequestOptions returns the options of a passkey sign-in: no allowed credentials (the
+// browser offers the passkeys it has for this site) and user verification required.
+func (rp RelyingParty) PasskeyRequestOptions(challenge []byte) RequestOptions {
+	o := rp.RequestOptions(challenge, nil)
+	o.UserVerification = "required"
+	return o
+}
+
+// Discoverable reads the credProps extension of a registration: false when the browser says the
+// credential is not discoverable, true otherwise (the extension is optional and unsigned, so it can
+// only rule a passkey out).
+func (r *RegistrationResponse) Discoverable() bool {
+	props, ok := r.ClientExtensionResults["credProps"].(map[string]any)
+	if !ok {
+		return true
+	}
+	rk, ok := props["rk"].(bool)
+	return !ok || rk
+}
+
 // descriptors copies a descriptor list, filling in the type. It is never nil: the browser's
 // JSON parsers expect an array, not null.
 func descriptors(in []CredentialDescriptor) []CredentialDescriptor {

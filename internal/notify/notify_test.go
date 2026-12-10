@@ -380,7 +380,7 @@ func TestQueuedMessagesAreSealedAndDelivered(t *testing.T) {
 func TestTemplates(t *testing.T) {
 	m := &Mailer{BaseURL: "https://pay.example.com/"}
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
-	for _, ev := range []string{EventPasswordChanged, EventPasswordReset, EventTOTPEnabled, EventTOTPDisabled, EventSecurityKeyAdded,
+	for _, ev := range []string{EventPasswordChanged, EventPasswordReset, EventTOTPEnabled, EventTOTPDisabled, EventSecurityKeyAdded, EventPasskeyAdded,
 		EventSecurityKeyRemoved, EventRecoveryCodesGenerated, EventRecoveryCodeUsed, EventAccountLocked, EventNewDevice, EventMFAReset} {
 		subject, text := SecurityNotice{Event: ev, Detail: "YubiKey\r\nBcc: x"}.sentence()
 		if subject == "Security change" || text == "" || strings.ContainsAny(subject+text, "\r\n") {

@@ -10853,6 +10853,82 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /v1/auth/passkey/options:
+    post:
+      operationId: passkeyOptions
+      summary: Start a passkey sign-in
+      tags:
+      - Dashboard authentication
+      description: >-
+        Returns the options of `navigator.credentials.get` for a sign-in without address or password: no
+        `allowCredentials` (the browser offers the passkeys it holds for this site) and `userVerification`
+        `required`. The challenge works once, within five minutes; a client (address, or IPv6 /64) keeps its 20
+        newest open challenges. Rate-limited like `login`. `503
+        service_unavailable` when the server has no WebAuthn relying party id.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyObject'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasskeyOptions'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/auth/passkey/login:
+    post:
+      operationId: passkeyLogin
+      summary: Sign in with a passkey
+      tags:
+      - Dashboard authentication
+      description: >-
+        Signs in with the assertion of a passkey (a security key added with `passkey: true`) and sets the session
+        cookie like `login`. The session counts as two-step verified: the passkey proves possession and, through
+        user verification, a PIN or biometric. The password lockout does not apply. `401 authentication_failed`
+        for an unknown passkey, an unknown, used or expired challenge, a user handle of another account, no user
+        verification, a cloned signature counter, a disabled user or one with no active tenant; audited as
+        `user.login_failed` with `via` `passkey` and reason `passkey_failed`, `passkey_cloned` (the signature counter went back), `bad_credentials` or `tenant_inactive`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasskeyLoginRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Set-Cookie:
+              description: The session cookie, as for `login`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /v1/auth/logout:
     post:
       operationId: logout
@@ -11423,7 +11499,8 @@ paths:
         Needs a recent re-authentication, with the second factor when the account has one (`403
         reauthentication_required`). Returns the options of `navigator.credentials.create`; the challenge works
         once, within five minutes. `503 service_unavailable` when the server has no WebAuthn relying party id
-        (its public address is an IP address).
+        (its public address is an IP address). With `passkey: true` the options ask for a passkey: a discoverable
+        credential with user verification, which can then sign in without a password.
       security:
       - sessionCookie: []
         csrfToken: []
@@ -11435,7 +11512,12 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/EmptyObject'
+              type: object
+              properties:
+                passkey:
+                  type: boolean
+                  default: false
+              additionalProperties: false
       responses:
         '200':
           description: OK
@@ -11515,7 +11597,8 @@ paths:
       description: >-
         Needs a recent re-authentication, with the second factor when the account has one (`403
         reauthentication_required`). `409 state_transition_invalid` when it is the last factor and a tenant of
-        the user requires one. Audited as `user.security_key_removed`.
+        the user requires one. Removing a passkey also ends the other sessions it signed in. Audited as
+        `user.security_key_removed`.
       security:
       - sessionCookie: []
         csrfToken: []
@@ -22655,6 +22738,26 @@ components:
           type: array
           items:
             type: string
+        passkey:
+          type: boolean
+          description: Added as a passkey; it also signs in without a password.
+    PasskeyOptions:
+      type: object
+      required:
+      - publicKey
+      properties:
+        publicKey:
+          type: object
+          description: PublicKeyCredentialRequestOptionsJSON.
+    PasskeyLoginRequest:
+      type: object
+      required:
+      - credential
+      properties:
+        credential:
+          type: object
+          description: The result of `navigator.credentials.get` in its `toJSON()` form. Its `response.userHandle` must be present.
+      additionalProperties: false
     MfaStatus:
       type: object
       required:
@@ -22697,6 +22800,10 @@ components:
         credential:
           type: object
           description: The result of `navigator.credentials.create` in its `toJSON()` form.
+        passkey:
+          type: boolean
+          default: false
+          description: The credential was created with the passkey options. `400` when the authenticator did not verify the user or says it does not keep the credential (`credProps.rk` false); add it without `passkey` then.
       additionalProperties: false
     SecurityKeyRegistered:
       type: object

@@ -2342,6 +2342,24 @@ select.input {
 .login__foot .btn {
   margin-top: 0;
 }
+/* "or" between the password form and "Sign in with a passkey". */
+.login__or {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.1rem 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-subtle);
+}
+.login__or::before,
+.login__or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.login__passkey .form-error {
+  margin: 0.6rem 0 0;
+}
 .gate__foot {
   display: flex;
   align-items: center;

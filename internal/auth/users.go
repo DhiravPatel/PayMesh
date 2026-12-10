@@ -77,6 +77,11 @@ const (
 	FailLocked         = "locked"
 	FailMFA            = "mfa_failed"
 	FailTenantInactive = "tenant_inactive"
+	// FailPasskey: a passkey sign-in did not verify (unknown, used or expired challenge, unknown
+	// passkey, wrong account handle, bad signature, no user verification, or a cloned counter).
+	FailPasskey = "passkey_failed"
+	// FailPasskeyCloned: a passkey's signature counter went back, so the credential may be copied.
+	FailPasskeyCloned = "passkey_cloned"
 )
 
 // AuthFailure is returned for a failed sign-in, re-authentication or MFA confirmation. It wraps
