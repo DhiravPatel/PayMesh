@@ -62,6 +62,9 @@ Additional Settings turn on "Include Metadata in payment webhook for 3D Secure p
   account. After they did, set the connection setting `one_click_without_cvc` to `true`. Without it,
   Adyen saved cards can only be charged with `"off_session": true`; on-session payments are refused
   before anything is sent.
+- A card saved with `on_session` cannot be charged with `"off_session": true`: Adyen stored it for
+  payments with the customer present only (`CardOnFile`), so PayMesh refuses before anything is sent.
+  Save it with `off_session` for payments you start yourself.
 - See the [Adyen adapter notes](../../adapters/adyen/README.md#saved-cards) for what is sent.
 
 ## 3. List and use saved methods

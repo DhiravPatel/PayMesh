@@ -219,6 +219,15 @@ func TestSubmitEvidenceRefusals(t *testing.T) {
 	}
 }
 
+func TestDefenseReasonsAfterDefence(t *testing.T) {
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("POST", disputePath+"retrieveApplicableDefenseReasons", refusedWith("Dispute already defended."))
+	_, err := New().DefenseReasons(context.Background(), newConn(ps), disputeRef())
+	if ae := adapterErr(t, err); ae.Class != sdk.ErrBadRequest || !strings.Contains(ae.Err.Error(), "Dispute already defended.") {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestAcceptDispute(t *testing.T) {
 	ps := testkit.NewProviderServer(t)
 	ps.Handle("POST", disputePath+"acceptDispute", resultOK)
@@ -259,12 +268,12 @@ func TestDisputeStatusFromWebhook(t *testing.T) {
 		want         sdk.DisputeStatus
 	}{
 		{"NOTIFICATION_OF_CHARGEBACK", "Undefended", sdk.DisputeNeedsResponse},
-		{"NOTIFICATION_OF_CHARGEBACK", "Pending", sdk.DisputeUnderReview},
-		{"CHARGEBACK", "Pending", sdk.DisputeUnderReview},
+		{"NOTIFICATION_OF_CHARGEBACK", "Pending", sdk.DisputeNeedsResponse}, // unsigned: never ends the time to respond
+		{"CHARGEBACK", "Pending", sdk.DisputeNeedsResponse},
 		{"CHARGEBACK", "Lost", sdk.DisputeLost},
 		{"CHARGEBACK", "Accepted", sdk.DisputeLost},
 		{"CHARGEBACK", "", sdk.DisputeNeedsResponse},
-		{"REQUEST_FOR_INFORMATION", "Responded", sdk.DisputeUnderReview},
+		{"REQUEST_FOR_INFORMATION", "Responded", sdk.DisputeWarningNeedsResponse},
 		{"REQUEST_FOR_INFORMATION", "Unresponded", sdk.DisputeWarningNeedsResponse},
 		{"SECOND_CHARGEBACK", "Pending", sdk.DisputeLost}, // never reopens
 		{"PREARBITRATION_WON", "Lost", sdk.DisputeWon},    // signed event code wins

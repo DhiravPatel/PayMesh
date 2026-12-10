@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
@@ -26,6 +29,10 @@ type Endpoint struct {
 
 // DefaultCallTimeout bounds a call whose context has no deadline.
 const DefaultCallTimeout = 2 * time.Minute
+
+// MaxDeadline is the longest deadline a plugin's manifest may set for an operation; longer ones
+// are shortened to it.
+const MaxDeadline = DefaultCallTimeout
 
 // Client is the core's side of a plugin: an sdk.Provider (and every optional interface, with
 // sdk.Dynamic saying which the plugin really implements) whose calls go to the plugin.
@@ -72,6 +79,16 @@ func Dial(ctx context.Context, ep Endpoint) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("plugin handshake: %w", err)
 	}
+	// The core waits as long as the manifest's deadlines say (create_payment, get_payment, …): a
+	// plugin must not hold a payment request or a worker for hours by declaring a long one.
+	for op, d := range m.Deadlines {
+		if time.Duration(d) > MaxDeadline {
+			m.Deadlines[op] = sdk.Duration(MaxDeadline)
+		}
+	}
+	if err := checkManifest(m); err != nil {
+		return nil, fmt.Errorf("plugin handshake: %w", err)
+	}
 	c.manifest, c.manifestYAML = m, info.Manifest
 	c.implements = map[string]bool{}
 	for _, name := range info.Implements {
@@ -81,6 +98,33 @@ func Dial(ctx context.Context, ep Endpoint) (*Client, error) {
 		c.implements[name] = true
 	}
 	return c, nil
+}
+
+// Manifest bounds for plugins: every credential costs a vault read on every call, and a wildcard
+// over a public suffix would open the egress proxy to most of the internet.
+const (
+	maxCredentials = 32
+	maxEgressHosts = 64
+)
+
+// checkManifest refuses a plugin manifest that the core would pay too much for, or whose egress
+// list is too wide: more than maxCredentials credentials or maxEgressHosts hosts per environment,
+// or a wildcard with fewer than two labels after "*." (such as "*.com").
+func checkManifest(m sdk.Manifest) error {
+	if len(m.Credentials) > maxCredentials {
+		return fmt.Errorf("%s declares %d credentials; plugins may declare at most %d", m.Code, len(m.Credentials), maxCredentials)
+	}
+	for env, hosts := range m.EgressHosts {
+		if len(hosts) > maxEgressHosts {
+			return fmt.Errorf("%s lists %d %s egress hosts; plugins may list at most %d", m.Code, len(hosts), env, maxEgressHosts)
+		}
+		for _, h := range hosts {
+			if rest, ok := strings.CutPrefix(h, "*."); ok && strings.Count(rest, ".") < 1 {
+				return fmt.Errorf("%s: egress host %q is too wide: a wildcard needs at least two labels after \"*.\"", m.Code, h)
+			}
+		}
+	}
+	return nil
 }
 
 // GetInfo asks for the plugin's manifest and interfaces.
@@ -208,7 +252,90 @@ func invoke[Req, Res any](ctx context.Context, c *Client, method string, conn sd
 	if r.Error != nil {
 		return zero, FromWire(r.Error)
 	}
+	sanitizeSources(reflect.ValueOf(&r.Result).Elem())
 	return r.Result, nil
+}
+
+var (
+	sourceType  = reflect.TypeFor[sdk.ObservationSource]()
+	failureType = reflect.TypeFor[sdk.Failure]()
+)
+
+// sanitizeSources clears every observation source a plugin may not claim. An adapter reports
+// what the provider said (sync_response, status_inquiry, webhook); "manual" (a merchant's or
+// operator's own action) and "reconciliation" are the core's, and the core trusts them more: a
+// mandate the merchant paused is resumed by a "manual" active observation. A cleared source is
+// filled in by the core from the call that returned it.
+//
+// It also shortens the failure text of observations, which the core stores and shows merchants
+// (failure.message, failure.provider_code), to the bounds of a plugin's error text.
+func sanitizeSources(v reflect.Value) {
+	if !holdsSource(v.Type()) {
+		return
+	}
+	if v.Type() == failureType {
+		if f, ok := v.Addr().Interface().(*sdk.Failure); ok {
+			f.Message, f.ProviderCode = clip(f.Message, maxMessage), clip(f.ProviderCode, maxProviderCode)
+		}
+		return
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			sanitizeSources(v.Elem())
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				sanitizeSources(v.Field(i))
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			sanitizeSources(v.Index(i))
+		}
+	case reflect.String:
+		switch sdk.ObservationSource(v.String()) {
+		case "", sdk.SourceSyncResponse, sdk.SourceStatusInquiry, sdk.SourceWebhook:
+		default:
+			v.SetString("")
+		}
+	}
+}
+
+var sourceCache sync.Map // reflect.Type → bool
+
+// holdsSource reports whether a value of type t can contain an sdk.ObservationSource (maps are
+// not searched: no protocol type keeps observations in one).
+func holdsSource(t reflect.Type) bool {
+	if v, ok := sourceCache.Load(t); ok {
+		b, _ := v.(bool)
+		return b
+	}
+	found := searchSource(t, map[reflect.Type]bool{})
+	sourceCache.Store(t, found)
+	return found
+}
+
+func searchSource(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if t == sourceType || t == failureType {
+		return true
+	}
+	if seen[t] { // a recursive type: its other fields decide
+		return false
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return searchSource(t.Elem(), seen)
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if f := t.Field(i); f.IsExported() && searchSource(f.Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // context builds the connection context, with the credentials the manifest declares decrypted

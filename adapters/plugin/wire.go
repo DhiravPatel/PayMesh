@@ -22,6 +22,9 @@ import (
 // built against an older contract minor simply does not see newer fields; unknown fields are
 // ignored.
 
+// maxDurationMS is the largest duration in milliseconds a time.Duration holds.
+const maxDurationMS = int64(1<<63-1) / int64(time.Millisecond)
+
 var (
 	timeType     = reflect.TypeFor[time.Time]()
 	durationType = reflect.TypeFor[time.Duration]()
@@ -263,6 +266,9 @@ func decode(raw json.RawMessage, v reflect.Value, path string) error {
 		var ms int64
 		if err := json.Unmarshal(raw, &ms); err != nil {
 			return fail(err)
+		}
+		if ms > maxDurationMS || ms < -maxDurationMS { // would wrap around (a huge delay turning negative)
+			return fail(fmt.Errorf("%d ms is out of range", ms))
 		}
 		v.SetInt(int64(time.Duration(ms) * time.Millisecond))
 		return nil

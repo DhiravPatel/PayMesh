@@ -198,17 +198,20 @@ open **Subscriptions**, then **Coupons**.
   id or its `code` (any case). A new coupon replaces the current one, from the next payment.
 - **Remove** it with `PATCH /v1/subscriptions/{id}` and `{"coupon": null}`.
 - The subscription shows `coupon_id` and `coupon_periods_left`, the payments it still reduces (absent: all). Both
-  disappear after the last one.
+  disappear after the last one. A payment counts when it is made, even if it is never paid in the end.
+- **E-mails** to the customer quote the plan's price and, when the coupon or a credit changes it, the amount of
+  the next payment.
 - **On payments** the charge's `lines` have `Discount: Welcome` with a negative amount after the plan line. The
   discount is never more than the price, and does not apply to [proration](#change-with-proration) lines. The
-  plan change preview includes it. The customer's page shows it.
+  plan change preview includes it. The customer's page shows it. A prorated change credits the unused time at
+  what the period was paid at, after its discount: a period that a coupon made free gives no credit.
 - **On invoices** there are no negative lines: the discount is shared out over the other lines, and the note says so.
 - **Limits:** `max_redemptions` is how many subscriptions can take it, `redeem_by` the last moment. Every time a
   coupon is given counts; removing it gives nothing back. `PATCH /v1/coupons/{id}`
   with `{"active": false}` stops new redemptions; subscriptions that have it keep it.
 - Refused when the mandate debits a fixed amount, for an `amount_off` in another currency, and when the
   subscription has that coupon already.
-- A subscription that is never approved gives its coupon's use back.
+- A subscription that ends before it is first billed (never approved, or cancelled in its trial) gives its coupon's use back.
 
 ## Not possible yet
 

@@ -2,6 +2,7 @@ package adyen
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"testing"
@@ -172,6 +173,10 @@ func TestSavedCardWebhook(t *testing.T) {
 			}
 		}
 		if c.fails {
+			// A passing class: the core retries it without spending the malformed-payload budget.
+			if ae := new(sdk.AdapterError); !errors.As(err, &ae) || ae.Class != sdk.ErrProviderUnavailable {
+				t.Errorf("%s: %T %v, want a provider_unavailable adapter error", name, err, err)
+			}
 			continue
 		}
 		if len(out) != 1 || out[0].Payment == nil {
@@ -205,6 +210,7 @@ func TestPayWithSavedCardOffSession(t *testing.T) {
 		"challenge": {map[string]any{"resultCode": "IdentifyShopper", "action": map[string]any{"type": "threeDS2", "token": "x"}}, sdk.AttemptFailed, sdk.FailAuthenticationRequired},
 	} {
 		ps := testkit.NewProviderServer(t)
+		ps.Handle("GET", pathTokens, storedCardWith(onDemand)) // saved for off-session (review31_test.go)
 		ps.Handle("POST", "/v71/payments", testkit.JSON(200, c.answer))
 		obs, err := New().CreatePayment(context.Background(), newConn(ps), tokenReq(true))
 		if err != nil || obs.State != c.want || obs.NextAction != nil || (c.code == "") != (obs.Failure == nil) || (obs.Failure != nil && obs.Failure.Code != c.code) {
@@ -222,6 +228,7 @@ func TestPayWithSavedCardOffSession(t *testing.T) {
 
 	// Manual capture works as for any card payment.
 	ps := testkit.NewProviderServer(t)
+	ps.Handle("GET", pathTokens, storedCardWith(onDemand)) // saved for off-session (review31_test.go)
 	ps.Handle("POST", "/v71/payments", testkit.JSON(200, map[string]any{"resultCode": "Authorised", "pspReference": "P1"}))
 	r := tokenReq(true)
 	r.CaptureMethod = sdk.CaptureManual

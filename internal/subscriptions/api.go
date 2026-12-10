@@ -673,6 +673,20 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 		if x.ended() {
 			return apierr.Transition("subscription %s is %s", x.ID, x.Status)
 		}
+		// The coupon first, so that the e-mails below quote the next payment with it.
+		switch strings.TrimSpace(string(req.Coupon)) {
+		case "":
+		case "null":
+			x.CouponID, x.CouponLeft, x.coupon = "", nil, nil
+		default:
+			var code string
+			if err := json.Unmarshal(req.Coupon, &code); err != nil || code == "" {
+				return apierr.Invalid("coupon", "coupon must be a coupon id or code, or null")
+			}
+			if err := s.redeem(ctx, tx, x, m, code); err != nil {
+				return err
+			}
+		}
 		if c := req.CancelAtPeriodEnd; c != nil {
 			if *c {
 				return apierr.Invalid("cancel_at_period_end", "use POST /v1/subscriptions/{id}/cancel with at_period_end to plan a cancellation")
@@ -681,7 +695,11 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				told := x.CancelReason == reasonCustomer
 				x.CancelAtPeriodEnd, x.CancelReason = false, ""
 				if told { // they expect no more payments
-					if err := s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, Continues: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
+					next, err := x.nextPayment(ctx, tx)
+					if err != nil {
+						return err
+					}
+					if err := s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, Next: next, Continues: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
 						return err
 					}
 				}
@@ -707,22 +725,13 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				x.PeriodAmount, x.PeriodPlan = &p.Amount, p.Name
 			}
 			if changed && x.billing() && x.NextBillingAt != nil {
-				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: p.Amount, NewPrice: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
+				next, err := x.nextPayment(ctx, tx)
+				if err != nil {
 					return err
 				}
-			}
-		}
-		switch strings.TrimSpace(string(req.Coupon)) {
-		case "":
-		case "null":
-			x.CouponID, x.CouponLeft, x.coupon = "", nil, nil
-		default:
-			var code string
-			if err := json.Unmarshal(req.Coupon, &code); err != nil || code == "" {
-				return apierr.Invalid("coupon", "coupon must be a coupon id or code, or null")
-			}
-			if err := s.redeem(ctx, tx, x, m, code); err != nil {
-				return err
+				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: p.Amount, Next: next, NewPrice: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
+					return err
+				}
 			}
 		}
 		if req.TotalCycles != nil {

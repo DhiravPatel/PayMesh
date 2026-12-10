@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
 	"regexp"
@@ -104,7 +105,7 @@ func (c *Coupon) usable(currency string, now time.Time) string {
 
 func readCoupon(ctx context.Context, tx db.Tx, sc db.Scope, idOrCode string, lock bool) (*Coupon, error) {
 	q := `SELECT ` + couponCols + ` FROM coupons WHERE tenant_id=$1 AND environment=$2 AND `
-	if strings.HasPrefix(idOrCode, ids.Coupon) {
+	if ids.Valid(idOrCode, ids.Coupon) { // a code can start with CPN_ too
 		q += `id=$3`
 	} else {
 		q += `code=upper($3)`
@@ -171,6 +172,19 @@ func (x *sub) discount(price int64) *Line {
 	return &Line{Description: "Discount: " + x.coupon.Name, Amount: -off}
 }
 
+// nextPayment is what the next charge will take, as chargeLines works it out: the price less the
+// coupon's discount plus anything pending, never below zero. Customer e-mails quote it.
+func (x *sub) nextPayment(ctx context.Context, tx db.Tx) (*int64, error) {
+	if err := x.loadCoupon(ctx, tx); err != nil {
+		return nil, err
+	}
+	amount := x.Amount + x.PendingAmount
+	if d := x.discount(x.Amount); d != nil {
+		amount += d.Amount
+	}
+	return ptr(max(amount, 0)), nil
+}
+
 // useCoupon counts a payment the coupon reduced; it ends after the last one.
 func (x *sub) useCoupon() {
 	if x.CouponLeft == nil {
@@ -224,8 +238,8 @@ func (s *Service) createCoupon(w http.ResponseWriter, r *http.Request) error {
 		return apierr.Invalid("duration_periods", "duration_periods goes with duration repeating, and only with it")
 	case req.DurationPeriods != nil && (*req.DurationPeriods < 1 || *req.DurationPeriods > maxTotalCycles):
 		return apierr.Invalid("duration_periods", "duration_periods must be 1 to %d", maxTotalCycles)
-	case req.MaxRedemptions != nil && *req.MaxRedemptions < 1:
-		return apierr.Invalid("max_redemptions", "max_redemptions must be at least 1")
+	case req.MaxRedemptions != nil && (*req.MaxRedemptions < 1 || *req.MaxRedemptions > math.MaxInt32):
+		return apierr.Invalid("max_redemptions", "max_redemptions must be 1 to %d", math.MaxInt32)
 	case req.RedeemBy != nil && !req.RedeemBy.After(s.now()):
 		return apierr.Invalid("redeem_by", "redeem_by must be in the future")
 	}

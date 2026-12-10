@@ -252,7 +252,8 @@ func TestPaymentPageMovesTokenToCookie(t *testing.T) {
 		t.Fatalf("hops %v, page %s", b.hops, w.Body)
 	}
 	c := w.Result().Cookies()
-	if left := int(time.Until(p.ExpiresAt.Time) / time.Second); len(c) != 1 || c[0].Path != clean || c[0].MaxAge > left+1 || c[0].MaxAge < left-60 {
+	// left is measured after the page was served: under load it can be a few seconds short.
+	if left := int(time.Until(p.ExpiresAt.Time) / time.Second); len(c) != 1 || c[0].Path != clean || c[0].MaxAge > left+10 || c[0].MaxAge < left-60 {
 		t.Fatalf("cookie %+v, payment expires in %d s", c, left)
 	}
 	off := h.browser(false)

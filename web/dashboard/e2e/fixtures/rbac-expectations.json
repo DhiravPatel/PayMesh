@@ -1970,6 +1970,30 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/v1/disputes/{id}/defense_reasons",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
       "method": "POST",
       "path": "/v1/disputes/{id}/evidence",
       "allowed": {

@@ -109,6 +109,16 @@ neither **pinned** nor **signed**:
   The signature covers the file's SHA-256. Keep the private key where plugins are built, not on PayMesh's
   servers. `require_signatures: true` refuses every launched plugin without a valid signature.
 
+PayMesh checks the file by its path and then starts it by that path: whoever can write the file or its
+directory can swap it in between. Keep plugin files and their directories writable only by root.
+
+PayMesh trusts a plugin's answers no further than its own connections. Observation sources other than
+`sync_response`, `status_inquiry` and `webhook` are cleared, error messages and failure messages are cut to
+1000 bytes and provider codes to 100, durations out of range are refused, and manifest `deadlines` longer
+than 2 minutes are shortened to 2 minutes. A manifest may declare at most 32 credentials and 64 egress hosts
+per environment, and a wildcard host needs at least two labels after `*.` (`*.acme.example`, not `*.com`).
+The code `plugin` is reserved.
+
 For an interpreted plugin set `verify` to the script. The interpreter itself is not checked; neither are other
 files the script reads or imports, so keep the plugin's directory writable only by root. A manifest the script
 reads from a file is pinned only by `manifest_sha256`: set it. Run interpreters in isolated mode (`python3 -I`)
@@ -126,7 +136,8 @@ so that environment variables and user packages cannot change what runs.
 - **Egress.** With `egress: proxy` the plugin's `HTTPS_PROXY` points at PayMesh's egress proxy, which opens TLS
   connections only to the hosts in the plugin's manifest (`egress_hosts`), on port 443, and refuses everything
   else (`paymesh_plugin_egress_denied_total`), including manifest hosts that resolve to loopback, private or
-  link-local addresses such as a cloud metadata service. A plugin can ignore the variable, so **also block its direct
+  link-local addresses such as a cloud metadata service, reserved ranges, and NAT64 or 6to4 addresses that carry
+such an IPv4 address. Targets must be plain host names or addresses (no IPv6 zone). A plugin can ignore the variable, so **also block its direct
   traffic** (a firewall rule for its user, or a NetworkPolicy for a sidecar). `egress: direct` sets no proxy:
   then the network alone restricts it.
 - **Processes.** When a plugin's process ends, PayMesh kills what is left of its process group. A process that

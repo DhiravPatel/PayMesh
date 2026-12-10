@@ -145,8 +145,16 @@ func disputeRequest(conn sdk.Connection, ref sdk.DisputeRef) (map[string]any, er
 	return map[string]any{"disputePspReference": ref.ProviderDisputeID, "merchantAccountCode": ma}, nil
 }
 
-// DefenseReasons implements sdk.DefenseReasoner.
+// DefenseReasons implements sdk.DefenseReasoner. A dispute that was defended has no reasons left.
 func (a *Adapter) DefenseReasons(ctx context.Context, conn sdk.Connection, ref sdk.DisputeRef) ([]sdk.DefenseReason, error) {
+	reasons, err := a.defenseReasons(ctx, conn, ref)
+	if errors.Is(err, errAlreadyDefended) {
+		return nil, disputeRefusal(msgAlreadyDefended)
+	}
+	return reasons, err
+}
+
+func (a *Adapter) defenseReasons(ctx context.Context, conn sdk.Connection, ref sdk.DisputeRef) ([]sdk.DefenseReason, error) {
 	body, err := disputeRequest(conn, ref)
 	if err != nil {
 		return nil, err
@@ -255,7 +263,7 @@ func (a *Adapter) SubmitEvidence(ctx context.Context, conn sdk.Connection, req s
 		return sdk.DisputeObservation{ProviderDisputeID: req.Ref.ProviderDisputeID, Payment: req.Ref.Payment,
 			Status: sdk.DisputeUnderReview, ObservedAt: conn.Now()}, nil
 	}
-	reasons, err := a.DefenseReasons(ctx, conn, req.Ref)
+	reasons, err := a.defenseReasons(ctx, conn, req.Ref)
 	if errors.Is(err, errAlreadyDefended) {
 		return defended()
 	}
@@ -327,23 +335,12 @@ func (a *Adapter) AcceptDispute(ctx context.Context, conn sdk.Connection, ref sd
 }
 
 // disputeStatus refines the status of an event with additionalData.disputeStatus (dispute-
-// notifications). The field is not signed, so it may only say that a response is no longer due
-// (Pending: defended, or defended automatically) or that the dispute is over; it never reopens one.
+// notifications). The field is not signed, and Adyen defines "Pending" only for CHARGEBACK_REVERSED,
+// so it never ends the time to respond: it may only say that a CHARGEBACK is over (Lost or Accepted).
+// A dispute PayMesh defended that a later event reopens is answered "already defended" when sent again.
 func disputeStatus(eventCode, status string, fallback sdk.DisputeStatus) sdk.DisputeStatus {
-	switch eventCode {
-	case "NOTIFICATION_OF_CHARGEBACK", "CHARGEBACK", "DISPUTE_OPENED_WITH_CHARGEBACK":
-		switch status {
-		case "Pending":
-			return sdk.DisputeUnderReview
-		case "Lost", "Accepted":
-			if eventCode == "CHARGEBACK" {
-				return sdk.DisputeLost
-			}
-		}
-	case "REQUEST_FOR_INFORMATION":
-		if status == "Responded" {
-			return sdk.DisputeUnderReview
-		}
+	if eventCode == "CHARGEBACK" && (status == "Lost" || status == "Accepted") {
+		return sdk.DisputeLost
 	}
 	return fallback
 }

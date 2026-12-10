@@ -1836,8 +1836,9 @@ Migration 0038 (run origin `provider_report`). Adapter contract 2.10: `DefenseRe
   cannot be confirmed by asking, so after five minutes the claim is released and the merchant may send again; Adyen
   answers a second defence with "Dispute already defended.", which the adapter takes as success. Documents are only
   handed in by `defendDispute`, so a failed upload is "not submitted".
-- **`disputeStatus` is unsigned**, so it may only say a response is no longer due (`Pending`) or that a
-  `CHARGEBACK` is over (`Lost`/`Accepted`). The signed event code decides everything else.
+- **`disputeStatus` is unsigned**, and Adyen defines `Pending` only for `CHARGEBACK_REVERSED`, so it may only
+  say that a `CHARGEBACK` is over (`Lost`/`Accepted`); it never ends the time to respond. A defended dispute
+  that a later event reopens is answered "already defended" when sent again.
 - **Report download follows the signed name, not the URL.** `REPORT_AVAILABLE` signs `pspReference` (the file name)
   but not `reason` (the URL), so the adapter builds the address from the name and the connection's merchant
   account, and only batch settlement details reports are taken. The webhook enqueues a report job (`recon.JobReport`),
@@ -1851,3 +1852,34 @@ Migration 0038 (run origin `provider_report`). Adapter contract 2.10: `DefenseRe
   do not sign it; the unsigned metadata hint or shopper details only decide whether to look. A webhook whose card
   is not visible yet is retried only within five minutes of its event time, so the payment's state is never held
   back long. `off_session` is refused in INR; charging with the customer present needs `one_click_without_cvc`.
+
+### 10.39 Review of coupons, plugins and the Adyen work
+
+Three independent reviews of phases 28 to 30 (coupons, adapter plugins, Adyen disputes, reports and saved cards).
+Each finding has a test in a `review31_test.go` file of its package. No migration, no contract change.
+
+- **Coupons.** A charge records the period's price after its coupon discount (`period_amount`); a prorated
+  change credits unused time at that price, so a period a coupon made free gives no credit (before, a 100% coupon
+  followed by a downgrade credited almost the whole price). Subscriptions billed by a8624ff keep the undiscounted
+  price until their next charge. `max_redemptions` above the int4 range is a 400, not a 500, and codes that look
+  like ids (`cpn_…`) are looked up as codes unless they are well-formed ids. Customer e-mails now quote the next
+  payment as a charge would take it (`nextPayment`), and a PATCH applies its coupon before the plan change and the
+  cancellation undo, so their e-mails include it.
+- **Plugins.** A plugin can no longer claim the core's observation sources (`manual`, `reconciliation`): a
+  "manual" active mandate observation resumed a mandate the merchant had paused. Manifest deadlines are capped at
+  2 minutes; error and failure text is bounded; durations out of range are refused; manifests may declare at most
+  32 credentials and 64 egress hosts per environment, without a wildcard over a single label; the code `plugin` is
+  reserved (dispute errors show an adapter's own wording by its `<code>: ` prefix). The egress proxy refuses IPv6
+  zones (`[addr%25.acme.example]` matched a wildcard and dialled `addr`), judges NAT64 and 6to4 addresses by their
+  IPv4 address, and refuses more reserved ranges. Not changed: the file is verified and executed by path (a copy
+  would break interpreted plugins that find files beside themselves), sidecar sockets are not authenticated back.
+- **Adyen saved cards.** An off-session charge first reads the card: a card stored for `CardOnFile` only (saved
+  with `on_session`) is refused before `/payments`. A lookup that fails sends nothing.
+- **Webhook retries.** `inbound_webhooks.attempts` is shared by every kind of failure and a parse failure is
+  final at 5. Adyen fails `ParseWebhook` on purpose while a saved card is not visible yet, so after four Apply
+  failures one such failure ended a payment's only success webhook. A `ParseWebhook` error of a passing class
+  (timeout, connect, rate limited, provider unavailable) is now retried like other passing failures (up to 20);
+  the adapter's `tokenWait` still bounds the wait.
+- **Migration 0038's comment is wrong** and stays: it says the NOT VALID check avoids a write lock, but the DROP
+  in the same transaction takes one anyway. The table has one row per run, so the lock is short. The file was
+  released with 3072fea and migrations are checksummed, so it is not edited.

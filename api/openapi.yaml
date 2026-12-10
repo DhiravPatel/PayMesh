@@ -16665,6 +16665,7 @@ components:
         max_redemptions:
           type: integer
           minimum: 1
+          maximum: 2147483647
           description: 'How many subscriptions can take the coupon. Absent: no limit.'
         redeem_by:
           type: string
@@ -16726,6 +16727,7 @@ components:
         max_redemptions:
           type: integer
           minimum: 1
+          maximum: 2147483647
           description: 'How many subscriptions can take the coupon. Absent: no limit.'
         redeem_by:
           type: string

@@ -77,6 +77,7 @@ func answer[T any](ctx context.Context, f *fullFake, name string, conn sdk.Conne
 	}
 	v := reflect.ValueOf(&out).Elem()
 	fill(v, f.r, 0)
+	sanitizeSources(v) // random observation sources are not ones a plugin may claim (review31)
 	f.sent[name] = out
 	return out, nil
 }

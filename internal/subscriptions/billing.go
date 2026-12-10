@@ -368,12 +368,14 @@ func (s *Service) nextCharge(ctx context.Context, tx db.Tx, x *sub, now time.Tim
 	if err := x.loadCoupon(ctx, tx); err != nil {
 		return nil, err
 	}
-	discounted := x.discount(x.Amount) != nil
+	// The period is paid at the price after the discount: a prorated change credits no more than that.
+	paidAt := x.Amount
+	d := x.discount(x.Amount)
 	lines, amount, carry := x.chargeLines(start, end)
-	if discounted {
+	if d != nil {
+		paidAt += d.Amount
 		x.useCoupon()
 	}
-	paidAt := x.Amount
 	x.PendingAmount, x.PendingLines, x.PeriodAmount, x.PeriodPlan = carry, nil, &paidAt, x.PlanName
 	if carry < 0 {
 		x.PendingLines = []Line{{Description: "Credit from an earlier payment", Amount: carry}}
@@ -765,7 +767,11 @@ func (s *Service) activate(ctx context.Context, tx db.Tx, x *sub, m *payments.Ma
 	if err := s.setStatus(ctx, tx, x, StatusActive); err != nil {
 		return err
 	}
-	return s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, StartsAt: x.NextBillingAt, ManageURL: s.manageURL(x.ID)})
+	next, err := x.nextPayment(ctx, tx)
+	if err != nil {
+		return err
+	}
+	return s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, Next: next, StartsAt: x.NextBillingAt, ManageURL: s.manageURL(x.ID)})
 }
 
 // maxEmailsPerHour bounds the customer e-mails of one tenant.

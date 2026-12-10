@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -125,7 +126,10 @@ func (e *egressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad CONNECT target", http.StatusBadRequest)
 		return
 	}
-	allowed := (port == "443" && sdk.HostAllowed(host, hosts)) || sdk.HostAllowed(host, e.extra)
+	// A target that is not a plain host name or address is refused before the allowlist sees it:
+	// "[2606:2800::1%.acme.example]:443" matches "*.acme.example" by its suffix, yet the dialler
+	// takes it for the IPv6 address 2606:2800::1 with a zone, and connects there.
+	allowed := plainHost(host) && ((port == "443" && sdk.HostAllowed(host, hosts)) || sdk.HostAllowed(host, e.extra))
 	if !allowed {
 		egressDenied.With(code).Inc()
 		e.log.Warn("plugin egress refused: host not in its manifest", "plugin", code, "host", host, "port", port)
@@ -180,6 +184,22 @@ func closeWrite(c net.Conn) {
 	_ = c.Close()
 }
 
+// plainHost reports whether host is a DNS name or an IP address without a zone.
+func plainHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Zone() == ""
+	}
+	for _, c := range host {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 // publicOnly refuses connections to addresses no payment provider has: loopback, private,
 // link-local (cloud metadata services), unspecified and multicast. A manifest host that resolves
 // to one would otherwise let a plugin reach PayMesh's own network. It runs on the resolved address,
@@ -193,9 +213,9 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return err
 	}
-	ip = ip.Unmap()
+	ip = embeddedIPv4(ip.Unmap())
 	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() ||
-		ip.IsMulticast() || ip.IsInterfaceLocalMulticast() || cgnat.Contains(ip) {
+		ip.IsMulticast() || ip.IsInterfaceLocalMulticast() || cgnat.Contains(ip) || slices.ContainsFunc(reserved, func(p netip.Prefix) bool { return p.Contains(ip) }) {
 		return fmt.Errorf("%s is not a public address", ip)
 	}
 	return nil
@@ -203,3 +223,33 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 
 // cgnat is the shared address space of RFC 6598, private in practice.
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// reserved are IPv4 ranges no provider is reached at: "this network" (0.0.0.0/8, which reaches
+// the local host), IETF protocol assignments (192.0.0.0/24, with cloud metadata addresses such
+// as 192.0.0.192), benchmarking (198.18.0.0/15) and reserved/broadcast (240.0.0.0/4), plus the
+// deprecated IPv4-compatible IPv6 block and site-local IPv6.
+var reserved = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("fec0::/10")}
+
+var (
+	nat64      = netip.MustParsePrefix("64:ff9b::/96")   // RFC 6052 well-known prefix
+	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48") // RFC 8215 local-use prefix
+	sixToFour  = netip.MustParsePrefix("2002::/16")      // RFC 3056
+)
+
+// embeddedIPv4 returns the IPv4 address a NAT64 or 6to4 address leads to (the gateway connects
+// there: 64:ff9b::a9fe:a9fe is 169.254.169.254), or ip itself. A NAT64 network reaches every
+// IPv4 provider through such addresses, so they are judged by the address they carry.
+func embeddedIPv4(ip netip.Addr) netip.Addr {
+	b := ip.As16()
+	switch {
+	case !ip.Is6():
+		return ip
+	case nat64.Contains(ip) || nat64Local.Contains(ip):
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+	case sixToFour.Contains(ip):
+		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})
+	}
+	return ip
+}

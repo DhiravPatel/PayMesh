@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,8 +54,9 @@ const (
 	// tokenWait bounds how long a webhook is retried because the stored card it announces is not
 	// visible yet, or the lookup failed for a reason that may pass. The whole webhook waits, its
 	// payment state included, and the Checkout API has no other way to learn that state, so after
-	// this the payment state is applied without the token. With the inbound parse schedule
-	// (10 s, 1 min, 5 min, ...) that is three tries and at most about six minutes of delay.
+	// this the payment state is applied without the token. The core retries these like other
+	// passing failures (10 s, 20 s, 40 s, ...), so the try after about five minutes applies it; an
+	// eventDate up to five minutes ahead of our clock can stretch that to about ten.
 	tokenWait = 5 * time.Minute
 )
 
@@ -96,6 +98,11 @@ func (a *Adapter) payWithSavedCard(ctx context.Context, conn sdk.Connection, req
 		return sdk.PaymentObservation{}, unsupported("Adyen needs the security code to charge a saved card while the customer is present: " +
 			"ask Adyen Support to enable skipCvcForOneClick and set the connection setting " + settingOneClick + " to true, or charge off_session")
 	}
+	if req.OffSession {
+		if err := a.offSessionAllowed(ctx, conn, req.ProviderCustomerID, req.SavedMethodToken); err != nil {
+			return sdk.PaymentObservation{}, err
+		}
+	}
 	pr.PaymentMethod = map[string]string{"type": "scheme", "storedPaymentMethodId": req.SavedMethodToken}
 	pr.ShopperReference, pr.ShopperInteraction = req.ProviderCustomerID, contAuth
 	if req.OffSession {
@@ -117,6 +124,28 @@ func (a *Adapter) payWithSavedCard(ctx context.Context, conn sdk.Connection, req
 	return obs, nil
 }
 
+// offSessionAllowed refuses an off-session charge of a card that Adyen stored for one-click
+// payments only. supportedRecurringProcessingModels "defines the type of recurring payment that
+// the stored payment details can be used for" (managing-tokens): a card saved with on_session
+// (CardOnFile) was never agreed for merchant-initiated debits. The shopper has this one card, so
+// the lookup is one short list. Nothing is sent when the lookup fails: the error says so, and the
+// payment may be tried again. A card the list does not show, or without models, is left to Adyen.
+func (a *Adapter) offSessionAllowed(ctx context.Context, conn sdk.Connection, shopper, token string) error {
+	cards, err := a.storedCards(ctx, conn, shopper)
+	if err != nil {
+		ae := *sdk.AsAdapterError(err)
+		ae.ReachedProvider, ae.NotProcessed, ae.RetryableSameOp = sdk.ReachNo, true, false
+		return &ae
+	}
+	for _, c := range cards {
+		if c.ID == token && len(c.Models) > 0 && !slices.Contains(c.Models, onDemand) {
+			return unsupported("the saved card was stored for payments with the customer present (on_session): " +
+				"Adyen does not allow charging it off-session; save the card again with setup_future_usage off_session")
+		}
+	}
+	return nil
+}
+
 // storedCard is one entry of GET /storedPaymentMethods.
 type storedCard struct {
 	ID          string          `json:"id"`
@@ -124,6 +153,7 @@ type storedCard struct {
 	LastFour    string          `json:"lastFour"`
 	ExpiryMonth json.RawMessage `json:"expiryMonth"`
 	ExpiryYear  json.RawMessage `json:"expiryYear"`
+	Models      []string        `json:"supportedRecurringProcessingModels"`
 }
 
 // storedCards lists the shopper's stored payment methods.
@@ -215,7 +245,7 @@ func (a *Adapter) attachSavedCard(ctx context.Context, conn sdk.Connection, kind
 	cards, err := a.storedCards(ctx, conn, shopper)
 	if err != nil {
 		if retry && transient(err) {
-			return fmt.Errorf("adyen webhook: look up the saved card: %w", err)
+			return notYet(fmt.Errorf("adyen webhook: look up the saved card: %w", err))
 		}
 		a.warn(ctx, "adyen: saved card not looked up; the payment is applied without it", err)
 		return nil
@@ -223,12 +253,19 @@ func (a *Adapter) attachSavedCard(ctx context.Context, conn sdk.Connection, kind
 	tok := savedToken(cards, shopper, storedID)
 	if tok == nil {
 		if retry && hinted && storedID != "" {
-			return errors.New("adyen webhook: the stored card is not visible yet")
+			return notYet(errors.New("adyen webhook: the stored card is not visible yet"))
 		}
 		return nil
 	}
 	o.Payment.SavedMethodToken = tok
 	return nil
+}
+
+// notYet marks a webhook that must be parsed again because Adyen could not show its card yet. The
+// class tells the core that this may pass (internal/webhooks parseFailure), so the retries share
+// nothing with the few a malformed payload gets; tokenWait still bounds them.
+func notYet(err error) error {
+	return &sdk.AdapterError{Class: sdk.ErrProviderUnavailable, ReachedProvider: sdk.ReachMaybe, Err: err}
 }
 
 // tokenWaitOpen reports whether the event is young enough to wait for its card. eventDate is

@@ -148,6 +148,9 @@ func ParseConfig(b []byte, base string, production bool) (*Config, error) {
 		if p.Code == "sandbox" { // the registry drops it when the sandbox is off; other built-in codes it refuses
 			bad("%s: sandbox is the code of a built-in adapter", at)
 		}
+		if p.Code == "plugin" { // a plugin's messages start with "plugin: ", which would read as its own wording
+			bad("%s: plugin is a reserved code", at)
+		}
 		if seen[p.Code] {
 			bad("%s: listed twice", at)
 		}

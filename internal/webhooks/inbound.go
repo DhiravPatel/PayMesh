@@ -428,7 +428,7 @@ func (s *Service) ProcessInbound(ctx context.Context, sc db.Scope, id int64) err
 	}
 	obs, err := conn.Adapter.Provider.ParseWebhook(ctx, s.reg.SDKConn(conn), vw)
 	if err != nil {
-		return s.fail(ctx, sc, id, attempts, failParse, err)
+		return s.fail(ctx, sc, id, attempts, parseFailure(err), err)
 	}
 	applied := 0
 	for _, o := range obs {
@@ -456,6 +456,22 @@ func (s *Service) ProcessInbound(ctx context.Context, sc db.Scope, id int64) err
 		return s.finish(ctx, sc, id, InboundIgnored, "")
 	}
 	return s.finish(ctx, sc, id, InboundProcessed, "")
+}
+
+// parseFailure classifies a ParseWebhook error. An adapter that has to ask the provider while
+// parsing (Adyen looks up a saved card) says that the provider could not answer yet with an
+// AdapterError of a passing class; that is retried like any other passing failure, so it does not
+// use up the few tries a malformed payload gets. The attempt counter is shared by every kind, and
+// a parse budget spent on database errors once ended a payment's only success webhook.
+func parseFailure(err error) int {
+	var ae *sdk.AdapterError
+	if errors.As(err, &ae) {
+		switch ae.Class {
+		case sdk.ErrTimeout, sdk.ErrConnect, sdk.ErrRateLimited, sdk.ErrProviderUnavailable:
+			return failOther
+		}
+	}
+	return failParse
 }
 
 // fail records a failed processing attempt and either schedules another (RetryAfter) or

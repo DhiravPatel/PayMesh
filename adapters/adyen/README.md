@@ -95,7 +95,11 @@ A payment with `setup_future_usage` stores the card in the `/sessions` request
   Adyen under the attempt's reference: delete it in the Customer Area.
 - Off-session payments: `/payments` with `storedPaymentMethodId`, `shopperInteraction: ContAuth`,
   `recurringProcessingModel: UnscheduledCardOnFile` and no security code. A bank that asks for
-  3-D Secure fails the payment with `authentication_required`.
+  3-D Secure fails the payment with `authentication_required`. Before charging, PayMesh reads the
+  card with `GET /storedPaymentMethods`: a card saved with `on_session` (its
+  `supportedRecurringProcessingModels` lack `UnscheduledCardOnFile`, "the type of recurring payment
+  that the stored payment details can be used for", managing-tokens page, 2026-12-10) is refused
+  before anything is sent. If the lookup fails, nothing is sent either.
 - On-session payments (one-click) use `CardOnFile`. Adyen refuses them without the security code
   unless Adyen Support enabled `skipCvcForOneClick` for the merchant account. PayMesh never
   handles the security code, so set the connection setting `one_click_without_cvc` to `true`
@@ -135,7 +139,7 @@ Read on 2026-12-08 in the page named, unless marked **[Unverified]**.
 | Disputes | `CHARGEBACK_REVERSED` is not final (under review); `ISSUER_RESPONSE_TIMEFRAME_EXPIRED` means won; `DISPUTE_DEFENSE_PERIOD_ENDED` means lost. https://docs.adyen.com/risk-management/disputes-api/dispute-notifications |
 | Disputes API | v30 at `ca-test.adyen.com/ca/services/DisputeService/v30`; live `ca-live.adyen.com` from Adyen's Go library **[Unverified on docs.adyen.com]**. Reasons, documents (PDF 2 MB, JPEG/TIFF 10 MB), defend, accept; no status call; refusals are `success: false` with a documented `errorMessage`. Role "API dispute management". https://docs.adyen.com/risk-management/disputes-api and its reference page; DisputeService-v30.json in github.com/Adyen/adyen-openapi (2026-12-09) |
 | Second defence | Answered "Dispute already defended.", which PayMesh takes as proof that the first arrived. That supplying documents gives the same answer is **[Unverified]** |
-| `disputeStatus` | Unsigned; only lets `Pending` mean under review and `Lost`/`Accepted` on `CHARGEBACK` mean lost. Not sent for payments in Brazil. https://docs.adyen.com/risk-management/disputes-api/dispute-notifications |
+| `disputeStatus` | Unsigned; only lets `Lost`/`Accepted` on `CHARGEBACK` mean lost (`Pending` is defined only for `CHARGEBACK_REVERSED`, so it never ends the time to respond). Not sent for payments in Brazil. https://docs.adyen.com/risk-management/disputes-api/dispute-notifications |
 | Report download | `REPORT_AVAILABLE`: `pspReference` is the file name (signed), `reason` the URL (unsigned, not used). GET with the Report user's `X-API-Key`. Live host `ca-live.adyen.com` **[Unverified: only the test URL is shown]**. https://docs.adyen.com/reporting/automatically-get-reports (2026-12-09) |
 | Amounts | ISO decimals except CLP 2, CVE 0, IDR 0, ISK 2. ANG, BGN and LBP are not on the page, so they are not offered. https://docs.adyen.com/development-resources/currency-codes |
 | Metadata | 20 keys, 20 characters per key, 80 per value (v71 specification) |

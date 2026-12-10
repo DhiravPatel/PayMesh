@@ -62,8 +62,9 @@ updated with every release.
   ([ADR 0006](../adr/0006-plugin-protocol-json.md)). PayMesh launches plugins on Linux and macOS only; elsewhere run
   them as sidecars. The egress proxy covers plugins PayMesh launches, and only if the network stops their direct
   traffic. A plugin's errors and restarts show in the operator's logs and metrics; merchants see only its state.
-  Signatures are Ed25519 over the file's SHA-256, not Sigstore/cosign. A plugin whose manifest changed is taken
-  back only after PayMesh restarts.
+  Signatures are Ed25519 over the file's SHA-256, not Sigstore/cosign, and name no code or version, so an
+  older signed file is accepted. The file is checked and then started by its path: keep it and its directory
+  writable only by root. A plugin whose manifest changed is taken back only after PayMesh restarts.
 - **Compiled-in adapters run with PayMesh's privileges.** Their egress allowlist is applied by the HTTP client
   they are given, not by the operating system: review their code, and run third-party code as a plugin.
 - **Adyen notifications must carry one item each.** A notification with more than one
@@ -71,7 +72,9 @@ updated with every release.
 - **Saving a card works with Stripe, Adyen and the sandbox only.** Elsewhere a payment with
   `setup_future_usage` ends in `routing_no_eligible_provider`. On Adyen, `off_session` is refused in
   INR, and a saved card is charged with the customer present only after Adyen Support enabled
-  `skipCvcForOneClick` (setting `one_click_without_cvc`). See
+  `skipCvcForOneClick` (setting `one_click_without_cvc`), and a card saved `on_session` is never charged
+  `off_session`. A card Adyen stored for a payment whose success PayMesh already had, or after the
+  connection's merchant account changed, may stay at Adyen. See
   [saved methods](../guides/saved-methods.md) for the reasons.
 - **A capture Adyen took back cannot be repeated in PayMesh.** The payment stays `succeeded` with
   `capture_failed: true`. Adyen captures some of these again by itself; for the others, use its

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 )
@@ -180,9 +181,7 @@ func ToWire(err error) *Error {
 		return nil
 	}
 	w := &Error{Message: err.Error()}
-	if len(w.Message) > maxMessage {
-		w.Message = w.Message[:maxMessage]
-	}
+	w.Message = clip(w.Message, maxMessage)
 	for name, sentinel := range webhookErrors {
 		if errors.Is(err, sentinel) {
 			w.Webhook = name
@@ -204,7 +203,9 @@ func FromWire(w *Error) error {
 	if w == nil {
 		return nil
 	}
-	msg := "plugin: " + w.Message
+	// The text is the plugin's: bounded, as a Go plugin's ToWire bounds it, because it reaches
+	// logs, stored operation errors and (the provider code) API answers.
+	msg := "plugin: " + clip(w.Message, maxMessage)
 	inner := errors.New(msg)
 	if s, ok := webhookErrors[w.Webhook]; ok {
 		inner = fmt.Errorf("%w (%s)", s, msg)
@@ -224,5 +225,19 @@ func FromWire(w *Error) error {
 	}
 	return &sdk.AdapterError{Class: sdk.ParseErrorClass(w.Class), ReachedProvider: reach, RetryableSameOp: w.RetryableSameOp,
 		RetryAfter: min(max(w.RetryAfter, 0), sdk.MaxRetryAfter), ProviderHTTPStatus: w.ProviderHTTPStatus,
-		ProviderCode: w.ProviderCode, NotProcessed: w.NotProcessed, Err: inner}
+		ProviderCode: clip(w.ProviderCode, maxProviderCode), NotProcessed: w.NotProcessed, Err: inner}
+}
+
+// maxProviderCode bounds a provider error code received from a plugin.
+const maxProviderCode = 100
+
+// clip shortens s to at most n bytes without splitting a character.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
