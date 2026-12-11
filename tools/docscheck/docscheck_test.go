@@ -550,6 +550,8 @@ func keys(m map[string]bool) string {
 var eventAllowed = map[string]string{
 	"refund.processed":           "a Razorpay webhook event name, in the razorpay-like provider emulation table of docs/guides/sandbox.md",
 	"refund.provider_status_raw": "a scenario assertion path (internal/scenario), documented in docs/guides/sandbox.md",
+	"payment_method.remove":      "the job kind that removes a detached saved method at the provider (internal/customers JobMethodRemove)",
+	"payment_method.flow":        "a routing rule attribute (internal/routing), documented in docs/guides/routing-rules.md",
 }
 
 func TestEventTypes(t *testing.T) {

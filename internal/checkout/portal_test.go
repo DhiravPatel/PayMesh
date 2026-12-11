@@ -141,6 +141,9 @@ func TestCustomerPortal(t *testing.T) {
 	if status != "detached" || audited != 1 {
 		t.Fatalf("removed method %s, %d audit rows", status, audited)
 	}
+	if ev := h.events(card); len(ev) != 1 || ev[0] != "payment_method.detached" {
+		t.Fatalf("events of the removed method %v", ev)
+	}
 
 	// Another customer's link, a revoked link and an expired link.
 	page := func(link string) int {

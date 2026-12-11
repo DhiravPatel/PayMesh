@@ -33,6 +33,15 @@ func queueRemoval(ctx context.Context, tx db.Tx, sc db.Scope, id string, erase b
 // detachAll detaches every saved method of an erased customer and queues the removal at the
 // provider, also for methods detached earlier whose customer record is still there.
 func (s *Store) detachAll(ctx context.Context, tx db.Tx, sc db.Scope, customerID string) error {
+	active, err := tx.Query(ctx, `SELECT id FROM payment_method_tokens WHERE customer_id=$1 AND tenant_id=$2 AND environment=$3
+		AND status='active' FOR UPDATE`, customerID, sc.TenantID, sc.Environment)
+	if err != nil {
+		return err
+	}
+	wasActive, err := pgx.CollectRows(active, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `UPDATE payment_method_tokens SET status='detached'
 		WHERE customer_id=$1 AND tenant_id=$2 AND environment=$3
 		AND (status='active' OR provider_token_enc IS NOT NULL OR provider_customer_id IS NOT NULL) RETURNING id`,
@@ -46,6 +55,11 @@ func (s *Store) detachAll(ctx context.Context, tx db.Tx, sc db.Scope, customerID
 	}
 	for _, id := range ids {
 		if err := queueRemoval(ctx, tx, sc, id, true); err != nil {
+			return err
+		}
+	}
+	for _, id := range wasActive {
+		if err := emitMethod(ctx, tx, sc, id, EvMethodDetached); err != nil {
 			return err
 		}
 	}

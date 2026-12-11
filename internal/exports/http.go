@@ -25,6 +25,33 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/admin/exports", s.handleList)
 	httpx.Route(m, "GET /v1/admin/exports/{id}", s.handleGet)
 	httpx.Route(m, "GET /v1/admin/exports/{id}/download", s.handleDownload)
+	httpx.Route(m, "POST /v1/customers/{id}/data_export", s.handleCustomerData)
+}
+
+// handleCustomerData queues the export of one customer's personal data. It needs exports:write
+// (to download the file) and customers:read_pii (the file is in clear).
+func (s *Service) handleCustomerData(w http.ResponseWriter, r *http.Request) error {
+	if err := httpx.Require(r, auth.ScopeExports); err != nil {
+		return err
+	}
+	if err := httpx.Require(r, auth.ScopeCustomersPII); err != nil {
+		return err
+	}
+	id, err := httpx.IDParam(r, "id", ids.Customer)
+	if err != nil {
+		return err
+	}
+	if err := httpx.Decode(w, r, &struct{}{}); err != nil {
+		return err
+	}
+	a := actorOf(r)
+	e, err := s.CreateCustomerData(r.Context(), httpx.Scope(r), id, a.id,
+		&audit.Event{ActorType: a.typ, ActorID: a.id, IP: a.ip, RequestID: a.requestID})
+	if err != nil {
+		return err
+	}
+	httpx.Created(w, e.Render())
+	return nil
 }
 
 type createRequest struct {
@@ -174,6 +201,9 @@ func (s *Service) handleDownload(w http.ResponseWriter, r *http.Request) error {
 		return apierr.Transition("export %s is %s; it can be downloaded once completed", e.ID, APIStatus(e.Status))
 	}
 	sc := httpx.Scope(r)
+	if e.IncludePII && !canReadPII(r) && e.isCustomerData() { // personal data throughout: nothing to mask it to
+		return apierr.New("permission_denied", "downloading a customer's data needs the customers:read_pii scope")
+	}
 	f, rc, err := s.Files.Open(r.Context(), sc, e.FileID)
 	if errors.Is(err, files.ErrNotFound) {
 		return apierr.Transition("export %s has expired; create a new export", e.ID)

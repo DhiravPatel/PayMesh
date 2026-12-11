@@ -72,4 +72,19 @@ public final class CustomerService extends BaseService {
   public PayMeshObject deletePaymentMethod(String id, String paymentMethodId, RequestOptions opts) {
     return requestObject("DELETE", path("/v1/customers/%s/payment_methods/%s", id, paymentMethodId), null, opts);
   }
+
+  /**
+   * {@code POST /v1/customers/{id}/data_export}: queues an export of everything PayMesh holds about
+   * the customer, in clear, for a data subject's access request ({@code objects}
+   * {@code ["customer_data"]}, {@code format} {@code json}). Needs the {@code exports:write} and
+   * {@code customers:read_pii} scopes. Download the file with
+   * {@code admin().exports().download(id)} once the export is {@code completed}.
+   */
+  public PayMeshObject exportData(String id) {
+    return exportData(id, RequestOptions.NONE);
+  }
+
+  public PayMeshObject exportData(String id, RequestOptions opts) {
+    return requestObject("POST", path("/v1/customers/%s/data_export", id), null, opts);
+  }
 }

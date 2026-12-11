@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -175,6 +176,15 @@ func TestSavedMethodRemoval(t *testing.T) {
 	}
 	if n := left(); n != 0 {
 		t.Fatalf("%d methods keep provider data after erasure", n)
+	}
+	// One event when each method was saved and one when it could no longer be used: detached by the
+	// merchant, or with the customer's erasure (the method detached before erasure gets no second).
+	if ev := strings.Join(h.events(a.ID), ","); ev != "payment_method.attached,payment_method.detached" {
+		t.Fatalf("events of the detached method: %s", ev)
+	}
+	if n := h.num(`SELECT count(*) FROM outbox_events WHERE type = 'payment_method.detached' AND object_id IN
+		(SELECT id FROM payment_method_tokens WHERE customer_id = $1)`, cus); n != 2 {
+		t.Fatalf("%d detached events for the customer's two methods", n)
 	}
 
 	// A provider that keeps refusing: the error is retried, and the last attempt still deletes

@@ -1078,3 +1078,29 @@ func TestCustomerPortalSessions(t *testing.T) {
 		t.Fatal("mutating calls need an Idempotency-Key")
 	}
 }
+
+func TestCustomerDataExport(t *testing.T) {
+	body := `{"id":"exp_1","object":"export","objects":["customer_data"],"format":"json","from":"1970-01-01T00:00:00.000Z","to":"2026-12-10T00:00:00.000Z","status":"queued","pii_included":true,"filters":{"customer_id":"cus_1"},"livemode":false,"created_at":"2026-12-10T00:00:00.000Z"}`
+	f := newFake(t, fakeResponse{status: 201, body: body})
+	c, _ := testClient(f.URL)
+	e, err := c.Customers.ExportData(context.Background(), "cus_1")
+	if err != nil || e.ID != "exp_1" || e.Status != ExportQueued || e.Format != ExportFormatJSON || len(e.Objects) != 1 ||
+		e.Objects[0] != ExportCustomerData || !e.PIIIncluded || e.Filters == nil || e.Filters.CustomerID != "cus_1" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	r := f.reqs()
+	if len(r) != 1 || r[0].Method != "POST" || r[0].Path != "/v1/customers/cus_1/data_export" || r[0].Body != `{}` ||
+		r[0].Header.Get("Idempotency-Key") == "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestPaymentMethodDetachedEvent(t *testing.T) {
+	var pm PaymentMethodToken
+	if err := json.Unmarshal([]byte(`{"id":"pmt_1","object":"payment_method","type":"card","customer_id":"cus_1","card":{"brand":"visa","last4":"4242"},"connection_id":"conn_1","provider_token_kind":"provider_token","portable":false,"status":"detached","livemode":true}`), &pm); err != nil {
+		t.Fatal(err)
+	}
+	if pm.Status != PaymentMethodTokenDetached || pm.CustomerID != "cus_1" || !pm.Livemode || pm.Card.Last4 != "4242" {
+		t.Fatalf("%+v", pm)
+	}
+}

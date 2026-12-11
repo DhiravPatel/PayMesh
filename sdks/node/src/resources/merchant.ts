@@ -22,6 +22,7 @@ import type {
   Event,
   EventListParams,
   ExpandParams,
+  Export,
   Invoice,
   InvoiceCreateParams,
   InvoiceListParams,
@@ -137,6 +138,16 @@ export class Customers extends APIResource {
       undefined,
       options,
     );
+  }
+
+  /**
+   * Queue an export of everything PayMesh holds about the customer, in clear, for a data subject's
+   * access request (`objects: ["customer_data"]`, `format: "json"`). Needs the `exports:write` and
+   * `customers:read_pii` scopes. Download the file with `GET /v1/admin/exports/{id}/download` once
+   * the export is `completed`.
+   */
+  exportData(id: string, options?: RequestOptions): Promise<WithResponse<Export>> {
+    return this._post<Export>(`/v1/customers/${seg(id)}/data_export`, undefined, options);
   }
 }
 

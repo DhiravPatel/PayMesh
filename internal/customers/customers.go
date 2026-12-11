@@ -15,6 +15,7 @@ import (
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/tax"
 	"github.com/paymesh/paymesh/internal/vault"
@@ -628,7 +629,40 @@ func (s *Store) saveToken(ctx context.Context, tx db.Tx, sc db.Scope, customerID
 	_, err = tx.Exec(ctx, `INSERT INTO payment_method_tokens (id, tenant_id, environment, customer_id, connection_id, type, provider_token_enc, token_kind, portable, display, provider_customer_id, status)
 		VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12)`, id, sc.TenantID, sc.Environment, customerID, connectionID, string(method), enc, kind,
 		t.Portable, disp, t.ProviderCustomerID, status)
-	return id, err
+	if err != nil || status != "active" || customerID == "" {
+		return id, err
+	}
+	return id, emitMethod(ctx, tx, sc, id, EvMethodAttached)
+}
+
+// Saved method events (07 §7.2.4): a method was saved for a customer, or no longer can be used
+// (detached by the merchant or the customer in the portal, or with the customer's erasure).
+const (
+	EvMethodAttached = "payment_method.attached"
+	EvMethodDetached = "payment_method.detached"
+)
+
+// emitMethod queues an event of saved method id, read back in the caller's transaction. A method
+// has two events at most, so attached is sequence 1 and detached 2.
+func emitMethod(ctx context.Context, tx db.Tx, sc db.Scope, id, typ string) error {
+	var t Token
+	var disp []byte
+	if err := tx.QueryRow(ctx, `SELECT id, coalesce(customer_id,''), type, display, connection_id, token_kind, portable, status, created_at
+		FROM payment_method_tokens WHERE id=$1 AND tenant_id=$2 AND environment=$3`, id, sc.TenantID, sc.Environment).
+		Scan(&t.ID, &t.CustomerID, &t.Type, &disp, &t.ConnectionID, &t.Kind, &t.Portable, &t.Status, &t.CreatedAt); err != nil {
+		return err
+	}
+	t.Object, t.Livemode = "payment_method", sc.Environment == "live"
+	if t.Type == "card" {
+		t.Card = &sdk.TokenDisplay{}
+		_ = json.Unmarshal(disp, t.Card)
+	}
+	seq := int64(1)
+	if typ == EvMethodDetached {
+		seq = 2
+	}
+	_, err := outbox.Emit(ctx, tx, sc, outbox.Event{Type: typ, ObjectType: "payment_method", ObjectID: id, Sequence: seq, Object: t})
+	return err
 }
 
 // ResolvedToken is a decrypted token for a provider request.
@@ -712,6 +746,9 @@ func (s *Store) DetachToken(ctx context.Context, tx db.Tx, sc db.Scope, customer
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if err := emitMethod(ctx, tx, sc, id, EvMethodDetached); err != nil {
+		return err
 	}
 	return queueRemoval(ctx, tx, sc, id, false)
 }

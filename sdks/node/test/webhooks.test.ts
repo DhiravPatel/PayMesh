@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
+import type { Event, PaymentMethodToken } from "../src/index.js";
 
 const secret = "whsec_test_secret";
 const now = 1764399600;
@@ -32,6 +33,14 @@ function expectFailure(fn: () => unknown, code: string) {
 
 describe("webhooks.constructEvent", () => {
   const paymesh = new PayMesh("sk_test_x");
+
+  it("returns a payment_method.detached event with the detached method", () => {
+    const detached = JSON.stringify({ ...event, type: "payment_method.detached", data: { object: { id: "pmt_01", object: "payment_method", type: "card", customer_id: "cus_01", card: { brand: "visa", last4: "4242" }, connection_id: "conn_01", provider_token_kind: "provider_token", portable: false, status: "detached", livemode: false } }, sequence: 2 });
+    const ev: Event<PaymentMethodToken> = paymesh.webhooks.constructEvent(detached, `v1=${sign(detached, secret, now)}`, String(now), secret, 300, now);
+    expect(ev.type).toBe("payment_method.detached");
+    expect(ev.data.object.status).toBe("detached");
+    expect(ev.data.object.customer_id).toBe("cus_01");
+  });
 
   it("verifies a valid signature (string body) and returns the parsed event", () => {
     const ev = paymesh.webhooks.constructEvent(body, `v1=${sign(body, secret, now)}`, String(now), secret, 300, now);

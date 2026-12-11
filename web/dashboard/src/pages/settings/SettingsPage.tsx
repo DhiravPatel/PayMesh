@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { audit, auth, exportsApi, license, users } from '../../api/endpoints';
 import { CustomerSettings } from './CustomerSettings';
 import { InvoicingSetting } from './InvoicingSetting';
@@ -377,13 +377,29 @@ function AuditTab() {
   );
 }
 
+/** A customer data export: all of one customer's personal data, in clear (from the customer's page). */
+export function isCustomerData(x: Pick<DataExport, 'objects'>): boolean {
+  return x.objects.length === 1 && x.objects[0] === 'customer_data';
+}
+
+const EXPORT_OBJECT_LABELS: Record<string, string> = { customer_data: 'Customer data' };
+const EXPORT_FORMAT_LABELS: Record<string, string> = { csv: 'CSV', jsonl: 'JSON Lines', json: 'JSON' };
+
+export function exportObjectsLabel(objects: string[]): string {
+  return objects.map((o) => EXPORT_OBJECT_LABELS[o] ?? o).join(', ');
+}
+
+export function exportFormatLabel(format: string): string {
+  return EXPORT_FORMAT_LABELS[format] ?? format.toUpperCase();
+}
+
 async function downloadExport(exp: DataExport): Promise<void> {
   const res = await exportsApi.download(exp.id);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `paymesh-export-${exp.id}.${exp.format === 'jsonl' ? 'jsonl' : 'csv'}`;
+  a.download = `paymesh-export-${exp.id}.${exp.format === 'jsonl' || exp.format === 'json' ? exp.format : 'csv'}`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -392,6 +408,7 @@ async function downloadExport(exp: DataExport): Promise<void> {
 
 function ExportsTab() {
   const canExport = useCan('exports');
+  const canPii = useCan('customers:read_pii');
   const toast = useToast();
   const days = useDays();
   const list = useCursorList<DataExport>(['exports'], (c) => exportsApi.list(c), {
@@ -432,19 +449,31 @@ function ExportsTab() {
           rowKey={(x) => x.id}
           columns={[
             { header: 'Export', cell: (x) => <Mono>{x.id}</Mono> },
-            { header: 'Objects', cell: (x) => x.objects.join(', ') },
-            { header: 'Period', cell: (x) => formatPeriod(x.from, x.to, days.tz) },
-            { header: 'Format', cell: (x) => x.format.toUpperCase() },
+            {
+              header: 'Objects',
+              cell: (x) =>
+                isCustomerData(x) && x.filters?.customer_id ? (
+                  <>
+                    {exportObjectsLabel(x.objects)} · <Link to={`/customers/${encodeURIComponent(x.filters.customer_id)}`} className="mono">{x.filters.customer_id}</Link>
+                  </>
+                ) : (
+                  exportObjectsLabel(x.objects)
+                ),
+            },
+            { header: 'Period', cell: (x) => (isCustomerData(x) ? 'All time' : formatPeriod(x.from, x.to, days.tz)) },
+            { header: 'Format', cell: (x) => exportFormatLabel(x.format) },
             { header: 'Status', cell: (x) => <StatusBadge status={x.status} /> },
             { header: 'Rows', align: 'right', cell: (x) => formatCount(x.row_count) },
             {
               header: <span className="sr-only">Download</span>,
               cell: (x) =>
-                x.status === 'completed' ? (
+                x.status !== 'completed' ? null : isCustomerData(x) && !canPii ? (
+                  <span className="muted small">Needs access to personal data</span>
+                ) : (
                   <Button size="sm" onClick={() => downloadExport(x).catch((e: unknown) => toast.error(describeError(e)))}>
                     Download
                   </Button>
-                ) : null,
+                ),
             },
           ]}
         />

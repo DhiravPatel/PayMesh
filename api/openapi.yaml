@@ -2177,6 +2177,58 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/customers/{id}/data_export:
+    post:
+      operationId: exportCustomerData
+      summary: Export a customer's personal data
+      tags:
+      - Customers
+      x-paymesh-scopes:
+      - exports:write
+      - customers:read_pii
+      description: |-
+        For a data subject's access request (India's DPDP Act, GDPR): queues an export (`objects` `["customer_data"]`, `format` `json`) whose file is one JSON document with everything PayMesh holds about the customer, in clear: the customer record, payments (with the details given with them, such as UPI ID, IP address and addresses), refunds, disputes, checkout sessions created for or paid by the customer, mandates (with the UPI ID of their set-up), subscriptions, invoices and credit notes (with the buyer's details), saved payment methods (never the provider's token) and customer portal sessions. Not included: dispute evidence, payment links' `customer_notify` contacts, payments made without the customer's id, request-log IP addresses, blocklist entries, webhook events, provider webhooks received and the audit log. Download it with `GET /v1/admin/exports/{id}/download` once it is `completed`; only callers with `customers:read_pii` may. Payment providers hold their own records, which are not included. Audited as `customer.data_exported`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^cus_
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyObject'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Export'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/customers/{id}/payment_methods/{pmt_id}:
     delete:
       operationId: deleteCustomerPaymentMethod
@@ -10673,6 +10725,10 @@ paths:
             application/x-ndjson:
               schema:
                 type: string
+            application/json:
+              schema:
+                type: object
+                description: A customer data export (`customer_data`).
           headers:
             PayMesh-Request-Id:
               $ref: '#/components/headers/PayMesh-Request-Id'
@@ -14081,6 +14137,90 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  payment_method.attached:
+    post:
+      operationId: event_payment_method_attached
+      summary: '`payment_method.attached` — A payment method was saved for a customer'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: payment_method.attached
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/PaymentMethodToken'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  payment_method.detached:
+    post:
+      operationId: event_payment_method_detached
+      summary: '`payment_method.detached` — A saved payment method was removed (by you, by the customer in the portal, or with the customer''s erasure)'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: payment_method.detached
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/PaymentMethodToken'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   connection.health_changed:
     post:
       operationId: event_connection_health_changed
@@ -15051,6 +15191,8 @@ components:
       - payment_link.paid
       - payment_link.completed
       - payment_link.expired
+      - payment_method.attached
+      - payment_method.detached
       - connection.health_changed
       - connection.credentials_invalid
       - reconciliation.completed
@@ -16871,6 +17013,8 @@ components:
           type: string
           enum:
           - active
+          - detached
+          description: '`detached` only in the `payment_method.detached` event: the method can no longer be used.'
     DeletedObject:
       type: object
       required:
@@ -22307,11 +22451,14 @@ components:
             - customers
             - reconciliation_items
             - invoices
+            - customer_data
         format:
           type: string
           enum:
           - csv
           - jsonl
+          - json
+          description: '`json` only for a customer data export (`objects` `customer_data`).'
         from:
           type: string
           format: date-time
@@ -22327,6 +22474,7 @@ components:
           - running
           - completed
           - failed
+          - expired
         row_count:
           type: integer
         file_id:
@@ -22361,6 +22509,10 @@ components:
               type: string
             currency:
               type: string
+            customer_id:
+              type: string
+              pattern: '^cus_[0-9A-Za-z]+$'
+              description: The customer of a customer data export.
           additionalProperties: false
         failure_message:
           type: string

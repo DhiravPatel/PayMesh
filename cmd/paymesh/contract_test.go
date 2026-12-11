@@ -103,6 +103,7 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "GET", "/v1/customers?limit=5&created%5Bgte%5D=2026-01-01T00:00:00Z", "")
 	portal := str(a.call(201, "POST", "/v1/customer_portal/sessions", `{"customer":"`+cus+`","return_url":"https://shop.example/account","expires_in":600}`), "id")
 	a.call(200, "POST", "/v1/customer_portal/sessions/"+portal+"/expire", "")
+	a.call(201, "POST", "/v1/customers/"+cus+"/data_export", "")
 
 	// Payments.
 	const success = "instant_success"

@@ -180,6 +180,7 @@ bin/paymesh sandbox start                   # sets up the database, prints the k
   [recurring payments](docs/guides/recurring-payments.md) ·
   [payment links](docs/guides/payment-links.md) ·
   [customer portal](docs/guides/customer-portal.md) ·
+  [customer data](docs/guides/customer-data.md) ·
   [subscriptions](docs/guides/subscriptions.md) ·
   [invoices](docs/guides/invoices.md) ·
   [refunds](docs/guides/refunds.md) ·

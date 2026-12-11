@@ -21,6 +21,7 @@ export const EVENT_CATALOGUE: Record<string, string[]> = {
   dispute: ['dispute.created', 'dispute.updated', 'dispute.closed', 'dispute.evidence_due_soon'],
   checkout_session: ['checkout_session.completed', 'checkout_session.expired'],
   payment_link: ['payment_link.paid', 'payment_link.completed', 'payment_link.expired'],
+  payment_method: ['payment_method.attached', 'payment_method.detached'],
   connection: ['connection.health_changed', 'connection.credentials_invalid'],
   reconciliation: ['reconciliation.completed', 'reconciliation.discrepancy_detected'],
   settlement: ['settlement.reported'],

@@ -46,4 +46,15 @@ final class CustomerService extends AbstractService
     {
         return $this->request('DELETE', self::path('/v1/customers/%s/payment_methods/%s', $id, $paymentMethodId), null, $opts);
     }
+
+    /**
+     * POST /v1/customers/{id}/data_export — queues an export of everything PayMesh holds about the
+     * customer, in clear, for a data subject's access request (objects ["customer_data"], format
+     * json). Needs the exports:write and customers:read_pii scopes. Download the file with
+     * $client->admin->exports->download($export->id) once the export is completed.
+     */
+    public function exportData(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/customers/%s/data_export', $id), [], $opts);
+    }
 }

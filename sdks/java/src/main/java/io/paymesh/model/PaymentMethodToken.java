@@ -11,6 +11,9 @@ public class PaymentMethodToken extends ApiResource {
   private String connectionId;
   private String providerTokenKind;
   private boolean portable;
+  private String customerId;
+  private String status;
+  private boolean livemode;
   private String createdAt;
 
   public String getId() {
@@ -41,6 +44,22 @@ public class PaymentMethodToken extends ApiResource {
   /** False: usable only on its provider connection. */
   public boolean isPortable() {
     return portable;
+  }
+
+  public String getCustomerId() {
+    return customerId;
+  }
+
+  /**
+   * {@code active}, or {@code detached} (only in the {@code payment_method.detached} event: the
+   * method can no longer be used). New values may appear in later API versions.
+   */
+  public String getStatus() {
+    return status;
+  }
+
+  public boolean isLivemode() {
+    return livemode;
   }
 
   public String getCreatedAt() {

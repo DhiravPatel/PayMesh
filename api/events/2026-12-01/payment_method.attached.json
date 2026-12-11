@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/payment_method.attached.json",
+  "title": "payment_method.attached",
+  "description": "A payment method was saved for a customer. Envelope per spec 07 §7.2.1; `data.object` is a PaymentMethodToken rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "payment_method.attached"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/PaymentMethodToken"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "PaymentMethodToken": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "connection_id",
+        "provider_token_kind",
+        "portable"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^pmt_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "payment_method"
+        },
+        "type": {
+          "$ref": "#/$defs/PaymentMethodType"
+        },
+        "customer_id": {
+          "type": "string",
+          "pattern": "^cus_[0-9A-Za-z]+$"
+        },
+        "card": {
+          "type": "object",
+          "properties": {
+            "brand": {
+              "type": "string"
+            },
+            "last4": {
+              "type": "string",
+              "pattern": "^[0-9]{4}$"
+            },
+            "exp_month": {
+              "type": "integer"
+            },
+            "exp_year": {
+              "type": "integer"
+            },
+            "issuer_country": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "description": "`credit`, `debit` or `prepaid`, where the provider reports it."
+            }
+          }
+        },
+        "connection_id": {
+          "type": "string",
+          "pattern": "^conn_[0-9A-Za-z]+$"
+        },
+        "provider_token_kind": {
+          "type": "string",
+          "enum": [
+            "provider_token",
+            "network_token"
+          ]
+        },
+        "portable": {
+          "type": "boolean",
+          "description": "`false`: usable only on its connection (routing hard constraint `token_not_portable`)."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "detached"
+          ],
+          "description": "`detached` only in the `payment_method.detached` event: the method can no longer be used."
+        }
+      }
+    },
+    "PaymentMethodType": {
+      "type": "string",
+      "enum": [
+        "upi",
+        "card",
+        "netbanking",
+        "wallet",
+        "emi",
+        "bnpl",
+        "bank_transfer",
+        "paylater",
+        "international_apm"
+      ],
+      "description": "Normalized payment method type."
+    }
+  }
+}

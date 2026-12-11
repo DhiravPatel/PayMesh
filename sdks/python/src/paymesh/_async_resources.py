@@ -26,6 +26,7 @@ from ._models import (
     Dispute,
     DisputeDefenseReason,
     Event,
+    Export,
     Invoice,
     Mandate,
     MrrMovement,
@@ -245,6 +246,15 @@ class AsyncCustomers(AsyncResource):
             params,
             PaymentMethodToken,
         )
+
+    async def export_data(self, id: str, **params: Unpack[RequestOptions]) -> Export:
+        """Queue an export of everything PayMesh holds about the customer, in clear, for a data
+        subject's access request (``objects`` ``["customer_data"]``, ``format`` ``json``).
+
+        Needs the ``exports:write`` and ``customers:read_pii`` scopes. Download the file with
+        ``GET /v1/admin/exports/{id}/download`` once the export is ``completed``.
+        """
+        return await self._request("POST", "/v1/customers/%s/data_export" % _p(id), params, Export)
 
 
 

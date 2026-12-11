@@ -757,6 +757,24 @@ class PayMeshClientTest {
   }
 
   @Test
+  void customerDataExport() {
+    server.json(201, "{\"id\":\"exp_1\",\"object\":\"export\",\"objects\":[\"customer_data\"],\"format\":\"json\","
+        + "\"from\":\"1970-01-01T00:00:00.000Z\",\"to\":\"2026-12-10T00:00:00.000Z\",\"status\":\"queued\","
+        + "\"pii_included\":true,\"filters\":{\"customer_id\":\"cus_1\"},\"livemode\":false,"
+        + "\"created_at\":\"2026-12-10T00:00:00.000Z\"}");
+    PayMeshObject e = client.customers().exportData("cus_1");
+    assertEquals("exp_1", e.getId());
+    assertEquals("customer_data", e.get("objects").get(0).asText());
+    assertEquals("json", e.get("format").asText());
+    assertEquals("queued", e.get("status").asText());
+    assertEquals("cus_1", e.get("filters").get("customer_id").asText());
+    assertTrue(e.get("pii_included").asBoolean());
+    assertEquals("POST /v1/customers/cus_1/data_export", server.request(0).method + " " + server.request(0).path);
+    assertEquals("{}", server.request(0).body);
+    assertTrue(server.request(0).header("Idempotency-Key") != null);
+  }
+
+  @Test
   void subresourceAndAdminPaths() throws Exception {
     for (int i = 0; i < 6; i++) {
       server.json(200, "{\"id\":\"x\"}");

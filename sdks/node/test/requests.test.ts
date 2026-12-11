@@ -281,6 +281,20 @@ describe("resource routes", () => {
     expect(e.revoked_at).toBe("2026-12-10T00:05:00.000Z");
   });
 
+  it("customers.exportData creates a customer data export", async () => {
+    const created = { id: "exp_1", object: "export", objects: ["customer_data"], format: "json", from: "1970-01-01T00:00:00.000Z", to: "2026-12-10T00:00:00.000Z", status: "queued", pii_included: true, filters: { customer_id: "cus_1" }, livemode: false, created_at: "2026-12-10T00:00:00.000Z" };
+    const { paymesh, calls } = client([{ status: 201, body: created }]);
+    const e = await paymesh.customers.exportData("cus_1");
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.url.pathname).toBe("/v1/customers/cus_1/data_export");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({});
+    expect(calls[0]!.headers["idempotency-key"]).toBeTruthy();
+    expect(e.objects).toEqual(["customer_data"]);
+    expect(e.format).toBe("json");
+    expect(e.filters?.customer_id).toBe("cus_1");
+    expect(e.status).toBe("queued");
+  });
+
   it("subscriptions.previewPlanChange sends plan_id and returns the lines", async () => {
     const preview = { object: "plan_change_preview", plan_id: "plan_2", proration: [{ description: "Unused time on Gold", amount: -24145 }, { description: "Remaining time on Platinum", amount: 38710 }], proration_amount: 14565, next_payment_amount: 94565, currency: "INR" };
     const { paymesh, calls } = client([{ status: 200, body: preview }]);

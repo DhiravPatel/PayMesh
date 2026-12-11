@@ -1898,6 +1898,22 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/v1/customers/{id}/data_export",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "finance"
+        ]
+      }
+    },
+    {
       "method": "DELETE",
       "path": "/v1/customers/{id}/payment_methods/{pmt_id}",
       "allowed": {

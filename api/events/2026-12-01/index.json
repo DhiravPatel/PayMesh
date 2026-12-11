@@ -272,6 +272,18 @@
       "schema": "payment_link.expired.json"
     },
     {
+      "type": "payment_method.attached",
+      "object": "PaymentMethodToken",
+      "when": "A payment method was saved for a customer",
+      "schema": "payment_method.attached.json"
+    },
+    {
+      "type": "payment_method.detached",
+      "object": "PaymentMethodToken",
+      "when": "A saved payment method was removed (by you, by the customer in the portal, or with the customer's erasure)",
+      "schema": "payment_method.detached.json"
+    },
+    {
       "type": "connection.health_changed",
       "object": "Connection",
       "when": "Breaker opened/closed/degraded (no secrets)",

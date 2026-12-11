@@ -71,6 +71,8 @@ type Filters struct {
 	ConnectionID string `json:"connection_id,omitempty"`
 	Status       string `json:"status,omitempty"`
 	Currency     string `json:"currency,omitempty"`
+	// CustomerID is set only on customer data exports (customerdata.go).
+	CustomerID string `json:"customer_id,omitempty"`
 }
 
 func (f Filters) empty() bool { return f == Filters{} }
@@ -198,6 +200,9 @@ func (s *Service) Create(ctx context.Context, sc db.Scope, p CreateParams) (*Exp
 		return nil, apierr.Invalid("to", "to is required")
 	case !p.To.After(p.From):
 		return nil, apierr.Invalid("to", "to must be after from")
+	}
+	if p.Filters.CustomerID != "" {
+		return nil, apierr.Invalid("filters.customer_id", "export one customer's data with POST /v1/customers/{id}/data_export")
 	}
 	if p.Filters.ConnectionID != "" && !ids.Valid(p.Filters.ConnectionID, ids.Connection) {
 		return nil, apierr.Invalid("filters.connection_id", "connection_id must be a connection id")
@@ -361,24 +366,36 @@ func (s *Service) Build(ctx context.Context, sc db.Scope, id string) error {
 	}
 	exp := s.now().Add(s.Retention).UTC()
 	ext, ct := "csv", "text/csv"
-	if e.Format == "jsonl" {
+	switch e.Format {
+	case "jsonl":
 		ext, ct = "jsonl", "application/x-ndjson"
+	case "json":
+		ext, ct = "json", "application/json"
 	}
 	w := s.Files.NewWriter(ctx, sc, files.PutParams{Purpose: files.PurposeExport, Filename: e.ID + "." + ext, ContentType: ct,
 		UploadedBy: "system:export", ExpiresAt: &exp})
-	enc := newEncoder(e.Format, w, e.Objects)
 	var rows int64
-	for _, obj := range e.Objects {
-		n, err := s.dump(ctx, sc, e, defs[obj], enc)
-		rows += n
+	if e.isCustomerData() {
+		n, err := s.buildCustomerData(ctx, sc, e, w)
 		if err != nil {
 			w.Abort()
 			return err
 		}
-	}
-	if err := enc.Close(); err != nil {
-		w.Abort()
-		return err
+		rows = n
+	} else {
+		enc := newEncoder(e.Format, w, e.Objects)
+		for _, obj := range e.Objects {
+			n, err := s.dump(ctx, sc, e, defs[obj], enc)
+			rows += n
+			if err != nil {
+				w.Abort()
+				return err
+			}
+		}
+		if err := enc.Close(); err != nil {
+			w.Abort()
+			return err
+		}
 	}
 	f, err := w.Commit()
 	if err != nil {
@@ -440,6 +457,7 @@ func (s *Service) dump(ctx context.Context, sc db.Scope, e *Export, def *objectD
 		args[0] = cursor
 		var page [][]any
 		err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
+			page = page[:0] // a retried transaction starts the page again
 			rows, err := tx.Query(ctx, q, args...)
 			if err != nil {
 				return err

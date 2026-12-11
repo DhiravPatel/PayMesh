@@ -175,6 +175,8 @@ export const customers = {
   paymentMethods: (id: string) => list<T.PaymentMethodToken>(`/v1/customers/${enc(id)}/payment_methods`),
   deletePaymentMethod: (id: string, pmtId: string, key?: string) =>
     api.delete<void>(`/v1/customers/${enc(id)}/payment_methods/${enc(pmtId)}`, k(key)),
+  /** Queues an export of all the customer's personal data, in clear (downloaded from Data export). */
+  exportData: (id: string, key?: string) => api.post<T.DataExport>(`/v1/customers/${enc(id)}/data_export`, {}, k(key)),
 };
 
 export interface CustomerPortalInput {

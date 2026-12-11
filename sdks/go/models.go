@@ -510,8 +510,23 @@ type PaymentMethodToken struct {
 	ConnectionID      string            `json:"connection_id,omitempty"`
 	ProviderTokenKind string            `json:"provider_token_kind,omitempty"`
 	Portable          bool              `json:"portable"`
-	CreatedAt         *time.Time        `json:"created_at,omitempty"`
+	CustomerID        string            `json:"customer_id,omitempty"`
+	// Status is active, or detached in the payment_method.detached event.
+	Status    PaymentMethodTokenStatus `json:"status,omitempty"`
+	Livemode  bool                     `json:"livemode"`
+	CreatedAt *time.Time               `json:"created_at,omitempty"`
 }
+
+// PaymentMethodTokenStatus is the state of a saved payment method.
+type PaymentMethodTokenStatus string
+
+// Saved payment method statuses.
+const (
+	PaymentMethodTokenActive PaymentMethodTokenStatus = "active"
+	// PaymentMethodTokenDetached is sent only in the payment_method.detached event: the method
+	// can no longer be used.
+	PaymentMethodTokenDetached PaymentMethodTokenStatus = "detached"
+)
 
 // SavedCard holds masked card details of a token.
 type SavedCard struct {
@@ -520,6 +535,69 @@ type SavedCard struct {
 	ExpMonth      int    `json:"exp_month,omitempty"`
 	ExpYear       int    `json:"exp_year,omitempty"`
 	IssuerCountry string `json:"issuer_country,omitempty"`
+}
+
+// ---- export ----
+
+// ExportStatus is the state of a data export.
+type ExportStatus string
+
+// Export statuses.
+const (
+	ExportQueued    ExportStatus = "queued"
+	ExportRunning   ExportStatus = "running"
+	ExportCompleted ExportStatus = "completed"
+	ExportFailed    ExportStatus = "failed"
+)
+
+// Export object names. ExportCustomerData is the only object of a customer data export
+// (CustomersService.ExportData).
+const (
+	ExportPayments            = "payments"
+	ExportRefunds             = "refunds"
+	ExportAttempts            = "attempts"
+	ExportEvents              = "events"
+	ExportDisputes            = "disputes"
+	ExportCustomers           = "customers"
+	ExportReconciliationItems = "reconciliation_items"
+	ExportInvoices            = "invoices"
+	ExportCustomerData        = "customer_data"
+)
+
+// Export formats. ExportFormatJSON is used only by customer data exports.
+const (
+	ExportFormatCSV   = "csv"
+	ExportFormatJSONL = "jsonl"
+	ExportFormatJSON  = "json"
+)
+
+// Export is a data export (exp_...). Its file is downloaded with
+// GET /v1/admin/exports/{id}/download once Status is completed.
+type Export struct {
+	ID             string         `json:"id"`
+	Object         string         `json:"object"`
+	Objects        []string       `json:"objects"`
+	Format         string         `json:"format"`
+	From           time.Time      `json:"from"`
+	To             time.Time      `json:"to"`
+	Status         ExportStatus   `json:"status"`
+	RowCount       int64          `json:"row_count,omitempty"`
+	FileID         string         `json:"file_id,omitempty"`
+	PIIIncluded    bool           `json:"pii_included"`
+	Filters        *ExportFilters `json:"filters,omitempty"`
+	FailureMessage string         `json:"failure_message,omitempty"`
+	Livemode       bool           `json:"livemode"`
+	CreatedAt      time.Time      `json:"created_at"`
+	CompletedAt    *time.Time     `json:"completed_at,omitempty"`
+	ExpiresAt      *time.Time     `json:"expires_at,omitempty"`
+}
+
+// ExportFilters limits the rows of an export. CustomerID is the customer of a customer data export.
+type ExportFilters struct {
+	ConnectionID string `json:"connection_id,omitempty"`
+	Status       string `json:"status,omitempty"`
+	Currency     string `json:"currency,omitempty"`
+	CustomerID   string `json:"customer_id,omitempty"`
 }
 
 // ---- payment link ----

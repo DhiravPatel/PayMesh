@@ -162,7 +162,7 @@ const refund = await paymesh.refunds.create({
 | `payments` | `create`, `retrieve(id, { expand })`, `list`, `confirm`, `capture`, `cancel`, `sync`, `review`, `timeline` |
 | `checkout.sessions` | `create`, `retrieve`, `expire` |
 | `refunds` | `create`, `retrieve`, `list`, `sync`, `cancel` |
-| `customers` | `create`, `retrieve`, `update`, `delete`, `list`, `listPaymentMethods`, `deletePaymentMethod` |
+| `customers` | `create`, `retrieve`, `update`, `delete`, `list`, `listPaymentMethods`, `deletePaymentMethod`, `exportData` |
 | `customerPortal.sessions` | `create`, `expire` |
 | `paymentLinks` | `create`, `retrieve`, `list`, `update`, `deactivate`, `activate`, `send` |
 | `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |

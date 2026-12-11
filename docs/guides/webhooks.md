@@ -407,6 +407,7 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `dispute.evidence_due_soon` | Evidence is due in 7, 3 or 1 days (`data.days_remaining`) and none was submitted | dispute |
 | `checkout_session.completed`, `checkout_session.expired` | Session lifecycle | checkout_session |
 | `payment_link.paid`, `payment_link.completed`, `payment_link.expired` | [Payment link](payment-links.md#events) received a payment, takes no more, or expired; `paid` carries `data.payment` | payment_link |
+| `payment_method.attached`, `payment_method.detached` | A [saved method](saved-methods.md) was saved for a customer, or removed (by you, by the customer in the [portal](customer-portal.md), or with the customer's erasure) | payment_method |
 | `connection.health_changed` | Breaker opened/closed/degraded | connection (no secrets) |
 | `connection.credentials_invalid` | Provider rejected credentials | connection |
 | `reconciliation.completed` | Run finished | reconciliation_run |

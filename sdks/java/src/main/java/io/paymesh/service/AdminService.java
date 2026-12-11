@@ -1022,7 +1022,10 @@ public final class AdminService {
       return requestObject("GET", path("/v1/admin/exports/%s", id), null, opts);
     }
 
-    /** {@code GET /v1/admin/exports/{id}/download}: raw file contents (CSV or JSONL). */
+    /**
+     * {@code GET /v1/admin/exports/{id}/download}: raw file contents (CSV or JSONL; one JSON document
+     * for a customer data export, which needs the {@code customers:read_pii} scope).
+     */
     public byte[] download(String id) {
       return download(id, RequestOptions.NONE);
     }

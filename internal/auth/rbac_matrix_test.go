@@ -205,14 +205,23 @@ func TestRBACMatrixDashboardMirror(t *testing.T) {
 		ts[m[1]] = cells
 	}
 	// Not rows of the spec's matrix: these follow the scope the server asks for.
-	for key, scope := range map[string]string{"payment_links:manage": ScopePaymentsWrite, "disputes:answer": ScopeDisputesWrite, "payments:manage": ScopePaymentsWrite,
-		"customers:manage": ScopeCustomersWrite, "mandates:manage": ScopeMandatesWrite, "customers:read_pii": ScopeCustomersPII} {
+	for key, scopes := range map[string][]string{"payment_links:manage": {ScopePaymentsWrite}, "disputes:answer": {ScopeDisputesWrite},
+		"payments:manage": {ScopePaymentsWrite}, "customers:manage": {ScopeCustomersWrite}, "mandates:manage": {ScopeMandatesWrite},
+		"customers:read_pii": {ScopeCustomersPII}, "customers:export_data": {ScopeExports, ScopeCustomersPII}} {
+		has := func(role, env string) bool {
+			for _, sc := range scopes {
+				if !slices.Contains(RoleScopes(role, env), sc) {
+					return false
+				}
+			}
+			return true
+		}
 		for _, role := range Roles {
 			want := ""
 			switch {
-			case slices.Contains(RoleScopes(role, "live"), scope):
+			case has(role, "live"):
 				want = "true"
-			case slices.Contains(RoleScopes(role, "test"), scope):
+			case has(role, "test"):
 				want = "test_only"
 			}
 			if got := ts[key][role]; got != want {

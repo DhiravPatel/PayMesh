@@ -547,6 +547,26 @@ final class ClientTest extends TestCase
         self::assertSame('{}', (string) $r[1]->getBody());
     }
 
+    public function testCustomerDataExport(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(201, ['id' => 'exp_1', 'object' => 'export', 'objects' => ['customer_data'], 'format' => 'json',
+            'from' => '1970-01-01T00:00:00.000Z', 'to' => '2026-12-10T00:00:00.000Z', 'status' => 'queued', 'pii_included' => true,
+            'filters' => ['customer_id' => 'cus_1'], 'livemode' => false, 'created_at' => '2026-12-10T00:00:00.000Z']);
+
+        $e = $client->customers->exportData('cus_1');
+        self::assertSame('exp_1', $e->id);
+        self::assertSame(['customer_data'], $e->objects);
+        self::assertSame('json', $e->format);
+        self::assertSame('queued', $e->status);
+        self::assertSame('cus_1', $e->filters->customer_id);
+
+        $r = $this->http->requests[0];
+        self::assertSame('POST /v1/customers/cus_1/data_export', $r->getMethod() . ' ' . $r->getUri()->getPath());
+        self::assertSame('{}', (string) $r->getBody());
+        self::assertTrue($r->hasHeader('Idempotency-Key'));
+    }
+
     public function testPathsForSubresourcesAndAdmin(): void
     {
         $client = $this->client();

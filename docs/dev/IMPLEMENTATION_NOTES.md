@@ -2021,3 +2021,27 @@ T36.
 - **Retention:** sessions are deleted with abandoned checkout sessions, 30 days after their link stopped working.
 - **Not done:** portal-bound expiring tokens for the linked pages, a list of a customer's portal links, a
   `payment_method.detached` webhook, editing contact or tax details, adding a payment method.
+
+### 10.45 Customer data exports and saved method events
+
+Migration 0044, `internal/exports/customerdata.go`, `internal/customers` (`emitMethod`), guide `docs/guides/customer-data.md`,
+threat model T37.
+
+- **An access request is an export.** `POST /v1/customers/{id}/data_export` queues an export of the object
+  `customer_data` in the new format `json`, so the file has the same lifecycle as every export (job, encrypted file,
+  7-day expiry, audited download). Creating it needs `exports:write` and `customers:read_pii`, and its download is
+  refused without `customers:read_pii`: there is nothing to mask a customer's data to.
+- **One streamed JSON document.** Sections (payments, refunds, disputes, checkout sessions, mandates, subscriptions,
+  invoices, saved methods, portal sessions) are read in pages by id, each page in its own read transaction, and
+  written as they come, so a customer with a long history needs no memory for it. Columns ending in `_enc` are
+  decrypted with their table's key binding; only columns that hold JSON (`details`, a session's customer, an
+  invoice's address) stay JSON (review: a tax number that reads as a number must stay text). A mandate's UPI ID comes
+  from its set-up operation's payload, as erasure finds it. What is left out is listed in the document's `note`,
+  the API description and known limitations.
+- **Saved method events.** `payment_method.attached` when a method is saved for a customer and
+  `payment_method.detached` when it is detached by the merchant, by the customer in the portal or with the customer's
+  erasure (only methods that were active), in the same transaction, with sequences 1 and 2. A token saved for an
+  already erased customer (`DiscardToken`) has no event.
+- **Review** (independent): three gaps fixed with tests in `internal/exports/review37_test.go`: sessions created
+  for the customer were missing, text values that read as JSON changed type, and a mandate's UPI ID was missing. A
+  retried read transaction now restarts its page in both export paths.

@@ -353,6 +353,13 @@ No migration.
 - **[Customer portal](customer-portal.md):** `POST /v1/customer_portal/sessions` opens a page where one customer
   sees their subscriptions, payments and invoices and removes saved cards. Nothing changes until you use it.
 
+## Changes with migration 0044
+
+- **[Customer data exports](customer-data.md#a-request-to-see-their-data):** `POST /v1/customers/{id}/data_export`
+  collects one customer's personal data for an access request. Exports allow the format `json` for it.
+- **New events** `payment_method.attached` and `payment_method.detached`. Endpoints subscribed to `*` or
+  `payment_method.*` receive them.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

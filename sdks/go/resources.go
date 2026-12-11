@@ -187,6 +187,14 @@ func (s *CustomersService) DeletePaymentMethod(ctx context.Context, customerID, 
 	return s.c.call(ctx, http.MethodDelete, pathf("/v1/customers/%s/payment_methods/%s", customerID, paymentMethodID), nil, nil, nil, opts)
 }
 
+// ExportData queues an export of everything PayMesh holds about the customer, in clear, for a
+// data subject's access request (objects ["customer_data"], format json). The key needs the
+// exports:write and customers:read_pii scopes. Download the file with
+// GET /v1/admin/exports/{id}/download once the export is completed.
+func (s *CustomersService) ExportData(ctx context.Context, customerID string, opts ...RequestOption) (*Export, error) {
+	return doObj[Export](ctx, s.c, http.MethodPost, pathf("/v1/customers/%s/data_export", customerID), nil, nil, opts)
+}
+
 // ===================== Customer portal =====================
 
 // CustomerPortalService groups customer portal resources.

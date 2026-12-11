@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.paymesh.exception.SignatureVerificationException;
 import io.paymesh.model.Event;
 import io.paymesh.model.Payment;
+import io.paymesh.model.PaymentMethodToken;
 import io.paymesh.model.PaymentStatus;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -49,6 +50,22 @@ class WebhookTest {
     Payment p = e.getDataObjectAsPayment();
     assertEquals(PaymentStatus.SUCCEEDED, p.getStatus());
     assertEquals(250000L, p.getAmount());
+  }
+
+  @Test
+  void paymentMethodDetachedEvent() {
+    String payload = "{\"id\":\"evt_02\",\"object\":\"event\",\"type\":\"payment_method.detached\",\"sequence\":2,"
+        + "\"data\":{\"object\":{\"id\":\"pmt_01\",\"object\":\"payment_method\",\"type\":\"card\",\"customer_id\":\"cus_01\","
+        + "\"card\":{\"brand\":\"visa\",\"last4\":\"4242\"},\"connection_id\":\"conn_01\","
+        + "\"provider_token_kind\":\"provider_token\",\"portable\":false,\"status\":\"detached\",\"livemode\":true}}}";
+    Event e = construct(payload, Webhook.generateTestSignatureHeader(bytes(payload), SECRET, TS), Long.toString(TS), SECRET, TS);
+    assertEquals("payment_method.detached", e.getType());
+    PaymentMethodToken pm = e.getDataObjectAsPaymentMethodToken();
+    assertEquals("pmt_01", pm.getId());
+    assertEquals("detached", pm.getStatus());
+    assertEquals("cus_01", pm.getCustomerId());
+    assertEquals("4242", pm.getCard().get("last4").asText());
+    assertTrue(pm.isLivemode());
   }
 
   @Test

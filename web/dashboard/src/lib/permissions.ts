@@ -10,6 +10,7 @@ export type Permission =
   | 'payments:manage'
   | 'customers:manage'
   | 'customers:read_pii'
+  | 'customers:export_data'
   | 'refunds:create'
   | 'payment_links:manage'
   | 'mandates:manage'
@@ -32,6 +33,8 @@ const MATRIX: Record<Permission, Partial<Record<string, Grant>>> = {
   'customers:manage': { owner: true, admin: true, developer: 'test_only' },
   // Unmasked personal data of customers and invoice buyers (expand[]=customer_pii).
   'customers:read_pii': { owner: true, admin: true, finance: true, support: true },
+  // Export everything held about one customer, in clear (exports:write and customers:read_pii).
+  'customers:export_data': { owner: true, admin: true, finance: true },
   'refunds:create': { owner: true, admin: true, developer: 'test_only', finance: true, support: 'limited' },
   'payment_links:manage': { owner: true, admin: true, developer: 'test_only', finance: true },
   'mandates:manage': { owner: true, admin: true, developer: 'test_only', finance: true },

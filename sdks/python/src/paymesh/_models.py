@@ -32,6 +32,7 @@ __all__ = [
     "Customer",
     "CustomerPortalSession",
     "PaymentMethodToken",
+    "Export",
     "PaymentLink",
     "Mandate",
     "Plan",
@@ -87,6 +88,10 @@ __all__ = [
     "MrrMovementKind",
     "PaymentLinkStatus",
     "PaymentLinkAmountType",
+    "PaymentMethodTokenStatus",
+    "ExportStatus",
+    "ExportObject",
+    "ExportFormat",
     "InvoiceStatus",
     "DisputeStatus",
     "DisputeDocumentRequirement",
@@ -461,14 +466,50 @@ class CustomerPortalSession(PayMeshObject):
 
 
 class PaymentMethodToken(PayMeshObject):
-    OBJECT_NAME = "payment_method_token"
+    """A saved payment method (``pmt_``); ``object`` is ``payment_method`` on the wire.
+
+    ``status`` is ``detached`` only in the ``payment_method.detached`` event: the method can no
+    longer be used. See ``PaymentMethodTokenStatus``.
+    """
+
+    OBJECT_NAME = "payment_method"
     id: str
     type: str
+    customer_id: Optional[str]
     card: Optional[PayMeshObject]
     connection_id: str
     provider_token_kind: str
     portable: bool
+    status: Optional[str]
+    livemode: Optional[bool]
     created_at: Optional[str]
+
+
+class Export(PayMeshObject):
+    """A data export (``exp_``). Download its file with ``GET /v1/admin/exports/{id}/download``
+    once ``status`` is ``completed``.
+
+    A customer data export (``customers.export_data``) has ``objects`` ``["customer_data"]``,
+    ``format`` ``json`` and ``filters.customer_id``.
+    """
+
+    OBJECT_NAME = "export"
+    id: str
+    object: str
+    objects: List[str]
+    format: str
+    # ``from`` is a Python keyword: read it as ``export["from"]``.
+    to: str
+    status: str
+    row_count: Optional[int]
+    file_id: Optional[str]
+    pii_included: Optional[bool]
+    filters: Optional[PayMeshObject]
+    failure_message: Optional[str]
+    livemode: Optional[bool]
+    created_at: str
+    completed_at: Optional[str]
+    expires_at: Optional[str]
 
 
 class PaymentLink(PayMeshObject):
@@ -1292,6 +1333,39 @@ class PaymentLinkStatus:
     COMPLETED = "completed"
 
 
+class PaymentMethodTokenStatus:
+    ACTIVE = "active"
+    DETACHED = "detached"
+    """Only in the ``payment_method.detached`` event: the method can no longer be used."""
+
+
+class ExportStatus:
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class ExportObject:
+    PAYMENTS = "payments"
+    REFUNDS = "refunds"
+    ATTEMPTS = "attempts"
+    EVENTS = "events"
+    DISPUTES = "disputes"
+    CUSTOMERS = "customers"
+    RECONCILIATION_ITEMS = "reconciliation_items"
+    INVOICES = "invoices"
+    CUSTOMER_DATA = "customer_data"
+    """The only object of a customer data export (``customers.export_data``)."""
+
+
+class ExportFormat:
+    CSV = "csv"
+    JSONL = "jsonl"
+    JSON = "json"
+    """Only for a customer data export."""
+
+
 class PaymentLinkAmountType:
     FIXED = "fixed"
     CUSTOMER_CHOICE = "customer_choice"
@@ -1437,6 +1511,8 @@ class EventType:
     PAYMENT_LINK_PAID = "payment_link.paid"
     PAYMENT_LINK_COMPLETED = "payment_link.completed"
     PAYMENT_LINK_EXPIRED = "payment_link.expired"
+    PAYMENT_METHOD_ATTACHED = "payment_method.attached"
+    PAYMENT_METHOD_DETACHED = "payment_method.detached"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"
     CONNECTION_CREDENTIALS_INVALID = "connection.credentials_invalid"
     RECONCILIATION_COMPLETED = "reconciliation.completed"

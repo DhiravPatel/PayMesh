@@ -157,6 +157,8 @@ export type EventType = Loose<
   | "payment_link.paid"
   | "payment_link.completed"
   | "payment_link.expired"
+  | "payment_method.attached"
+  | "payment_method.detached"
   | "connection.health_changed"
   | "connection.credentials_invalid"
   | "reconciliation.completed"
@@ -549,6 +551,50 @@ export interface PaymentMethodToken {
   connection_id: string;
   provider_token_kind: Loose<"provider_token" | "network_token">;
   portable: boolean;
+  customer_id?: string;
+  /** `detached` only in the `payment_method.detached` event: the method can no longer be used. */
+  status?: Loose<"active" | "detached">;
+  livemode?: boolean;
+  created_at?: Timestamp;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Exports
+// ---------------------------------------------------------------------------------------------
+
+export type ExportObject = Loose<
+  | "payments"
+  | "refunds"
+  | "attempts"
+  | "events"
+  | "disputes"
+  | "customers"
+  | "reconciliation_items"
+  | "invoices"
+  | "customer_data"
+>;
+
+/** A data export (`exp_`). Download its file with `GET /v1/admin/exports/{id}/download` once `completed`. */
+export interface Export {
+  id: string;
+  object: "export";
+  /** `["customer_data"]` for a customer data export (`customers.exportData`). */
+  objects: ExportObject[];
+  /** `json` only for a customer data export. */
+  format: Loose<"csv" | "jsonl" | "json">;
+  from: Timestamp;
+  to: Timestamp;
+  status: Loose<"queued" | "running" | "completed" | "failed">;
+  row_count?: number;
+  file_id?: string;
+  /** Personal data is unmasked: the caller had `customers:read_pii`. */
+  pii_included?: boolean;
+  filters?: { connection_id?: string; status?: string; currency?: string; customer_id?: string };
+  failure_message?: string;
+  livemode?: boolean;
+  created_at: Timestamp;
+  completed_at?: Timestamp;
+  expires_at?: Timestamp;
 }
 
 // ---------------------------------------------------------------------------------------------

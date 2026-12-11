@@ -16,6 +16,7 @@ import { useConnections } from '../../lib/queries';
 import { CreateMandate } from '../mandates/CreateMandate';
 import { CreateSubscription } from '../subscriptions/CreateSubscription';
 import { formatAddress } from '../../lib/invoices';
+import { CustomerDataExportDialog } from './CustomerDataExportDialog';
 import { CustomerPortalDialog } from './CustomerPortalDialog';
 import { CustomerTaxDialog } from './CustomerTaxDialog';
 
@@ -36,9 +37,11 @@ export default function CustomerDetail() {
   const canManage = useCan('customers:manage');
   const canMandate = useCan('mandates:manage');
   const canPii = useCan('customers:read_pii');
+  const canExportData = useCan('customers:export_data');
   const [showPii, setShowPii] = useState(false);
   const [editing, setEditing] = useState({ key: 0, open: false }); // a new key each time: the dialog starts from the saved values
   const [portal, setPortal] = useState({ key: 0, open: false }); // a new key each time: a link is shown only once
+  const [exporting, setExporting] = useState({ key: 0, open: false });
   const q = useQuery({ queryKey: ['customers', 'detail', id, showPii], queryFn: () => customers.get(id, showPii), placeholderData: (prev) => prev });
   const methods = useQuery({ queryKey: ['customers', 'methods', id], queryFn: () => customers.paymentMethods(id), enabled: q.isSuccess });
   const [subscribing, setSubscribing] = useState(false);
@@ -77,6 +80,11 @@ export default function CustomerDetail() {
             {canManage && !c.anonymised && (
               <Button size="sm" onClick={() => setPortal({ key: Date.now(), open: true })}>
                 Open customer portal
+              </Button>
+            )}
+            {canExportData && (
+              <Button size="sm" onClick={() => setExporting({ key: Date.now(), open: true })}>
+                Export customer data
               </Button>
             )}
           </>
@@ -204,6 +212,12 @@ export default function CustomerDetail() {
 
       <CustomerTaxDialog key={editing.key} open={editing.open} onClose={() => setEditing((e) => ({ ...e, open: false }))} customer={c} full={showPii} />
       <CustomerPortalDialog key={`portal-${portal.key}`} open={portal.open} onClose={() => setPortal((p) => ({ ...p, open: false }))} customerId={id} />
+      <CustomerDataExportDialog
+        key={`export-${exporting.key}`}
+        open={exporting.open}
+        onClose={() => setExporting((x) => ({ ...x, open: false }))}
+        customerId={id}
+      />
       <CreateSubscription open={subscribing} onClose={() => setSubscribing(false)} customerId={id} />
       <CreateMandate open={creating} onClose={() => setCreating(false)} customerId={id} />
       <ConfirmDialog

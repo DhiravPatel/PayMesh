@@ -131,6 +131,7 @@ def test_sync_and_async_surfaces_match() -> None:
     assert "checkout.sessions.expire()" in surface(sync)
     assert "customer_portal.sessions.create()" in surface(sync)
     assert "customer_portal.sessions.expire()" in surface(sync)
+    assert "customers.export_data()" in surface(sync)
 
 
 async def test_async_subscription_metrics_and_movements() -> None:
@@ -163,3 +164,14 @@ async def test_async_customer_portal_sessions() -> None:
     assert isinstance(s, paymesh.CustomerPortalSession) and s.url is not None
     assert server.body(0) == {"customer": "cus_1", "expires_in": 3600}
     assert server.requests[1].url.path == "/v1/customer_portal/sessions/cps_1/expire"
+
+
+async def test_async_customer_export_data() -> None:
+    from .test_requests import CUSTOMER_DATA_EXPORT
+
+    client, server, _ = make_async_client([json_response(201, CUSTOMER_DATA_EXPORT)])
+    async with client:
+        e = await client.customers.export_data("cus_1")
+    assert isinstance(e, paymesh.Export) and e.objects == ["customer_data"] and e.format == "json"
+    assert server.requests[0].method == "POST"
+    assert server.requests[0].url.path == "/v1/customers/cus_1/data_export"

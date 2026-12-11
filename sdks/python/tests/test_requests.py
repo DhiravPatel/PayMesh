@@ -230,6 +230,7 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.payments.timeline("pay_1"), "GET", "/v1/payments/pay_1/timeline"),
         (lambda c: c.refunds.cancel("rfd_1"), "POST", "/v1/refunds/rfd_1/cancel"),
         (lambda c: c.customers.delete_payment_method("cus_1", "pmt_1"), "DELETE", "/v1/customers/cus_1/payment_methods/pmt_1"),
+        (lambda c: c.customers.export_data("cus_1"), "POST", "/v1/customers/cus_1/data_export"),
         (lambda c: c.payment_links.deactivate("plink_1"), "POST", "/v1/payment_links/plink_1/deactivate"),
         (lambda c: c.payment_links.send("plink_1"), "POST", "/v1/payment_links/plink_1/send"),
         (lambda c: c.mandates.create_execution("mdt_1", amount=100), "POST", "/v1/mandates/mdt_1/executions"),
@@ -636,3 +637,65 @@ def test_customer_portal_sessions_create_and_expire() -> None:
     assert isinstance(e, paymesh.CustomerPortalSession)
     assert e.url is None
     assert e.revoked_at == "2026-12-10T00:05:00.000Z"
+
+
+CUSTOMER_DATA_EXPORT = {
+    "id": "exp_1",
+    "object": "export",
+    "objects": ["customer_data"],
+    "format": "json",
+    "from": "1970-01-01T00:00:00.000Z",
+    "to": "2026-12-10T00:00:00.000Z",
+    "status": "queued",
+    "pii_included": True,
+    "filters": {"customer_id": "cus_1"},
+    "livemode": False,
+    "created_at": "2026-12-10T00:00:00.000Z",
+}
+
+
+def test_customer_export_data() -> None:
+    client, server, _ = make_client([json_response(201, CUSTOMER_DATA_EXPORT)])
+    e = client.customers.export_data("cus_1")
+    req = server.requests[0]
+    assert req.method == "POST" and req.url.path == "/v1/customers/cus_1/data_export"
+    assert req.content == b"" or server.body(0) == {}
+    assert UUID4.match(req.headers["Idempotency-Key"])
+    assert isinstance(e, paymesh.Export)
+    assert e.objects == [paymesh.ExportObject.CUSTOMER_DATA]
+    assert e.format == paymesh.ExportFormat.JSON
+    assert e.status == paymesh.ExportStatus.QUEUED
+    assert e.filters is not None and e.filters.customer_id == "cus_1"
+    assert e["from"] == "1970-01-01T00:00:00.000Z" and e.pii_included is True
+    assert e.completed_at is None
+
+
+def test_payment_method_events_resolve_the_token() -> None:
+    assert paymesh.EventType.PAYMENT_METHOD_ATTACHED == "payment_method.attached"
+    assert paymesh.EventType.PAYMENT_METHOD_DETACHED == "payment_method.detached"
+    event = paymesh.Event(
+        {
+            "id": "evt_1",
+            "object": "event",
+            "type": "payment_method.detached",
+            "data": {
+                "object": {
+                    "id": "pmt_1",
+                    "object": "payment_method",
+                    "type": "card",
+                    "customer_id": "cus_1",
+                    "card": {"brand": "visa", "last4": "4242"},
+                    "connection_id": "conn_1",
+                    "provider_token_kind": "provider_token",
+                    "portable": False,
+                    "status": "detached",
+                    "livemode": True,
+                }
+            },
+            "sequence": 2,
+        }
+    )
+    pm = event.data.object
+    assert isinstance(pm, paymesh.PaymentMethodToken)
+    assert pm.status == paymesh.PaymentMethodTokenStatus.DETACHED
+    assert pm.customer_id == "cus_1" and pm.card is not None and pm.card.last4 == "4242"

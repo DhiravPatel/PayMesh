@@ -1704,15 +1704,23 @@ export interface AuditVerifyResult {
 export interface DataExport {
   id: Id;
   object: 'export';
-  objects: string[];
-  format: Open<'csv' | 'jsonl'>;
+  /** `['customer_data']` for a customer data export (POST /v1/customers/{id}/data_export). */
+  objects: Open<'payments' | 'refunds' | 'attempts' | 'events' | 'disputes' | 'customers' | 'reconciliation_items' | 'invoices' | 'customer_data'>[];
+  /** `json` only for a customer data export. */
+  format: Open<'csv' | 'jsonl' | 'json'>;
   from: Timestamp;
   to: Timestamp;
   status: Open<'queued' | 'running' | 'completed' | 'failed'>;
   row_count?: number;
   file_id?: Id;
+  /** Personal data is in clear. */
+  pii_included?: boolean;
+  filters?: { connection_id?: string; status?: string; currency?: string; customer_id?: Id };
+  failure_message?: string;
+  livemode?: boolean;
   created_at: Timestamp;
   completed_at?: Timestamp;
+  expires_at?: Timestamp;
 }
 
 /** GET /v1/admin/license (see report: shape not pinned in notes). */
