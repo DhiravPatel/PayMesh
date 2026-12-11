@@ -337,3 +337,37 @@ func BenchmarkEvaluate200Rules(b *testing.B) {
 		Evaluate(c, p, "rtp", 1, s, nil)
 	}
 }
+
+// A mandate debit goes to the mandate's connection even when the rule that matches it lists other
+// connections: the example policy sends UPI to Cashfree, Razorpay and PayU, and a subscription
+// approved earlier at PhonePe used to fail every renewal with no eligible provider. A saved card
+// that only its own connection can charge is treated the same way.
+func TestBoundConnectionOutsideTheStrategy(t *testing.T) {
+	p := mustPolicy(t)
+	s := snapshot()
+	s.Connections = append(s.Connections, conn("conn_phonepe", "phonepe", 5, sdk.MethodUPI, sdk.MethodCard))
+	c := ctx("pay_m", sdk.MethodUPI, 49900)
+	c.IsMandateExec, c.IsRecurring, c.MandateConnectionID = true, true, "conn_phonepe"
+	d := Evaluate(c, p, "rtp", 1, s, nil)
+	if d.MatchedRule != "upi" || !reflect.DeepEqual(ids(d), []string{"conn_phonepe"}) {
+		t.Fatalf("mandate debit: rule %q, candidates %v, excluded %+v", d.MatchedRule, ids(d), d.Excluded)
+	}
+	for _, x := range d.Excluded {
+		if x.ConnectionID != "conn_phonepe" && x.Reason != ReasonMandateBound && x.Reason != ReasonNotInStrategy && x.Reason != ReasonMethodNotSupported {
+			t.Fatalf("unexpected exclusion %+v", x)
+		}
+	}
+
+	c = ctx("pay_t", sdk.MethodCard, 5000)
+	c.CardCountry, c.TokenConnectionID = "IN", "conn_phonepe" // domestic cards go to Razorpay and Cashfree
+	if d := Evaluate(c, p, "rtp", 1, s, nil); !reflect.DeepEqual(ids(d), []string{"conn_phonepe"}) {
+		t.Fatalf("saved card: candidates %v, excluded %+v", ids(d), d.Excluded)
+	}
+
+	// A connection forced by the request still wins, and the binding then leaves nothing.
+	c = ctx("pay_f", sdk.MethodUPI, 49900)
+	c.MandateConnectionID, c.ForcedConnectionID = "conn_phonepe", "conn_cashfree"
+	if d := Evaluate(c, p, "rtp", 1, s, nil); len(d.Candidates) != 0 {
+		t.Fatalf("forced elsewhere: candidates %v", ids(d))
+	}
+}

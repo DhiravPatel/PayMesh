@@ -183,7 +183,7 @@ const refund = await paymesh.refunds.create({
 | `admin.events` | `redeliver` |
 | `admin.apiKeys` | `create`, `list`, `roll`, `delete` |
 | `admin.reconciliation` | `createRun`, `listRuns`, `retrieveRun`, `listItems`, `resolveItem`, `feeAudit` |
-| `admin.analytics` | `overview`, `summary`, `timeseries`, `subscriptionMetrics` (MRR, ARR, churn per period), `listMrrMovements` |
+| `admin.analytics` | `overview`, `summary`, `timeseries`, `subscriptionMetrics` (MRR, ARR, churn per period), `listMrrMovements`, `revenue` (volume, refunds, disputes, fees vs the period before), `breakdown` (by method, provider, card network, failure code, hour, ...), `customers`, `funnel` |
 | `webhooks` | `constructEvent`, `constructCustomerMessage`, `verifySignature`, `generateSignature`, `generateTestHeaders` |
 
 Anything not wrapped is reachable through the same transport:

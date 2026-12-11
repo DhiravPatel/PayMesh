@@ -2,6 +2,11 @@ package io.paymesh.service;
 
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
+import io.paymesh.model.AnalyticsBreakdown;
+import io.paymesh.model.AnalyticsBreakdownDimension;
+import io.paymesh.model.AnalyticsCustomers;
+import io.paymesh.model.AnalyticsFunnel;
+import io.paymesh.model.AnalyticsRevenue;
 import io.paymesh.model.CustomerMessage;
 import io.paymesh.model.MessageEndpoint;
 import io.paymesh.model.MessageEndpointTest;
@@ -923,6 +928,57 @@ public final class AdminService {
 
     public PagedList<MrrMovement> listMrrMovements(Map<String, Object> params, RequestOptions opts) {
       return list("/v1/admin/analytics/subscriptions/movements", params, opts, MrrMovement.class);
+    }
+
+    /**
+     * {@code GET /v1/admin/analytics/revenue}: gross and net volume, refunds, disputes, fees and
+     * average order value of a range, compared with the period before it, per day, week or month.
+     * Params: {@code interval} ({@code day}, the default, {@code week} or {@code month}), {@code
+     * currency} (default: the account's), {@code from}, {@code to} (default: the last 30 days).
+     */
+    public AnalyticsRevenue revenue(Map<String, Object> params) {
+      return revenue(params, RequestOptions.NONE);
+    }
+
+    public AnalyticsRevenue revenue(Map<String, Object> params, RequestOptions opts) {
+      return request("GET", "/v1/admin/analytics/revenue", params, opts, AnalyticsRevenue.class);
+    }
+
+    /**
+     * {@code GET /v1/admin/analytics/breakdown}: payments split by a dimension. Params: {@code
+     * dimension} ({@link AnalyticsBreakdownDimension#getValue()}, default {@code method}), {@code
+     * currency}, {@code limit} (1–100, default 20), {@code from}, {@code to}.
+     */
+    public AnalyticsBreakdown breakdown(Map<String, Object> params) {
+      return breakdown(params, RequestOptions.NONE);
+    }
+
+    public AnalyticsBreakdown breakdown(Map<String, Object> params, RequestOptions opts) {
+      return request("GET", "/v1/admin/analytics/breakdown", params, opts, AnalyticsBreakdown.class);
+    }
+
+    /**
+     * {@code GET /v1/admin/analytics/customers}: paying, new, returning and repeat customers and the
+     * top ones. Params: {@code currency}, {@code limit} (1–100, default 10), {@code from}, {@code to}.
+     */
+    public AnalyticsCustomers customers(Map<String, Object> params) {
+      return customers(params, RequestOptions.NONE);
+    }
+
+    public AnalyticsCustomers customers(Map<String, Object> params, RequestOptions opts) {
+      return request("GET", "/v1/admin/analytics/customers", params, opts, AnalyticsCustomers.class);
+    }
+
+    /**
+     * {@code GET /v1/admin/analytics/funnel}: conversion funnels of checkout sessions, payments and
+     * payment links. Params: {@code from}, {@code to}.
+     */
+    public AnalyticsFunnel funnel(Map<String, Object> params) {
+      return funnel(params, RequestOptions.NONE);
+    }
+
+    public AnalyticsFunnel funnel(Map<String, Object> params, RequestOptions opts) {
+      return request("GET", "/v1/admin/analytics/funnel", params, opts, AnalyticsFunnel.class);
     }
   }
 

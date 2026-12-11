@@ -60,14 +60,20 @@ func TestReview32ConcurrentLinkPaymentsDeadlock(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = h.d.Tenant(h.ctx, h.s, func(tx db.Tx) error {
-			if _, err := tx.Exec(h.ctx, `SELECT 1 FROM payment_links WHERE id = $1 FOR NO KEY UPDATE`, l.ID); err != nil {
+		locked := false
+		err := h.d.Tenant(h.ctx, h.s, func(tx db.Tx) error {
+			if _, err := tx.Exec(h.ctx, `SELECT 1 FROM payment_links WHERE id = $1 AND tenant_id = $2 FOR NO KEY UPDATE`, l.ID, h.s.TenantID); err != nil {
 				return err
 			}
+			locked = true
 			close(held)
 			<-release
 			return nil
 		})
+		if !locked { // otherwise the test below waits for ever
+			t.Errorf("hold the link row: %v", err)
+			close(held)
+		}
 	}()
 	<-held
 	var deadlocks atomic.Int32

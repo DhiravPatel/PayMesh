@@ -16,6 +16,10 @@ from ._models import (
     Alert,
     AlertChannel,
     Adapter,
+    AnalyticsBreakdown,
+    AnalyticsCustomers,
+    AnalyticsFunnel,
+    AnalyticsRevenue,
     AnalyticsSummary,
     ApiKey,
     CheckoutSession,
@@ -70,7 +74,11 @@ if TYPE_CHECKING:
         MessageEndpointCreateParams,
         MessageEndpointTestParams,
         MessageEndpointUpdateParams,
+        AnalyticsBreakdownParams,
+        AnalyticsCustomersParams,
+        AnalyticsFunnelParams,
         AnalyticsParams,
+        AnalyticsRevenueParams,
         ApiKeyCreateParams,
         ApiKeyRollParams,
         CheckoutSessionCreateParams,
@@ -886,6 +894,25 @@ class AsyncAdminAnalytics(AsyncResource):
         """Every change of a subscription's MRR, newest first: ``kind=``, ``subscription_id=``,
         ``currency=``, ``from_=``/``to=``."""
         return await self._list("/v1/admin/analytics/subscriptions/movements", params, MrrMovement)
+
+    async def revenue(self, **params: Unpack[AnalyticsRevenueParams]) -> AnalyticsRevenue:
+        """Gross and net volume, refunds, disputes, fees and average order value, compared with the
+        period before: ``interval="week"``, ``currency="INR"``, ``from_=``/``to=``."""
+        return await self._request("GET", "/v1/admin/analytics/revenue", params, AnalyticsRevenue)
+
+    async def breakdown(self, **params: Unpack[AnalyticsBreakdownParams]) -> AnalyticsBreakdown:
+        """AsyncPayments split by a dimension: ``dimension="card_network"``, ``limit=10``,
+        ``currency=``, ``from_=``/``to=``."""
+        return await self._request("GET", "/v1/admin/analytics/breakdown", params, AnalyticsBreakdown)
+
+    async def customers(self, **params: Unpack[AnalyticsCustomersParams]) -> AnalyticsCustomers:
+        """Paying, new, returning and repeat customers and the top ones: ``limit=10``,
+        ``currency=``, ``from_=``/``to=``."""
+        return await self._request("GET", "/v1/admin/analytics/customers", params, AnalyticsCustomers)
+
+    async def funnel(self, **params: Unpack[AnalyticsFunnelParams]) -> AnalyticsFunnel:
+        """Conversion funnels of checkout sessions, payments and payment links: ``from_=``/``to=``."""
+        return await self._request("GET", "/v1/admin/analytics/funnel", params, AnalyticsFunnel)
 
 
 class AsyncAdmin(AsyncResource):

@@ -706,6 +706,86 @@ func TestSubscriptionMetrics(t *testing.T) {
 	}
 }
 
+func TestBusinessAnalytics(t *testing.T) {
+	kpis := `"payments":10,"succeeded":8,"failed":2,"success_rate":0.8,"gross_volume":800000,"average_order_value":100000,"refunds":1,"refunded_amount":50000,"refund_rate":0.0625,
+"disputes":1,"disputed_amount":100000,"disputes_lost_amount":100000,"dispute_rate":0.125,"net_volume":650000,"fees_reported":16000,"estimated_fees":18000,"customers":5`
+	revenue := `{"object":"analytics_revenue","currency":"INR","timezone":"Asia/Kolkata","interval":"week","from":"2026-11-30T18:30:00.000Z","to":"2026-12-07T18:30:00.000Z",
+"current":{` + kpis + `},"previous":{` + kpis + `},
+"change":{"gross_volume":null,"net_volume":0.25,"succeeded":null,"average_order_value":null,"customers":null,"success_rate":0.8,"refund_rate":0.0625,"dispute_rate":0.125},
+"periods":[{"start":"2026-11-30T18:30:00.000Z","end":"2026-12-07T18:30:00.000Z","payments":10,"succeeded":8,"success_rate":0.8,"gross_volume":800000,"refunded_amount":50000,"disputes_lost_amount":100000,"net_volume":650000,"average_order_value":100000}],
+"label":"PayMesh records"}`
+	row := func(key, extra string) string {
+		return fmt.Sprintf(`{"key":%q%s,"payments":4,"succeeded":3,"failed":1,"success_rate":0.75,"gross_volume":300000,"failed_amount":100000,"average_order_value":100000,"payment_share":0.4,"volume_share":0.5}`, key, extra)
+	}
+	breakdown := `{"object":"analytics_breakdown","dimension":"connection","currency":"INR","timezone":"Asia/Kolkata","from":"2026-11-10T00:00:00.000Z","to":"2026-12-10T00:00:00.000Z",
+"rows":[` + row("conn_1", `,"label":"Razorpay live","provider":"razorpay"`) + `],"other":` + row("", "") + `,"label":"PayMesh records"}`
+	customers := `{"object":"analytics_customers","currency":"INR","timezone":"Asia/Kolkata","from":"2026-11-10T00:00:00.000Z","to":"2026-12-10T00:00:00.000Z",
+"paying_customers":3,"new_customers":2,"returning_customers":1,"repeat_customers":1,"repeat_rate":0.3333,"customers_created":4,"revenue_per_customer":150000,"payments_per_customer":1.5,
+"average_lifetime_value":200000,"guest_payments":2,"guest_volume":40000,"customer_volume":450000,
+"top_customers":[{"customer_id":"cus_1","reference":"USR-1","payments":2,"gross_volume":300000,"lifetime_value":400000,"first_paid_at":"2026-10-01T00:00:00.000Z","last_paid_at":"2026-12-09T00:00:00.000Z"},
+{"customer_id":"cus_2","payments":1,"gross_volume":100000,"lifetime_value":100000,"first_paid_at":"2026-12-01T00:00:00.000Z","last_paid_at":"2026-12-01T00:00:00.000Z"}],"label":"PayMesh records"}`
+	funnel := `{"object":"analytics_funnel","from":"2026-11-10T00:00:00.000Z","to":"2026-12-10T00:00:00.000Z",
+"checkout":[{"step":"created","count":10,"rate":1},{"step":"payment_started","count":6,"rate":0.6},{"step":"completed","count":5,"rate":0.5}],"checkout_closed":3,
+"payments":[{"step":"created","count":20,"rate":1},{"step":"reached_provider","count":18,"rate":0.9},{"step":"succeeded","count":15,"rate":0.75}],
+"failed":2,"abandoned":1,"pending":0,"recovered_by_retry":2,
+"payment_links":[{"step":"created","count":4,"rate":1},{"step":"paid","count":2,"rate":0.5},{"step":"completed","count":1,"rate":0.25}],"label":"PayMesh records"}`
+	f := newFake(t, fakeResponse{status: 200, body: revenue},
+		fakeResponse{status: 200, body: breakdown},
+		fakeResponse{status: 200, body: `{"object":"analytics_breakdown","dimension":"method","currency":"INR","timezone":"Asia/Kolkata","from":"2026-11-10T00:00:00.000Z","to":"2026-12-10T00:00:00.000Z","rows":[` + row("upi", "") + `],"label":"x"}`},
+		fakeResponse{status: 200, body: customers},
+		fakeResponse{status: 200, body: funnel})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+
+	rv, err := c.Admin.Analytics.Revenue(ctx, &AnalyticsRevenueParams{Interval: "week", Currency: "INR", From: &from, To: &to})
+	if err != nil || rv.Object != "analytics_revenue" || rv.Current.NetVolume != 650000 || rv.Previous.EstimatedFees != 18000 || rv.Label != "PayMesh records" || len(rv.Periods) != 1 {
+		t.Fatalf("%+v %v", rv, err)
+	}
+	if ch := rv.Change; ch.GrossVolume != nil || ch.NetVolume == nil || *ch.NetVolume != 0.25 || ch.Customers != nil || ch.SuccessRate != 0.8 {
+		t.Fatalf("%+v", ch)
+	}
+	if p := rv.Periods[0]; p.DisputesLostAmount != 100000 || !p.End.Equal(rv.To) {
+		t.Fatalf("%+v", p)
+	}
+
+	b, err := c.Admin.Analytics.Breakdown(ctx, &AnalyticsBreakdownParams{Dimension: BreakdownConnection, Currency: "INR", Limit: 1})
+	if err != nil || b.Dimension != BreakdownConnection || len(b.Rows) != 1 || b.Rows[0].Label != "Razorpay live" || b.Rows[0].Provider != "razorpay" || b.Other == nil || b.Other.Key != "" || b.Other.PaymentShare != 0.4 {
+		t.Fatalf("%+v %v", b, err)
+	}
+	m, err := c.Admin.Analytics.Breakdown(ctx, &AnalyticsBreakdownParams{Dimension: BreakdownMethod})
+	if err != nil || m.Other != nil || m.Rows[0].Label != "" || m.Rows[0].Provider != "" {
+		t.Fatalf("%+v %v", m, err)
+	}
+
+	cu, err := c.Admin.Analytics.Customers(ctx, &AnalyticsCustomersParams{Currency: "INR", Limit: 2, From: &from})
+	if err != nil || cu.PayingCustomers != 3 || cu.PaymentsPerCustomer != 1.5 || len(cu.TopCustomers) != 2 || cu.TopCustomers[0].Reference != "USR-1" || cu.TopCustomers[1].Reference != "" || cu.TopCustomers[0].LifetimeValue != 400000 {
+		t.Fatalf("%+v %v", cu, err)
+	}
+
+	fn, err := c.Admin.Analytics.Funnel(ctx, &AnalyticsFunnelParams{From: &from, To: &to})
+	if err != nil || len(fn.Payments) != 3 || fn.Payments[2].Step != "succeeded" || fn.Payments[2].Rate != 0.75 || fn.RecoveredByRetry != 2 || fn.CheckoutClosed != 3 || len(fn.PaymentLinks) != 3 {
+		t.Fatalf("%+v %v", fn, err)
+	}
+
+	r := f.reqs()
+	for i, want := range []struct{ path, query string }{
+		{"/v1/admin/analytics/revenue", "currency=INR&from=2026-12-01T00%3A00%3A00.000Z&interval=week&to=2026-12-08T00%3A00%3A00.000Z"},
+		{"/v1/admin/analytics/breakdown", "currency=INR&dimension=connection&limit=1"},
+		{"/v1/admin/analytics/breakdown", "dimension=method"},
+		{"/v1/admin/analytics/customers", "currency=INR&from=2026-12-01T00%3A00%3A00.000Z&limit=2"},
+		{"/v1/admin/analytics/funnel", "from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-08T00%3A00%3A00.000Z"},
+	} {
+		if len(r) <= i || r[i].Method != "GET" || r[i].Path != want.path || r[i].Query != want.query || r[i].Body != "" {
+			t.Fatalf("request %d: %+v, want %+v", i, r[i], want)
+		}
+	}
+	if len(r) != 5 {
+		t.Fatalf("%d requests", len(r))
+	}
+}
+
 func TestPaymentLinkFeatures(t *testing.T) {
 	link := `{"id":"plink_1","object":"payment_link","url":"https://pay.example/pay/x","amount":100000,"currency":"INR","status":"active","active":true,"max_uses":null,"uses":1,"use_count":1,"customer_notify":{"email":"a***@example.com"},"expires_at":"2027-01-10T00:00:00.000Z","emailed_at":null,"metadata":{},"livemode":true,"created_at":"2026-12-10T00:00:00.000Z","reference":"INV-42","accept_partial":true,"min_partial_amount":10000,"amount_paid":40000,"amount_due":60000,"reminder_days":[3,7],"remind_before_expiry":true,"next_reminder_at":"2026-12-13T00:00:00.000Z","reminders_sent":0}`
 	f := newFake(t, fakeResponse{status: 201, body: link},
@@ -954,6 +1034,10 @@ func TestRoutesAndBodies(t *testing.T) {
 		{func() error { _, e := c.Admin.Analytics.Overview(ctx); return e }, "GET", "/v1/admin/analytics/overview", ``},
 		{func() error { _, e := c.Admin.Analytics.SubscriptionMetrics(ctx, nil); return e }, "GET", "/v1/admin/analytics/subscriptions", ``},
 		{func() error { _, e := c.Admin.Analytics.ListMRRMovements(ctx, nil); return e }, "GET", "/v1/admin/analytics/subscriptions/movements", ``},
+		{func() error { _, e := c.Admin.Analytics.Revenue(ctx, nil); return e }, "GET", "/v1/admin/analytics/revenue", ``},
+		{func() error { _, e := c.Admin.Analytics.Breakdown(ctx, nil); return e }, "GET", "/v1/admin/analytics/breakdown", ``},
+		{func() error { _, e := c.Admin.Analytics.Customers(ctx, nil); return e }, "GET", "/v1/admin/analytics/customers", ``},
+		{func() error { _, e := c.Admin.Analytics.Funnel(ctx, nil); return e }, "GET", "/v1/admin/analytics/funnel", ``},
 		{func() error { _, e := c.Payments.Retrieve(ctx, "pay/../x", nil); return e }, "GET", "/v1/payments/pay%2F..%2Fx", ``},
 	}
 	for i, tc := range calls {

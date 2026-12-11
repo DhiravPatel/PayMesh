@@ -520,6 +520,94 @@ final class ClientTest extends TestCase
         self::assertSame('limit=1&kind=churn&subscription_id=sub_1&starting_after=mrrm_2', $r[2]->getUri()->getQuery());
     }
 
+    public function testBusinessAnalytics(): void
+    {
+        $client = $this->client();
+        $kpis = ['payments' => 10, 'succeeded' => 8, 'failed' => 2, 'success_rate' => 0.8, 'gross_volume' => 800000, 'average_order_value' => 100000,
+            'refunds' => 1, 'refunded_amount' => 50000, 'refund_rate' => 0.0625, 'disputes' => 1, 'disputed_amount' => 100000,
+            'disputes_lost_amount' => 100000, 'dispute_rate' => 0.125, 'net_volume' => 650000, 'fees_reported' => 16000, 'estimated_fees' => 18000,
+            'customers' => 5];
+        $this->http->queueJson(200, [
+            'object' => 'analytics_revenue', 'currency' => 'INR', 'timezone' => 'Asia/Kolkata', 'interval' => 'week',
+            'from' => '2026-11-30T18:30:00.000Z', 'to' => '2026-12-07T18:30:00.000Z', 'current' => $kpis, 'previous' => $kpis,
+            'change' => ['gross_volume' => null, 'net_volume' => 0.25, 'succeeded' => null, 'average_order_value' => null, 'customers' => null,
+                'success_rate' => 0.8, 'refund_rate' => 0.0625, 'dispute_rate' => 0.125],
+            'periods' => [['start' => '2026-11-30T18:30:00.000Z', 'end' => '2026-12-07T18:30:00.000Z', 'payments' => 10, 'succeeded' => 8,
+                'success_rate' => 0.8, 'gross_volume' => 800000, 'refunded_amount' => 50000, 'disputes_lost_amount' => 100000,
+                'net_volume' => 650000, 'average_order_value' => 100000]],
+            'label' => 'PayMesh records',
+        ]);
+        $row = ['payments' => 4, 'succeeded' => 3, 'failed' => 1, 'success_rate' => 0.75, 'gross_volume' => 300000, 'failed_amount' => 100000,
+            'average_order_value' => 100000, 'payment_share' => 0.4, 'volume_share' => 0.5];
+        $this->http->queueJson(200, [
+            'object' => 'analytics_breakdown', 'dimension' => 'connection', 'currency' => 'INR', 'timezone' => 'Asia/Kolkata',
+            'from' => '2026-11-10T00:00:00.000Z', 'to' => '2026-12-10T00:00:00.000Z',
+            'rows' => [['key' => 'conn_1', 'label' => 'Razorpay live', 'provider' => 'razorpay'] + $row], 'other' => ['key' => ''] + $row,
+            'label' => 'PayMesh records',
+        ]);
+        $this->http->queueJson(200, [
+            'object' => 'analytics_customers', 'currency' => 'INR', 'timezone' => 'Asia/Kolkata', 'from' => '2026-11-10T00:00:00.000Z',
+            'to' => '2026-12-10T00:00:00.000Z', 'paying_customers' => 3, 'new_customers' => 2, 'returning_customers' => 1, 'repeat_customers' => 1,
+            'repeat_rate' => 0.3333, 'customers_created' => 4, 'revenue_per_customer' => 150000, 'payments_per_customer' => 1.5,
+            'average_lifetime_value' => 200000, 'guest_payments' => 2, 'guest_volume' => 40000, 'customer_volume' => 450000,
+            'top_customers' => [
+                ['customer_id' => 'cus_1', 'reference' => 'USR-1', 'payments' => 2, 'gross_volume' => 300000, 'lifetime_value' => 400000,
+                    'first_paid_at' => '2026-10-01T00:00:00.000Z', 'last_paid_at' => '2026-12-09T00:00:00.000Z'],
+                ['customer_id' => 'cus_2', 'payments' => 1, 'gross_volume' => 100000, 'lifetime_value' => 100000,
+                    'first_paid_at' => '2026-12-01T00:00:00.000Z', 'last_paid_at' => '2026-12-01T00:00:00.000Z'],
+            ],
+            'label' => 'PayMesh records',
+        ]);
+        $step = static fn (string $s, int $n, float $rate): array => ['step' => $s, 'count' => $n, 'rate' => $rate];
+        $this->http->queueJson(200, [
+            'object' => 'analytics_funnel', 'from' => '2026-11-10T00:00:00.000Z', 'to' => '2026-12-10T00:00:00.000Z',
+            'checkout' => [$step('created', 10, 1.0), $step('payment_started', 6, 0.6), $step('completed', 5, 0.5)], 'checkout_closed' => 3,
+            'payments' => [$step('created', 20, 1.0), $step('reached_provider', 18, 0.9), $step('succeeded', 15, 0.75)],
+            'failed' => 2, 'abandoned' => 1, 'pending' => 0, 'recovered_by_retry' => 2,
+            'payment_links' => [$step('created', 4, 1.0), $step('paid', 2, 0.5), $step('completed', 1, 0.25)],
+            'label' => 'PayMesh records',
+        ]);
+
+        $rev = $client->admin->analytics->revenue(['interval' => 'week', 'currency' => 'INR', 'from' => '2026-12-01T00:00:00Z', 'to' => '2026-12-08T00:00:00Z']);
+        self::assertSame('analytics_revenue', $rev->object);
+        self::assertSame(650000, $rev->current->net_volume);
+        self::assertSame(18000, $rev->previous->estimated_fees);
+        self::assertNull($rev->change->gross_volume);
+        self::assertSame(0.25, $rev->change->net_volume);
+        self::assertSame(100000, $rev->periods[0]->disputes_lost_amount);
+        self::assertSame('PayMesh records', $rev->label);
+
+        $b = $client->admin->analytics->breakdown(['dimension' => 'connection', 'currency' => 'INR', 'limit' => 1]);
+        self::assertSame('connection', $b->dimension);
+        self::assertSame('Razorpay live', $b->rows[0]->label);
+        self::assertSame('razorpay', $b->rows[0]->provider);
+        self::assertSame('', $b->other->key);
+        self::assertSame(0.4, $b->other->payment_share);
+
+        $c = $client->admin->analytics->customers(['limit' => 2]);
+        self::assertSame(3, $c->paying_customers);
+        self::assertSame(1.5, $c->payments_per_customer);
+        self::assertSame('USR-1', $c->top_customers[0]->reference);
+        self::assertNull($c->top_customers[1]->reference);
+
+        $f = $client->admin->analytics->funnel();
+        self::assertSame('succeeded', $f->payments[2]->step);
+        self::assertSame(0.75, $f->payments[2]->rate);
+        self::assertSame(2, $f->recovered_by_retry);
+        self::assertSame(3, $f->checkout_closed);
+
+        $r = $this->http->requests;
+        self::assertSame('GET /v1/admin/analytics/revenue', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('interval=week&currency=INR&from=2026-12-01T00%3A00%3A00Z&to=2026-12-08T00%3A00%3A00Z', $r[0]->getUri()->getQuery());
+        self::assertSame('GET /v1/admin/analytics/breakdown', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+        self::assertSame('dimension=connection&currency=INR&limit=1', $r[1]->getUri()->getQuery());
+        self::assertSame('GET /v1/admin/analytics/customers', $r[2]->getMethod() . ' ' . $r[2]->getUri()->getPath());
+        self::assertSame('limit=2', $r[2]->getUri()->getQuery());
+        self::assertSame('GET /v1/admin/analytics/funnel', $r[3]->getMethod() . ' ' . $r[3]->getUri()->getPath());
+        self::assertSame('', $r[3]->getUri()->getQuery());
+        self::assertFalse($r[3]->hasHeader('Idempotency-Key'));
+    }
+
     public function testCustomerPortalSessions(): void
     {
         $client = $this->client();

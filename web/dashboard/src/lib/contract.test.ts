@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
+import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
 import { MESSAGE_KINDS } from '../pages/messages/CustomerMessagesPage';
 import { MRR_KINDS } from '../pages/subscriptions/Revenue';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
@@ -49,4 +50,11 @@ it('offers every kind of customer message', () => {
   const kinds = Array.from(block.split(/ kinds:\n/)[1]?.split('enum:')[1]?.matchAll(/^ {12}- ([a-z_]+)$/gm) ?? [], (m) => m[1]!);
   expect(kinds.length).toBeGreaterThan(5);
   expect(MESSAGE_KINDS.map((k) => k.value).sort()).toEqual(kinds.sort());
+});
+
+it('offers every analytics breakdown dimension (weekday_hour is the heatmap)', () => {
+  const block = /\n {4}AnalyticsBreakdown:\n((?: {6}.*\n)+)/.exec(openapi)?.[1] ?? '';
+  const dims = Array.from(block.split(/ dimension:\n/)[1]?.split('enum:')[1]?.split(/\n {8}\S/)[0]?.matchAll(/^ {10}- ([a-z_]+)$/gm) ?? [], (m) => m[1]!);
+  expect(dims.length).toBeGreaterThan(10);
+  expect([...BREAKDOWN_DIMENSIONS.map((d) => d.value), 'weekday_hour'].sort()).toEqual(dims.sort());
 });

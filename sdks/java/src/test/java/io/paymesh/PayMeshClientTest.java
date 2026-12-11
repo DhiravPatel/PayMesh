@@ -18,6 +18,11 @@ import io.paymesh.exception.PayMeshException;
 import io.paymesh.exception.PaymentException;
 import io.paymesh.exception.PermissionException;
 import io.paymesh.exception.RateLimitException;
+import io.paymesh.model.AnalyticsBreakdown;
+import io.paymesh.model.AnalyticsBreakdownDimension;
+import io.paymesh.model.AnalyticsCustomers;
+import io.paymesh.model.AnalyticsFunnel;
+import io.paymesh.model.AnalyticsRevenue;
 import io.paymesh.model.Coupon;
 import io.paymesh.model.CustomerMessage;
 import io.paymesh.model.CustomerPortalSession;
@@ -726,6 +731,109 @@ class PayMeshClientTest {
     assertEquals("GET /v1/admin/analytics/subscriptions/movements", server.request(1).method + " " + server.request(1).path);
     assertEquals("limit=1&kind=churn&subscription_id=sub_1", server.request(1).rawQuery);
     assertEquals("limit=1&kind=churn&subscription_id=sub_1&starting_after=mrrm_2", server.request(2).rawQuery);
+  }
+
+  @Test
+  void businessAnalytics() {
+    String kpis = "\"payments\":10,\"succeeded\":8,\"failed\":2,\"success_rate\":0.8,\"gross_volume\":800000,"
+        + "\"average_order_value\":100000,\"refunds\":1,\"refunded_amount\":50000,\"refund_rate\":0.0625,\"disputes\":1,"
+        + "\"disputed_amount\":100000,\"disputes_lost_amount\":100000,\"dispute_rate\":0.125,\"net_volume\":650000,"
+        + "\"fees_reported\":16000,\"estimated_fees\":18000,\"customers\":5";
+    String row = "\"payments\":4,\"succeeded\":3,\"failed\":1,\"success_rate\":0.75,\"gross_volume\":300000,"
+        + "\"failed_amount\":100000,\"average_order_value\":100000,\"payment_share\":0.4,\"volume_share\":0.5";
+    server.json(200, "{\"object\":\"analytics_revenue\",\"currency\":\"INR\",\"timezone\":\"Asia/Kolkata\",\"interval\":\"week\","
+            + "\"from\":\"2026-11-30T18:30:00.000Z\",\"to\":\"2026-12-07T18:30:00.000Z\",\"current\":{" + kpis + "},"
+            + "\"previous\":{" + kpis + "},\"change\":{\"gross_volume\":null,\"net_volume\":0.25,\"succeeded\":null,"
+            + "\"average_order_value\":null,\"customers\":null,\"success_rate\":0.8,\"refund_rate\":0.0625,\"dispute_rate\":0.125},"
+            + "\"periods\":[{\"start\":\"2026-11-30T18:30:00.000Z\",\"end\":\"2026-12-07T18:30:00.000Z\",\"payments\":10,"
+            + "\"succeeded\":8,\"success_rate\":0.8,\"gross_volume\":800000,\"refunded_amount\":50000,"
+            + "\"disputes_lost_amount\":100000,\"net_volume\":650000,\"average_order_value\":100000}],\"label\":\"PayMesh records\"}")
+        .json(200, "{\"object\":\"analytics_breakdown\",\"dimension\":\"connection\",\"currency\":\"INR\",\"timezone\":\"Asia/Kolkata\","
+            + "\"from\":\"2026-11-10T00:00:00.000Z\",\"to\":\"2026-12-10T00:00:00.000Z\","
+            + "\"rows\":[{\"key\":\"conn_1\",\"label\":\"Razorpay live\",\"provider\":\"razorpay\"," + row + "}],"
+            + "\"other\":{\"key\":\"\"," + row + "},\"label\":\"PayMesh records\"}")
+        .json(200, "{\"object\":\"analytics_breakdown\",\"dimension\":\"merchant_tier\",\"rows\":[{\"key\":\"upi\"," + row + "}],"
+            + "\"label\":\"x\"}")
+        .json(200, "{\"object\":\"analytics_customers\",\"currency\":\"INR\",\"timezone\":\"Asia/Kolkata\","
+            + "\"from\":\"2026-11-10T00:00:00.000Z\",\"to\":\"2026-12-10T00:00:00.000Z\",\"paying_customers\":3,\"new_customers\":2,"
+            + "\"returning_customers\":1,\"repeat_customers\":1,\"repeat_rate\":0.3333,\"customers_created\":4,"
+            + "\"revenue_per_customer\":150000,\"payments_per_customer\":1.5,\"average_lifetime_value\":200000,\"guest_payments\":2,"
+            + "\"guest_volume\":40000,\"customer_volume\":450000,\"top_customers\":["
+            + "{\"customer_id\":\"cus_1\",\"reference\":\"USR-1\",\"payments\":2,\"gross_volume\":300000,\"lifetime_value\":400000,"
+            + "\"first_paid_at\":\"2026-10-01T00:00:00.000Z\",\"last_paid_at\":\"2026-12-09T00:00:00.000Z\"},"
+            + "{\"customer_id\":\"cus_2\",\"payments\":1,\"gross_volume\":100000,\"lifetime_value\":100000,"
+            + "\"first_paid_at\":\"2026-12-01T00:00:00.000Z\",\"last_paid_at\":\"2026-12-01T00:00:00.000Z\"}],\"label\":\"PayMesh records\"}")
+        .json(200, "{\"object\":\"analytics_funnel\",\"from\":\"2026-11-10T00:00:00.000Z\",\"to\":\"2026-12-10T00:00:00.000Z\","
+            + "\"checkout\":[{\"step\":\"created\",\"count\":10,\"rate\":1},{\"step\":\"payment_started\",\"count\":6,\"rate\":0.6},"
+            + "{\"step\":\"completed\",\"count\":5,\"rate\":0.5}],\"checkout_closed\":3,"
+            + "\"payments\":[{\"step\":\"created\",\"count\":20,\"rate\":1},{\"step\":\"reached_provider\",\"count\":18,\"rate\":0.9},"
+            + "{\"step\":\"succeeded\",\"count\":15,\"rate\":0.75}],\"failed\":2,\"abandoned\":1,\"pending\":0,\"recovered_by_retry\":2,"
+            + "\"payment_links\":[{\"step\":\"created\",\"count\":4,\"rate\":1},{\"step\":\"paid\",\"count\":2,\"rate\":0.5},"
+            + "{\"step\":\"completed\",\"count\":1,\"rate\":0.25}],\"label\":\"PayMesh records\"}");
+
+    Map<String, Object> params = new LinkedHashMap<>();
+    params.put("interval", "week");
+    params.put("currency", "INR");
+    params.put("from", "2026-12-01T00:00:00Z");
+    params.put("to", "2026-12-08T00:00:00Z");
+    AnalyticsRevenue r = client.admin().analytics().revenue(params);
+    assertEquals("analytics_revenue", r.getObject());
+    assertEquals("week", r.getInterval());
+    assertEquals(650000L, r.getCurrent().getNetVolume());
+    assertEquals(18000L, r.getPrevious().getEstimatedFees());
+    assertEquals(5, r.getCurrent().getCustomers());
+    assertNull(r.getChange().getGrossVolume());
+    assertNull(r.getChange().getCustomers());
+    assertEquals(0.25, r.getChange().getNetVolume());
+    assertEquals(0.8, r.getChange().getSuccessRate());
+    assertEquals(100000L, r.getPeriods().get(0).getDisputesLostAmount());
+    assertEquals("2026-12-07T18:30:00.000Z", r.getPeriods().get(0).getEnd());
+    assertEquals("PayMesh records", r.getLabel());
+
+    Map<String, Object> filters = new LinkedHashMap<>();
+    filters.put("dimension", AnalyticsBreakdownDimension.CONNECTION.getValue());
+    filters.put("currency", "INR");
+    filters.put("limit", 1);
+    AnalyticsBreakdown b = client.admin().analytics().breakdown(filters);
+    assertEquals(AnalyticsBreakdownDimension.CONNECTION, b.getDimension());
+    assertEquals("Razorpay live", b.getRows().get(0).getLabel());
+    assertEquals("razorpay", b.getRows().get(0).getProvider());
+    assertEquals(300000L, b.getRows().get(0).getGrossVolume());
+    assertEquals("", b.getOther().getKey());
+    assertEquals(0.4, b.getOther().getPaymentShare());
+    AnalyticsBreakdown unknown = client.admin().analytics().breakdown(null);
+    assertEquals(AnalyticsBreakdownDimension.UNKNOWN, unknown.getDimension());
+    assertNull(unknown.getOther());
+    assertNull(unknown.getRows().get(0).getLabel());
+
+    Map<String, Object> top = new LinkedHashMap<>();
+    top.put("limit", 2);
+    AnalyticsCustomers c = client.admin().analytics().customers(top);
+    assertEquals(3, c.getPayingCustomers());
+    assertEquals(1.5, c.getPaymentsPerCustomer());
+    assertEquals(200000L, c.getAverageLifetimeValue());
+    assertEquals("USR-1", c.getTopCustomers().get(0).getReference());
+    assertEquals(400000L, c.getTopCustomers().get(0).getLifetimeValue());
+    assertNull(c.getTopCustomers().get(1).getReference());
+
+    AnalyticsFunnel f = client.admin().analytics().funnel(null);
+    assertEquals(3, f.getPayments().size());
+    assertEquals("succeeded", f.getPayments().get(2).getStep());
+    assertEquals(15, f.getPayments().get(2).getCount());
+    assertEquals(0.75, f.getPayments().get(2).getRate());
+    assertEquals(2, f.getRecoveredByRetry());
+    assertEquals(3, f.getCheckoutClosed());
+    assertEquals("paid", f.getPaymentLinks().get(1).getStep());
+
+    assertEquals("GET /v1/admin/analytics/revenue", server.request(0).method + " " + server.request(0).path);
+    assertEquals("interval=week&currency=INR&from=2026-12-01T00%3A00%3A00Z&to=2026-12-08T00%3A00%3A00Z", server.request(0).rawQuery);
+    assertEquals("GET /v1/admin/analytics/breakdown", server.request(1).method + " " + server.request(1).path);
+    assertEquals("dimension=connection&currency=INR&limit=1", server.request(1).rawQuery);
+    assertEquals("GET /v1/admin/analytics/breakdown", server.request(2).method + " " + server.request(2).path);
+    assertEquals("GET /v1/admin/analytics/customers", server.request(3).method + " " + server.request(3).path);
+    assertEquals("limit=2", server.request(3).rawQuery);
+    assertEquals("GET /v1/admin/analytics/funnel", server.request(4).method + " " + server.request(4).path);
+    assertNull(server.request(4).header("Idempotency-Key"));
   }
 
   @Test

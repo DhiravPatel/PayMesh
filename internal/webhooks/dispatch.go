@@ -57,8 +57,11 @@ func (s *Service) DispatchOnce(ctx context.Context) (int, error) {
 			disabled bool
 		}
 		byTenant := map[string][]ep{}
+		// FOR KEY SHARE: an endpoint being deleted is waited for and then left out. Read without a
+		// lock, its deliveries failed the whole batch, every tenant's, with a foreign key violation.
+		// Status changes do not conflict with this lock.
 		erows, err := tx.Query(ctx, `SELECT id, tenant_id, environment, events, status = 'disabled' FROM webhook_endpoints
-			WHERE tenant_id = ANY($1) AND (status IN ('active','paused') OR status = 'disabled' AND updated_at > $2)`, tenantList, now.Add(-disabledKeep))
+			WHERE tenant_id = ANY($1) AND (status IN ('active','paused') OR status = 'disabled' AND updated_at > $2) FOR KEY SHARE`, tenantList, now.Add(-disabledKeep))
 		if err != nil {
 			return err
 		}

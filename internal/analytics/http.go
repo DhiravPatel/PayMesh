@@ -3,6 +3,7 @@ package analytics
 import (
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,100 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/admin/analytics/overview", s.handleOverview)
 	httpx.Route(m, "GET /v1/admin/analytics/summary", s.handleSummary)
 	httpx.Route(m, "GET /v1/admin/analytics/timeseries", s.handleTimeseries)
+	httpx.Route(m, "GET /v1/admin/analytics/revenue", s.handleRevenue)
+	httpx.Route(m, "GET /v1/admin/analytics/breakdown", s.handleBreakdown)
+	httpx.Route(m, "GET /v1/admin/analytics/customers", s.handleCustomers)
+	httpx.Route(m, "GET /v1/admin/analytics/funnel", s.handleFunnel)
+}
+
+// businessParams reads from/to (default: the last 30 days), currency, interval and, where maxLimit is
+// not 0, limit.
+func (s *Service) businessParams(r *http.Request, maxLimit int) (BusinessParams, error) {
+	from, to, err := s.window(r, 30*24*time.Hour)
+	if err != nil {
+		return BusinessParams{}, err
+	}
+	q := r.URL.Query()
+	p := BusinessParams{From: from, To: to, Currency: strings.ToUpper(q.Get("currency")), Interval: q.Get("interval")}
+	if p.Currency != "" && (len(p.Currency) != 3 || strings.Trim(p.Currency, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "") {
+		return p, apierr.Param("currency_invalid", "currency", "currency must be an ISO 4217 code")
+	}
+	if v := q.Get("limit"); v != "" && maxLimit > 0 {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxLimit {
+			return p, apierr.Invalid("limit", "limit must be between 1 and %d", maxLimit)
+		}
+		p.Limit = n
+	}
+	return p, checkRange(p.From, p.To)
+}
+
+func (s *Service) handleRevenue(w http.ResponseWriter, r *http.Request) error {
+	if err := httpx.Require(r, auth.ScopeAnalyticsRead); err != nil {
+		return err
+	}
+	p, err := s.businessParams(r, 0)
+	if err != nil {
+		return err
+	}
+	out, err := s.Revenue(r.Context(), httpx.Scope(r), p)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, out)
+	return nil
+}
+
+func (s *Service) handleBreakdown(w http.ResponseWriter, r *http.Request) error {
+	if err := httpx.Require(r, auth.ScopeAnalyticsRead); err != nil {
+		return err
+	}
+	p, err := s.businessParams(r, 100)
+	if err != nil {
+		return err
+	}
+	d := r.URL.Query().Get("dimension")
+	if d == "" {
+		d = "method"
+	}
+	out, err := s.Breakdown(r.Context(), httpx.Scope(r), d, p)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, out)
+	return nil
+}
+
+func (s *Service) handleCustomers(w http.ResponseWriter, r *http.Request) error {
+	if err := httpx.Require(r, auth.ScopeAnalyticsRead); err != nil {
+		return err
+	}
+	p, err := s.businessParams(r, 100)
+	if err != nil {
+		return err
+	}
+	out, err := s.Customers(r.Context(), httpx.Scope(r), p)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, out)
+	return nil
+}
+
+func (s *Service) handleFunnel(w http.ResponseWriter, r *http.Request) error {
+	if err := httpx.Require(r, auth.ScopeAnalyticsRead); err != nil {
+		return err
+	}
+	p, err := s.businessParams(r, 0)
+	if err != nil {
+		return err
+	}
+	out, err := s.Funnel(r.Context(), httpx.Scope(r), p.From, p.To)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, out)
+	return nil
 }
 
 func (s *Service) handleOverview(w http.ResponseWriter, r *http.Request) error {

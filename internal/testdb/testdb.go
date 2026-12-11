@@ -167,6 +167,19 @@ func newDB(t testing.TB, guarded bool) *db.DB {
 	return d
 }
 
+// Lookup opens a second, small pool to d's database, like the server's lookup pool: connection and
+// tenant cache misses inside an open transaction use it. With one pool, as many payments at once
+// as it has connections would each hold one and wait for another, for ever.
+func Lookup(t testing.TB, d *db.DB) *db.DB {
+	t.Helper()
+	l, err := db.Open(context.Background(), db.Options{URL: d.Pool.Config().ConnString(), MaxConns: 4, ApplicationName: "paymesh-test-lookup"})
+	if err != nil {
+		t.Fatalf("testdb: lookup pool: %v", err)
+	}
+	t.Cleanup(l.Close)
+	return l
+}
+
 // SeedTenant inserts a tenant row and returns its id.
 func SeedTenant(t testing.TB, d *db.DB, id string) string {
 	t.Helper()

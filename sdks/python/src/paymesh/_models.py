@@ -82,6 +82,16 @@ __all__ = [
     "SubscriptionMetricsPeriod",
     "SubscriptionMetrics",
     "MrrMovement",
+    "AnalyticsRevenueKPIs",
+    "AnalyticsRevenueChange",
+    "AnalyticsRevenuePeriod",
+    "AnalyticsRevenue",
+    "AnalyticsBreakdownRow",
+    "AnalyticsBreakdown",
+    "AnalyticsTopCustomer",
+    "AnalyticsCustomers",
+    "AnalyticsFunnelStep",
+    "AnalyticsFunnel",
     "TimelineEntry",
     "Timeline",
     "PaymentStatus",
@@ -91,6 +101,7 @@ __all__ = [
     "MandateStatus",
     "SubscriptionStatus",
     "MrrMovementKind",
+    "AnalyticsBreakdownDimension",
     "PaymentLinkStatus",
     "PaymentLinkAmountType",
     "PaymentMethodTokenStatus",
@@ -1338,6 +1349,209 @@ class MrrMovement(PayMeshObject):
     livemode: bool
 
 
+class AnalyticsRevenueKPIs(PayMeshObject):
+    """The totals of a period, amounts in minor units. ``success_rate`` is succeeded / payments
+    that reached a provider and ended; ``refund_rate`` is refunded_amount / gross_volume;
+    ``dispute_rate`` is disputes / succeeded; ``net_volume`` is gross_volume − refunded_amount −
+    disputes_lost_amount. ``estimated_fees`` come from the connections' fee schedules."""
+
+    payments: int
+    succeeded: int
+    failed: int
+    success_rate: float
+    gross_volume: int
+    average_order_value: int
+    refunds: int
+    refunded_amount: int
+    refund_rate: float
+    disputes: int
+    disputed_amount: int
+    disputes_lost_amount: int
+    dispute_rate: float
+    net_volume: int
+    fees_reported: int
+    estimated_fees: int
+    customers: int
+
+
+class AnalyticsRevenueChange(PayMeshObject):
+    """Changes of amounts and counts are fractions (0.12 is 12 % more), ``None`` when the period
+    before had none; changes of rates are differences."""
+
+    gross_volume: Optional[float]
+    net_volume: Optional[float]
+    succeeded: Optional[float]
+    average_order_value: Optional[float]
+    customers: Optional[float]
+    success_rate: float
+    refund_rate: float
+    dispute_rate: float
+
+
+class AnalyticsRevenuePeriod(PayMeshObject):
+    """One day, week or month of the revenue series. Amounts in minor units."""
+
+    start: str
+    end: str
+    payments: int
+    succeeded: int
+    success_rate: float
+    gross_volume: int
+    refunded_amount: int
+    disputes_lost_amount: int
+    net_volume: int
+    average_order_value: int
+
+
+class AnalyticsRevenue(PayMeshObject):
+    """Revenue of a range in one currency, compared with the period of the same length before it
+    (``previous``), and per day, week or month in the account's time zone.
+
+    ``from`` is a Python keyword: read it as ``revenue["from"]``.
+    """
+
+    OBJECT_NAME = "analytics_revenue"
+    object: str
+    currency: str
+    timezone: str
+    interval: str
+    to: str
+    current: AnalyticsRevenueKPIs
+    previous: AnalyticsRevenueKPIs
+    change: AnalyticsRevenueChange
+    periods: List[AnalyticsRevenuePeriod]
+    label: str
+
+    _nested = {
+        "current": AnalyticsRevenueKPIs,
+        "previous": AnalyticsRevenueKPIs,
+        "change": AnalyticsRevenueChange,
+        "periods": AnalyticsRevenuePeriod,
+    }
+
+
+class AnalyticsBreakdownRow(PayMeshObject):
+    """One value of the dimension. ``key`` is empty when the payments have none; ``label`` names
+    it where there is a name (a connection's display name, a weekday); ``provider`` is set on
+    connection rows. Shares are fractions of all payments (failed payments for failure
+    dimensions) and of the gross volume."""
+
+    key: str
+    label: Optional[str]
+    provider: Optional[str]
+    payments: int
+    succeeded: int
+    failed: int
+    success_rate: float
+    gross_volume: int
+    failed_amount: int
+    average_order_value: int
+    payment_share: float
+    volume_share: float
+
+
+class AnalyticsBreakdown(PayMeshObject):
+    """Payments of a range split by a dimension (an :class:`AnalyticsBreakdownDimension` value).
+    ``other`` sums the rows past the limit, ``None`` when there are none.
+
+    ``from`` is a Python keyword: read it as ``breakdown["from"]``.
+    """
+
+    OBJECT_NAME = "analytics_breakdown"
+    object: str
+    dimension: str
+    currency: str
+    timezone: str
+    to: str
+    rows: List[AnalyticsBreakdownRow]
+    other: Optional[AnalyticsBreakdownRow]
+    label: str
+
+    _nested = {"rows": AnalyticsBreakdownRow, "other": AnalyticsBreakdownRow}
+
+
+class AnalyticsTopCustomer(PayMeshObject):
+    """A customer by what they paid in the range; ``lifetime_value`` counts all their succeeded
+    payments to date in the currency."""
+
+    customer_id: str
+    reference: Optional[str]
+    payments: int
+    gross_volume: int
+    lifetime_value: int
+    first_paid_at: str
+    last_paid_at: str
+
+
+class AnalyticsCustomers(PayMeshObject):
+    """Who paid in a range. Paying customers had a succeeded payment in it: new ones their first,
+    returning ones had paid before; repeat customers paid more than once. Guest payments
+    succeeded without a customer. Per-customer averages are rounded down.
+
+    ``from`` is a Python keyword: read it as ``customers["from"]``.
+    """
+
+    OBJECT_NAME = "analytics_customers"
+    object: str
+    currency: str
+    timezone: str
+    to: str
+    paying_customers: int
+    new_customers: int
+    returning_customers: int
+    repeat_customers: int
+    repeat_rate: float
+    customers_created: int
+    revenue_per_customer: int
+    payments_per_customer: float
+    average_lifetime_value: int
+    guest_payments: int
+    guest_volume: int
+    customer_volume: int
+    top_customers: List[AnalyticsTopCustomer]
+    label: str
+
+    _nested = {"top_customers": AnalyticsTopCustomer}
+
+
+class AnalyticsFunnelStep(PayMeshObject):
+    """One step of a funnel; ``rate`` is its count over the first step's."""
+
+    step: str
+    count: int
+    rate: float
+
+
+class AnalyticsFunnel(PayMeshObject):
+    """Where payments are lost in a range, counts of every currency: ``checkout`` (created,
+    payment_started, completed), ``payments`` (created, reached_provider, succeeded) and
+    ``payment_links`` (created, paid, completed). ``failed``, ``abandoned`` and ``pending`` are the
+    drop-offs of payments that reached a provider; ``recovered_by_retry`` counts successes that
+    needed more than one attempt.
+
+    ``from`` is a Python keyword: read it as ``funnel["from"]``.
+    """
+
+    OBJECT_NAME = "analytics_funnel"
+    object: str
+    to: str
+    checkout: List[AnalyticsFunnelStep]
+    checkout_closed: int
+    payments: List[AnalyticsFunnelStep]
+    failed: int
+    abandoned: int
+    pending: int
+    recovered_by_retry: int
+    payment_links: List[AnalyticsFunnelStep]
+    label: str
+
+    _nested = {
+        "checkout": AnalyticsFunnelStep,
+        "payments": AnalyticsFunnelStep,
+        "payment_links": AnalyticsFunnelStep,
+    }
+
+
 # --------------------------------------------------------------------------------------------
 # Known enum values. Fields are typed ``str``: compare against these constants, and always
 # handle values not listed here (the API may add new ones).
@@ -1413,6 +1627,33 @@ class MrrMovementKind:
     """Cancelled, completed, unpaid or paused."""
     REACTIVATION = "reactivation"
     """Counts again after a churn."""
+
+
+class AnalyticsBreakdownDimension:
+    """What ``admin.analytics.breakdown(dimension=...)`` splits payments by."""
+
+    METHOD = "method"
+    PROVIDER = "provider"
+    CONNECTION = "connection"
+    SOURCE = "source"
+    """``subscription``, ``mandate``, ``payment_link``, ``checkout``, ``saved_method`` or ``api``."""
+    CHANNEL = "channel"
+    CARD_NETWORK = "card_network"
+    CARD_TYPE = "card_type"
+    CARD_COUNTRY = "card_country"
+    UPI_APP = "upi_app"
+    BANK = "bank"
+    WALLET = "wallet"
+    FAILURE_CODE = "failure_code"
+    """Failed payments only."""
+    FAILURE_CATEGORY = "failure_category"
+    """Failed payments only."""
+    HOUR_OF_DAY = "hour_of_day"
+    """Local hour 0–23; every key is returned, in order."""
+    DAY_OF_WEEK = "day_of_week"
+    """1 Monday – 7 Sunday; every key is returned, in order."""
+    WEEKDAY_HOUR = "weekday_hour"
+    """``<day>-<hour>``; every key is returned, in order."""
 
 
 class PaymentLinkStatus:

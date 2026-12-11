@@ -1445,3 +1445,273 @@ func (s *AnalyticsService) ListMRRMovements(ctx context.Context, params *MRRMove
 func (s *AnalyticsService) IterMRRMovements(ctx context.Context, params *MRRMovementListParams, opts ...RequestOption) *Iter[MRRMovement] {
 	return iterList[MRRMovement](ctx, s.c, "/v1/admin/analytics/subscriptions/movements", encodeQuery(params), opts)
 }
+
+// AnalyticsRevenueKPIs are the totals of a period, amounts in minor units. SuccessRate is
+// Succeeded ÷ payments that reached a provider and ended; RefundRate is RefundedAmount ÷
+// GrossVolume; DisputeRate is Disputes ÷ Succeeded; NetVolume is GrossVolume − RefundedAmount −
+// DisputesLostAmount.
+type AnalyticsRevenueKPIs struct {
+	Payments    int64   `json:"payments"` // created in the period
+	Succeeded   int64   `json:"succeeded"`
+	Failed      int64   `json:"failed"`
+	SuccessRate float64 `json:"success_rate"`
+	// GrossVolume is the captured amount of the succeeded payments.
+	GrossVolume       int64   `json:"gross_volume"`
+	AverageOrderValue int64   `json:"average_order_value"` // GrossVolume ÷ Succeeded, rounded down
+	Refunds           int64   `json:"refunds"`             // refunds made in the period that succeeded
+	RefundedAmount    int64   `json:"refunded_amount"`
+	RefundRate        float64 `json:"refund_rate"`
+	Disputes          int64   `json:"disputes"` // opened in the period
+	DisputedAmount    int64   `json:"disputed_amount"`
+	// DisputesLostAmount is the amount of the period's disputes that were lost or accepted.
+	DisputesLostAmount int64   `json:"disputes_lost_amount"`
+	DisputeRate        float64 `json:"dispute_rate"`
+	NetVolume          int64   `json:"net_volume"`
+	// FeesReported are the fees and taxes providers reported on the period's successes;
+	// EstimatedFees come from the connections' fee schedules, by whole days.
+	FeesReported  int64 `json:"fees_reported"`
+	EstimatedFees int64 `json:"estimated_fees"`
+	Customers     int64 `json:"customers"` // distinct customers with a succeeded payment
+}
+
+// AnalyticsRevenueChange compares a period with the one before. Changes of amounts and counts are
+// fractions (0.12 is 12 % more), nil when the period before had none; changes of rates are
+// differences.
+type AnalyticsRevenueChange struct {
+	GrossVolume       *float64 `json:"gross_volume"`
+	NetVolume         *float64 `json:"net_volume"`
+	Succeeded         *float64 `json:"succeeded"`
+	AverageOrderValue *float64 `json:"average_order_value"`
+	Customers         *float64 `json:"customers"`
+	SuccessRate       float64  `json:"success_rate"`
+	RefundRate        float64  `json:"refund_rate"`
+	DisputeRate       float64  `json:"dispute_rate"`
+}
+
+// AnalyticsRevenuePeriod is one day, week or month of the revenue series.
+type AnalyticsRevenuePeriod struct {
+	Start              time.Time `json:"start"`
+	End                time.Time `json:"end"`
+	Payments           int64     `json:"payments"`
+	Succeeded          int64     `json:"succeeded"`
+	SuccessRate        float64   `json:"success_rate"`
+	GrossVolume        int64     `json:"gross_volume"`
+	RefundedAmount     int64     `json:"refunded_amount"`
+	DisputesLostAmount int64     `json:"disputes_lost_amount"`
+	NetVolume          int64     `json:"net_volume"`
+	AverageOrderValue  int64     `json:"average_order_value"`
+}
+
+// AnalyticsRevenue is GET /v1/admin/analytics/revenue: the revenue of a range in one currency,
+// compared with the period of the same length before it, and per day, week or month in the
+// account's time zone. Computed from the payment records directly.
+type AnalyticsRevenue struct {
+	Object   string               `json:"object"` // analytics_revenue
+	Currency string               `json:"currency"`
+	Timezone string               `json:"timezone"`
+	Interval string               `json:"interval"` // day, week or month
+	From     time.Time            `json:"from"`
+	To       time.Time            `json:"to"`
+	Current  AnalyticsRevenueKPIs `json:"current"`
+	// Previous is the period of the same length before From.
+	Previous AnalyticsRevenueKPIs     `json:"previous"`
+	Change   AnalyticsRevenueChange   `json:"change"`
+	Periods  []AnalyticsRevenuePeriod `json:"periods"`
+	// Label says what the figures are (PayMesh records, not bank settlement).
+	Label string `json:"label"`
+}
+
+// AnalyticsRevenueParams are query params for GET /v1/admin/analytics/revenue.
+type AnalyticsRevenueParams struct {
+	// From and To default to the last 30 days; at most 366 days.
+	From *time.Time `query:"from"`
+	To   *time.Time `query:"to"`
+	// Interval is day (the default), week (starting Monday) or month.
+	Interval string `query:"interval"`
+	// Currency defaults to the account's.
+	Currency string `query:"currency"`
+}
+
+// AnalyticsBreakdownDimension is what a breakdown splits payments by. New values may be added.
+type AnalyticsBreakdownDimension string
+
+// Breakdown dimensions. The method details (card network and type, issuer country, UPI app, bank,
+// wallet) are those the provider reported. The failure dimensions split failed payments only.
+// HourOfDay (0–23), DayOfWeek (1 Monday – 7 Sunday) and WeekdayHour ("<day>-<hour>") are local
+// time and return every key, in order.
+const (
+	BreakdownMethod          AnalyticsBreakdownDimension = "method"
+	BreakdownProvider        AnalyticsBreakdownDimension = "provider"
+	BreakdownConnection      AnalyticsBreakdownDimension = "connection"
+	BreakdownSource          AnalyticsBreakdownDimension = "source" // subscription, mandate, payment_link, checkout, saved_method, api
+	BreakdownChannel         AnalyticsBreakdownDimension = "channel"
+	BreakdownCardNetwork     AnalyticsBreakdownDimension = "card_network"
+	BreakdownCardType        AnalyticsBreakdownDimension = "card_type"
+	BreakdownCardCountry     AnalyticsBreakdownDimension = "card_country"
+	BreakdownUPIApp          AnalyticsBreakdownDimension = "upi_app"
+	BreakdownBank            AnalyticsBreakdownDimension = "bank"
+	BreakdownWallet          AnalyticsBreakdownDimension = "wallet"
+	BreakdownFailureCode     AnalyticsBreakdownDimension = "failure_code"
+	BreakdownFailureCategory AnalyticsBreakdownDimension = "failure_category"
+	BreakdownHourOfDay       AnalyticsBreakdownDimension = "hour_of_day"
+	BreakdownDayOfWeek       AnalyticsBreakdownDimension = "day_of_week"
+	BreakdownWeekdayHour     AnalyticsBreakdownDimension = "weekday_hour"
+)
+
+// AnalyticsBreakdownRow is one value of the dimension. Amounts in minor units.
+type AnalyticsBreakdownRow struct {
+	// Key is the value of the dimension; empty when the payments have none.
+	Key string `json:"key"`
+	// Label names the key where there is a name (a connection's display name, a weekday).
+	Label       string  `json:"label,omitempty"`
+	Provider    string  `json:"provider,omitempty"` // the adapter of a connection row
+	Payments    int64   `json:"payments"`
+	Succeeded   int64   `json:"succeeded"`
+	Failed      int64   `json:"failed"`
+	SuccessRate float64 `json:"success_rate"`
+	GrossVolume int64   `json:"gross_volume"`
+	// FailedAmount is the amount of the failed payments.
+	FailedAmount      int64 `json:"failed_amount"`
+	AverageOrderValue int64 `json:"average_order_value"`
+	// PaymentShare is the share of all payments (of failed payments for failure dimensions);
+	// VolumeShare the share of the gross volume.
+	PaymentShare float64 `json:"payment_share"`
+	VolumeShare  float64 `json:"volume_share"`
+}
+
+// AnalyticsBreakdown is GET /v1/admin/analytics/breakdown: the payments of a range in one
+// currency split by a dimension.
+type AnalyticsBreakdown struct {
+	Object    string                      `json:"object"` // analytics_breakdown
+	Dimension AnalyticsBreakdownDimension `json:"dimension"`
+	Currency  string                      `json:"currency"`
+	Timezone  string                      `json:"timezone"`
+	From      time.Time                   `json:"from"`
+	To        time.Time                   `json:"to"`
+	Rows      []AnalyticsBreakdownRow     `json:"rows"`
+	// Other sums the rows past the limit; nil when there are none.
+	Other *AnalyticsBreakdownRow `json:"other,omitempty"`
+	Label string                 `json:"label"`
+}
+
+// AnalyticsBreakdownParams are query params for GET /v1/admin/analytics/breakdown.
+type AnalyticsBreakdownParams struct {
+	// Dimension defaults to BreakdownMethod.
+	Dimension AnalyticsBreakdownDimension `query:"dimension"`
+	// From and To default to the last 30 days; at most 366 days.
+	From *time.Time `query:"from"`
+	To   *time.Time `query:"to"`
+	// Currency defaults to the account's.
+	Currency string `query:"currency"`
+	// Limit is the rows to return, 1–100 (default 20); the rest are summed in Other.
+	Limit int `query:"limit"`
+}
+
+// AnalyticsTopCustomer is a customer by what they paid in the range.
+type AnalyticsTopCustomer struct {
+	CustomerID  string `json:"customer_id"`
+	Reference   string `json:"reference,omitempty"`
+	Payments    int64  `json:"payments"`
+	GrossVolume int64  `json:"gross_volume"`
+	// LifetimeValue counts all their succeeded payments to date in the currency.
+	LifetimeValue int64     `json:"lifetime_value"`
+	FirstPaidAt   time.Time `json:"first_paid_at"`
+	LastPaidAt    time.Time `json:"last_paid_at"`
+}
+
+// AnalyticsCustomers is GET /v1/admin/analytics/customers: who paid in a range, in one currency.
+type AnalyticsCustomers struct {
+	Object   string    `json:"object"` // analytics_customers
+	Currency string    `json:"currency"`
+	Timezone string    `json:"timezone"`
+	From     time.Time `json:"from"`
+	To       time.Time `json:"to"`
+	// Paying customers had a succeeded payment in the range: new ones had their first then,
+	// returning ones had paid before. Repeat customers paid more than once in the range.
+	PayingCustomers    int64   `json:"paying_customers"`
+	NewCustomers       int64   `json:"new_customers"`
+	ReturningCustomers int64   `json:"returning_customers"`
+	RepeatCustomers    int64   `json:"repeat_customers"`
+	RepeatRate         float64 `json:"repeat_rate"` // RepeatCustomers ÷ PayingCustomers
+	// CustomersCreated counts the customer records created in the range.
+	CustomersCreated int64 `json:"customers_created"`
+	// Averages per paying customer, rounded down.
+	RevenuePerCustomer   int64   `json:"revenue_per_customer"`
+	PaymentsPerCustomer  float64 `json:"payments_per_customer"`
+	AverageLifetimeValue int64   `json:"average_lifetime_value"`
+	// Guest payments succeeded without a customer.
+	GuestPayments  int64                  `json:"guest_payments"`
+	GuestVolume    int64                  `json:"guest_volume"`
+	CustomerVolume int64                  `json:"customer_volume"`
+	TopCustomers   []AnalyticsTopCustomer `json:"top_customers"`
+	Label          string                 `json:"label"`
+}
+
+// AnalyticsCustomersParams are query params for GET /v1/admin/analytics/customers.
+type AnalyticsCustomersParams struct {
+	// From and To default to the last 30 days; at most 366 days.
+	From *time.Time `query:"from"`
+	To   *time.Time `query:"to"`
+	// Currency defaults to the account's.
+	Currency string `query:"currency"`
+	// Limit is the top customers to return, 1–100 (default 10).
+	Limit int `query:"limit"`
+}
+
+// AnalyticsFunnelStep is one step of a funnel; Rate is its count over the first step's.
+type AnalyticsFunnelStep struct {
+	Step  string  `json:"step"`
+	Count int64   `json:"count"`
+	Rate  float64 `json:"rate"`
+}
+
+// AnalyticsFunnel is GET /v1/admin/analytics/funnel: where payments are lost. Counts of every
+// currency.
+type AnalyticsFunnel struct {
+	Object string    `json:"object"` // analytics_funnel
+	From   time.Time `json:"from"`
+	To     time.Time `json:"to"`
+	// Checkout: sessions created → a payment was started → completed.
+	Checkout []AnalyticsFunnelStep `json:"checkout"`
+	// CheckoutClosed counts the sessions that expired or were cancelled without a payment.
+	CheckoutClosed int64 `json:"checkout_closed"`
+	// Payments: created → reached a provider → succeeded.
+	Payments []AnalyticsFunnelStep `json:"payments"`
+	// Drop-offs of the payments that reached a provider.
+	Failed    int64 `json:"failed"`
+	Abandoned int64 `json:"abandoned"` // expired or cancelled
+	Pending   int64 `json:"pending"`   // not ended yet
+	// RecoveredByRetry counts succeeded payments that needed more than one attempt.
+	RecoveredByRetry int64 `json:"recovered_by_retry"`
+	// PaymentLinks: created in the range → paid in part or whole → completed.
+	PaymentLinks []AnalyticsFunnelStep `json:"payment_links"`
+	Label        string                `json:"label"`
+}
+
+// AnalyticsFunnelParams are query params for GET /v1/admin/analytics/funnel.
+type AnalyticsFunnelParams struct {
+	// From and To default to the last 30 days; at most 366 days.
+	From *time.Time `query:"from"`
+	To   *time.Time `query:"to"`
+}
+
+// Revenue returns gross and net volume, refunds, disputes, fees and average order value of a
+// range, compared with the period before it, per day, week or month.
+func (s *AnalyticsService) Revenue(ctx context.Context, params *AnalyticsRevenueParams, opts ...RequestOption) (*AnalyticsRevenue, error) {
+	return doObj[AnalyticsRevenue](ctx, s.c, http.MethodGet, "/v1/admin/analytics/revenue", encodeQuery(params), nil, opts)
+}
+
+// Breakdown returns the payments of a range split by a dimension.
+func (s *AnalyticsService) Breakdown(ctx context.Context, params *AnalyticsBreakdownParams, opts ...RequestOption) (*AnalyticsBreakdown, error) {
+	return doObj[AnalyticsBreakdown](ctx, s.c, http.MethodGet, "/v1/admin/analytics/breakdown", encodeQuery(params), nil, opts)
+}
+
+// Customers returns the paying, new, returning and repeat customers of a range and the top ones.
+func (s *AnalyticsService) Customers(ctx context.Context, params *AnalyticsCustomersParams, opts ...RequestOption) (*AnalyticsCustomers, error) {
+	return doObj[AnalyticsCustomers](ctx, s.c, http.MethodGet, "/v1/admin/analytics/customers", encodeQuery(params), nil, opts)
+}
+
+// Funnel returns the conversion funnels of checkout sessions, payments and payment links.
+func (s *AnalyticsService) Funnel(ctx context.Context, params *AnalyticsFunnelParams, opts ...RequestOption) (*AnalyticsFunnel, error) {
+	return doObj[AnalyticsFunnel](ctx, s.c, http.MethodGet, "/v1/admin/analytics/funnel", encodeQuery(params), nil, opts)
+}

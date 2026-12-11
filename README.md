@@ -183,6 +183,7 @@ bin/paymesh sandbox start                   # sets up the database, prints the k
   [customer data](docs/guides/customer-data.md) ·
   [SMS and WhatsApp](docs/guides/customer-messages.md) ·
   [subscriptions](docs/guides/subscriptions.md) ·
+  [analytics](docs/guides/analytics.md) ·
   [invoices](docs/guides/invoices.md) ·
   [refunds](docs/guides/refunds.md) ·
   [payouts](docs/guides/payouts.md) ·

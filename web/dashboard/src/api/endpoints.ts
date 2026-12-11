@@ -498,6 +498,17 @@ export const analytics = {
   /** Every change of a subscription's MRR, newest first. */
   mrrMovements: (q: ListQuery & { currency?: string; kind?: T.MrrMovementKind; subscription_id?: string; from?: string; to?: string } = {}) =>
     list<T.MrrMovement>('/v1/admin/analytics/subscriptions/movements', q),
+  /** Gross and net volume, rates and paying customers of a range against the one before, per period. */
+  revenue: (q: { from?: string; to?: string; interval?: T.AnalyticsInterval; currency?: string } = {}) =>
+    api.get<T.AnalyticsRevenue>('/v1/admin/analytics/revenue', { query: q }),
+  /** Payments split by a dimension (method, source, card network, failure reason, hour…). */
+  breakdown: (q: { dimension: T.AnalyticsBreakdownDimension; from?: string; to?: string; currency?: string; limit?: number }) =>
+    api.get<T.AnalyticsBreakdown>('/v1/admin/analytics/breakdown', { query: q }),
+  /** Paying, new and returning customers, lifetime value and the top customers. */
+  customers: (q: { from?: string; to?: string; currency?: string; limit?: number } = {}) =>
+    api.get<T.AnalyticsCustomers>('/v1/admin/analytics/customers', { query: q }),
+  /** Checkout, payment and payment link conversion (counts of every currency). */
+  funnel: (q: { from?: string; to?: string } = {}) => api.get<T.AnalyticsFunnel>('/v1/admin/analytics/funnel', { query: q }),
 };
 
 // ---------------------------------------------------------------------------

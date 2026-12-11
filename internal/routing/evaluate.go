@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -430,6 +431,14 @@ func Evaluate(ctx Context, pol *Policy, policyID string, policyVersion int, snap
 	inSet := map[string]bool{}
 	for _, id := range set {
 		inSet[id] = true
+	}
+	// A mandate debit, or a saved card that only its own connection can charge, has exactly one
+	// possible connection, and eligibility excludes every other (mandate_bound, token_not_portable).
+	// The strategy therefore does not exclude that one either: a rule written after the customer
+	// subscribed or saved the card would otherwise fail every later debit with no provider left.
+	if b := cmp.Or(ctx.MandateConnectionID, ctx.TokenConnectionID); b != "" && ctx.ForcedConnectionID == "" && !inSet[b] {
+		set = append(set, b)
+		inSet[b] = true
 	}
 
 	// [1] Hard eligibility + [4] health filter.

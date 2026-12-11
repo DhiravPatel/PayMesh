@@ -1601,6 +1601,174 @@ export interface SubscriptionMetrics {
   periods: SubscriptionMetricsPeriod[];
 }
 
+/** GET /v1/admin/analytics/revenue: the totals of a period. Amounts in minor units; rates are fractions. */
+export interface AnalyticsRevenueKPIs {
+  payments: number;
+  succeeded: number;
+  failed: number;
+  /** Succeeded / payments that reached a provider and ended. */
+  success_rate: number;
+  gross_volume: number;
+  average_order_value: number;
+  refunds: number;
+  refunded_amount: number;
+  /** refunded_amount / gross_volume. */
+  refund_rate: number;
+  disputes: number;
+  disputed_amount: number;
+  disputes_lost_amount: number;
+  /** disputes / succeeded. */
+  dispute_rate: number;
+  /** gross_volume − refunded_amount − disputes_lost_amount. */
+  net_volume: number;
+  fees_reported: number;
+  estimated_fees: number;
+  /** Distinct customers with a succeeded payment. */
+  customers: number;
+}
+
+export type AnalyticsInterval = 'day' | 'week' | 'month';
+
+export interface AnalyticsRevenuePeriod {
+  start: Timestamp;
+  end: Timestamp;
+  payments: number;
+  succeeded: number;
+  success_rate: number;
+  gross_volume: number;
+  refunded_amount: number;
+  disputes_lost_amount: number;
+  net_volume: number;
+  average_order_value: number;
+}
+
+export interface AnalyticsRevenue {
+  object: 'analytics_revenue';
+  currency: string;
+  timezone: string;
+  interval: AnalyticsInterval;
+  from: Timestamp;
+  to: Timestamp;
+  current: AnalyticsRevenueKPIs;
+  previous: AnalyticsRevenueKPIs;
+  /** Amounts and counts: fractions (0.12 is 12% more), null when the period before had none. Rates: differences. */
+  change: {
+    gross_volume: number | null;
+    net_volume: number | null;
+    succeeded: number | null;
+    average_order_value: number | null;
+    customers: number | null;
+    success_rate: number;
+    refund_rate: number;
+    dispute_rate: number;
+  };
+  periods: AnalyticsRevenuePeriod[];
+  label: string;
+}
+
+export type AnalyticsBreakdownDimension =
+  | 'method'
+  | 'provider'
+  | 'connection'
+  | 'source'
+  | 'channel'
+  | 'card_network'
+  | 'card_type'
+  | 'card_country'
+  | 'upi_app'
+  | 'bank'
+  | 'wallet'
+  | 'failure_code'
+  | 'failure_category'
+  | 'hour_of_day'
+  | 'day_of_week'
+  | 'weekday_hour';
+
+export interface AnalyticsBreakdownRow {
+  /** Empty when the payments have none (no card network reported, say); "other" for the rest. */
+  key: string;
+  /** A connection's display name, a weekday. */
+  label?: string;
+  /** The adapter of a connection row. */
+  provider?: string;
+  payments: number;
+  succeeded: number;
+  failed: number;
+  success_rate: number;
+  gross_volume: number;
+  failed_amount: number;
+  average_order_value: number;
+  payment_share: number;
+  volume_share: number;
+}
+
+export interface AnalyticsBreakdown {
+  object: 'analytics_breakdown';
+  dimension: AnalyticsBreakdownDimension;
+  currency: string;
+  timezone: string;
+  from: Timestamp;
+  to: Timestamp;
+  rows: AnalyticsBreakdownRow[];
+  other?: AnalyticsBreakdownRow;
+  label: string;
+}
+
+export interface AnalyticsTopCustomer {
+  customer_id: Id;
+  reference?: string;
+  payments: number;
+  gross_volume: number;
+  lifetime_value: number;
+  first_paid_at: Timestamp;
+  last_paid_at: Timestamp;
+}
+
+export interface AnalyticsCustomers {
+  object: 'analytics_customers';
+  currency: string;
+  timezone: string;
+  from: Timestamp;
+  to: Timestamp;
+  paying_customers: number;
+  new_customers: number;
+  returning_customers: number;
+  repeat_customers: number;
+  repeat_rate: number;
+  customers_created: number;
+  revenue_per_customer: number;
+  payments_per_customer: number;
+  average_lifetime_value: number;
+  guest_payments: number;
+  guest_volume: number;
+  customer_volume: number;
+  top_customers: AnalyticsTopCustomer[];
+  label: string;
+}
+
+export interface AnalyticsFunnelStep {
+  step: string;
+  count: number;
+  /** The count over the first step's. */
+  rate: number;
+}
+
+export interface AnalyticsFunnel {
+  object: 'analytics_funnel';
+  from: Timestamp;
+  to: Timestamp;
+  checkout: AnalyticsFunnelStep[];
+  checkout_closed: number;
+  payments: AnalyticsFunnelStep[];
+  failed: number;
+  abandoned: number;
+  pending: number;
+  /** Succeeded payments that needed more than one attempt (failover or reattempt). */
+  recovered_by_retry: number;
+  payment_links: AnalyticsFunnelStep[];
+  label: string;
+}
+
 export type MrrMovementKind = 'new' | 'expansion' | 'contraction' | 'churn' | 'reactivation';
 
 export interface MrrMovement {

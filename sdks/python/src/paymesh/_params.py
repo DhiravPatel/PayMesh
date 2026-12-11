@@ -758,6 +758,44 @@ class SubscriptionMetricsParams(RequestOptions, total=False):
     """Sent as ``from`` (Python keyword)."""
 
 
+class AnalyticsRevenueParams(RequestOptions, total=False):
+    interval: str
+    """``day`` (default), ``week`` or ``month``. Weeks start on Monday."""
+    currency: str
+    """ISO 4217 code; the account's default currency when omitted."""
+    to: Timestamp
+    from_: Timestamp
+    """Sent as ``from`` (Python keyword). Default range: the last 30 days; at most 366 days."""
+
+
+class AnalyticsBreakdownParams(RequestOptions, total=False):
+    dimension: str
+    """A :class:`paymesh.AnalyticsBreakdownDimension` value; default ``method``."""
+    currency: str
+    """ISO 4217 code; the account's default currency when omitted."""
+    limit: int
+    """Rows to return, 1–100 (default 20); the rest are summed in ``other``."""
+    to: Timestamp
+    from_: Timestamp
+    """Sent as ``from`` (Python keyword). Default range: the last 30 days; at most 366 days."""
+
+
+class AnalyticsCustomersParams(RequestOptions, total=False):
+    currency: str
+    """ISO 4217 code; the account's default currency when omitted."""
+    limit: int
+    """Top customers to return, 1–100 (default 10)."""
+    to: Timestamp
+    from_: Timestamp
+    """Sent as ``from`` (Python keyword). Default range: the last 30 days; at most 366 days."""
+
+
+class AnalyticsFunnelParams(RequestOptions, total=False):
+    to: Timestamp
+    from_: Timestamp
+    """Sent as ``from`` (Python keyword). Default range: the last 30 days; at most 366 days."""
+
+
 class MrrMovementListParams(RequestOptions, total=False):
     limit: int
     starting_after: str

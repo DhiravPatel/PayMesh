@@ -7,7 +7,15 @@ import type {
   AlertChannelCreateParams,
   AlertChannelTest,
   AlertChannelUpdateParams,
+  AnalyticsBreakdown,
+  AnalyticsBreakdownParams,
+  AnalyticsCustomers,
+  AnalyticsCustomersParams,
+  AnalyticsFunnel,
+  AnalyticsFunnelParams,
   AnalyticsOverview,
+  AnalyticsRevenue,
+  AnalyticsRevenueParams,
   AnalyticsSummary,
   AnalyticsSummaryParams,
   AnalyticsTimeseries,
@@ -419,6 +427,26 @@ export class Analytics extends APIResource {
   /** Every change of a subscription's MRR, newest first; `for await` iterates over all pages. */
   listMrrMovements(params?: MrrMovementListParams, options?: RequestOptions): PagePromise<MrrMovement> {
     return this._list<MrrMovement>("/v1/admin/analytics/subscriptions/movements", params, options);
+  }
+
+  /** Gross and net volume, refunds, disputes, fees, average order value and success rate, compared with the period before, per day, week or month. */
+  revenue(params?: AnalyticsRevenueParams, options?: RequestOptions): Promise<WithResponse<AnalyticsRevenue>> {
+    return this._get<AnalyticsRevenue>("/v1/admin/analytics/revenue", params, options);
+  }
+
+  /** Payments split by a dimension (method, provider, source, card network, failure code, hour of day, ...). */
+  breakdown(params?: AnalyticsBreakdownParams, options?: RequestOptions): Promise<WithResponse<AnalyticsBreakdown>> {
+    return this._get<AnalyticsBreakdown>("/v1/admin/analytics/breakdown", params, options);
+  }
+
+  /** Paying, new, returning and repeat customers, revenue and lifetime value per customer, and the top customers. */
+  customers(params?: AnalyticsCustomersParams, options?: RequestOptions): Promise<WithResponse<AnalyticsCustomers>> {
+    return this._get<AnalyticsCustomers>("/v1/admin/analytics/customers", params, options);
+  }
+
+  /** Conversion funnels of checkout sessions, payments and payment links. */
+  funnel(params?: AnalyticsFunnelParams, options?: RequestOptions): Promise<WithResponse<AnalyticsFunnel>> {
+    return this._get<AnalyticsFunnel>("/v1/admin/analytics/funnel", params, options);
   }
 }
 

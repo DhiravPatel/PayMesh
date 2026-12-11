@@ -2006,6 +2006,271 @@ export interface MrrMovementListParams {
   to?: Timestamp;
 }
 
+/** Query of `GET /v1/admin/analytics/revenue`. */
+export interface AnalyticsRevenueParams {
+  /** Default: the last 30 days; at most 366 days. */
+  from?: Timestamp;
+  to?: Timestamp;
+  /** Default `day`; weeks start on Monday. At most 400 periods. */
+  interval?: Loose<"day" | "week" | "month">;
+  /** ISO 4217 code; default: the account's currency. Amounts in different currencies are never added up. */
+  currency?: string;
+  [k: string]: unknown;
+}
+
+/**
+ * The totals of a period. Amounts in minor units. `success_rate` is succeeded ÷ payments that reached a
+ * provider and ended; `refund_rate` is refunded_amount ÷ gross_volume; `dispute_rate` is disputes ÷ succeeded;
+ * `net_volume` is gross_volume − refunded_amount − disputes_lost_amount.
+ */
+export interface AnalyticsRevenueKPIs {
+  /** Payments created in the period. */
+  payments: number;
+  succeeded: number;
+  failed: number;
+  success_rate: number;
+  /** Captured amount of the succeeded payments. */
+  gross_volume: number;
+  /** gross_volume ÷ succeeded, rounded down. */
+  average_order_value: number;
+  /** Refunds made in the period that succeeded. */
+  refunds: number;
+  refunded_amount: number;
+  refund_rate: number;
+  /** Disputes opened in the period. */
+  disputes: number;
+  disputed_amount: number;
+  /** Amount of the period's disputes that were lost or accepted. */
+  disputes_lost_amount: number;
+  dispute_rate: number;
+  net_volume: number;
+  /** Fees and taxes providers reported on the period's successes. */
+  fees_reported: number;
+  /** From the connections' fee schedules, by whole days. */
+  estimated_fees: number;
+  /** Distinct customers with a succeeded payment. */
+  customers: number;
+}
+
+/**
+ * A period compared with the one before. Changes of amounts and counts are fractions (0.12 is 12 % more),
+ * null when the period before had none; changes of rates are differences.
+ */
+export interface AnalyticsRevenueChange {
+  gross_volume: number | null;
+  net_volume: number | null;
+  succeeded: number | null;
+  average_order_value: number | null;
+  customers: number | null;
+  success_rate: number;
+  refund_rate: number;
+  dispute_rate: number;
+}
+
+/** One day, week or month of the revenue series. Amounts in minor units. */
+export interface AnalyticsRevenuePeriod {
+  start: Timestamp;
+  end: Timestamp;
+  payments: number;
+  succeeded: number;
+  success_rate: number;
+  gross_volume: number;
+  refunded_amount: number;
+  disputes_lost_amount: number;
+  net_volume: number;
+  average_order_value: number;
+}
+
+/**
+ * Revenue of a range in one currency, compared with the period of the same length before it, and per
+ * day, week or month in the account's time zone. Computed from the payment records directly.
+ */
+export interface AnalyticsRevenue {
+  object: "analytics_revenue";
+  currency: string;
+  /** The account's time zone; periods start at its midnight. */
+  timezone: string;
+  interval: Loose<"day" | "week" | "month">;
+  from: Timestamp;
+  to: Timestamp;
+  current: AnalyticsRevenueKPIs;
+  /** The period of the same length before `from`. */
+  previous: AnalyticsRevenueKPIs;
+  change: AnalyticsRevenueChange;
+  periods: AnalyticsRevenuePeriod[];
+  /** What the figures are (PayMesh records, not bank settlement). */
+  label: string;
+}
+
+/**
+ * What a breakdown splits payments by. The method details (card network and type, issuer country, UPI app,
+ * bank, wallet) are those the provider reported; `failure_code` and `failure_category` split the failed
+ * payments only; `hour_of_day` (0–23), `day_of_week` (1 Monday – 7 Sunday) and `weekday_hour`
+ * (`<day>-<hour>`) are local time and return every key, in order.
+ */
+export type AnalyticsBreakdownDimension = Loose<
+  | "method"
+  | "provider"
+  | "connection"
+  | "source"
+  | "channel"
+  | "card_network"
+  | "card_type"
+  | "card_country"
+  | "upi_app"
+  | "bank"
+  | "wallet"
+  | "failure_code"
+  | "failure_category"
+  | "hour_of_day"
+  | "day_of_week"
+  | "weekday_hour"
+>;
+
+/** Query of `GET /v1/admin/analytics/breakdown`. */
+export interface AnalyticsBreakdownParams {
+  /** Default `method`. */
+  dimension?: AnalyticsBreakdownDimension;
+  /** Default: the last 30 days; at most 366 days. */
+  from?: Timestamp;
+  to?: Timestamp;
+  /** ISO 4217 code; default: the account's currency. */
+  currency?: string;
+  /** Rows to return, 1–100; default 20. The rest are summed in `other`. */
+  limit?: number;
+  [k: string]: unknown;
+}
+
+/** One value of the dimension. Amounts in minor units. */
+export interface AnalyticsBreakdownRow {
+  /** The value of the dimension; empty when the payments have none. */
+  key: string;
+  /** A name for the key where there is one (a connection's display name, a weekday). */
+  label?: string;
+  /** The adapter of a connection row. */
+  provider?: string;
+  payments: number;
+  succeeded: number;
+  failed: number;
+  success_rate: number;
+  gross_volume: number;
+  /** Amount of the failed payments. */
+  failed_amount: number;
+  average_order_value: number;
+  /** Share of all payments (of the failed payments for failure dimensions). */
+  payment_share: number;
+  /** Share of the gross volume. */
+  volume_share: number;
+}
+
+/** Payments of a range in one currency split by a dimension. */
+export interface AnalyticsBreakdown {
+  object: "analytics_breakdown";
+  dimension: AnalyticsBreakdownDimension;
+  currency: string;
+  timezone: string;
+  from: Timestamp;
+  to: Timestamp;
+  rows: AnalyticsBreakdownRow[];
+  /** The rows past the limit summed, when there are any. */
+  other?: AnalyticsBreakdownRow;
+  label: string;
+}
+
+/** Query of `GET /v1/admin/analytics/customers`. */
+export interface AnalyticsCustomersParams {
+  /** Default: the last 30 days; at most 366 days. */
+  from?: Timestamp;
+  to?: Timestamp;
+  /** ISO 4217 code; default: the account's currency. */
+  currency?: string;
+  /** Top customers to return, 1–100; default 10. */
+  limit?: number;
+  [k: string]: unknown;
+}
+
+/** A customer by what they paid in the range. Amounts in minor units. */
+export interface AnalyticsTopCustomer {
+  customer_id: string;
+  reference?: string;
+  payments: number;
+  gross_volume: number;
+  /** All their succeeded payments to date in the currency. */
+  lifetime_value: number;
+  first_paid_at: Timestamp;
+  last_paid_at: Timestamp;
+}
+
+/**
+ * Who paid in a range. Paying customers had a succeeded payment in the range: new ones had their first
+ * then, returning ones had paid before; repeat customers paid more than once in the range. Guest payments
+ * succeeded without a customer. Amounts in minor units.
+ */
+export interface AnalyticsCustomers {
+  object: "analytics_customers";
+  currency: string;
+  timezone: string;
+  from: Timestamp;
+  to: Timestamp;
+  paying_customers: number;
+  new_customers: number;
+  returning_customers: number;
+  repeat_customers: number;
+  /** repeat_customers ÷ paying_customers. */
+  repeat_rate: number;
+  /** Customer records created in the range. */
+  customers_created: number;
+  /** Per paying customer, rounded down. */
+  revenue_per_customer: number;
+  payments_per_customer: number;
+  average_lifetime_value: number;
+  guest_payments: number;
+  guest_volume: number;
+  customer_volume: number;
+  top_customers: AnalyticsTopCustomer[];
+  label: string;
+}
+
+/** Query of `GET /v1/admin/analytics/funnel`. */
+export interface AnalyticsFunnelParams {
+  /** Default: the last 30 days; at most 366 days. */
+  from?: Timestamp;
+  to?: Timestamp;
+  [k: string]: unknown;
+}
+
+/** One step of a funnel. */
+export interface AnalyticsFunnelStep {
+  step: string;
+  count: number;
+  /** The count over the first step's. */
+  rate: number;
+}
+
+/** Where payments are lost in a range. Counts of every currency. */
+export interface AnalyticsFunnel {
+  object: "analytics_funnel";
+  from: Timestamp;
+  to: Timestamp;
+  /** Checkout sessions created → a payment was started → completed. */
+  checkout: AnalyticsFunnelStep[];
+  /** Sessions that expired or were cancelled without a payment. */
+  checkout_closed: number;
+  /** Payments created → reached a provider → succeeded. */
+  payments: AnalyticsFunnelStep[];
+  /** Drop-offs of the payments that reached a provider. */
+  failed: number;
+  /** Expired or cancelled. */
+  abandoned: number;
+  /** Not ended yet. */
+  pending: number;
+  /** Succeeded payments that needed more than one attempt (failover or reattempt). */
+  recovered_by_retry: number;
+  /** Payment links created in the range → paid in part or whole → completed. */
+  payment_links: AnalyticsFunnelStep[];
+  label: string;
+}
+
 /** Response of DELETE endpoints that return no object. */
 export interface DeletedObject {
   id?: string;

@@ -156,6 +156,9 @@ A connection is excluded (and the reason recorded) when: `environment_mismatch`,
 `excluded_by_request`, `previously_failed`, `cap_reached`, `maintenance_window`, and from the
 health filter `breaker_open`.
 
+A mandate debit, and a saved card that is not portable, always stay with their own connection, even
+when the matching rule lists other connections: only that connection can charge them.
+
 If nothing is left, the API returns
 [`routing_no_eligible_provider`](../reference/errors/routing_no_eligible_provider.md) (422) with the
 per-connection exclusions in `error.details.exclusions`.

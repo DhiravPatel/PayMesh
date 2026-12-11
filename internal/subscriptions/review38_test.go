@@ -19,7 +19,7 @@ func TestReview38ErasureDropsSubscriptionMessages(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(h.ctx, `UPDATE customers SET phone_enc = $2 WHERE id = $1`, h.customer, enc); err != nil {
+		if _, err := tx.Exec(h.ctx, `UPDATE customers SET phone_enc = $2 WHERE id = $1 AND tenant_id = $3`, h.customer, enc, h.sc.TenantID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(h.ctx, `INSERT INTO message_endpoints (id, tenant_id, environment, channel, target, kinds)
@@ -33,7 +33,7 @@ func TestReview38ErasureDropsSubscriptionMessages(t *testing.T) {
 	id := h.subscribe(`,"notify_customer":true`)
 	count := func() (n int) {
 		h.must(h.d.TenantRead(h.ctx, h.sc, func(tx db.Tx) error {
-			return tx.QueryRow(h.ctx, `SELECT count(*) FROM customer_messages WHERE object_id = $1 AND (status = 'queued' OR payload_enc IS NOT NULL)`, id).Scan(&n)
+			return tx.QueryRow(h.ctx, `SELECT count(*) FROM customer_messages WHERE object_id = $1 AND tenant_id = $2 AND (status = 'queued' OR payload_enc IS NOT NULL)`, id, h.sc.TenantID).Scan(&n)
 		}))
 		return n
 	}

@@ -154,6 +154,31 @@ async def test_async_subscription_metrics_and_movements() -> None:
     assert server.requests[2].url.params["starting_after"] == "mrrm_1"
 
 
+async def test_async_business_analytics() -> None:
+    from .test_requests import ANALYTICS_BREAKDOWN, ANALYTICS_CUSTOMERS, ANALYTICS_FUNNEL, ANALYTICS_REVENUE
+
+    client, server, _ = make_async_client(
+        [json_response(200, ANALYTICS_REVENUE), json_response(200, ANALYTICS_BREAKDOWN),
+         json_response(200, ANALYTICS_CUSTOMERS), json_response(200, ANALYTICS_FUNNEL)]
+    )
+    async with client:
+        r = await client.admin.analytics.revenue(interval="month")
+        b = await client.admin.analytics.breakdown(dimension="hour_of_day", limit=24)
+        c = await client.admin.analytics.customers(limit=5)
+        f = await client.admin.analytics.funnel()
+    assert isinstance(r, paymesh.AnalyticsRevenue) and r.change.net_volume is None
+    assert isinstance(b, paymesh.AnalyticsBreakdown) and isinstance(b.other, paymesh.AnalyticsBreakdownRow)
+    assert isinstance(c, paymesh.AnalyticsCustomers) and c.top_customers[0].customer_id == "cus_1"
+    assert isinstance(f, paymesh.AnalyticsFunnel) and f.checkout[1].count == 6
+    assert [q.url.path for q in server.requests] == [
+        "/v1/admin/analytics/revenue", "/v1/admin/analytics/breakdown",
+        "/v1/admin/analytics/customers", "/v1/admin/analytics/funnel",
+    ]
+    assert server.requests[0].url.params["interval"] == "month"
+    assert dict(server.requests[1].url.params) == {"dimension": "hour_of_day", "limit": "24"}
+    assert server.requests[2].url.params["limit"] == "5"
+
+
 async def test_async_customer_portal_sessions() -> None:
     from .test_requests import PORTAL_SESSION
 

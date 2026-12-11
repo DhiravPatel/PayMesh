@@ -2072,3 +2072,55 @@ Migration 0045, package `internal/messages`, guide `docs/guides/customer-message
 - **Not done:** message language and formatting (English, plain text), a list of messages per customer in the
   customer data export (records hold masked numbers only), a lock on the hourly counts (concurrent sends can overshoot
   by the transactions running at once).
+
+### 10.47 Business analytics
+
+Package `internal/analytics` (`business.go`, `breakdown.go`, `customers.go`), guide `docs/guides/analytics.md`. No
+migration.
+
+- **Exact, from the records.** Revenue, breakdowns, customers and funnels read payments, refunds, disputes, checkout
+  sessions and payment links directly, not the attempt rollups. The rollups keep neither refunds nor customers nor
+  method details, and a merchant's revenue must add up to the cent. A read is one read-only transaction with a 60 s
+  statement timeout. Ranges cover at most 366 days, so a revenue request with its comparison reads at most two years.
+  The queries use the `(tenant_id, environment, created_at)` indexes and the monthly payment partitions.
+- **What counts when.** Payments count when they are created, refunds when they are made (succeeded only) and
+  disputes when they are opened (warnings excluded). Days, weeks (Monday) and months are the account's, computed by
+  grouping local dates in SQL and folding them into periods in Go. Clock changes are handled like local-day rollups
+  (`instant`). Estimated fees come from the local-day rollups, so they are by whole days of attempt completion;
+  provider-reported fees come from the payment's latest attempt.
+- **One currency.** Amounts are always of one currency, the account's default unless one is given. The funnel counts
+  every currency, because it has no amounts.
+- **Dimensions are a closed list** mapped to fixed SQL (`dimensionKey`); user input never reaches the SQL text. The
+  method details are the provider-reported ones on `current_attempt_id`. `source` is derived in this order:
+  subscription charge, mandate, checkout session with a payment link, checkout session, saved token, API. Time
+  dimensions return every key; the others return the top `limit` and sum the rest into `other`.
+- **Customers.** New means the customer's first succeeded payment in the currency falls in the range. Lifetime value
+  covers everything to date. Names stay encrypted; top customers carry the id and reference.
+- **Measured** (`TestBusinessAnalyticsScale`, opt-in with `PAYMESH_ANALYTICS_SCALE=250000`): a year of 250,000
+  payments per account, with a second account in the same tables, on a laptop with local Postgres. A year's revenue
+  by month took 0.76 s, 30 days by day 0.27 s, a year's breakdowns 0.09–0.45 s, customers 0.50 s and the funnel
+  0.09 s. The data has payments only: no refunds, disputes, subscription charges or checkout sessions, and nothing
+  in the comparison year.
+- **Not done:** cohorts and retention curves, analytics by payment-link or plan, scheduled reports, and caching
+  (each request computes; for very large accounts a monthly rollup of these figures would be the next step).
+
+### 10.48 End-to-end and load check of payments
+
+Results: [performance](../operations/performance.md). Defects found while taking payments at load, with their tests:
+
+- **A deleted webhook endpoint no longer fails the dispatch of everybody's events.** The dispatcher read the
+  endpoints, the merchant deleted one, and the insert of its deliveries failed with a foreign key violation: up to
+  500 events of all tenants waited for the job's retry. The endpoints are now read `FOR KEY SHARE`
+  (`TestDispatchWhileEndpointIsDeleted`).
+- **A mandate debit or a non-portable saved card always routes to its own connection** (`routing.Evaluate`). Before,
+  a policy rule that listed other connections excluded that one as `not_in_strategy`, and every other as
+  `mandate_bound`: every subscription renewal failed with `routing_no_eligible_provider` after the merchant pointed
+  UPI at another provider (`TestBoundConnectionOutsideTheStrategy`). A connection forced by the request still wins.
+- **A checkout session cannot send two payments when its lock is lost** (`newPayment`). The session lock lasts 45 s
+  and is renewed through the database pool, so a request stalled by an overload could wake up beside the next one.
+  With `order_id_unique` turned off (on by default) both payments were sent. A payment is now linked only if no other
+  was linked since the request read the session; the later one is cancelled unsent and the request answers 409
+  (`TestPaySessionWithALostLock`).
+- **Tests:** `seed.sql` had an interval PostgreSQL refuses; two tests of customer messages and one of payment links
+  broke the tenant guard (`make test-integration` hung); the checkout harness now has the server's separate lookup
+  pool, without which a cache miss during many simultaneous payments could deadlock the single test pool.

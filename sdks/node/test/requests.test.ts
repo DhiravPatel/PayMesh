@@ -258,6 +258,10 @@ describe("resource routes", () => {
     ["admin.analytics.timeseries", (p) => p.admin.analytics.timeseries({ metric: "success_rate", interval: "hour" }), "GET", "/v1/admin/analytics/timeseries"],
     ["admin.analytics.subscriptionMetrics", (p) => p.admin.analytics.subscriptionMetrics(), "GET", "/v1/admin/analytics/subscriptions"],
     ["admin.analytics.listMrrMovements", async (p) => { await p.admin.analytics.listMrrMovements(); }, "GET", "/v1/admin/analytics/subscriptions/movements"],
+    ["admin.analytics.revenue", (p) => p.admin.analytics.revenue(), "GET", "/v1/admin/analytics/revenue"],
+    ["admin.analytics.breakdown", (p) => p.admin.analytics.breakdown(), "GET", "/v1/admin/analytics/breakdown"],
+    ["admin.analytics.customers", (p) => p.admin.analytics.customers(), "GET", "/v1/admin/analytics/customers"],
+    ["admin.analytics.funnel", (p) => p.admin.analytics.funnel(), "GET", "/v1/admin/analytics/funnel"],
   ];
 
   it.each(cases)("%s", async (_name, call, method, path, body) => {
@@ -392,6 +396,92 @@ describe("resource routes", () => {
     }
     expect(calls[0]!.url.searchParams.get("starting_after")).toBeNull();
     expect(calls[1]!.url.searchParams.get("starting_after")).toBe("mrrm_2");
+  });
+
+  it("admin.analytics.revenue sends the filters and decodes null changes", async () => {
+    const kpis = {
+      payments: 10, succeeded: 8, failed: 2, success_rate: 0.8, gross_volume: 800000, average_order_value: 100000,
+      refunds: 1, refunded_amount: 50000, refund_rate: 0.0625, disputes: 1, disputed_amount: 100000, disputes_lost_amount: 100000,
+      dispute_rate: 0.125, net_volume: 650000, fees_reported: 16000, estimated_fees: 18000, customers: 5,
+    };
+    const revenue = {
+      object: "analytics_revenue", currency: "INR", timezone: "Asia/Kolkata", interval: "week",
+      from: "2026-11-30T18:30:00.000Z", to: "2026-12-07T18:30:00.000Z",
+      current: kpis, previous: { ...kpis, payments: 0, succeeded: 0, gross_volume: 0, customers: 0 },
+      change: { gross_volume: null, net_volume: null, succeeded: null, average_order_value: null, customers: null, success_rate: 0.8, refund_rate: 0.0625, dispute_rate: 0.125 },
+      periods: [{ start: "2026-11-30T18:30:00.000Z", end: "2026-12-07T18:30:00.000Z", payments: 10, succeeded: 8, success_rate: 0.8, gross_volume: 800000, refunded_amount: 50000, disputes_lost_amount: 100000, net_volume: 650000, average_order_value: 100000 }],
+      label: "PayMesh records, not bank settlement, until reconciled.",
+    };
+    const { paymesh, calls } = client([{ status: 200, body: revenue }]);
+    const r = await paymesh.admin.analytics.revenue({ interval: "week", currency: "INR", from: "2026-12-01T00:00:00Z", to: "2026-12-08T00:00:00Z" });
+    const c = calls[0]!;
+    expect(c.method).toBe("GET");
+    expect(c.url.pathname).toBe("/v1/admin/analytics/revenue");
+    expect(Object.fromEntries(c.url.searchParams)).toEqual({ interval: "week", currency: "INR", from: "2026-12-01T00:00:00Z", to: "2026-12-08T00:00:00Z" });
+    expect(c.headers["idempotency-key"]).toBeUndefined();
+    expect(r.current.net_volume).toBe(650000);
+    expect(r.change.gross_volume).toBeNull();
+    expect(r.change.success_rate).toBe(0.8);
+    expect(r.periods[0]!.disputes_lost_amount).toBe(100000);
+    expect(r.label).toContain("PayMesh records");
+  });
+
+  it("admin.analytics.breakdown sends the dimension and limit and decodes other", async () => {
+    const row = (key: string, extra: Record<string, unknown> = {}) => ({
+      key, payments: 4, succeeded: 3, failed: 1, success_rate: 0.75, gross_volume: 300000, failed_amount: 100000,
+      average_order_value: 100000, payment_share: 0.4, volume_share: 0.5, ...extra,
+    });
+    const breakdown = {
+      object: "analytics_breakdown", dimension: "connection", currency: "INR", timezone: "Asia/Kolkata",
+      from: "2026-11-10T00:00:00.000Z", to: "2026-12-10T00:00:00.000Z",
+      rows: [row("conn_1", { label: "Razorpay live", provider: "razorpay" })], other: row(""), label: "PayMesh records",
+    };
+    const { paymesh, calls } = client([{ status: 200, body: breakdown }, { status: 200, body: { ...breakdown, dimension: "method", rows: [row("upi")], other: undefined } }]);
+    const b = await paymesh.admin.analytics.breakdown({ dimension: "connection", currency: "INR", limit: 1 });
+    expect(calls[0]!.url.pathname).toBe("/v1/admin/analytics/breakdown");
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ dimension: "connection", currency: "INR", limit: "1" });
+    expect(b.rows[0]!.label).toBe("Razorpay live");
+    expect(b.rows[0]!.provider).toBe("razorpay");
+    expect(b.other?.key).toBe("");
+    const m = await paymesh.admin.analytics.breakdown({ dimension: "method" });
+    expect(m.rows[0]!.label).toBeUndefined();
+    expect(m.other).toBeUndefined();
+  });
+
+  it("admin.analytics.customers and funnel send the filters and decode the response", async () => {
+    const customers = {
+      object: "analytics_customers", currency: "INR", timezone: "Asia/Kolkata", from: "2026-11-10T00:00:00.000Z", to: "2026-12-10T00:00:00.000Z",
+      paying_customers: 3, new_customers: 2, returning_customers: 1, repeat_customers: 1, repeat_rate: 0.3333, customers_created: 4,
+      revenue_per_customer: 150000, payments_per_customer: 1.5, average_lifetime_value: 200000,
+      guest_payments: 2, guest_volume: 40000, customer_volume: 450000,
+      top_customers: [
+        { customer_id: "cus_1", reference: "USR-1", payments: 2, gross_volume: 300000, lifetime_value: 400000, first_paid_at: "2026-10-01T00:00:00.000Z", last_paid_at: "2026-12-09T00:00:00.000Z" },
+        { customer_id: "cus_2", payments: 1, gross_volume: 100000, lifetime_value: 100000, first_paid_at: "2026-12-01T00:00:00.000Z", last_paid_at: "2026-12-01T00:00:00.000Z" },
+      ],
+      label: "PayMesh records",
+    };
+    const step = (s: string, count: number, rate: number) => ({ step: s, count, rate });
+    const funnel = {
+      object: "analytics_funnel", from: "2026-11-10T00:00:00.000Z", to: "2026-12-10T00:00:00.000Z",
+      checkout: [step("created", 10, 1), step("payment_started", 6, 0.6), step("completed", 5, 0.5)], checkout_closed: 3,
+      payments: [step("created", 20, 1), step("reached_provider", 18, 0.9), step("succeeded", 15, 0.75)],
+      failed: 2, abandoned: 1, pending: 0, recovered_by_retry: 2,
+      payment_links: [step("created", 4, 1), step("paid", 2, 0.5), step("completed", 1, 0.25)], label: "PayMesh records",
+    };
+    const { paymesh, calls } = client([{ status: 200, body: customers }, { status: 200, body: funnel }]);
+    const cu = await paymesh.admin.analytics.customers({ currency: "INR", limit: 2, from: "2026-11-10T00:00:00Z" });
+    expect(calls[0]!.url.pathname).toBe("/v1/admin/analytics/customers");
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ currency: "INR", limit: "2", from: "2026-11-10T00:00:00Z" });
+    expect(cu.payments_per_customer).toBe(1.5);
+    expect(cu.top_customers[0]!.reference).toBe("USR-1");
+    expect(cu.top_customers[1]!.reference).toBeUndefined();
+    const f = await paymesh.admin.analytics.funnel({ from: "2026-11-10T00:00:00Z", to: "2026-12-10T00:00:00Z" });
+    expect(calls[1]!.method).toBe("GET");
+    expect(calls[1]!.url.pathname).toBe("/v1/admin/analytics/funnel");
+    expect(Object.fromEntries(calls[1]!.url.searchParams)).toEqual({ from: "2026-11-10T00:00:00Z", to: "2026-12-10T00:00:00Z" });
+    expect(f.payments[2]!.rate).toBe(0.75);
+    expect(f.recovered_by_retry).toBe(2);
+    expect(f.payment_links).toHaveLength(3);
   });
 
   it("disputes.listDefenseReasons returns the reasons and their documents", async () => {

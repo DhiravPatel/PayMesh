@@ -26,7 +26,7 @@ func TestSubscriptionMessages(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(h.ctx, `UPDATE customers SET phone_enc = $2 WHERE id = $1`, c.ID, enc); err != nil {
+		if _, err := tx.Exec(h.ctx, `UPDATE customers SET phone_enc = $2 WHERE id = $1 AND tenant_id = $3`, c.ID, enc, h.sc.TenantID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(h.ctx, `INSERT INTO message_endpoints (id, tenant_id, environment, channel, target, kinds)
@@ -40,7 +40,7 @@ func TestSubscriptionMessages(t *testing.T) {
 	id := h.subscribe(`,"notify_customer":true`)
 	var kinds []string
 	h.must(h.d.TenantRead(h.ctx, h.sc, func(tx db.Tx) error {
-		rows, err := tx.Query(h.ctx, `SELECT kind FROM customer_messages WHERE object_id = $1 ORDER BY created_at, id`, id)
+		rows, err := tx.Query(h.ctx, `SELECT kind FROM customer_messages WHERE object_id = $1 AND tenant_id = $2 ORDER BY created_at, id`, id, h.sc.TenantID)
 		if err != nil {
 			return err
 		}

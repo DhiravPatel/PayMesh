@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge } from './Badge';
 import { Glyph } from './Icon';
@@ -17,7 +18,7 @@ export function Metric({
   icon: GlyphName;
   tone?: 'danger' | 'warning' | 'success';
   to?: string;
-  note?: string;
+  note?: ReactNode;
 }) {
   const body = (
     <>

@@ -49,7 +49,7 @@ INSERT INTO payments (id, tenant_id, environment, order_id, amount, currency, am
     guest_erased_at)
   SELECT p.id, :'tenant', 'test', 'seed_' || p.n || substr(p.id, 18), amount, 'INR', CASE WHEN status = 'succeeded' THEN amount ELSE 0 END,
     CASE WHEN status = 'succeeded' AND refunded THEN amount ELSE 0 END, status, 'automatic', method, jsonb_build_object('type', method), c.id, att, :'connection', 1,
-    '{"score": 0, "outcome": "allow", "duration_ms": 0, "rules_evaluated": 0}', 'api', NULL, at + interval '5 to 15 minutes', 4, at, at + interval '5 seconds', at
+    '{"score": 0, "outcome": "allow", "duration_ms": 0, "rules_evaluated": 0}', 'api', NULL, at + interval '15 minutes', 4, at, at + interval '5 seconds', at
   FROM p LEFT JOIN c ON c.n = p.cus ORDER BY at;
 INSERT INTO payment_index (payment_id, tenant_id, environment, created_at) SELECT id, :'tenant', 'test', at FROM p ORDER BY at;
 INSERT INTO payment_order_ids (tenant_id, environment, order_id, payment_id) SELECT :'tenant', 'test', 'seed_' || n || substr(id, 18), id FROM p ORDER BY at;

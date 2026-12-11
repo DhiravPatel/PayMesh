@@ -347,6 +347,10 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "GET", "/v1/admin/analytics/timeseries?metric=success_rate&"+window, "")
 	a.call(200, "GET", "/v1/admin/analytics/summary?group_by=connection&"+window, "")
 	a.call(200, "GET", "/v1/admin/analytics/subscriptions?interval=week", "")
+	a.call(200, "GET", "/v1/admin/analytics/revenue?interval=week&"+window, "")
+	a.call(200, "GET", "/v1/admin/analytics/breakdown?dimension=source&"+window, "")
+	a.call(200, "GET", "/v1/admin/analytics/customers?limit=5", "")
+	a.call(200, "GET", "/v1/admin/analytics/funnel", "")
 	a.call(200, "GET", "/v1/admin/analytics/subscriptions/movements?limit=5&kind=new", "")
 
 	// Every list filter: a value nothing has leaves nothing.

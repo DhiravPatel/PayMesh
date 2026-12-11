@@ -2211,6 +2211,221 @@ select.input {
   color: var(--danger);
 }
 
+/* ---------- Analytics: business sections ---------- */
+/* Grouped revenue bars: ink, mid grey and light grey (black is the only accent). */
+.chart__seg--ink {
+  fill: var(--primary);
+}
+.chart__seg--mid {
+  fill: #6b6b6b;
+}
+.chart__seg--light {
+  fill: #b8b8b8;
+}
+.analytics__label {
+  margin: -0.4rem 0 1.15rem;
+}
+.analytics__subhead {
+  font-size: 0.95rem;
+  font-weight: 650;
+  margin: 1.1rem 0 0.6rem;
+}
+.card__actions .field {
+  margin-bottom: 0;
+}
+/* A change against the previous period: an arrow, the figure and what it is compared with. */
+.delta {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 0.3rem;
+  color: var(--text-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.delta__arrow {
+  font-size: 0.65rem;
+}
+.delta--flat .delta__arrow {
+  color: var(--text-subtle);
+}
+.delta__against {
+  font-weight: 400;
+  color: var(--text-subtle);
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  margin: 0 0 0.5rem;
+}
+.stat {
+  padding: 0.8rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.stat dd {
+  margin: 0;
+}
+.stat__label {
+  font-size: 0.8rem;
+  font-weight: 550;
+  color: var(--text-muted);
+}
+.stat__value {
+  margin-top: 0.25rem;
+  font-size: 1.3rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.stat__note {
+  font-size: 0.78rem;
+  color: var(--text-subtle);
+}
+/* Weekday × hour: one button per cell, shaded with ink by payments. */
+.heatmap {
+  border-collapse: separate;
+  border-spacing: 3px;
+  width: 100%;
+  min-width: 36rem;
+  table-layout: fixed;
+}
+.heatmap__hour {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--text-subtle);
+  text-align: left;
+  padding: 0 0 0.2rem;
+}
+.heatmap__day {
+  width: 2.6rem;
+  font-size: 0.76rem;
+  font-weight: 550;
+  color: var(--text-muted);
+  text-align: left;
+  padding-right: 0.3rem;
+}
+.heatmap__day abbr {
+  text-decoration: none;
+}
+.heatmap__cell {
+  position: relative;
+  padding: 0;
+}
+.heatmap__btn {
+  display: block;
+  width: 100%;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--surface-3);
+  cursor: default;
+}
+.heatmap__btn:hover {
+  outline: 2px solid var(--border-control);
+  outline-offset: 1px;
+}
+.heatmap__btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.heatmap__tip {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  max-width: 17rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--primary-contrast);
+  font-size: 0.76rem;
+  line-height: 1.35;
+  pointer-events: none;
+  box-shadow: var(--shadow);
+}
+.heatmap__tip--left {
+  left: auto;
+  right: 0;
+}
+/* The first rows open their tooltip downwards, inside the scroll region. */
+.heatmap__tip--below {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+.heatmap__legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  margin-top: 0.6rem;
+  font-size: 0.76rem;
+  color: var(--text-subtle);
+}
+.heatmap__swatch {
+  width: 1rem;
+  height: 0.7rem;
+  border-radius: 3px;
+}
+/* Funnels: a step per row with a bar of its rate over the first step. */
+.funnels {
+  gap: 0 1.5rem;
+}
+.funnel .analytics__subhead {
+  margin-top: 0.4rem;
+}
+.funnel__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.65rem;
+}
+.funnel__step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 0.5rem;
+  font-size: 0.86rem;
+}
+.funnel__figures {
+  font-variant-numeric: tabular-nums;
+}
+.funnel__track {
+  grid-column: 1 / -1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.funnel__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+}
+.funnel__notes {
+  margin: 0.9rem 0 0;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+}
+.funnel__note {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.funnel__note dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- Sign in ---------- */
 .login {
   min-height: 100vh;

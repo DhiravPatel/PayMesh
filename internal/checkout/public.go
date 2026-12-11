@@ -303,7 +303,7 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	if err != nil {
 		return err
 	}
-	linked := false
+	linked, overtaken := false, false
 	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		cur, err := loadSession(ctx, tx, sc, cs.ID, true)
 		if err != nil {
@@ -316,6 +316,13 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 			if open, err := s.Charges.ClaimCharge(ctx, tx, sc, cur.ChargeID); err != nil || !open {
 				return err
 			}
+		}
+		if cur.PaymentID != "" && cur.PaymentID != cs.PaymentID && cur.PaymentID != obj.ID {
+			// Another request linked its payment since this one read the session: this one lost the
+			// session lock, which runs out when the database is too busy to renew it. Only the
+			// payment linked first is sent.
+			overtaken = true
+			return nil
 		}
 		linked = true
 		if cur.PaymentID == obj.ID {
@@ -332,6 +339,9 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 		// charge is being debited: never send this one.
 		if _, err := s.engine.Cancel(ctx, sc, obj.ID, "abandoned"); err != nil {
 			s.log.Warn("cannot cancel unlinked checkout payment", "payment_id", obj.ID, "error", err)
+		}
+		if overtaken {
+			return inProgress()
 		}
 		if cs.ChargeID != "" {
 			return errChargeClosed()

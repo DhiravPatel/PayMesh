@@ -164,7 +164,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.admin.events` | `redeliver` |
 | `client.admin.api_keys` | `create`, `list`, `roll`, `delete` |
 | `client.admin.reconciliation` | `create_run`, `list_runs`, `retrieve_run`, `list_items`, `resolve_item`, `fee_audit` |
-| `client.admin.analytics` | `overview`, `summary`, `timeseries`, `subscription_metrics`, `list_mrr_movements` |
+| `client.admin.analytics` | `overview`, `summary`, `timeseries`, `subscription_metrics`, `list_mrr_movements`, `revenue`, `breakdown`, `customers`, `funnel` |
 
 API parameters are keyword arguments with the API's `snake_case` names. Nested filters use dicts
 (`created={"gte": "2026-12-01T00:00:00Z"}` → `created[gte]=...`), lists become `key[]=`
@@ -187,6 +187,26 @@ for p in m.periods:
 
 for mv in client.admin.analytics.list_mrr_movements(kind=paymesh.MrrMovementKind.CHURN).auto_paging_iter():
     print(mv.occurred_at, mv.subscription_id, mv.mrr_delta)
+```
+
+### Revenue, breakdowns, customers and funnels
+
+Needs the `analytics:read` scope. Computed from the payment records (not bank settlement); the
+default range is the last 30 days, at most 366. Amounts are in one currency at a time.
+
+```python
+r = client.admin.analytics.revenue(interval="week", currency="INR")  # day | week | month
+print(r.current.gross_volume, r.current.net_volume, r.change.gross_volume)  # change: fraction or None
+
+b = client.admin.analytics.breakdown(dimension=paymesh.AnalyticsBreakdownDimension.CARD_NETWORK, limit=10)
+for row in b.rows:
+    print(row.key, row.label, row.payments, row.success_rate, row.volume_share)
+
+c = client.admin.analytics.customers(limit=5)
+print(c.paying_customers, c.new_customers, c.repeat_rate, [t.customer_id for t in c.top_customers])
+
+f = client.admin.analytics.funnel()
+print([(s.step, s.count, s.rate) for s in f.payments], f.recovered_by_retry)
 ```
 
 ### Payment links

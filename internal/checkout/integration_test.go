@@ -83,6 +83,10 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As the server does (cmd/paymesh serve): TestManyPayAtOnce hung when a connection's cache
+	// entry ran out while every connection of the only pool was busy.
+	lookup := testdb.Lookup(t, d)
+	h.reg.Lookup = lookup
 	h.sbx.SetHooks(h.deliver, func(ctx context.Context, id string) (sdk.Connection, error) {
 		c, err := h.reg.GetAny(ctx, id)
 		if err != nil {
@@ -92,7 +96,7 @@ func newHarness(t *testing.T) *harness {
 	})
 	facts := &risk.PGFacts{DB: d, Pepper: []byte("test-pepper-0123456789abcdef")}
 	h.e = payments.New(d, h.v, h.reg, health.New(health.Config{}, nil), &risk.Engine{Facts: facts}, facts,
-		&tenant.Cache{DB: d, TTL: time.Second}, testBase, []byte("page-token-key-0123456789abcdef"), log)
+		&tenant.Cache{DB: lookup, TTL: time.Second}, testBase, []byte("page-token-key-0123456789abcdef"), log)
 	h.e.CreateDeadline, h.e.InquiryDeadline = 5*time.Second, 3*time.Second
 	h.svc, err = New(Config{DB: d, Engine: h.e, Log: log, EligibleCacheTTL: -1,
 		Now: func() time.Time { return time.Now().Add(time.Duration(h.offset.Load())) }})

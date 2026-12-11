@@ -272,6 +272,10 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.admin.reconciliation.fee_audit(connection_id="conn_1"), "GET", "/v1/admin/reconciliation/fee_audit"),
         (lambda c: c.admin.analytics.overview(), "GET", "/v1/admin/analytics/overview"),
         (lambda c: c.admin.analytics.timeseries(metric="success_rate", interval="hour"), "GET", "/v1/admin/analytics/timeseries"),
+        (lambda c: c.admin.analytics.revenue(), "GET", "/v1/admin/analytics/revenue"),
+        (lambda c: c.admin.analytics.breakdown(), "GET", "/v1/admin/analytics/breakdown"),
+        (lambda c: c.admin.analytics.customers(), "GET", "/v1/admin/analytics/customers"),
+        (lambda c: c.admin.analytics.funnel(), "GET", "/v1/admin/analytics/funnel"),
     ],
 )
 def test_routes(call, method, path) -> None:  # type: ignore[no-untyped-def]
@@ -643,6 +647,124 @@ def test_list_mrr_movements() -> None:
         "limit": "1", "kind": "churn", "subscription_id": "sub_1", "currency": "INR", "from": "2026-12-01T00:00:00Z",
     }
     assert r[1].url.params["starting_after"] == "mrrm_1" and r[1].url.params["kind"] == "churn"
+
+
+_REVENUE_KPIS = {
+    "payments": 10, "succeeded": 8, "failed": 2, "success_rate": 0.8, "gross_volume": 800000, "average_order_value": 100000,
+    "refunds": 1, "refunded_amount": 50000, "refund_rate": 0.0625, "disputes": 1, "disputed_amount": 100000,
+    "disputes_lost_amount": 100000, "dispute_rate": 0.125, "net_volume": 650000, "fees_reported": 16000,
+    "estimated_fees": 18000, "customers": 5,
+}
+
+ANALYTICS_REVENUE = {
+    "object": "analytics_revenue", "currency": "INR", "timezone": "Asia/Kolkata", "interval": "week",
+    "from": "2026-11-30T18:30:00.000Z", "to": "2026-12-07T18:30:00.000Z",
+    "current": _REVENUE_KPIS, "previous": dict(_REVENUE_KPIS, payments=0, succeeded=0, gross_volume=0, customers=0),
+    "change": {"gross_volume": None, "net_volume": None, "succeeded": None, "average_order_value": None, "customers": None,
+               "success_rate": 0.8, "refund_rate": 0.0625, "dispute_rate": 0.125},
+    "periods": [{"start": "2026-11-30T18:30:00.000Z", "end": "2026-12-07T18:30:00.000Z", "payments": 10, "succeeded": 8,
+                 "success_rate": 0.8, "gross_volume": 800000, "refunded_amount": 50000, "disputes_lost_amount": 100000,
+                 "net_volume": 650000, "average_order_value": 100000}],
+    "label": "PayMesh records, not bank settlement, until reconciled.",
+}
+
+
+def _breakdown_row(key: str, **extra: object) -> dict:  # type: ignore[type-arg]
+    return dict({"key": key, "payments": 4, "succeeded": 3, "failed": 1, "success_rate": 0.75, "gross_volume": 300000,
+                 "failed_amount": 100000, "average_order_value": 100000, "payment_share": 0.4, "volume_share": 0.5}, **extra)
+
+
+ANALYTICS_BREAKDOWN = {
+    "object": "analytics_breakdown", "dimension": "connection", "currency": "INR", "timezone": "Asia/Kolkata",
+    "from": "2026-11-10T00:00:00.000Z", "to": "2026-12-10T00:00:00.000Z",
+    "rows": [_breakdown_row("conn_1", label="Razorpay live", provider="razorpay")], "other": _breakdown_row(""),
+    "label": "PayMesh records",
+}
+
+ANALYTICS_CUSTOMERS = {
+    "object": "analytics_customers", "currency": "INR", "timezone": "Asia/Kolkata",
+    "from": "2026-11-10T00:00:00.000Z", "to": "2026-12-10T00:00:00.000Z",
+    "paying_customers": 3, "new_customers": 2, "returning_customers": 1, "repeat_customers": 1, "repeat_rate": 0.3333,
+    "customers_created": 4, "revenue_per_customer": 150000, "payments_per_customer": 1.5, "average_lifetime_value": 200000,
+    "guest_payments": 2, "guest_volume": 40000, "customer_volume": 450000,
+    "top_customers": [
+        {"customer_id": "cus_1", "reference": "USR-1", "payments": 2, "gross_volume": 300000, "lifetime_value": 400000,
+         "first_paid_at": "2026-10-01T00:00:00.000Z", "last_paid_at": "2026-12-09T00:00:00.000Z"},
+        {"customer_id": "cus_2", "payments": 1, "gross_volume": 100000, "lifetime_value": 100000,
+         "first_paid_at": "2026-12-01T00:00:00.000Z", "last_paid_at": "2026-12-01T00:00:00.000Z"},
+    ],
+    "label": "PayMesh records",
+}
+
+
+def _steps(*steps: tuple) -> list:  # type: ignore[type-arg]
+    return [{"step": s, "count": n, "rate": r} for s, n, r in steps]
+
+
+ANALYTICS_FUNNEL = {
+    "object": "analytics_funnel", "from": "2026-11-10T00:00:00.000Z", "to": "2026-12-10T00:00:00.000Z",
+    "checkout": _steps(("created", 10, 1.0), ("payment_started", 6, 0.6), ("completed", 5, 0.5)), "checkout_closed": 3,
+    "payments": _steps(("created", 20, 1.0), ("reached_provider", 18, 0.9), ("succeeded", 15, 0.75)),
+    "failed": 2, "abandoned": 1, "pending": 0, "recovered_by_retry": 2,
+    "payment_links": _steps(("created", 4, 1.0), ("paid", 2, 0.5), ("completed", 1, 0.25)),
+    "label": "PayMesh records",
+}
+
+
+def test_analytics_revenue() -> None:
+    client, server, _ = make_client([json_response(200, ANALYTICS_REVENUE)])
+    r = client.admin.analytics.revenue(
+        interval="week", currency="INR", from_="2026-12-01T00:00:00Z", to=datetime(2026, 12, 8, tzinfo=timezone.utc)
+    )
+    req = server.requests[0]
+    assert req.method == "GET" and req.url.path == "/v1/admin/analytics/revenue"
+    assert dict(req.url.params) == {
+        "interval": "week", "currency": "INR", "from": "2026-12-01T00:00:00Z", "to": "2026-12-08T00:00:00.000Z",
+    }
+    assert "Idempotency-Key" not in req.headers
+    assert isinstance(r, paymesh.AnalyticsRevenue)
+    assert isinstance(r.current, paymesh.AnalyticsRevenueKPIs) and isinstance(r.previous, paymesh.AnalyticsRevenueKPIs)
+    assert isinstance(r.change, paymesh.AnalyticsRevenueChange)
+    assert isinstance(r.periods[0], paymesh.AnalyticsRevenuePeriod)
+    assert r.current.net_volume == 650000 and r.previous.gross_volume == 0
+    assert r.change.gross_volume is None and r.change.customers is None and r.change.success_rate == 0.8
+    assert r.periods[0].disputes_lost_amount == 100000
+    assert r["from"] == "2026-11-30T18:30:00.000Z" and r.label.startswith("PayMesh records")
+
+
+def test_analytics_breakdown() -> None:
+    no_other = dict(ANALYTICS_BREAKDOWN, dimension="method", rows=[_breakdown_row("upi")])
+    del no_other["other"]
+    client, server, _ = make_client([json_response(200, ANALYTICS_BREAKDOWN), json_response(200, no_other)])
+    b = client.admin.analytics.breakdown(dimension=paymesh.AnalyticsBreakdownDimension.CONNECTION, currency="INR", limit=1)
+    req = server.requests[0]
+    assert req.method == "GET" and req.url.path == "/v1/admin/analytics/breakdown"
+    assert dict(req.url.params) == {"dimension": "connection", "currency": "INR", "limit": "1"}
+    assert isinstance(b, paymesh.AnalyticsBreakdown)
+    assert isinstance(b.rows[0], paymesh.AnalyticsBreakdownRow) and isinstance(b.other, paymesh.AnalyticsBreakdownRow)
+    assert b.rows[0].label == "Razorpay live" and b.rows[0].provider == "razorpay"
+    assert b.other.key == "" and b.other.payment_share == 0.4
+    m = client.admin.analytics.breakdown(dimension="method")
+    assert m.other is None and m.rows[0].label is None and m.rows[0].provider is None
+
+
+def test_analytics_customers_and_funnel() -> None:
+    client, server, _ = make_client([json_response(200, ANALYTICS_CUSTOMERS), json_response(200, ANALYTICS_FUNNEL)])
+    c = client.admin.analytics.customers(currency="INR", limit=2, from_="2026-11-10T00:00:00Z")
+    r = server.requests
+    assert r[0].method == "GET" and r[0].url.path == "/v1/admin/analytics/customers"
+    assert dict(r[0].url.params) == {"currency": "INR", "limit": "2", "from": "2026-11-10T00:00:00Z"}
+    assert isinstance(c, paymesh.AnalyticsCustomers)
+    assert isinstance(c.top_customers[0], paymesh.AnalyticsTopCustomer)
+    assert c.payments_per_customer == 1.5 and c.repeat_rate == 0.3333
+    assert c.top_customers[0].reference == "USR-1" and c.top_customers[1].reference is None
+    f = client.admin.analytics.funnel(from_="2026-11-10T00:00:00Z", to="2026-12-10T00:00:00Z")
+    assert r[1].method == "GET" and r[1].url.path == "/v1/admin/analytics/funnel"
+    assert dict(r[1].url.params) == {"from": "2026-11-10T00:00:00Z", "to": "2026-12-10T00:00:00Z"}
+    assert isinstance(f, paymesh.AnalyticsFunnel)
+    assert isinstance(f.payments[2], paymesh.AnalyticsFunnelStep)
+    assert f.payments[2].step == "succeeded" and f.payments[2].rate == 0.75
+    assert f.recovered_by_retry == 2 and len(f.payment_links) == 3 and f.checkout_closed == 3
 
 
 PORTAL_SESSION = {
