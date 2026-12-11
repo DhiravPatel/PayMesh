@@ -62,6 +62,11 @@ __all__ = [
     "RoutingDecision",
     "Alert",
     "AlertChannel",
+    "MessageEndpoint",
+    "MessageEndpointTest",
+    "CustomerMessage",
+    "CustomerMessagePayload",
+    "CustomerMessageKind",
     "WebhookEndpoint",
     "WebhookDelivery",
     "ApiKey",
@@ -1035,6 +1040,90 @@ class AlertChannel(PayMeshObject):
     last_error: Optional[str]
     last_error_at: Optional[str]
     secret: Optional[str]
+    livemode: bool
+    created_at: str
+
+
+class CustomerMessageKind:
+    """Kinds of customer message a message endpoint can ask for (``TEST`` is only sent by
+    ``message_endpoints.test``)."""
+
+    PAYMENT_LINK = "payment_link"
+    PAYMENT_LINK_REMINDER = "payment_link_reminder"
+    SUBSCRIPTION_APPROVAL = "subscription_approval"
+    SUBSCRIPTION_STARTED = "subscription_started"
+    SUBSCRIPTION_PAYMENT_FAILED = "subscription_payment_failed"
+    SUBSCRIPTION_CANCELLED = "subscription_cancelled"
+    SUBSCRIPTION_CONTINUES = "subscription_continues"
+    SUBSCRIPTION_PRICE_CHANGE = "subscription_price_change"
+    RECEIPT = "receipt"
+    TEST = "test"
+
+
+class MessageEndpoint(PayMeshObject):
+    """Your https endpoint for SMS or WhatsApp messages to customers. PayMesh posts each message
+    there (:class:`CustomerMessagePayload`, signed like a webhook) and your endpoint sends it with
+    your own provider. ``secret`` is only in the create response."""
+
+    OBJECT_NAME = "message_endpoint"
+    id: str
+    object: str
+    channel: str
+    target: str
+    kinds: List[str]
+    status: str
+    last_sent_at: Optional[str]
+    last_error: Optional[str]
+    last_error_at: Optional[str]
+    secret: Optional[str]
+    deleted: Optional[bool]
+    livemode: bool
+    created_at: str
+
+
+class MessageEndpointTest(PayMeshObject):
+    OBJECT_NAME = "message_endpoint_test"
+    object: str
+    message_id: str
+    delivered: bool
+    error: Optional[str]
+
+
+class CustomerMessage(PayMeshObject):
+    """A message sent to a customer: ``to`` is masked and the text is not kept."""
+
+    OBJECT_NAME = "customer_message"
+    id: str
+    object: str
+    endpoint_id: str
+    channel: str
+    kind: str
+    object_type: str
+    object_id: str
+    to: str
+    status: str
+    attempts: int
+    last_error: Optional[str]
+    livemode: bool
+    created_at: str
+    sent_at: Optional[str]
+
+
+class CustomerMessagePayload(PayMeshObject):
+    """What a message endpoint receives (``Webhook.construct_customer_message``). ``text`` is
+    ready to send as SMS; for WhatsApp use ``template`` (the kind) and ``variables``. Dedupe on
+    ``id``."""
+
+    id: str
+    object: str
+    kind: str
+    channel: str
+    to: str
+    text: str
+    template: str
+    variables: Dict[str, str]
+    object_type: str
+    object_id: str
     livemode: bool
     created_at: str
 

@@ -238,6 +238,12 @@ describe("resource routes", () => {
     ["admin.alertChannels.update", (p) => p.admin.alertChannels.update("alc_1", { status: "paused" }), "PATCH", "/v1/admin/alert_channels/alc_1"],
     ["admin.alertChannels.delete", (p) => p.admin.alertChannels.delete("alc_1"), "DELETE", "/v1/admin/alert_channels/alc_1"],
     ["admin.alertChannels.test", (p) => p.admin.alertChannels.test("alc_1"), "POST", "/v1/admin/alert_channels/alc_1/test"],
+    ["admin.messageEndpoints.create", (p) => p.admin.messageEndpoints.create({ url: "https://hooks.example.com/sms", channel: "sms", kinds: ["payment_link", "receipt"] }), "POST", "/v1/admin/message_endpoints", { url: "https://hooks.example.com/sms", channel: "sms", kinds: ["payment_link", "receipt"] }],
+    ["admin.messageEndpoints.list", async (p) => { await p.admin.messageEndpoints.list(); }, "GET", "/v1/admin/message_endpoints"],
+    ["admin.messageEndpoints.update", (p) => p.admin.messageEndpoints.update("mep_1", { status: "paused" }), "PATCH", "/v1/admin/message_endpoints/mep_1", { status: "paused" }],
+    ["admin.messageEndpoints.update kinds", (p) => p.admin.messageEndpoints.update("mep_1", { kinds: ["subscription_started"] }), "PATCH", "/v1/admin/message_endpoints/mep_1", { kinds: ["subscription_started"] }],
+    ["admin.messageEndpoints.delete", (p) => p.admin.messageEndpoints.delete("mep_1"), "DELETE", "/v1/admin/message_endpoints/mep_1"],
+    ["admin.messageEndpoints.test", (p) => p.admin.messageEndpoints.test("mep_1", { to: "+919800000000" }), "POST", "/v1/admin/message_endpoints/mep_1/test", { to: "+919800000000" }],
     ["admin.events.redeliver", (p) => p.admin.events.redeliver("evt_1", { endpoint_id: "we_1" }), "POST", "/v1/admin/events/evt_1/redeliver", { endpoint_id: "we_1" }],
     ["admin.apiKeys.roll", (p) => p.admin.apiKeys.roll("key_1"), "POST", "/v1/admin/api_keys/key_1/roll"],
     ["admin.apiKeys.delete", (p) => p.admin.apiKeys.delete("key_1"), "DELETE", "/v1/admin/api_keys/key_1"],
@@ -279,6 +285,33 @@ describe("resource routes", () => {
     expect(JSON.parse(calls[1]!.body!)).toEqual({});
     expect(e.url).toBeUndefined();
     expect(e.revoked_at).toBe("2026-12-10T00:05:00.000Z");
+  });
+
+  it("admin.messageEndpoints.create returns the secret once; customerMessages.list auto-pages with filters", async () => {
+    const ep = { id: "mep_1", object: "message_endpoint", channel: "whatsapp", target: "hooks.example.com", kinds: ["payment_link"], status: "active", last_sent_at: null, last_error: null, last_error_at: null, livemode: false, created_at: "2026-12-01T00:00:00Z" };
+    const msg = (id: string) => ({ id, object: "customer_message", endpoint_id: "mep_1", channel: "whatsapp", kind: "payment_link", object_type: "payment_link", object_id: "plink_1", to: "+91******0000", status: "failed", attempts: 3, last_error: "HTTP 500", livemode: false, created_at: "2026-12-01T00:00:00Z", sent_at: null });
+    const { paymesh, calls } = client([
+      { status: 201, body: { ...ep, secret: "whsec_abc" } },
+      { status: 200, body: { object: "list", data: [ep], has_more: false, next_cursor: null } },
+      { status: 200, body: { object: "message_endpoint_test", message_id: "msg_9", delivered: false, error: "HTTP 500" } },
+      { status: 200, body: { object: "list", data: [msg("msg_2")], has_more: true, next_cursor: "msg_2" } },
+      { status: 200, body: { object: "list", data: [msg("msg_1")], has_more: false, next_cursor: "msg_1" } },
+    ]);
+    const created = await paymesh.admin.messageEndpoints.create({ url: "https://hooks.example.com/wa", channel: "whatsapp", kinds: ["payment_link"] });
+    expect(created.secret).toBe("whsec_abc");
+    expect(calls[0]!.headers["idempotency-key"]).toBeTruthy();
+    const listed = await paymesh.admin.messageEndpoints.list();
+    expect(listed.data[0]!.secret).toBeUndefined();
+    const t = await paymesh.admin.messageEndpoints.test("mep_1", { to: "+919800000000" });
+    expect(t.delivered).toBe(false);
+    expect(t.error).toBe("HTTP 500");
+    const all = await paymesh.admin.customerMessages.list({ status: "failed", object_id: "plink_1" }).toArray();
+    expect(all.map((m) => m.id)).toEqual(["msg_2", "msg_1"]);
+    expect(all[1]!.to).toBe("+91******0000");
+    expect(calls[3]!.url.pathname).toBe("/v1/admin/customer_messages");
+    expect(calls[3]!.url.searchParams.get("status")).toBe("failed");
+    expect(calls[4]!.url.searchParams.get("starting_after")).toBe("msg_2");
+    expect(calls[4]!.url.searchParams.get("object_id")).toBe("plink_1");
   });
 
   it("customers.exportData creates a customer data export", async () => {

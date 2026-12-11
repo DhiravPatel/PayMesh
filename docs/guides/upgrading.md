@@ -360,6 +360,12 @@ No migration.
 - **New events** `payment_method.attached` and `payment_method.detached`. Endpoints subscribed to `*` or
   `payment_method.*` receive them.
 
+## Changes with migration 0045
+
+- **[SMS and WhatsApp messages](customer-messages.md)** through your own provider: add a message endpoint and
+  payment links, reminders, subscription notices and receipts also go to the customer's phone. Nothing is sent
+  until you add one. `customer_notify.phone` of payment links is now used.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

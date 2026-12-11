@@ -226,4 +226,29 @@ final class WebhookTest extends \PHPUnit\Framework\TestCase
         self::assertSame($active, Webhook::generateTestHeaders(self::SERVER_BODY, self::SERVER_ACTIVE, self::SERVER_TS)['PayMesh-Signature']);
         self::assertSame($previous, Webhook::generateTestHeaders(self::SERVER_BODY, self::SERVER_PREVIOUS, self::SERVER_TS)['PayMesh-Signature']);
     }
+
+    private const MESSAGE = '{"id":"msg_01","object":"customer_message","kind":"payment_link","channel":"whatsapp","to":"+919800000000",'
+        . '"text":"Pay ₹2,500.00 to Shop: https://pay.example/l/1","template":"payment_link",'
+        . '"variables":{"merchant":"Shop","amount":"₹2,500.00","url":"https://pay.example/l/1"},'
+        . '"object_type":"payment_link","object_id":"plink_1","livemode":false,"created_at":"2026-12-10T00:00:00Z"}';
+
+    public function testCustomerMessageWithAValidSignature(): void
+    {
+        $headers = Webhook::generateTestHeaders(self::MESSAGE, self::SECRET, self::NOW);
+        $m = Webhook::constructCustomerMessage(self::MESSAGE, $headers['PayMesh-Signature'], $headers['PayMesh-Timestamp'], self::SECRET, 300, self::NOW + 5);
+        self::assertInstanceOf(\PayMesh\CustomerMessagePayload::class, $m);
+        self::assertSame('msg_01', $m->getId());
+        self::assertSame('whatsapp', $m->getChannel());
+        self::assertSame('+919800000000', $m->getTo());
+        self::assertSame('payment_link', $m->getTemplate());
+        self::assertSame('₹2,500.00', $m->getVariables()['amount']);
+        self::assertSame('plink_1', $m->object_id);
+    }
+
+    public function testCustomerMessageWithAWrongSignatureIsRejected(): void
+    {
+        $sig = 'v1=' . self::sign(self::MESSAGE, 'whsec_other', self::NOW);
+        $this->expectException(SignatureVerificationException::class);
+        Webhook::constructCustomerMessage(self::MESSAGE, $sig, (string) self::NOW, self::SECRET, 300, self::NOW);
+    }
 }

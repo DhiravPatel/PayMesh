@@ -19,11 +19,14 @@ import io.paymesh.exception.PaymentException;
 import io.paymesh.exception.PermissionException;
 import io.paymesh.exception.RateLimitException;
 import io.paymesh.model.Coupon;
+import io.paymesh.model.CustomerMessage;
 import io.paymesh.model.CustomerPortalSession;
 import io.paymesh.model.Dispute;
 import io.paymesh.model.DisputeDefenseReason;
 import io.paymesh.model.DisputeDocumentRequirement;
 import io.paymesh.model.Invoice;
+import io.paymesh.model.MessageEndpoint;
+import io.paymesh.model.MessageEndpointTest;
 import io.paymesh.model.MrrMovement;
 import io.paymesh.model.MrrMovementKind;
 import io.paymesh.model.NextAction;
@@ -772,6 +775,78 @@ class PayMeshClientTest {
     assertEquals("POST /v1/customers/cus_1/data_export", server.request(0).method + " " + server.request(0).path);
     assertEquals("{}", server.request(0).body);
     assertTrue(server.request(0).header("Idempotency-Key") != null);
+  }
+
+  @Test
+  void messageEndpointsAndCustomerMessages() {
+    String endpoint = "{\"id\":\"mep_1\",\"object\":\"message_endpoint\",\"channel\":\"sms\",\"target\":\"sms.shop.example\","
+        + "\"kinds\":[\"payment_link\",\"receipt\"],\"status\":\"active\",\"last_sent_at\":null,\"last_error\":null,"
+        + "\"last_error_at\":null,\"livemode\":false,\"created_at\":\"2026-12-10T00:00:00.000Z\"";
+    server.json(201, endpoint + ",\"secret\":\"whsec_abc\"}")
+        .json(200, "{\"object\":\"list\",\"data\":[" + endpoint + "}],\"has_more\":false,\"next_cursor\":null}")
+        .json(200, endpoint.replace("\"active\"", "\"paused\"") + "}")
+        .json(200, "{\"object\":\"message_endpoint_test\",\"message_id\":\"msg_9\",\"delivered\":false,\"error\":\"HTTP 500\"}")
+        .json(200, endpoint + ",\"deleted\":true}")
+        .json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"msg_2\",\"object\":\"customer_message\",\"endpoint_id\":\"mep_1\","
+            + "\"channel\":\"sms\",\"kind\":\"receipt\",\"object_type\":\"payment\",\"object_id\":\"pay_1\",\"to\":\"+91******0000\","
+            + "\"status\":\"failed\",\"attempts\":12,\"last_error\":\"HTTP 500\",\"livemode\":false,"
+            + "\"created_at\":\"2026-12-10T00:00:00.000Z\",\"sent_at\":null}],\"has_more\":true,\"next_cursor\":\"msg_2\"}")
+        .json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"msg_1\",\"object\":\"customer_message\",\"status\":\"failed\"}],"
+            + "\"has_more\":false,\"next_cursor\":null}");
+
+    Map<String, Object> create = new LinkedHashMap<>();
+    create.put("url", "https://sms.shop.example/paymesh");
+    create.put("channel", "sms");
+    create.put("kinds", Arrays.asList("payment_link", "receipt"));
+    MessageEndpoint e = client.admin().messageEndpoints().create(create);
+    assertEquals("mep_1", e.getId());
+    assertEquals("whsec_abc", e.getSecret());
+    assertEquals(Arrays.asList("payment_link", "receipt"), e.getKinds());
+    assertEquals("sms.shop.example", e.getTarget());
+    assertNull(e.getLastSentAt());
+
+    PagedList<MessageEndpoint> endpoints = client.admin().messageEndpoints().list();
+    assertNull(endpoints.getData().get(0).getSecret());
+    assertEquals("sms", endpoints.getData().get(0).getChannel());
+
+    Map<String, Object> update = new LinkedHashMap<>();
+    update.put("status", "paused");
+    assertEquals("paused", client.admin().messageEndpoints().update("mep_1", update).getStatus());
+
+    MessageEndpointTest t = client.admin().messageEndpoints().test("mep_1", "+919800000000");
+    assertEquals("msg_9", t.getMessageId());
+    assertFalse(t.isDelivered());
+    assertEquals("HTTP 500", t.getError());
+
+    assertTrue(client.admin().messageEndpoints().delete("mep_1").isDeleted());
+
+    Map<String, Object> filters = new LinkedHashMap<>();
+    filters.put("status", "failed");
+    filters.put("limit", 1);
+    PagedList<CustomerMessage> page = client.admin().customerMessages().list(filters);
+    CustomerMessage m = page.getData().get(0);
+    assertEquals("+91******0000", m.getTo());
+    assertEquals(12, m.getAttempts());
+    assertEquals("pay_1", m.getObjectId());
+    assertNull(m.getSentAt());
+    List<String> ids = new ArrayList<>();
+    for (CustomerMessage x : page.autoPagingIterable()) {
+      ids.add(x.getId());
+    }
+    assertEquals(Arrays.asList("msg_2", "msg_1"), ids);
+
+    assertEquals("POST /v1/admin/message_endpoints", server.request(0).method + " " + server.request(0).path);
+    assertEquals("{\"url\":\"https://sms.shop.example/paymesh\",\"channel\":\"sms\",\"kinds\":[\"payment_link\",\"receipt\"]}",
+        server.request(0).body);
+    assertEquals("GET /v1/admin/message_endpoints", server.request(1).method + " " + server.request(1).path);
+    assertEquals("PATCH /v1/admin/message_endpoints/mep_1", server.request(2).method + " " + server.request(2).path);
+    assertEquals("{\"status\":\"paused\"}", server.request(2).body);
+    assertEquals("POST /v1/admin/message_endpoints/mep_1/test", server.request(3).method + " " + server.request(3).path);
+    assertEquals("{\"to\":\"+919800000000\"}", server.request(3).body);
+    assertEquals("DELETE /v1/admin/message_endpoints/mep_1", server.request(4).method + " " + server.request(4).path);
+    assertEquals("GET /v1/admin/customer_messages", server.request(5).method + " " + server.request(5).path);
+    assertEquals("status=failed&limit=1", server.request(5).rawQuery);
+    assertEquals("status=failed&limit=1&starting_after=msg_2", server.request(6).rawQuery);
   }
 
   @Test

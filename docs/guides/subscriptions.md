@@ -45,7 +45,8 @@ mistake, or comes back after the provider's page has ended, can start again.
 - `start_at` is the first billing date. Without it, billing starts on approval, after the trial days.
 - `total_cycles` ends the subscription after that many periods.
 - `notify_customer` e-mails the customer the approval link, the start, failed payments and their cancellation. Live mode only, with
-  [e-mail configured](../reference/configuration.md), and at most 500 an hour for each account.
+  [e-mail configured](../reference/configuration.md), and at most 500 an hour for each account. With a [message endpoint](customer-messages.md) these
+  notices also go to the customer's phone by SMS or WhatsApp, for the kinds the endpoint asks for.
 
 ## 3. Give access
 

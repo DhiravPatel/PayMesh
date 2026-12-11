@@ -671,6 +671,30 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/v1/admin/customer_messages",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
       "method": "POST",
       "path": "/v1/admin/events/{id}/redeliver",
       "allowed": {
@@ -795,6 +819,94 @@
           "support",
           "read_only",
           "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/message_endpoints/{id}/test",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/admin/message_endpoints/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/admin/message_endpoints/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/message_endpoints",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/message_endpoints",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
         ]
       }
     },

@@ -32,7 +32,7 @@ of it, as an SVG image.
 | `reference` | Your own reference, such as an invoice number: up to 64 printable characters without spaces, unique among your links in this environment. Find the link with `GET /v1/payment_links?reference=...`. |
 | `expires_at` | After this the link takes no payments (status `expired`). At most a year ahead. |
 | `max_uses` | How many payments the link takes. Without it, any number. |
-| `customer_notify` | `email` and `phone` of the customer. A live link is e-mailed to `email` when it is created; `phone` is only stored. |
+| `customer_notify` | `email` and `phone` of the customer. A live link is e-mailed to `email` when it is created, and sent to `phone` by SMS or WhatsApp when your [message endpoint](customer-messages.md) asks for payment links. |
 | `reminder_days`, `remind_before_expiry` | [Reminders](#reminders). |
 | `accept_partial`, `min_partial_amount` | [Payment in parts](#payment-in-parts). |
 | `amount_type`, `min_amount`, `max_amount`, `presets` | [The customer chooses the amount](#the-customer-chooses-the-amount). |
@@ -81,7 +81,8 @@ request sets them again.
 
 ## Reminders
 
-PayMesh e-mails an unpaid link again to `customer_notify.email`:
+PayMesh sends an unpaid link again to `customer_notify.email`, and to `customer_notify.phone` through your
+[message endpoint](customer-messages.md):
 
 - on each day after creation listed in `reminder_days` (up to three, from 1 to 60), and
 - a day before `expires_at` with `remind_before_expiry: true`.

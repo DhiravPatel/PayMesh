@@ -22,10 +22,13 @@ from ._models import (
     Connection,
     ConnectionHealth,
     Customer,
+    CustomerMessage,
     CustomerPortalSession,
     Dispute,
     DisputeDefenseReason,
     Event,
+    MessageEndpoint,
+    MessageEndpointTest,
     Export,
     Invoice,
     Mandate,
@@ -63,6 +66,10 @@ if TYPE_CHECKING:
         AlertChannelCreateParams,
         AlertChannelUpdateParams,
         AlertListParams,
+        CustomerMessageListParams,
+        MessageEndpointCreateParams,
+        MessageEndpointTestParams,
+        MessageEndpointUpdateParams,
         AnalyticsParams,
         ApiKeyCreateParams,
         ApiKeyRollParams,
@@ -673,6 +680,45 @@ class AsyncAdminAlertChannels(AsyncResource):
         )
 
 
+class AsyncAdminMessageEndpoints(AsyncResource):
+    """Your https endpoint per channel (``sms``, ``whatsapp``) for messages to customers: PayMesh
+    posts each message there, signed like a webhook, and it sends them with your own provider."""
+
+    async def create(self, **params: Unpack[MessageEndpointCreateParams]) -> MessageEndpoint:
+        """Returns ``secret`` (``whsec_...``) once."""
+        return await self._request("POST", "/v1/admin/message_endpoints", params, MessageEndpoint)
+
+    async def list(self, **params: Unpack[RequestOptions]) -> AsyncPage[MessageEndpoint]:
+        """The endpoints of this environment (at most one per channel)."""
+        return await self._list("/v1/admin/message_endpoints", params, MessageEndpoint)
+
+    async def update(self, id: str, **params: Unpack[MessageEndpointUpdateParams]) -> MessageEndpoint:
+        """Change ``kinds``, or pause (``status="paused"``) and resume (``"active"``)."""
+        return await self._request(
+            "PATCH", "/v1/admin/message_endpoints/%s" % _p(id), params, MessageEndpoint
+        )
+
+    async def delete(self, id: str, **params: Unpack[RequestOptions]) -> MessageEndpoint:
+        """Messages still queued for it are given up."""
+        return await self._request(
+            "DELETE", "/v1/admin/message_endpoints/%s" % _p(id), params, MessageEndpoint
+        )
+
+    async def test(self, id: str, **params: Unpack[MessageEndpointTestParams]) -> MessageEndpointTest:
+        """Sends a ``test`` message to ``to`` now; ``delivered`` is false, with the reason in
+        ``error``, when your endpoint refused it. At most 20 an hour."""
+        return await self._request(
+            "POST", "/v1/admin/message_endpoints/%s/test" % _p(id), params, MessageEndpointTest
+        )
+
+
+class AsyncAdminCustomerMessages(AsyncResource):
+    async def list(self, **params: Unpack[CustomerMessageListParams]) -> AsyncPage[CustomerMessage]:
+        """Messages sent to customers, newest first (masked number, no text): ``status=``,
+        ``object_id=``."""
+        return await self._list("/v1/admin/customer_messages", params, CustomerMessage)
+
+
 class AsyncAdminWebhookEndpoints(AsyncResource):
     async def create(self, **params: Unpack[WebhookEndpointCreateParams]) -> WebhookEndpoint:
         """Returns ``secret`` (``whsec_...``) once."""
@@ -853,6 +899,8 @@ class AsyncAdmin(AsyncResource):
         self.routing_decisions = AsyncAdminRoutingDecisions(client)
         self.alerts = AsyncAdminAlerts(client)
         self.alert_channels = AsyncAdminAlertChannels(client)
+        self.message_endpoints = AsyncAdminMessageEndpoints(client)
+        self.customer_messages = AsyncAdminCustomerMessages(client)
         self.webhook_endpoints = AsyncAdminWebhookEndpoints(client)
         self.events = AsyncAdminEvents(client)
         self.api_keys = AsyncAdminApiKeys(client)

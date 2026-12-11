@@ -794,7 +794,13 @@ func (s *Service) mailFailed(ctx context.Context, tx db.Tx, x *sub, c *Charge) e
 
 // mail tells the customer about the subscription (notify_customer, live mode only).
 func (s *Service) mail(ctx context.Context, tx db.Tx, x *sub, in notify.Subscription) error {
-	if !x.Notify || x.Environment != "live" || !s.Mail.Enabled() {
+	if !x.Notify {
+		return nil
+	}
+	if err := s.message(ctx, tx, x, in); err != nil {
+		return err
+	}
+	if x.Environment != "live" || !s.Mail.Enabled() {
 		return nil
 	}
 	now := s.now()

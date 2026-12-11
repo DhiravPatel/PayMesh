@@ -24,10 +24,13 @@ from ._models import (
     Connection,
     ConnectionHealth,
     Customer,
+    CustomerMessage,
     CustomerPortalSession,
     Dispute,
     DisputeDefenseReason,
     Event,
+    MessageEndpoint,
+    MessageEndpointTest,
     Export,
     Invoice,
     Mandate,
@@ -65,6 +68,10 @@ if TYPE_CHECKING:
         AlertChannelCreateParams,
         AlertChannelUpdateParams,
         AlertListParams,
+        CustomerMessageListParams,
+        MessageEndpointCreateParams,
+        MessageEndpointTestParams,
+        MessageEndpointUpdateParams,
         AnalyticsParams,
         ApiKeyCreateParams,
         ApiKeyRollParams,
@@ -675,6 +682,45 @@ class AdminAlertChannels(SyncResource):
         )
 
 
+class AdminMessageEndpoints(SyncResource):
+    """Your https endpoint per channel (``sms``, ``whatsapp``) for messages to customers: PayMesh
+    posts each message there, signed like a webhook, and it sends them with your own provider."""
+
+    def create(self, **params: Unpack[MessageEndpointCreateParams]) -> MessageEndpoint:
+        """Returns ``secret`` (``whsec_...``) once."""
+        return self._request("POST", "/v1/admin/message_endpoints", params, MessageEndpoint)
+
+    def list(self, **params: Unpack[RequestOptions]) -> Page[MessageEndpoint]:
+        """The endpoints of this environment (at most one per channel)."""
+        return self._list("/v1/admin/message_endpoints", params, MessageEndpoint)
+
+    def update(self, id: str, **params: Unpack[MessageEndpointUpdateParams]) -> MessageEndpoint:
+        """Change ``kinds``, or pause (``status="paused"``) and resume (``"active"``)."""
+        return self._request(
+            "PATCH", "/v1/admin/message_endpoints/%s" % _p(id), params, MessageEndpoint
+        )
+
+    def delete(self, id: str, **params: Unpack[RequestOptions]) -> MessageEndpoint:
+        """Messages still queued for it are given up."""
+        return self._request(
+            "DELETE", "/v1/admin/message_endpoints/%s" % _p(id), params, MessageEndpoint
+        )
+
+    def test(self, id: str, **params: Unpack[MessageEndpointTestParams]) -> MessageEndpointTest:
+        """Sends a ``test`` message to ``to`` now; ``delivered`` is false, with the reason in
+        ``error``, when your endpoint refused it. At most 20 an hour."""
+        return self._request(
+            "POST", "/v1/admin/message_endpoints/%s/test" % _p(id), params, MessageEndpointTest
+        )
+
+
+class AdminCustomerMessages(SyncResource):
+    def list(self, **params: Unpack[CustomerMessageListParams]) -> Page[CustomerMessage]:
+        """Messages sent to customers, newest first (masked number, no text): ``status=``,
+        ``object_id=``."""
+        return self._list("/v1/admin/customer_messages", params, CustomerMessage)
+
+
 class AdminWebhookEndpoints(SyncResource):
     def create(self, **params: Unpack[WebhookEndpointCreateParams]) -> WebhookEndpoint:
         """Returns ``secret`` (``whsec_...``) once."""
@@ -855,6 +901,8 @@ class Admin(SyncResource):
         self.routing_decisions = AdminRoutingDecisions(client)
         self.alerts = AdminAlerts(client)
         self.alert_channels = AdminAlertChannels(client)
+        self.message_endpoints = AdminMessageEndpoints(client)
+        self.customer_messages = AdminCustomerMessages(client)
         self.webhook_endpoints = AdminWebhookEndpoints(client)
         self.events = AdminEvents(client)
         self.api_keys = AdminApiKeys(client)

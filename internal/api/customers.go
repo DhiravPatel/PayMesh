@@ -266,7 +266,7 @@ func (s *Server) deleteCustomer(w http.ResponseWriter, r *http.Request) error {
 	}
 	log.Info("customer erased", "customer_id", id, "payments", sum.Payments, "checkout_sessions", sum.Sessions,
 		"operations", sum.Operations, "stored_responses", sum.StoredResponses, "request_log_ips", sum.RequestLogIPs,
-		"blocklist_entries", sum.BlocklistEntries)
+		"blocklist_entries", sum.BlocklistEntries, "customer_messages", sum.Messages)
 	httpx.OK(w, c.Render(false))
 	return nil
 }

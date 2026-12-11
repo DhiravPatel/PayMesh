@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
+import { MESSAGE_KINDS } from '../pages/messages/CustomerMessagesPage';
 import { MRR_KINDS } from '../pages/subscriptions/Revenue';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
 import { currencyExponent } from './money';
@@ -41,4 +42,11 @@ it('has the decimals of the server for every currency', () => {
 
 it('filters by every kind of MRR movement', () => {
   expect([...MRR_KINDS].sort()).toEqual(enumOf('MrrMovementKind').sort());
+});
+
+it('offers every kind of customer message', () => {
+  const block = /\n {4}MessageEndpointCreateRequest:\n((?: {6}.*\n)+)/.exec(openapi)?.[1] ?? '';
+  const kinds = Array.from(block.split(/ kinds:\n/)[1]?.split('enum:')[1]?.matchAll(/^ {12}- ([a-z_]+)$/gm) ?? [], (m) => m[1]!);
+  expect(kinds.length).toBeGreaterThan(5);
+  expect(MESSAGE_KINDS.map((k) => k.value).sort()).toEqual(kinds.sort());
 });

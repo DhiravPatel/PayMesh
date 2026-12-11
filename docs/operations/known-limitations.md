@@ -112,13 +112,15 @@ updated with every release.
   key: keep every retired master key for as long as backups wrapped by it are retained.
   `--old-master-key-file` accepts a local master key file; a backup wrapped by a different Vault
   Transit key needs that key configured as the KEK.
-- **E-mail is plain text, in English, over SMTP.** There is no SMS or push channel. With
+- **E-mail is plain text, in English, over SMTP.** SMS and WhatsApp go through
+  [your own message endpoint](../guides/customer-messages.md), not a provider of PayMesh's; there is no push channel. With
   `PAYMESH_EMAIL_TRANSPORT=off` (the production default) nothing is sent: add a Slack, Teams or
   webhook [alert channel](../guides/alerts.md), and alert on the warning log line `webhook endpoint
   disabled automatically`. A message that cannot be delivered
   is retried for about a day and then stays, encrypted, as a failed job (`jobs_dead`).
-- **[Payment links](../guides/payment-links.md) are e-mailed only**, in live mode: at creation, when you send
-  them again, and as reminders. `customer_notify.phone` is only stored; there is no SMS or WhatsApp. Refunds do
+- **[Payment links](../guides/payment-links.md) are e-mailed in live mode only**: at creation, when you send
+  them again, and as reminders. By SMS or WhatsApp they go through [your message endpoint](../guides/customer-messages.md),
+  also in test mode; reminders only for live links. Refunds do
   not reduce a link's `amount_paid`, and a payment PayMesh had given up on that succeeds later can take a link
   paid in parts above its amount. A link paid in parts holds a payment's amount from its start until it fails, so
   anyone with the link can hold what is due for as long as their payment runs. Reminders stop when customer
@@ -203,6 +205,9 @@ addition:
   log. Search those yourself for an access request. The export file holds the customer's data in clear (encrypted
   at rest) until it expires after 7 days, also if the customer is erased meanwhile. One record that cannot be
   decrypted fails the whole export.
+- **Customer messages.** The text and full phone number of a message stay encrypted until it is delivered or given
+  up (about a day); the record, with the number masked, is kept 90 days. Messages are in English, and plain text
+  only. Consent and the TRAI/DLT and WhatsApp template rules are the merchant's.
 - **Customer retention counts from the last change.** Editing a customer or a payment starts the
   period again. Free text (`description`, `metadata`) is not searched for personal data.
 - **Client secrets in checkout links.** A hosted page moves the secret from its link to a cookie,

@@ -22,6 +22,7 @@ import (
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/messages"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/stamp"
@@ -63,6 +64,7 @@ type link struct {
 	Metadata       map[string]string
 	ExpiresAt      *time.Time
 	EmailedAt      *time.Time
+	MessagedAt     *time.Time // last SMS or WhatsApp message
 	CreatedAt      time.Time
 
 	Reference          string
@@ -125,7 +127,7 @@ type NotifyInput struct {
 const linkCols = `id, tenant_id, environment, token, status, amount, currency, coalesce(description,''), allowed_methods, max_uses, uses,
 	customer_notify, coalesce(return_url,''), metadata, expires_at, emailed_at, created_at, coalesce(reference,''), accept_partial,
 	min_partial_amount, amount_paid, reminder_days, remind_before_expiry, next_reminder_at, reminders_sent, version,
-	amount_type, min_amount, max_amount, presets`
+	amount_type, min_amount, max_amount, presets, messaged_at`
 
 func scanLink(row pgx.Row) (*link, error) {
 	var l link
@@ -133,7 +135,7 @@ func scanLink(row pgx.Row) (*link, error) {
 	if err := row.Scan(&l.ID, &l.TenantID, &l.Environment, &l.Token, &l.Status, &l.Amount, &l.Currency, &l.Description, &l.AllowedMethods,
 		&l.MaxUses, &l.Uses, &notify, &l.ReturnURL, &meta, &l.ExpiresAt, &l.EmailedAt, &l.CreatedAt, &l.Reference, &l.AcceptPartial,
 		&l.MinPartial, &l.AmountPaid, &l.ReminderDays, &l.RemindBeforeExpiry, &l.NextReminderAt, &l.RemindersSent, &l.Version,
-		&l.AmountType, &l.MinAmount, &l.MaxAmount, &l.Presets); err != nil {
+		&l.AmountType, &l.MinAmount, &l.MaxAmount, &l.Presets, &l.MessagedAt); err != nil {
 		return nil, db.NotFound(err)
 	}
 	l.Currency = strings.TrimSpace(l.Currency)
@@ -164,6 +166,7 @@ type LinkObject struct {
 	CustomerNotify *NotifyInput      `json:"customer_notify"`
 	ExpiresAt      *stamp.Time       `json:"expires_at"`
 	EmailedAt      *stamp.Time       `json:"emailed_at"`        // last e-mail to the customer
+	MessagedAt     *stamp.Time       `json:"messaged_at"`       // last SMS or WhatsApp message to the customer
 	QRCode         string            `json:"qr_code,omitempty"` // SVG, with expand[]=qr_code
 	AllowedMethods []string          `json:"allowed_methods,omitempty"`
 	ReturnURL      string            `json:"return_url,omitempty"`
@@ -200,6 +203,10 @@ func (s *Service) renderLink(l *link) LinkObject {
 	if l.EmailedAt != nil {
 		t := ms(*l.EmailedAt)
 		o.EmailedAt = stamp.Ptr(&t)
+	}
+	if l.MessagedAt != nil {
+		t := ms(*l.MessagedAt)
+		o.MessagedAt = stamp.Ptr(&t)
 	}
 	o.Reference, o.AcceptPartial, o.MinPartialAmount, o.AmountPaid = l.Reference, l.AcceptPartial, l.MinPartial, l.AmountPaid
 	if l.AcceptPartial {
@@ -417,10 +424,84 @@ const maxLinkEmailsPerHour = 500
 // e-mail per link in an hour, counting the links e-mailed in the last hour counts the e-mails.
 const linkEmailInterval = time.Hour
 
-// notifyCustomer queues the e-mail of a link to its customer_notify.email, in the caller's
-// transaction. Test links are never sent: their addresses are often made up.
+// notifyCustomer sends a link to its customer, in the caller's transaction: by e-mail to
+// customer_notify.email (live links only: test addresses are often made up), and by SMS or WhatsApp to
+// customer_notify.phone when the merchant's message endpoint asks for payment links. It reports
+// whether either went.
 func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName string, l *link, n *NotifyInput, reminder bool) (bool, error) {
-	if n == nil || n.Email == "" || l.Environment != "live" || !s.mail.Enabled() {
+	if n == nil {
+		return false, nil
+	}
+	emailed, err := s.emailLink(ctx, tx, tenantName, l, n, reminder)
+	if err != nil {
+		return false, err
+	}
+	texted, err := s.messageLink(ctx, tx, tenantName, l, n, reminder)
+	if err != nil || !emailed && !texted {
+		return false, err
+	}
+	now := s.now()
+	if emailed {
+		l.EmailedAt = &now
+	}
+	if texted {
+		l.MessagedAt = &now
+	}
+	_, err = tx.Exec(ctx, `UPDATE payment_links SET emailed_at = CASE WHEN $4 THEN $6 ELSE emailed_at END,
+		messaged_at = CASE WHEN $5 THEN $6 ELSE messaged_at END WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
+		l.ID, l.TenantID, l.Environment, emailed, texted, now)
+	return err == nil, err
+}
+
+// lastSent is when the link was last sent to its customer, by e-mail or message (nil: never).
+func (l *link) lastSent() *time.Time {
+	switch {
+	case l.EmailedAt == nil:
+		return l.MessagedAt
+	case l.MessagedAt == nil || l.EmailedAt.After(*l.MessagedAt):
+		return l.EmailedAt
+	}
+	return l.MessagedAt
+}
+
+// messageLink queues the SMS or WhatsApp message of a link.
+func (s *Service) messageLink(ctx context.Context, tx db.Tx, tenantName string, l *link, n *NotifyInput, reminder bool) (bool, error) {
+	if n.Phone == "" || !s.engine.Messages.Enabled() {
+		return false, nil
+	}
+	amount := l.Amount
+	if l.AcceptPartial {
+		amount = l.due()
+	}
+	shown := formatAmount(amount, l.Currency) // "INR 1,500.00" below: plain text keeps an SMS in the 7-bit alphabet
+	if dec, err := sdk.FormatDecimal(amount, l.Currency); err == nil {
+		shown = l.Currency + " " + dec
+	}
+	url := s.baseURL + "/pay/" + l.Token
+	kind, lead := messages.KindPaymentLink, ""
+	if reminder {
+		kind, lead = messages.KindPaymentLinkReminder, "Reminder: "
+	}
+	text := lead + tenantName + " asks you to pay " + shown
+	if l.chosen() {
+		text = lead + tenantName + " invites you to pay an amount of your choice"
+	}
+	if l.Description != "" {
+		text += " for " + l.Description
+	}
+	text += ". Pay securely: " + url
+	vars := map[string]string{"merchant": tenantName, "amount": shown, "description": l.Description, "url": url}
+	if l.ExpiresAt != nil {
+		vars["expires_at"] = l.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	sent, err := s.engine.Messages.Send(ctx, tx, l.scope(), messages.Message{Kind: kind, To: n.Phone, ObjectType: "payment_link",
+		ObjectID: l.ID, Text: text, Variables: vars})
+	return sent > 0, err
+}
+
+// emailLink queues the e-mail of a link.
+func (s *Service) emailLink(ctx context.Context, tx db.Tx, tenantName string, l *link, n *NotifyInput, reminder bool) (bool, error) {
+	if n.Email == "" || l.Environment != "live" || !s.mail.Enabled() {
 		return false, nil
 	}
 	now := s.now()
@@ -443,23 +524,11 @@ func (s *Service) notifyCustomer(ctx context.Context, tx db.Tx, tenantName strin
 	if errors.Is(err, notify.ErrRecipient) {
 		return false, apierr.Invalid("customer_notify.email", "a valid email address is required")
 	}
-	if err != nil {
-		return false, err
-	}
-	l.EmailedAt = &now
-	_, err = tx.Exec(ctx, `UPDATE payment_links SET emailed_at = $4 WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
-		l.ID, l.TenantID, l.Environment, now)
 	return err == nil, err
 }
 
-// SendLink e-mails an active live link to its customer_notify.email again.
+// SendLink sends an active link to its customer again: by e-mail (live links) and by SMS or WhatsApp.
 func (s *Service) SendLink(ctx context.Context, sc db.Scope, id string, actor *audit.Event) (*LinkObject, error) {
-	if sc.Environment != "live" {
-		return nil, apierr.New("invalid_request", "test payment links are not e-mailed; share the link's url instead")
-	}
-	if !s.mail.Enabled() {
-		return nil, apierr.New("invalid_request", "this server does not send e-mail (PAYMESH_EMAIL_TRANSPORT); share the link's url instead")
-	}
 	t, err := s.tenants.Get(ctx, sc.TenantID)
 	if err != nil {
 		return nil, err
@@ -474,8 +543,8 @@ func (s *Service) SendLink(ctx context.Context, sc db.Scope, id string, actor *a
 		if st := l.effectiveStatus(s.now()); st != LinkActive {
 			return apierr.Transition("the payment link is %s", st)
 		}
-		if l.EmailedAt != nil && s.now().Sub(*l.EmailedAt) < linkEmailInterval {
-			return apierr.New("rate_limited", "this payment link was e-mailed at %s; it can be sent again an hour later", l.EmailedAt.UTC().Format("15:04 MST"))
+		if last := l.lastSent(); last != nil && s.now().Sub(*last) < linkEmailInterval {
+			return apierr.New("rate_limited", "this payment link was sent at %s; it can be sent again an hour later", last.UTC().Format("15:04 MST"))
 		}
 		var enc []byte
 		if err := tx.QueryRow(ctx, `SELECT customer_notify_enc FROM payment_links WHERE id = $1 AND tenant_id = $2`, id, sc.TenantID).Scan(&enc); err != nil {
@@ -491,11 +560,16 @@ func (s *Service) SendLink(ctx context.Context, sc db.Scope, id string, actor *a
 				return err
 			}
 		}
-		if n.Email == "" {
-			return apierr.New("invalid_request", "the payment link has no customer_notify.email; share its url instead")
+		if n.Email == "" && n.Phone == "" {
+			return apierr.New("invalid_request", "the payment link has no customer_notify.email or phone; share its url instead")
 		}
-		if _, err := s.notifyCustomer(ctx, tx, t.Name, l, &n, false); err != nil {
+		sent, err := s.notifyCustomer(ctx, tx, t.Name, l, &n, false)
+		if err != nil {
 			return err
+		}
+		if !sent {
+			return apierr.New("invalid_request", "nothing could be sent: test links are not e-mailed, this server may not send e-mail "+
+				"(PAYMESH_EMAIL_TRANSPORT), and no message endpoint asks for payment links; share the link's url instead")
 		}
 		return writeAudit(ctx, tx, actor, "payment_link.send", id, nil)
 	})

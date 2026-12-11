@@ -615,6 +615,39 @@ class AlertChannelUpdateParams(RequestOptions, total=False):
     status: str
 
 
+class _MessageEndpointCreateRequired(TypedDict):
+    url: str
+    channel: str
+    """``sms`` or ``whatsapp``; one endpoint per channel and environment."""
+    kinds: Sequence[str]
+    """:class:`paymesh.CustomerMessageKind` values."""
+
+
+class MessageEndpointCreateParams(_MessageEndpointCreateRequired, RequestOptions, total=False):
+    pass
+
+
+class MessageEndpointUpdateParams(RequestOptions, total=False):
+    kinds: Sequence[str]
+    status: str
+    """``active`` or ``paused``."""
+
+
+class _MessageEndpointTestRequired(TypedDict):
+    to: str
+    """A phone number in international format, such as ``+919800000000``."""
+
+
+class MessageEndpointTestParams(_MessageEndpointTestRequired, RequestOptions, total=False):
+    pass
+
+
+class CustomerMessageListParams(ListParams, total=False):
+    status: str
+    """``queued``, ``sent`` or ``failed``."""
+    object_id: str
+
+
 class WebhookEndpointRotateSecretParams(RequestOptions, total=False):
     overlap_hours: int
 

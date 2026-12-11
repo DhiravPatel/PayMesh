@@ -176,7 +176,7 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 		if l.Presets, err = checkChoice(typ, l.Amount, l.MinAmount, l.MaxAmount, l.Presets, l.AcceptPartial); err != nil {
 			return err
 		}
-		hasEmail := l.NotifyMasked != nil && l.NotifyMasked.Email != ""
+		hasEmail := l.NotifyMasked != nil && (l.NotifyMasked.Email != "" || l.NotifyMasked.Phone != "") // somewhere to send reminders
 		var masked, enc []byte
 		if notifySet {
 			if err := validateNotify(notifyIn); err != nil {
@@ -184,7 +184,7 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 			}
 			l.NotifyMasked, hasEmail = nil, false
 			if notifyIn != nil && *notifyIn != (NotifyInput{}) {
-				l.NotifyMasked, hasEmail = maskNotify(notifyIn), notifyIn.Email != ""
+				l.NotifyMasked, hasEmail = maskNotify(notifyIn), notifyIn.Email != "" || notifyIn.Phone != ""
 				masked = mustJSON(l.NotifyMasked)
 				if enc, err = s.vault.EncryptField(ctx, tx, sc, "payment_links", l.ID, "customer_notify_enc", mustJSON(notifyIn)); err != nil {
 					return err

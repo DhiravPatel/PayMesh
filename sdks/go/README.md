@@ -139,6 +139,10 @@ in constant time and returns `*webhook.SignatureVerificationError` on failure
 (`errors.Is(err, webhook.ErrTimestampOutside)`, `ErrSignatureMismatch`, ...).
 For tests, `webhook.GenerateTestHeaders(payload, time.Now(), secret)` signs a payload.
 
+A message endpoint receives customer messages signed the same way, with its own secret:
+`webhook.ConstructCustomerMessage(body, sig, ts, secret)` verifies one and returns a
+`*paymesh.CustomerMessagePayload` (`Text` for SMS; `Template` and `Variables` for WhatsApp; dedupe on `ID`).
+
 ### 4. Refund
 
 ```go
@@ -169,6 +173,8 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `Admin.RoutingPolicies` | `Create`, `Retrieve`, `List`, `Iter`, `Update`, `Validate`, `Activate`, `Rollback`, `Versions`, `Simulate` |
 | `Admin.RoutingDecisions` | `List`, `Retrieve`, `Replay` |
 | `Admin.WebhookEndpoints` | `Create`, `Retrieve`, `List`, `Iter`, `Update`, `Delete`, `RotateSecret`, `Test`, `Pause`, `Resume`, `Deliveries`, `IterDeliveries` |
+| `Admin.MessageEndpoints` (SMS/WhatsApp to customers through your provider; `Secret` only from `Create`) | `Create`, `List`, `Update`, `Delete`, `Test` |
+| `Admin.CustomerMessages` | `List`, `Iter` |
 | `Admin.Events` | `Redeliver` |
 | `Admin.APIKeys` | `Create`, `List`, `Iter`, `Roll`, `Delete` |
 | `Admin.Reconciliation` | `CreateRun`, `RetrieveRun`, `ListRuns`, `IterRuns`, `ListItems`, `IterItems`, `ResolveItem`, `FeeAudit` |

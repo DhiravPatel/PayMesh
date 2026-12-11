@@ -8,6 +8,7 @@ import (
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/messages"
 	"github.com/paymesh/paymesh/internal/notify"
 )
 
@@ -43,8 +44,10 @@ func (e *Engine) PaidAt(ctx context.Context, s db.Scope, paymentID string) (time
 	return *at, nil
 }
 
-// mailReceipt queues the receipt e-mail. A payment is recorded whether or not that works.
+// mailReceipt queues the receipt e-mail, and the receipt message when the merchant's message endpoint
+// asks for receipts. A payment is recorded whether or not that works.
 func (e *Engine) mailReceipt(ctx context.Context, tx db.Tx, p *Payment) {
+	e.messageReceipt(ctx, tx, p)
 	if p.Environment != "live" || p.MandateRole == "setup" || !e.Mail.Enabled() || e.Tenants == nil {
 		return
 	}
@@ -61,4 +64,40 @@ func (e *Engine) mailReceipt(ctx context.Context, tx db.Tx, p *Payment) {
 	if err != nil && !errors.Is(err, notify.ErrRecipient) {
 		e.Log.Warn("receipt e-mail not queued", "payment_id", p.ID, "error", err)
 	}
+}
+
+// messageReceipt queues a receipt by SMS or WhatsApp to the customer's phone number. Whether
+// receipts go by message is the endpoint's choice (its kinds), not the e-mail setting.
+func (e *Engine) messageReceipt(ctx context.Context, tx db.Tx, p *Payment) {
+	if p.MandateRole == "setup" || !e.Messages.Enabled() || e.Tenants == nil {
+		return
+	}
+	d, err := e.details(ctx, tx, p)
+	if err != nil || d.Customer == nil || d.Customer.Phone == "" {
+		return
+	}
+	t, err := e.Tenants.Get(ctx, p.TenantID)
+	if err != nil {
+		return
+	}
+	amount, err := sdk.FormatDecimal(p.AmountCaptured, p.Currency)
+	if err != nil {
+		return
+	}
+	amount = p.Currency + " " + amount
+	url := e.ReceiptURL(p.ID)
+	text := t.Name + " received your payment of " + amount + ". Receipt: " + url
+	// A savepoint: a message that cannot be queued must not undo the payment's change.
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return
+	}
+	if _, err := e.Messages.Send(ctx, sp, p.Scope(), messages.Message{Kind: messages.KindReceipt, To: d.Customer.Phone, ObjectType: "payment",
+		ObjectID: p.ID, Text: text, Variables: map[string]string{"merchant": t.Name, "amount": amount, "order_id": p.OrderID,
+			"description": p.Description, "url": url}}); err != nil {
+		e.Log.Warn("receipt message not queued", "payment_id", p.ID, "error", err)
+		_ = sp.Rollback(ctx)
+		return
+	}
+	_ = sp.Commit(ctx)
 }

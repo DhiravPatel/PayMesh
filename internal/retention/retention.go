@@ -60,6 +60,9 @@ type Config struct {
 	// FailedMailJobs: e-mail and password reset jobs that failed for good. Their sealed payload
 	// holds a person's address and message (ASVS V8.3.8); until then an operator can retry them.
 	FailedMailJobs time.Duration
+	// CustomerMessages: the records of SMS and WhatsApp messages (internal/messages), and the content
+	// of any that never left (a worker stopped for good).
+	CustomerMessages time.Duration
 	// OrphanChunks: grace period before chunks of an abandoned streamed file write are removed.
 	// It must exceed the longest file write (the export build timeout is 30 min).
 	OrphanChunks time.Duration
@@ -83,6 +86,7 @@ func Defaults() Config {
 		SandboxObjects:   90 * 24 * time.Hour,
 		CheckoutSessions: 30 * 24 * time.Hour,
 		FailedMailJobs:   30 * 24 * time.Hour,
+		CustomerMessages: 90 * 24 * time.Hour,
 		OrphanChunks:     24 * time.Hour,
 		BatchSize:        5000,
 		Budget:           90 * time.Second,
@@ -209,6 +213,9 @@ func (s *Service) tasks() []task {
 	add(c.CheckoutSessions, task{name: "customer_portal_sessions", step: s.deleteOlder(
 		`DELETE FROM customer_portal_sessions WHERE id IN (SELECT id FROM customer_portal_sessions
 			WHERE least(expires_at, coalesce(revoked_at, expires_at)) < $1 ORDER BY expires_at LIMIT $2)`, c.CheckoutSessions)})
+	add(c.CustomerMessages, task{name: "customer_messages", step: s.deleteOlder(
+		`DELETE FROM customer_messages WHERE id IN (SELECT id FROM customer_messages WHERE created_at < $1 ORDER BY created_at LIMIT $2)`,
+		c.CustomerMessages)})
 	// "auth.password_reset" is the job kind of auth.Users.RequestPasswordReset.
 	add(c.FailedMailJobs, task{name: "failed_mail_jobs", step: s.deleteOlder(
 		`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE kind IN ('`+notify.JobKind+`','auth.password_reset') AND failed_at < $1

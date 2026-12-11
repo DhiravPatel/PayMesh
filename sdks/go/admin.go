@@ -18,6 +18,8 @@ type AdminService struct {
 	WebhookEndpoints *WebhookEndpointsService
 	Alerts           *AlertsService
 	AlertChannels    *AlertChannelsService
+	MessageEndpoints *MessageEndpointsService
+	CustomerMessages *CustomerMessagesService
 	Events           *AdminEventsService
 	APIKeys          *APIKeysService
 	Reconciliation   *ReconciliationService
@@ -33,6 +35,8 @@ func newAdminService(c *Client) *AdminService {
 		WebhookEndpoints: &WebhookEndpointsService{c},
 		Alerts:           &AlertsService{c},
 		AlertChannels:    &AlertChannelsService{c},
+		MessageEndpoints: &MessageEndpointsService{c},
+		CustomerMessages: &CustomerMessagesService{c},
 		Events:           &AdminEventsService{c},
 		APIKeys:          &APIKeysService{c},
 		Reconciliation:   &ReconciliationService{c},
@@ -736,6 +740,154 @@ func (s *AlertChannelsService) Delete(ctx context.Context, id string, opts ...Re
 // Test sends a test message.
 func (s *AlertChannelsService) Test(ctx context.Context, id string, opts ...RequestOption) (*AlertChannelTest, error) {
 	return doObj[AlertChannelTest](ctx, s.c, http.MethodPost, pathf("/v1/admin/alert_channels/%s/test", id), nil, nil, opts)
+}
+
+// ===================== Customer messages =====================
+
+// Message kinds a message endpoint can ask for.
+const (
+	MessageKindPaymentLink               = "payment_link"
+	MessageKindPaymentLinkReminder       = "payment_link_reminder"
+	MessageKindSubscriptionApproval      = "subscription_approval"
+	MessageKindSubscriptionStarted       = "subscription_started"
+	MessageKindSubscriptionPaymentFailed = "subscription_payment_failed"
+	MessageKindSubscriptionCancelled     = "subscription_cancelled"
+	MessageKindSubscriptionContinues     = "subscription_continues"
+	MessageKindSubscriptionPriceChange   = "subscription_price_change"
+	MessageKindReceipt                   = "receipt"
+	MessageKindTest                      = "test" // only sent by MessageEndpointsService.Test
+)
+
+// MessageEndpoint is the merchant's https endpoint for SMS or WhatsApp messages to customers.
+// PayMesh posts each message there (CustomerMessagePayload, signed like a webhook) and the
+// endpoint sends it with the merchant's own provider. Secret is returned only by Create.
+type MessageEndpoint struct {
+	ID          string     `json:"id"`
+	Object      string     `json:"object"`
+	Channel     string     `json:"channel"` // sms or whatsapp
+	Target      string     `json:"target"`  // the host of the URL; the URL itself is kept secret
+	Kinds       []string   `json:"kinds"`
+	Status      string     `json:"status"` // active or paused
+	LastSentAt  *time.Time `json:"last_sent_at"`
+	LastError   string     `json:"last_error"`
+	LastErrorAt *time.Time `json:"last_error_at"`
+	Livemode    bool       `json:"livemode"`
+	CreatedAt   time.Time  `json:"created_at"`
+	Secret      string     `json:"secret,omitempty"`
+	Deleted     bool       `json:"deleted,omitempty"`
+}
+
+// MessageEndpointCreateParams is the body of POST /v1/admin/message_endpoints.
+type MessageEndpointCreateParams struct {
+	Params  `json:"-"`
+	URL     string   `json:"url"`     // https, public, as for webhook endpoints
+	Channel string   `json:"channel"` // sms or whatsapp; one endpoint per channel and environment
+	Kinds   []string `json:"kinds"`   // at least one MessageKind*
+}
+
+// MessageEndpointUpdateParams is the body of PATCH /v1/admin/message_endpoints/{id}.
+type MessageEndpointUpdateParams struct {
+	Params `json:"-"`
+	Kinds  []string `json:"kinds,omitempty"`
+	Status string   `json:"status,omitempty"` // active or paused
+}
+
+// MessageEndpointTestParams is the body of POST /v1/admin/message_endpoints/{id}/test.
+type MessageEndpointTestParams struct {
+	Params `json:"-"`
+	To     string `json:"to"` // a phone number in international format, such as +919800000000
+}
+
+// MessageEndpointTest is the result of a test message.
+type MessageEndpointTest struct {
+	Object    string `json:"object"`
+	MessageID string `json:"message_id"`
+	Delivered bool   `json:"delivered"`
+	Error     string `json:"error"`
+}
+
+// MessageEndpointsService accesses /v1/admin/message_endpoints.
+type MessageEndpointsService struct{ c *Client }
+
+// Create registers the endpoint of a channel. The returned Secret is shown only once.
+func (s *MessageEndpointsService) Create(ctx context.Context, params *MessageEndpointCreateParams, opts ...RequestOption) (*MessageEndpoint, error) {
+	return doObj[MessageEndpoint](ctx, s.c, http.MethodPost, "/v1/admin/message_endpoints", nil, params, opts)
+}
+
+// List returns the endpoints of this environment (at most one per channel).
+func (s *MessageEndpointsService) List(ctx context.Context, opts ...RequestOption) (*List[MessageEndpoint], error) {
+	return getList[MessageEndpoint](ctx, s.c, "/v1/admin/message_endpoints", nil, opts)
+}
+
+// Update changes the kinds or pauses an endpoint (PATCH).
+func (s *MessageEndpointsService) Update(ctx context.Context, id string, params *MessageEndpointUpdateParams, opts ...RequestOption) (*MessageEndpoint, error) {
+	return doObj[MessageEndpoint](ctx, s.c, http.MethodPatch, pathf("/v1/admin/message_endpoints/%s", id), nil, params, opts)
+}
+
+// Delete deletes an endpoint; messages still queued for it are given up.
+func (s *MessageEndpointsService) Delete(ctx context.Context, id string, opts ...RequestOption) (*MessageEndpoint, error) {
+	return doObj[MessageEndpoint](ctx, s.c, http.MethodDelete, pathf("/v1/admin/message_endpoints/%s", id), nil, nil, opts)
+}
+
+// Test sends a message of kind test to params.To at once and reports whether the endpoint accepted it.
+func (s *MessageEndpointsService) Test(ctx context.Context, id string, params *MessageEndpointTestParams, opts ...RequestOption) (*MessageEndpointTest, error) {
+	return doObj[MessageEndpointTest](ctx, s.c, http.MethodPost, pathf("/v1/admin/message_endpoints/%s/test", id), nil, params, opts)
+}
+
+// CustomerMessage is a message sent to a customer: the phone number is masked and the text is not kept.
+type CustomerMessage struct {
+	ID         string     `json:"id"`
+	Object     string     `json:"object"`
+	EndpointID string     `json:"endpoint_id"`
+	Channel    string     `json:"channel"` // sms or whatsapp
+	Kind       string     `json:"kind"`
+	ObjectType string     `json:"object_type"` // payment_link, subscription, payment or message_endpoint
+	ObjectID   string     `json:"object_id"`
+	To         string     `json:"to"`     // masked
+	Status     string     `json:"status"` // queued, sent or failed
+	Attempts   int        `json:"attempts"`
+	LastError  string     `json:"last_error"`
+	Livemode   bool       `json:"livemode"`
+	CreatedAt  time.Time  `json:"created_at"`
+	SentAt     *time.Time `json:"sent_at"`
+}
+
+// CustomerMessagePayload is what a message endpoint receives. Text is ready to send as SMS; for
+// WhatsApp use Template (the kind) and Variables with an approved template. Dedupe on ID. Verify
+// and parse it with webhook.ConstructCustomerMessage.
+type CustomerMessagePayload struct {
+	ID         string            `json:"id"`
+	Object     string            `json:"object"`
+	Kind       string            `json:"kind"`
+	Channel    string            `json:"channel"`
+	To         string            `json:"to"` // in international format
+	Text       string            `json:"text"`
+	Template   string            `json:"template"`
+	Variables  map[string]string `json:"variables"`
+	ObjectType string            `json:"object_type"`
+	ObjectID   string            `json:"object_id"`
+	Livemode   bool              `json:"livemode"`
+	CreatedAt  time.Time         `json:"created_at"`
+}
+
+// CustomerMessageListParams filters GET /v1/admin/customer_messages.
+type CustomerMessageListParams struct {
+	ListParams
+	Status   string `query:"status"`    // queued, sent or failed
+	ObjectID string `query:"object_id"` // messages about this payment link, subscription or payment
+}
+
+// CustomerMessagesService accesses /v1/admin/customer_messages.
+type CustomerMessagesService struct{ c *Client }
+
+// List returns one page of messages, newest first.
+func (s *CustomerMessagesService) List(ctx context.Context, params *CustomerMessageListParams, opts ...RequestOption) (*List[CustomerMessage], error) {
+	return getList[CustomerMessage](ctx, s.c, "/v1/admin/customer_messages", encodeQuery(params), opts)
+}
+
+// Iter iterates over all messages.
+func (s *CustomerMessagesService) Iter(ctx context.Context, params *CustomerMessageListParams, opts ...RequestOption) *Iter[CustomerMessage] {
+	return iterList[CustomerMessage](ctx, s.c, "/v1/admin/customer_messages", encodeQuery(params), opts)
 }
 
 // AdminEventsService accesses /v1/admin/events.

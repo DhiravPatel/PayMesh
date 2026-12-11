@@ -2,6 +2,9 @@ package io.paymesh.service;
 
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
+import io.paymesh.model.CustomerMessage;
+import io.paymesh.model.MessageEndpoint;
+import io.paymesh.model.MessageEndpointTest;
 import io.paymesh.model.MrrMovement;
 import io.paymesh.model.MrrMovementKind;
 import io.paymesh.model.PayMeshObject;
@@ -26,6 +29,8 @@ public final class AdminService {
   private final WebhookEndpoints webhookEndpoints;
   private final Alerts alerts;
   private final AlertChannels alertChannels;
+  private final MessageEndpoints messageEndpoints;
+  private final CustomerMessages customerMessages;
   private final Events events;
   private final Reconciliation reconciliation;
   private final Analytics analytics;
@@ -48,6 +53,8 @@ public final class AdminService {
     this.webhookEndpoints = new WebhookEndpoints(requestor);
     this.alerts = new Alerts(requestor);
     this.alertChannels = new AlertChannels(requestor);
+    this.messageEndpoints = new MessageEndpoints(requestor);
+    this.customerMessages = new CustomerMessages(requestor);
     this.events = new Events(requestor);
     this.reconciliation = new Reconciliation(requestor);
     this.analytics = new Analytics(requestor);
@@ -92,6 +99,14 @@ public final class AdminService {
 
   public AlertChannels alertChannels() {
     return alertChannels;
+  }
+
+  public MessageEndpoints messageEndpoints() {
+    return messageEndpoints;
+  }
+
+  public CustomerMessages customerMessages() {
+    return customerMessages;
   }
 
   public Events events() {
@@ -553,6 +568,82 @@ public final class AdminService {
 
     public PayMeshObject test(String id, RequestOptions opts) {
       return requestObject("POST", path("/v1/admin/alert_channels/%s/test", id), null, opts);
+    }
+  }
+
+  /**
+   * Message endpoints: your https URL per channel ({@code sms} or {@code whatsapp}) that receives
+   * customer messages, signed like webhooks, and sends them with your own provider. The signing
+   * secret is returned only on create.
+   */
+  public static final class MessageEndpoints extends BaseService {
+    MessageEndpoints(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/message_endpoints} */
+    public PagedList<MessageEndpoint> list() {
+      return list(null, RequestOptions.NONE);
+    }
+
+    public PagedList<MessageEndpoint> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<MessageEndpoint> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/message_endpoints", params, opts, MessageEndpoint.class);
+    }
+
+    /** {@code POST /v1/admin/message_endpoints {url, channel, kinds}} */
+    public MessageEndpoint create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public MessageEndpoint create(Map<String, Object> params, RequestOptions opts) {
+      return request("POST", "/v1/admin/message_endpoints", params, opts, MessageEndpoint.class);
+    }
+
+    /** {@code PATCH /v1/admin/message_endpoints/{id} {kinds, status}} */
+    public MessageEndpoint update(String id, Map<String, Object> params) {
+      return update(id, params, RequestOptions.NONE);
+    }
+
+    public MessageEndpoint update(String id, Map<String, Object> params, RequestOptions opts) {
+      return request("PATCH", path("/v1/admin/message_endpoints/%s", id), params, opts, MessageEndpoint.class);
+    }
+
+    /** {@code DELETE /v1/admin/message_endpoints/{id}} */
+    public MessageEndpoint delete(String id) {
+      return delete(id, RequestOptions.NONE);
+    }
+
+    public MessageEndpoint delete(String id, RequestOptions opts) {
+      return request("DELETE", path("/v1/admin/message_endpoints/%s", id), null, opts, MessageEndpoint.class);
+    }
+
+    /** {@code POST /v1/admin/message_endpoints/{id}/test {to}}: {@code to} in international format, e.g. +919800000000. */
+    public MessageEndpointTest test(String id, String to) {
+      return test(id, to, RequestOptions.NONE);
+    }
+
+    public MessageEndpointTest test(String id, String to, RequestOptions opts) {
+      return request("POST", path("/v1/admin/message_endpoints/%s/test", id), map("to", to), opts, MessageEndpointTest.class);
+    }
+  }
+
+  /** Customer messages: what was sent by SMS or WhatsApp, newest first, masked and without text. */
+  public static final class CustomerMessages extends BaseService {
+    CustomerMessages(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/customer_messages {status, object_id, limit, starting_after}} */
+    public PagedList<CustomerMessage> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<CustomerMessage> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/customer_messages", params, opts, CustomerMessage.class);
     }
   }
 

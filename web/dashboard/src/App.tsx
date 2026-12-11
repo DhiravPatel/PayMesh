@@ -46,6 +46,7 @@ const DecisionLog = lazy(() => import('./pages/routing/DecisionLog'));
 const RiskPage = lazy(() => import('./pages/risk/RiskPage'));
 const WebhooksList = lazy(() => import('./pages/webhooks/WebhooksList'));
 const WebhookDetail = lazy(() => import('./pages/webhooks/WebhookDetail'));
+const CustomerMessagesPage = lazy(() => import('./pages/messages/CustomerMessagesPage'));
 const PayoutsPage = lazy(() => import('./pages/payouts/PayoutsPage'));
 const PayoutDetail = lazy(() => import('./pages/payouts/PayoutDetail'));
 const ReconRunsList = lazy(() => import('./pages/reconciliation/ReconRunsList'));
@@ -170,6 +171,7 @@ export function AppRoutes() {
           <Route path="alerts" element={<AlertsPage />} />
           <Route path="webhooks" element={<WebhooksList />} />
           <Route path="webhooks/:id" element={<WebhookDetail />} />
+          <Route path="customer-messages" element={<CustomerMessagesPage />} />
           <Route path="payouts" element={<PayoutsPage />} />
           <Route path="payouts/:id" element={<PayoutDetail />} />
           <Route path="reconciliation" element={<ReconRunsList />} />

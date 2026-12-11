@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { SignatureVerificationError } from "./errors.js";
-import type { Event } from "./types.js";
+import type { CustomerMessagePayload, Event } from "./types.js";
 
 /** Default timestamp tolerance in seconds (07 §7.2.2). */
 export const DEFAULT_TOLERANCE = 300;
@@ -86,6 +86,23 @@ export class Webhooks {
     } catch (err) {
       throw new SignatureVerificationError({ message: "Webhook payload is not valid JSON", code: "invalid_payload", cause: err });
     }
+  }
+
+  /**
+   * Verify a customer message posted to your message endpoint and return its payload. Messages are signed
+   * exactly like webhooks, with the message endpoint's secret; `PayMesh-Event-Id` carries the message id.
+   * Arguments as for `constructEvent`.
+   * @throws SignatureVerificationError
+   */
+  constructCustomerMessage(
+    rawBody: RawBody,
+    signatureHeader: string | null | undefined,
+    timestampHeader: string | null | undefined,
+    secret: string,
+    tolerance: number = DEFAULT_TOLERANCE,
+    now?: number,
+  ): CustomerMessagePayload {
+    return this.constructEvent<CustomerMessagePayload>(rawBody, signatureHeader, timestampHeader, secret, tolerance, now);
   }
 
   /** Verify only; throws SignatureVerificationError on failure, returns true on success. */

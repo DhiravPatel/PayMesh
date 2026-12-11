@@ -142,6 +142,10 @@ For tests, generate valid headers:
 const headers = paymesh.webhooks.generateTestHeaders({ payload: JSON.stringify(event), secret: "whsec_test" });
 ```
 
+A message endpoint receives customer messages signed the same way, with its own secret:
+`paymesh.webhooks.constructCustomerMessage(rawBody, signature, timestamp, secret)` verifies one and returns a
+`CustomerMessagePayload` (`text` for SMS; `template` and `variables` for WhatsApp; dedupe on `id`).
+
 Locally, `paymesh listen --forward-to http://localhost:3000/webhooks/paymesh` forwards events without a tunnel.
 
 ### 4. Refund
@@ -174,11 +178,13 @@ const refund = await paymesh.refunds.create({
 | `admin.routingPolicies` | `create`, `retrieve`, `list`, `update`, `validate`, `activate`, `rollback`, `versions`, `simulate` |
 | `admin.routingDecisions` | `list`, `retrieve`, `replay` |
 | `admin.webhookEndpoints` | `create`, `retrieve`, `list`, `update`, `delete`, `rotateSecret`, `test`, `pause`, `resume`, `deliveries` |
+| `admin.messageEndpoints` (SMS/WhatsApp to customers through your provider; `secret` only from `create`) | `create`, `list`, `update`, `delete`, `test` |
+| `admin.customerMessages` | `list` (auto-pages) |
 | `admin.events` | `redeliver` |
 | `admin.apiKeys` | `create`, `list`, `roll`, `delete` |
 | `admin.reconciliation` | `createRun`, `listRuns`, `retrieveRun`, `listItems`, `resolveItem`, `feeAudit` |
 | `admin.analytics` | `overview`, `summary`, `timeseries`, `subscriptionMetrics` (MRR, ARR, churn per period), `listMrrMovements` |
-| `webhooks` | `constructEvent`, `verifySignature`, `generateSignature`, `generateTestHeaders` |
+| `webhooks` | `constructEvent`, `constructCustomerMessage`, `verifySignature`, `generateSignature`, `generateTestHeaders` |
 
 Anything not wrapped is reachable through the same transport:
 `await paymesh.request({ method: "GET", path: "/v1/admin/license" })`.

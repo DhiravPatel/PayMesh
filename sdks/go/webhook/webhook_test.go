@@ -125,3 +125,24 @@ func TestCustomTolerance(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCustomerMessage(t *testing.T) {
+	body := []byte(`{"id":"msg_1","object":"customer_message","kind":"payment_link","channel":"sms","to":"+919800000000","text":"Pay 250.00 to Acme: https://pay.example/l/1","template":"payment_link","variables":{"merchant":"Acme","amount":"250.00","url":"https://pay.example/l/1"},"object_type":"payment_link","object_id":"plink_1","livemode":false,"created_at":"2026-12-01T07:00:00Z"}`)
+	now := time.Unix(1764572400, 0)
+	clock := WithClock(func() time.Time { return now })
+	sig, ts := GenerateTestHeaders(body, now, secret)
+	m, err := ConstructCustomerMessage(body, sig, ts, secret, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ID != "msg_1" || m.Kind != "payment_link" || m.Channel != "sms" || m.To != "+919800000000" || m.Variables["amount"] != "250.00" || m.CreatedAt.IsZero() {
+		t.Fatalf("%+v", m)
+	}
+	if _, err := ConstructCustomerMessage(body, sig, ts, "whsec_other", clock); !errors.Is(err, ErrSignatureMismatch) {
+		t.Fatalf("wrong secret: %v", err)
+	}
+	wrong := "v1=" + GenerateSignature([]byte("{}"), secret, now)
+	if _, err := ConstructCustomerMessage(body, wrong, ts, secret, clock); !errors.Is(err, ErrSignatureMismatch) {
+		t.Fatalf("wrong signature: %v", err)
+	}
+}

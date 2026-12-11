@@ -46,5 +46,7 @@ export {
   RoutingPolicies,
   Alerts,
   AlertChannels,
+  CustomerMessages,
+  MessageEndpoints,
   WebhookEndpoints,
 } from "./resources/admin.js";

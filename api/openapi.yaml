@@ -7510,6 +7510,360 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/admin/message_endpoints:
+    get:
+      operationId: listMessageEndpoints
+      summary: List message endpoints
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:read
+      description: 'The SMS and WhatsApp endpoints of this environment.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageEndpointList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: createMessageEndpoint
+      summary: Add a message endpoint
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:write
+      description: |-
+        Registers your endpoint for SMS or WhatsApp messages to customers (one per channel and environment). PayMesh posts each message there as JSON (CustomerMessagePayload), signed like a webhook (`PayMesh-Signature` with the returned `secret`); your endpoint sends it with your provider and answers 2xx. Other statuses are retried for about a day (4xx other than 408 and 429 are final). `kinds` chooses which messages: payment links and their reminders (to `customer_notify.phone`), subscription notices (with `notify_customer`) and receipts, to the customer's phone number. Messages are sent in test mode too, to your test endpoint.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageEndpointCreateRequest'
+      responses:
+        '201':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageEndpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/message_endpoints/{id}:
+    patch:
+      operationId: updateMessageEndpoint
+      summary: Update a message endpoint
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:write
+      description: 'Change its kinds, or pause it (`status`).'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^mep_
+        description: Message endpoint ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageEndpointUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageEndpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deleteMessageEndpoint
+      summary: Delete a message endpoint
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:write
+      description: 'Messages still queued for it are given up.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^mep_
+        description: Message endpoint ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageEndpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/message_endpoints/{id}/test:
+    post:
+      operationId: testMessageEndpoint
+      summary: Send a test message
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:write
+      description: 'Sends a message of kind `test` to `to` at once and reports whether your endpoint accepted it. At most 20 an hour.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^mep_
+        description: Message endpoint ID.
+      - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageEndpointTestRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageEndpointTest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/customer_messages:
+    get:
+      operationId: listCustomerMessages
+      summary: List customer messages
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - webhooks:read
+      description: 'The messages sent to customers, newest first, with the phone number masked and without their text.'
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - queued
+          - sent
+          - failed
+      - name: object_id
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Messages about this payment link, subscription or payment.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerMessageList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/alert_channels:
     post:
       operationId: createAlertChannel
@@ -17089,6 +17443,12 @@ components:
           - 'null'
           format: date-time
           description: When the link was last e-mailed to `customer_notify.email`.
+        messaged_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: When the link was last sent to `customer_notify.phone` by SMS or WhatsApp.
         qr_code:
           type: string
           description: A QR code of `url` as an SVG image; only with `expand[]=qr_code` on one payment link.
@@ -17172,7 +17532,8 @@ components:
     CustomerNotify:
       type: object
       description: Contact details for the link. A live link is e-mailed to `email` when the server sends e-mail (at most
-        500 an hour per account, then `429 rate_limited`); `phone` is only stored.
+        500 an hour per account, then `429 rate_limited`); it goes to `phone` by SMS or WhatsApp when your message
+        endpoint asks for payment links (`POST /v1/admin/message_endpoints`).
       properties:
         email:
           type: string
@@ -23997,6 +24358,299 @@ components:
           format: date-time
         livemode:
           type: boolean
+    MessageEndpoint:
+      type: object
+      required:
+      - id
+      - object
+      - channel
+      - target
+      - kinds
+      - status
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^mep_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: message_endpoint
+        channel:
+          type: string
+          enum:
+          - sms
+          - whatsapp
+        target:
+          type: string
+          description: The host of the URL; the URL itself is kept secret.
+        kinds:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum:
+          - active
+          - paused
+        last_sent_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        last_error:
+          type:
+          - string
+          - 'null'
+        last_error_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        secret:
+          type: string
+          description: Signs the messages (`PayMesh-Signature`, as webhooks); only in the answer that created the endpoint.
+        deleted:
+          type: boolean
+    MessageEndpointList:
+      type: object
+      required:
+      - object
+      - data
+      - has_more
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessageEndpoint'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    MessageEndpointCreateRequest:
+      type: object
+      required:
+      - url
+      - channel
+      - kinds
+      properties:
+        url:
+          type: string
+          format: uri
+          description: https, public, as for webhook endpoints.
+        channel:
+          type: string
+          enum:
+          - sms
+          - whatsapp
+        kinds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+            - payment_link
+            - payment_link_reminder
+            - subscription_approval
+            - subscription_started
+            - subscription_payment_failed
+            - subscription_cancelled
+            - subscription_continues
+            - subscription_price_change
+            - receipt
+      additionalProperties: false
+    MessageEndpointUpdateRequest:
+      type: object
+      properties:
+        kinds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+            - payment_link
+            - payment_link_reminder
+            - subscription_approval
+            - subscription_started
+            - subscription_payment_failed
+            - subscription_cancelled
+            - subscription_continues
+            - subscription_price_change
+            - receipt
+        status:
+          type: string
+          enum:
+          - active
+          - paused
+      additionalProperties: false
+    MessageEndpointTestRequest:
+      type: object
+      required:
+      - to
+      properties:
+        to:
+          type: string
+          pattern: ^\+[1-9][0-9]{6,14}$
+          description: A phone number in international format.
+      additionalProperties: false
+    MessageEndpointTest:
+      type: object
+      required:
+      - object
+      - message_id
+      - delivered
+      properties:
+        object:
+          type: string
+          const: message_endpoint_test
+        message_id:
+          type: string
+          pattern: ^msg_[0-9A-Za-z]+$
+        delivered:
+          type: boolean
+        error:
+          type: string
+    CustomerMessage:
+      type: object
+      required:
+      - id
+      - object
+      - endpoint_id
+      - channel
+      - kind
+      - object_type
+      - object_id
+      - to
+      - status
+      - attempts
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^msg_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: customer_message
+        endpoint_id:
+          type: string
+        channel:
+          type: string
+          enum:
+          - sms
+          - whatsapp
+        kind:
+          type: string
+        object_type:
+          type: string
+        object_id:
+          type: string
+        to:
+          type: string
+          description: The phone number, masked.
+        status:
+          type: string
+          enum:
+          - queued
+          - sent
+          - failed
+        attempts:
+          type: integer
+        last_error:
+          type:
+          - string
+          - 'null'
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        sent_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    CustomerMessageList:
+      type: object
+      required:
+      - object
+      - data
+      - has_more
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerMessage'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    CustomerMessagePayload:
+      type: object
+      description: What your message endpoint receives. `text` is ready to send as SMS (plain characters, at most 640); for WhatsApp, use `template` (the kind) and `variables` with your approved template. Dedupe on `id`.
+      required:
+      - id
+      - object
+      - kind
+      - channel
+      - to
+      - text
+      - template
+      - variables
+      - object_type
+      - object_id
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^msg_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: customer_message
+        kind:
+          type: string
+        channel:
+          type: string
+          enum:
+          - sms
+          - whatsapp
+        to:
+          type: string
+          description: The customer's phone number in international format.
+        text:
+          type: string
+        template:
+          type: string
+        variables:
+          type: object
+          additionalProperties:
+            type: string
+          description: 'merchant, amount, url and, by kind, description, plan, date, price, order_id, expires_at.'
+        object_type:
+          type: string
+        object_id:
+          type: string
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
     AlertChannel:
       type: object
       required:

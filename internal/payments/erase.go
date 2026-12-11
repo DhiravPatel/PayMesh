@@ -11,6 +11,7 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/messages"
 	"github.com/paymesh/paymesh/internal/risk"
 )
 
@@ -19,7 +20,8 @@ import (
 // from the customer, or collected with its payments, elsewhere: the customer, billing,
 // shipping, browser and client-IP parts of payments.details_enc, checkout session prefills,
 // finished mandate set-up payloads (the VPA), stored idempotent responses, the customer's IP
-// in request logs of checkout calls, and blocklist display values. What accounting,
+// in request logs of checkout calls, blocklist display values, and the content of queued SMS or
+// WhatsApp messages about its payments and subscriptions (their record keeps the masked number). What accounting,
 // reconciliation, refunds and disputes need stays: amounts, ids, statuses, provider references,
 // the masked VPA, mandate terms.
 
@@ -34,7 +36,11 @@ type ErasureSummary struct {
 	StoredResponses  int   // stored idempotent responses scrubbed
 	RequestLogIPs    int64 // request log IP addresses removed
 	BlocklistEntries int64 // blocklist display values removed
+	Messages         int64 // queued SMS or WhatsApp messages given up (internal/messages)
 }
+
+// erasedMessage is the last_error of a queued customer message given up by an erasure.
+const erasedMessage = "the customer's data was erased"
 
 // erase removes the personal data from payment details and reports whether anything changed.
 // The customer id, mandate terms, debit time and masked VPA stay.
@@ -95,8 +101,39 @@ func (e *Engine) EraseCustomerData(ctx context.Context, s db.Scope, customerID s
 			return sum, err
 		}
 	}
-	err := e.DB.Tenant(ctx, s, func(tx db.Tx) error { return e.eraseMandates(ctx, tx, s, customerID, &sum) })
+	err := e.DB.Tenant(ctx, s, func(tx db.Tx) error {
+		if err := e.eraseMandates(ctx, tx, s, customerID, &sum); err != nil {
+			return err
+		}
+		return e.eraseSubscriptionMessages(ctx, tx, s, customerID, &sum)
+	})
 	return sum, err
+}
+
+// eraseSubscriptionMessages gives up the queued messages about the customer's subscriptions: they
+// hold its phone number (messages about its payments go with each batch, eraseAround).
+func (e *Engine) eraseSubscriptionMessages(ctx context.Context, tx db.Tx, s db.Scope, customerID string, sum *ErasureSummary) error {
+	rows, err := tx.Query(ctx, `SELECT id FROM subscriptions WHERE tenant_id=$1 AND environment=$2 AND customer_id=$3`,
+		s.TenantID, s.Environment, customerID)
+	if err != nil {
+		return err
+	}
+	var subs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		subs = append(subs, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	n, err := messages.DropQueued(ctx, tx, s, subs, erasedMessage)
+	sum.Messages += n
+	return err
 }
 
 // EraseSubjectLists removes the display value of blocklist entries matching the identifiers of
@@ -317,7 +354,10 @@ func (e *Engine) eraseAround(ctx context.Context, tx db.Tx, s db.Scope, b *erase
 		return err
 	}
 	sum.RequestLogIPs += tag.RowsAffected()
-	return nil
+	// A queued receipt by SMS or WhatsApp holds the customer's phone number, and would still reach it.
+	m, err := messages.DropQueued(ctx, tx, s, b.objects, erasedMessage)
+	sum.Messages += m
+	return err
 }
 
 // eraseMandates scrubs the customer's mandates: stored responses, and the payload (VPA) of

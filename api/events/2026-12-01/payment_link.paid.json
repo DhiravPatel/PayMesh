@@ -99,7 +99,7 @@
     },
     "CustomerNotify": {
       "type": "object",
-      "description": "Contact details for the link. A live link is e-mailed to `email` when the server sends e-mail (at most 500 an hour per account, then `429 rate_limited`); `phone` is only stored.",
+      "description": "Contact details for the link. A live link is e-mailed to `email` when the server sends e-mail (at most 500 an hour per account, then `429 rate_limited`); it goes to `phone` by SMS or WhatsApp when your message endpoint asks for payment links (`POST /v1/admin/message_endpoints`).",
       "properties": {
         "email": {
           "type": "string",
@@ -204,6 +204,14 @@
           ],
           "format": "date-time",
           "description": "When the link was last e-mailed to `customer_notify.email`."
+        },
+        "messaged_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "When the link was last sent to `customer_notify.phone` by SMS or WhatsApp."
         },
         "qr_code": {
           "type": "string",

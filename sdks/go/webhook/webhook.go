@@ -105,6 +105,20 @@ func ConstructEventWithTolerance(payload []byte, signatureHeader, timestampHeade
 	return ConstructEvent(payload, signatureHeader, timestampHeader, secret, WithTolerance(tolerance))
 }
 
+// ConstructCustomerMessage verifies the signature of a customer message posted to a message
+// endpoint and returns the parsed payload. Messages are signed exactly like webhooks, with the
+// endpoint's secret; PayMesh-Event-Id carries the message ID. payload must be the raw request body.
+func ConstructCustomerMessage(payload []byte, signatureHeader, timestampHeader, secret string, opts ...Option) (*paymesh.CustomerMessagePayload, error) {
+	if err := VerifySignature(payload, signatureHeader, timestampHeader, secret, opts...); err != nil {
+		return nil, err
+	}
+	m := &paymesh.CustomerMessagePayload{}
+	if err := json.Unmarshal(payload, m); err != nil {
+		return nil, &SignatureVerificationError{Reason: ErrInvalidPayload, SignatureHeader: signatureHeader, Detail: err}
+	}
+	return m, nil
+}
+
 // VerifySignature checks the signature without parsing the payload.
 func VerifySignature(payload []byte, signatureHeader, timestampHeader, secret string, opts ...Option) error {
 	cfg := config{tolerance: DefaultTolerance, now: time.Now}

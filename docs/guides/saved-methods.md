@@ -150,6 +150,8 @@ What is removed:
 - stored idempotent responses that show the customer, so replaying the original request returns
   the anonymised customer;
 - browser IP addresses in request logs;
+- SMS and WhatsApp messages about its payments and subscriptions that are still waiting to be sent: they are given
+  up, and their records keep only the masked number;
 - the display values of blocklist entries for its e-mail, phone and VPA. The entries keep their
   keyed hash, so a block still applies to a returning fraudster.
 

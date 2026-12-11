@@ -917,6 +917,24 @@ func TestRoutesAndBodies(t *testing.T) {
 		}, "POST", "/v1/admin/connections/conn_1/test_payment", `{"amount":100,"currency":"INR"}`},
 		{func() error { _, e := c.Admin.AlertChannels.Test(ctx, "alc_1"); return e }, "POST", "/v1/admin/alert_channels/alc_1/test", `{}`},
 		{func() error {
+			_, e := c.Admin.MessageEndpoints.Create(ctx, &MessageEndpointCreateParams{URL: "https://hooks.example.com/sms", Channel: "sms", Kinds: []string{MessageKindPaymentLink, MessageKindReceipt}})
+			return e
+		}, "POST", "/v1/admin/message_endpoints", `{"url":"https://hooks.example.com/sms","channel":"sms","kinds":["payment_link","receipt"]}`},
+		{func() error { _, e := c.Admin.MessageEndpoints.List(ctx); return e }, "GET", "/v1/admin/message_endpoints", ``},
+		{func() error {
+			_, e := c.Admin.MessageEndpoints.Update(ctx, "mep_1", &MessageEndpointUpdateParams{Status: "paused"})
+			return e
+		}, "PATCH", "/v1/admin/message_endpoints/mep_1", `{"status":"paused"}`},
+		{func() error { _, e := c.Admin.MessageEndpoints.Delete(ctx, "mep_1"); return e }, "DELETE", "/v1/admin/message_endpoints/mep_1", ``},
+		{func() error {
+			_, e := c.Admin.MessageEndpoints.Test(ctx, "mep_1", &MessageEndpointTestParams{To: "+919800000000"})
+			return e
+		}, "POST", "/v1/admin/message_endpoints/mep_1/test", `{"to":"+919800000000"}`},
+		{func() error {
+			_, e := c.Admin.CustomerMessages.List(ctx, &CustomerMessageListParams{Status: "failed", ObjectID: "plink_1"})
+			return e
+		}, "GET", "/v1/admin/customer_messages", ``},
+		{func() error {
 			_, e := c.Admin.Events.Redeliver(ctx, "evt_1", &EventRedeliverParams{EndpointID: "we_1"})
 			return e
 		}, "POST", "/v1/admin/events/evt_1/redeliver", `{"endpoint_id":"we_1"}`},
@@ -1102,5 +1120,34 @@ func TestPaymentMethodDetachedEvent(t *testing.T) {
 	}
 	if pm.Status != PaymentMethodTokenDetached || pm.CustomerID != "cus_1" || !pm.Livemode || pm.Card.Last4 != "4242" {
 		t.Fatalf("%+v", pm)
+	}
+}
+
+func TestMessageEndpointsAndCustomerMessages(t *testing.T) {
+	ep := `{"id":"mep_1","object":"message_endpoint","channel":"whatsapp","target":"hooks.example.com","kinds":["payment_link"],"status":"active","last_sent_at":null,"last_error":null,"last_error_at":null,"livemode":false,"created_at":"2026-12-01T00:00:00Z"`
+	msg := func(id string) string {
+		return `{"id":"` + id + `","object":"customer_message","endpoint_id":"mep_1","channel":"whatsapp","kind":"payment_link","object_type":"payment_link","object_id":"plink_1","to":"+91******0000","status":"failed","attempts":3,"last_error":"HTTP 500","livemode":false,"created_at":"2026-12-01T00:00:00Z","sent_at":null}`
+	}
+	f := newFake(t, fakeResponse{status: 201, body: ep + `,"secret":"whsec_abc"}`},
+		fakeResponse{status: 200, body: `{"object":"message_endpoint_test","message_id":"msg_9","delivered":false,"error":"HTTP 500"}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + msg("msg_2") + `],"has_more":true,"next_cursor":"msg_2"}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + msg("msg_1") + `],"has_more":false,"next_cursor":"msg_1"}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	e, err := c.Admin.MessageEndpoints.Create(ctx, &MessageEndpointCreateParams{URL: "https://hooks.example.com/wa", Channel: "whatsapp", Kinds: []string{MessageKindPaymentLink}})
+	if err != nil || e.Secret != "whsec_abc" || e.Channel != "whatsapp" || e.LastSentAt != nil || e.Kinds[0] != "payment_link" {
+		t.Fatalf("%+v %v", e, err)
+	}
+	res, err := c.Admin.MessageEndpoints.Test(ctx, "mep_1", &MessageEndpointTestParams{To: "+919800000000"})
+	if err != nil || res.Delivered || res.MessageID != "msg_9" || res.Error != "HTTP 500" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	all, err := c.Admin.CustomerMessages.Iter(ctx, &CustomerMessageListParams{Status: "failed"}).All()
+	if err != nil || len(all) != 2 || all[0].ID != "msg_2" || all[1].LastError != "HTTP 500" || all[1].SentAt != nil || all[1].Attempts != 3 {
+		t.Fatalf("%+v %v", all, err)
+	}
+	r := f.reqs()
+	if r[2].Query != "status=failed" || !strings.Contains(r[3].Query, "starting_after=msg_2") || !strings.Contains(r[3].Query, "status=failed") {
+		t.Fatalf("queries %q %q", r[2].Query, r[3].Query)
 	}
 }

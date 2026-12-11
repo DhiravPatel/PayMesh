@@ -581,6 +581,7 @@ var EncryptedColumns = [][3]string{
 	{"payments", "id", "method_pii_enc"}, {"payments", "id", "details_enc"},
 	{"checkout_sessions", "id", "customer_enc"},
 	{"payment_links", "id", "customer_notify_enc"},
+	{"customer_messages", "id", "payload_enc"},
 	{"operations", "id", "payload_enc"},
 	{"inbound_webhooks", "id", "payload_enc"}, {"inbound_webhooks", "id", "headers_enc"},
 	{"users", "id", "mfa_secret_enc"},

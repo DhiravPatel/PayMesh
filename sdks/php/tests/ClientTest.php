@@ -567,6 +567,57 @@ final class ClientTest extends TestCase
         self::assertTrue($r->hasHeader('Idempotency-Key'));
     }
 
+    public function testMessageEndpointsAndCustomerMessages(): void
+    {
+        $client = $this->client();
+        $endpoint = ['id' => 'mep_1', 'object' => 'message_endpoint', 'channel' => 'sms', 'target' => 'sms.shop.example',
+            'kinds' => ['payment_link', 'receipt'], 'status' => 'active', 'last_sent_at' => null, 'last_error' => null, 'last_error_at' => null,
+            'livemode' => false, 'created_at' => '2026-12-10T00:00:00.000Z'];
+        $this->http->queueJson(201, $endpoint + ['secret' => 'whsec_abc']);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [$endpoint], 'has_more' => false, 'next_cursor' => null]);
+        $this->http->queueJson(200, ['status' => 'paused'] + $endpoint);
+        $this->http->queueJson(200, ['object' => 'message_endpoint_test', 'message_id' => 'msg_9', 'delivered' => false, 'error' => 'HTTP 500']);
+        $this->http->queueJson(200, $endpoint + ['deleted' => true]);
+        $message = ['id' => 'msg_2', 'object' => 'customer_message', 'endpoint_id' => 'mep_1', 'channel' => 'sms', 'kind' => 'receipt',
+            'object_type' => 'payment', 'object_id' => 'pay_1', 'to' => '+91******0000', 'status' => 'failed', 'attempts' => 12,
+            'last_error' => 'HTTP 500', 'livemode' => false, 'created_at' => '2026-12-10T00:00:00.000Z', 'sent_at' => null];
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [$message], 'has_more' => true, 'next_cursor' => 'msg_2']);
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [['id' => 'msg_1', 'object' => 'customer_message', 'status' => 'failed']], 'has_more' => false, 'next_cursor' => null]);
+
+        $e = $client->admin->messageEndpoints->create(['url' => 'https://sms.shop.example/paymesh', 'channel' => 'sms', 'kinds' => ['payment_link', 'receipt']]);
+        self::assertSame('whsec_abc', $e->secret);
+        self::assertSame(['payment_link', 'receipt'], $e->kinds);
+        self::assertFalse(isset($client->admin->messageEndpoints->list()->data[0]->secret));
+        self::assertSame('paused', $client->admin->messageEndpoints->update('mep_1', ['status' => 'paused'])->status);
+        $t = $client->admin->messageEndpoints->test('mep_1', '+919800000000');
+        self::assertSame('msg_9', $t->message_id);
+        self::assertFalse($t->delivered);
+        self::assertSame('HTTP 500', $t->error);
+        self::assertTrue($client->admin->messageEndpoints->delete('mep_1')->deleted);
+
+        $page = $client->admin->customerMessages->list(['status' => 'failed', 'limit' => 1]);
+        self::assertSame('+91******0000', $page->data[0]->to);
+        self::assertSame(12, $page->data[0]->attempts);
+        $ids = [];
+        foreach ($page->autoPagingIterator() as $m) {
+            $ids[] = $m->id;
+        }
+        self::assertSame(['msg_2', 'msg_1'], $ids);
+
+        $r = $this->http->requests;
+        self::assertSame('POST /v1/admin/message_endpoints', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('{"url":"https://sms.shop.example/paymesh","channel":"sms","kinds":["payment_link","receipt"]}', (string) $r[0]->getBody());
+        self::assertSame('GET /v1/admin/message_endpoints', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+        self::assertSame('PATCH /v1/admin/message_endpoints/mep_1', $r[2]->getMethod() . ' ' . $r[2]->getUri()->getPath());
+        self::assertSame('{"status":"paused"}', (string) $r[2]->getBody());
+        self::assertSame('POST /v1/admin/message_endpoints/mep_1/test', $r[3]->getMethod() . ' ' . $r[3]->getUri()->getPath());
+        self::assertSame('{"to":"+919800000000"}', (string) $r[3]->getBody());
+        self::assertSame('DELETE /v1/admin/message_endpoints/mep_1', $r[4]->getMethod() . ' ' . $r[4]->getUri()->getPath());
+        self::assertSame('GET /v1/admin/customer_messages', $r[5]->getMethod() . ' ' . $r[5]->getUri()->getPath());
+        self::assertSame('status=failed&limit=1', $r[5]->getUri()->getQuery());
+        self::assertSame('status=failed&limit=1&starting_after=msg_2', $r[6]->getUri()->getQuery());
+    }
+
     public function testPathsForSubresourcesAndAdmin(): void
     {
         $client = $this->client();

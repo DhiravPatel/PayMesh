@@ -69,7 +69,10 @@ mvn -f /path/to/paymesh/sdks/java/pom.xml install
 | Dispute evidence (send `submit: true` to submit it to the provider; otherwise it is saved as a draft) | `paymesh.disputes.submitEvidence` | `client.Disputes.SubmitEvidence` | `client.disputes.submit_evidence` |
 | Dispute defence reasons (Adyen: send one as `defense_reason`, with `document_types` for the files) | `paymesh.disputes.listDefenseReasons` | `client.Disputes.ListDefenseReasons` | `client.disputes.list_defense_reasons` |
 | Admin | `paymesh.admin.connections.list()` | `client.Admin.Connections.List` | `client.admin.connections.list()` |
+| Message endpoints (SMS/WhatsApp to customers: PayMesh posts each message to your https endpoint, which sends it with your own provider; `secret` only in the create response; also `update`, `delete`, `test`) | `paymesh.admin.messageEndpoints.create` | `client.Admin.MessageEndpoints.Create` | `client.admin.message_endpoints.create` |
+| Customer messages sent (masked number, no text; filter by `status`, `object_id`) | `paymesh.admin.customerMessages.list` | `client.Admin.CustomerMessages.List` / `Iter` | `client.admin.customer_messages.list` |
 | Webhook | `paymesh.webhooks.constructEvent` | `webhook.ConstructEvent` | `paymesh.Webhook.construct_event` |
+| Customer message received by your message endpoint (signed like a webhook with the endpoint's secret; Java `Webhook.constructCustomerMessage`, PHP `Webhook::constructCustomerMessage`) | `paymesh.webhooks.constructCustomerMessage` | `webhook.ConstructCustomerMessage` | `paymesh.Webhook.construct_customer_message` |
 
 ## Quick starts
 

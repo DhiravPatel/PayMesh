@@ -2,6 +2,7 @@ package io.paymesh;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.paymesh.exception.SignatureVerificationException;
+import io.paymesh.model.CustomerMessagePayload;
 import io.paymesh.model.Event;
 import io.paymesh.net.Json;
 import java.io.IOException;
@@ -60,6 +61,43 @@ public final class Webhook {
       return event;
     } catch (IOException e) {
       throw new SignatureVerificationException("Webhook payload is not an event", e);
+    }
+  }
+
+  /**
+   * Verifies a customer message posted to your message endpoint (signed exactly like a webhook,
+   * with the endpoint's secret; {@code PayMesh-Event-Id} is the message id) and returns it.
+   * Deduplicate on {@link CustomerMessagePayload#getId()}.
+   */
+  public static CustomerMessagePayload constructCustomerMessage(
+      String payload, String signatureHeader, String timestampHeader, String secret) {
+    return constructCustomerMessage(payload.getBytes(StandardCharsets.UTF_8), signatureHeader, timestampHeader, secret,
+        DEFAULT_TOLERANCE_SECONDS, Clock.systemUTC());
+  }
+
+  public static CustomerMessagePayload constructCustomerMessage(
+      byte[] payload, String signatureHeader, String timestampHeader, String secret) {
+    return constructCustomerMessage(payload, signatureHeader, timestampHeader, secret, DEFAULT_TOLERANCE_SECONDS, Clock.systemUTC());
+  }
+
+  public static CustomerMessagePayload constructCustomerMessage(
+      byte[] payload, String signatureHeader, String timestampHeader, String secret, long toleranceSeconds, Clock clock) {
+    verifySignature(payload, signatureHeader, timestampHeader, secret, toleranceSeconds, clock);
+    JsonNode node;
+    try {
+      node = Json.MAPPER.readTree(payload);
+    } catch (IOException e) {
+      throw new SignatureVerificationException("Customer message payload is not valid JSON", e);
+    }
+    if (node == null || !node.isObject()) {
+      throw new SignatureVerificationException("Customer message payload is not a JSON object");
+    }
+    try {
+      CustomerMessagePayload message = Json.MAPPER.treeToValue(node, CustomerMessagePayload.class);
+      message.attach(node, null);
+      return message;
+    } catch (IOException e) {
+      throw new SignatureVerificationException("Payload is not a customer message", e);
     }
   }
 

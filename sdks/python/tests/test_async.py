@@ -175,3 +175,25 @@ async def test_async_customer_export_data() -> None:
     assert isinstance(e, paymesh.Export) and e.objects == ["customer_data"] and e.format == "json"
     assert server.requests[0].method == "POST"
     assert server.requests[0].url.path == "/v1/customers/cus_1/data_export"
+
+
+async def test_async_message_endpoints_and_customer_messages() -> None:
+    ep = {"id": "mep_1", "object": "message_endpoint", "channel": "sms", "target": "hooks.example.com", "kinds": ["receipt"], "status": "active", "livemode": False, "created_at": "2026-12-01T00:00:00Z"}
+    msg = {"id": "msg_1", "object": "customer_message", "endpoint_id": "mep_1", "channel": "sms", "kind": "receipt", "object_type": "payment", "object_id": "pay_1", "to": "+91******0000", "status": "sent", "attempts": 1, "livemode": False, "created_at": "2026-12-01T00:00:00Z"}
+    client, server, _ = make_async_client(
+        [json_response(201, dict(ep, secret="whsec_abc")),
+         json_response(200, {"object": "message_endpoint_test", "message_id": "msg_9", "delivered": True, "error": ""}),
+         json_response(200, {"object": "list", "data": [msg], "has_more": True, "next_cursor": "msg_1"}),
+         json_response(200, {"object": "list", "data": [], "has_more": False, "next_cursor": None})]
+    )
+    async with client:
+        e = await client.admin.message_endpoints.create(url="https://hooks.example.com/sms", channel="sms", kinds=["receipt"])
+        t = await client.admin.message_endpoints.test("mep_1", to="+919800000000")
+        page = await client.admin.customer_messages.list(status="sent")
+        msgs = [x async for x in page.auto_paging_iter()]
+    assert isinstance(e, paymesh.MessageEndpoint) and e.secret == "whsec_abc"
+    assert isinstance(t, paymesh.MessageEndpointTest) and t.delivered is True
+    assert [x.id for x in msgs] == ["msg_1"] and isinstance(msgs[0], paymesh.CustomerMessage)
+    assert server.requests[1].url.path == "/v1/admin/message_endpoints/mep_1/test"
+    assert server.requests[3].url.params["starting_after"] == "msg_1"
+    assert server.requests[3].url.params["status"] == "sent"

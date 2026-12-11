@@ -402,6 +402,22 @@ export const alerts = {
   testChannel: (id: string, key?: string) => api.post<T.AlertChannelTest>(`/v1/admin/alert_channels/${enc(id)}/test`, {}, k(key)),
 };
 
+export interface MessageEndpointInput {
+  url: string;
+  channel: 'sms' | 'whatsapp';
+  kinds: string[];
+}
+
+export const messages = {
+  endpoints: () => list<T.MessageEndpoint>('/v1/admin/message_endpoints'),
+  createEndpoint: (body: MessageEndpointInput, key?: string) => api.post<T.MessageEndpoint>('/v1/admin/message_endpoints', body, k(key)),
+  updateEndpoint: (id: string, body: { kinds?: string[]; status?: 'active' | 'paused' }, key?: string) =>
+    api.patch<T.MessageEndpoint>(`/v1/admin/message_endpoints/${enc(id)}`, body, k(key)),
+  removeEndpoint: (id: string, key?: string) => api.delete<T.MessageEndpoint>(`/v1/admin/message_endpoints/${enc(id)}`, k(key)),
+  testEndpoint: (id: string, to: string, key?: string) => api.post<T.MessageEndpointTest>(`/v1/admin/message_endpoints/${enc(id)}/test`, { to }, k(key)),
+  list: (q: ListQuery & { status?: string; object_id?: string } = {}) => list<T.CustomerMessage>('/v1/admin/customer_messages', q),
+};
+
 export const webhooks = {
   list: (q: ListQuery = {}) => list<T.WebhookEndpoint>('/v1/admin/webhook_endpoints', q),
   get: (id: string) => api.get<T.WebhookEndpoint>(`/v1/admin/webhook_endpoints/${enc(id)}`),

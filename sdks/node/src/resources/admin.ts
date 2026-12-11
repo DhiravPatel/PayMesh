@@ -24,8 +24,15 @@ import type {
   ConnectionTestPaymentParams,
   ConnectionUpdateParams,
   ConnectionVerification,
+  CustomerMessage,
+  CustomerMessageListParams,
   DeletedObject,
   FeeAuditParams,
+  MessageEndpoint,
+  MessageEndpointCreateParams,
+  MessageEndpointTest,
+  MessageEndpointTestParams,
+  MessageEndpointUpdateParams,
   MrrMovement,
   MrrMovementListParams,
   ReconciliationItem,
@@ -261,6 +268,44 @@ export class AlertChannels extends APIResource {
   }
 }
 
+/**
+ * `/v1/admin/message_endpoints`: your https endpoint per channel (`sms`, `whatsapp`) for messages to customers.
+ * PayMesh posts each message there, signed like a webhook; your endpoint sends it with your own provider.
+ */
+export class MessageEndpoints extends APIResource {
+  /** Returns `secret` (`whsec_...`) exactly once. */
+  create(params: MessageEndpointCreateParams, options?: RequestOptions): Promise<WithResponse<MessageEndpoint>> {
+    return this._post<MessageEndpoint>("/v1/admin/message_endpoints", params, options);
+  }
+
+  /** The endpoints of this environment (at most one per channel). */
+  list(options?: RequestOptions): PagePromise<MessageEndpoint> {
+    return this._list<MessageEndpoint>("/v1/admin/message_endpoints", undefined, options);
+  }
+
+  /** Change the kinds, or pause (`status: "paused"`) and resume (`"active"`). */
+  update(id: string, params: MessageEndpointUpdateParams, options?: RequestOptions): Promise<WithResponse<MessageEndpoint>> {
+    return this._send<MessageEndpoint>("PATCH", `/v1/admin/message_endpoints/${seg(id)}`, params, options);
+  }
+
+  /** Messages still queued for it are given up. */
+  delete(id: string, options?: RequestOptions): Promise<WithResponse<MessageEndpoint>> {
+    return this._send<MessageEndpoint>("DELETE", `/v1/admin/message_endpoints/${seg(id)}`, undefined, options);
+  }
+
+  /** Send a `test` message to `to` now; `delivered` is false with the reason in `error` when refused. At most 20 an hour. */
+  test(id: string, params: MessageEndpointTestParams, options?: RequestOptions): Promise<WithResponse<MessageEndpointTest>> {
+    return this._post<MessageEndpointTest>(`/v1/admin/message_endpoints/${seg(id)}/test`, params, options);
+  }
+}
+
+/** `/v1/admin/customer_messages`: messages sent to customers, newest first (masked number, no text). */
+export class CustomerMessages extends APIResource {
+  list(params?: ListParams & CustomerMessageListParams, options?: RequestOptions): PagePromise<CustomerMessage> {
+    return this._list<CustomerMessage>("/v1/admin/customer_messages", params, options);
+  }
+}
+
 /** `/v1/admin/events/{id}/redeliver`. */
 export class AdminEvents extends APIResource {
   /** Manually redeliver an event to an endpoint (same event ID; audited). */
@@ -386,6 +431,8 @@ export class Admin {
   readonly webhookEndpoints: WebhookEndpoints;
   readonly alerts: Alerts;
   readonly alertChannels: AlertChannels;
+  readonly messageEndpoints: MessageEndpoints;
+  readonly customerMessages: CustomerMessages;
   readonly events: AdminEvents;
   readonly apiKeys: ApiKeys;
   readonly reconciliation: Reconciliation;
@@ -399,6 +446,8 @@ export class Admin {
     this.webhookEndpoints = new WebhookEndpoints(client);
     this.alerts = new Alerts(client);
     this.alertChannels = new AlertChannels(client);
+    this.messageEndpoints = new MessageEndpoints(client);
+    this.customerMessages = new CustomerMessages(client);
     this.events = new AdminEvents(client);
     this.apiKeys = new ApiKeys(client);
     this.reconciliation = new Reconciliation(client);

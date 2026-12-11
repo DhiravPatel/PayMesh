@@ -20,6 +20,7 @@ import (
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
+	"github.com/paymesh/paymesh/internal/messages"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/outbox"
 	"github.com/paymesh/paymesh/internal/registry"
@@ -64,7 +65,9 @@ type Engine struct {
 	// package). The payment or mandate row is locked.
 	DebitHook SessionHook
 	// Mail sends receipts (may be nil).
-	Mail        *notify.Mailer
+	Mail *notify.Mailer
+	// Messages sends customer messages by SMS or WhatsApp through the merchant's endpoint (may be nil).
+	Messages    *messages.Service
 	MandateHook func(ctx context.Context, tx db.Tx, m *Mandate) error
 	// Credentials, when set, is told that a provider refused a connection's credentials, or
 	// accepted them again (connections.Service.CredentialsSeen).

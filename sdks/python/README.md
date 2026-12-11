@@ -119,6 +119,11 @@ compares in constant time and returns a typed `paymesh.Event`. Handle `payment.s
 events with `late_success: true` too (a provider may confirm after PayMesh marked the payment
 failed or expired).
 
+A message endpoint receives customer messages signed the same way, with its own secret:
+`paymesh.Webhook.construct_customer_message(raw_body, signature, timestamp, secret)` verifies one and
+returns a `paymesh.CustomerMessagePayload` (`text` for SMS; `template` and `variables` for WhatsApp;
+dedupe on `id`).
+
 For tests, generate valid headers:
 
 ```python
@@ -154,6 +159,8 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.admin.routing_policies` | `create`, `retrieve`, `list`, `update`, `validate`, `activate`, `rollback`, `versions`, `simulate` |
 | `client.admin.routing_decisions` | `list`, `retrieve`, `replay` |
 | `client.admin.webhook_endpoints` | `create`, `retrieve`, `list`, `update`, `delete`, `rotate_secret`, `test`, `pause`, `resume`, `deliveries` |
+| `client.admin.message_endpoints` (SMS/WhatsApp to customers through your provider; `secret` only from `create`) | `create`, `list`, `update`, `delete`, `test` |
+| `client.admin.customer_messages` | `list` (`auto_paging_iter()`) |
 | `client.admin.events` | `redeliver` |
 | `client.admin.api_keys` | `create`, `list`, `roll`, `delete` |
 | `client.admin.reconciliation` | `create_run`, `list_runs`, `retrieve_run`, `list_items`, `resolve_item`, `fee_audit` |

@@ -1298,6 +1298,50 @@ export interface AlertChannelTest {
   error: string | null;
 }
 
+/** A message_endpoint: the merchant's own URL that sends SMS or WhatsApp messages to customers. */
+export interface MessageEndpoint {
+  id: Id;
+  object: 'message_endpoint';
+  channel: Open<'sms' | 'whatsapp'>;
+  /** The host of the URL; the URL itself is kept secret. */
+  target: string;
+  kinds: string[];
+  status: Open<'active' | 'paused'>;
+  last_sent_at: Timestamp | null;
+  last_error: string | null;
+  last_error_at: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+  /** Only in the answer that created it. */
+  secret?: string;
+  deleted?: boolean;
+}
+
+export interface MessageEndpointTest {
+  object: 'message_endpoint_test';
+  message_id: Id;
+  delivered: boolean;
+  error?: string;
+}
+
+/** A customer_message: what was sent, with the phone number masked and without its text. */
+export interface CustomerMessage {
+  id: Id;
+  object: 'customer_message';
+  endpoint_id: Id;
+  channel: Open<'sms' | 'whatsapp'>;
+  kind: string;
+  object_type: string;
+  object_id: string;
+  to: string;
+  status: Open<'queued' | 'sent' | 'failed'>;
+  attempts: number;
+  last_error: string | null;
+  livemode: boolean;
+  created_at: Timestamp;
+  sent_at: Timestamp | null;
+}
+
 export interface WebhookEndpoint {
   id: Id;
   object: 'webhook_endpoint';

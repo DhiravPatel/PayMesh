@@ -285,6 +285,19 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 		t.Errorf("test message %v", r)
 	}
 	a.call(200, "DELETE", "/v1/admin/alert_channels/"+channel, "")
+
+	// Customer messages, to a relay of ours.
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer relay.Close()
+	mep := str(a.call(201, "POST", "/v1/admin/message_endpoints", `{"url":"`+relay.URL+`/sms","channel":"sms","kinds":["payment_link","receipt"]}`), "id")
+	a.call(200, "GET", "/v1/admin/message_endpoints", "")
+	a.call(200, "PATCH", "/v1/admin/message_endpoints/"+mep, `{"kinds":["payment_link"],"status":"active"}`)
+	if r := a.call(200, "POST", "/v1/admin/message_endpoints/"+mep+"/test", `{"to":"+919800000000"}`); r["delivered"] != true {
+		t.Errorf("test message %v", r)
+	}
+	a.call(201, "POST", "/v1/payment_links", `{"amount":5000,"currency":"INR","customer_notify":{"phone":"+919800000001"}}`)
+	a.call(200, "GET", "/v1/admin/customer_messages?limit=5", "")
+	a.call(200, "DELETE", "/v1/admin/message_endpoints/"+mep, "")
 	if err := s.d.Tenant(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, func(tx db.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO alerts (id, tenant_id, environment, kind, subject, severity, summary, opened_at, last_seen_at)
 			VALUES ($1, $2, 'test', 'capture_failed', 'pay_x', 'critical', 's', now(), now())`, ids.New(ids.Alert), tenantID)

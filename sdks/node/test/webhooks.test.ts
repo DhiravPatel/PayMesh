@@ -139,3 +139,20 @@ describe("webhooks.constructEvent", () => {
     expect(w.constructEvent(body, headers["PayMesh-Signature"], headers["PayMesh-Timestamp"], secret, 300, now).id).toBe("evt_01");
   });
 });
+
+describe("webhooks.constructCustomerMessage", () => {
+  const message = JSON.stringify({ id: "msg_01", object: "customer_message", kind: "payment_link", channel: "sms", to: "+919800000000", text: "Pay 250.00 to Acme: https://pay.example/l/1", template: "payment_link", variables: { merchant: "Acme", amount: "250.00", url: "https://pay.example/l/1" }, object_type: "payment_link", object_id: "plink_01", livemode: false, created_at: "2026-12-01T07:00:00Z" });
+
+  it("verifies a correctly signed message and returns the payload", () => {
+    const m = new PayMesh("sk_test_x").webhooks.constructCustomerMessage(message, `v1=${sign(message, secret, now)}`, String(now), secret, 300, now);
+    expect(m.id).toBe("msg_01");
+    expect(m.channel).toBe("sms");
+    expect(m.to).toBe("+919800000000");
+    expect(m.variables["amount"]).toBe("250.00");
+  });
+
+  it("rejects a wrong signature", () => {
+    expectFailure(() => webhooks.constructCustomerMessage(message, `v1=${sign(message, "whsec_other", now)}`, String(now), secret, 300, now), "signature_mismatch");
+    expectFailure(() => webhooks.constructCustomerMessage(message + " ", `v1=${sign(message, secret, now)}`, String(now), secret, 300, now), "signature_mismatch");
+  });
+});

@@ -42,6 +42,7 @@ import (
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/invoices"
 	"github.com/paymesh/paymesh/internal/jobs"
+	"github.com/paymesh/paymesh/internal/messages"
 	"github.com/paymesh/paymesh/internal/metrics"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
@@ -175,6 +176,7 @@ type stack struct {
 	mail     *notify.Mailer
 	users    *auth.Users
 	alerts   *alerts.Service
+	messages *messages.Service
 }
 
 func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, error) {
@@ -278,11 +280,13 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 		},
 	})
 	s.alerts = &alerts.Service{DB: d, Vault: s.v, Mail: s.mail, Dest: s.hooks, BaseURL: strings.TrimRight(c.BaseURL(), "/"), Log: log}
+	s.messages = &messages.Service{DB: d, Vault: s.v, Dest: s.hooks, Log: log}
 	if s.checkout, err = checkout.New(checkout.Config{DB: d, Engine: s.eng, Health: s.mon, Mail: s.mail, Log: log}); err != nil {
 		return fail(err)
 	}
 	s.eng.SessionHook = s.checkout.Hook()
 	s.eng.Mail = s.mail
+	s.eng.Messages = s.messages
 	s.subs = subscriptions.New(d, s.eng, s.mail, log)
 	s.checkout.Charges, s.checkout.Subscriptions = s.subs, s.subs
 	s.invoices = invoices.New(d, s.eng, s.mail, log)
@@ -438,7 +442,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},
 		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.subs, s.invoices, s.files, s.recon,
-			s.analytic, s.exports, s.alerts, licenseModule{s.ed}},
+			s.analytic, s.exports, s.alerts, s.messages, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
 		PageKey: deriveKey(peps.Current, "api-page-key"),
@@ -511,6 +515,7 @@ func (s *stack) worker() *jobs.Runner {
 	(&anomaly.Detector{DB: s.d, Mail: s.mail, Log: s.log}).Register(r)
 	// Problems that need a person, every minute (14 §14.3.3).
 	s.alerts.Register(r)
+	s.messages.Register(r)
 	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
 	// hashes plus a mask, hourly until none is left.
 	risk.Register(r, s.d, peppers(s.c, s.kek), s.log)

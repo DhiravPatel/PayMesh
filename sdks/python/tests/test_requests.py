@@ -261,6 +261,10 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.admin.alert_channels.update("alc_1", status="paused"), "PATCH", "/v1/admin/alert_channels/alc_1"),
         (lambda c: c.admin.alert_channels.delete("alc_1"), "DELETE", "/v1/admin/alert_channels/alc_1"),
         (lambda c: c.admin.alert_channels.test("alc_1"), "POST", "/v1/admin/alert_channels/alc_1/test"),
+        (lambda c: c.admin.message_endpoints.list(), "GET", "/v1/admin/message_endpoints"),
+        (lambda c: c.admin.message_endpoints.update("mep_1", status="paused"), "PATCH", "/v1/admin/message_endpoints/mep_1"),
+        (lambda c: c.admin.message_endpoints.delete("mep_1"), "DELETE", "/v1/admin/message_endpoints/mep_1"),
+        (lambda c: c.admin.customer_messages.list(status="failed"), "GET", "/v1/admin/customer_messages"),
         (lambda c: c.admin.events.redeliver("evt_1", endpoint_id="we_1"), "POST", "/v1/admin/events/evt_1/redeliver"),
         (lambda c: c.admin.api_keys.roll("key_1"), "POST", "/v1/admin/api_keys/key_1/roll"),
         (lambda c: c.admin.reconciliation.resolve_item("ri_1", resolution="accepted"), "POST", "/v1/admin/reconciliation/items/ri_1/resolve"),
@@ -296,6 +300,49 @@ def test_subscription_proration() -> None:
     s = client.subscriptions.update("sub_1", plan_id="plan_2", proration="next_payment")
     assert isinstance(s.pending_lines[1], paymesh.SubscriptionLine) and s.pending_amount == 14565
     assert json.loads(server.requests[1].content) == {"plan_id": "plan_2", "proration": "next_payment"}
+
+
+def test_message_endpoints_and_customer_messages() -> None:
+    ep = {"id": "mep_1", "object": "message_endpoint", "channel": "whatsapp", "target": "hooks.example.com", "kinds": ["payment_link"], "status": "active", "last_sent_at": None, "last_error": None, "last_error_at": None, "livemode": False, "created_at": "2026-12-01T00:00:00Z"}
+
+    def msg(id_: str) -> "dict[str, object]":
+        return {"id": id_, "object": "customer_message", "endpoint_id": "mep_1", "channel": "whatsapp", "kind": "payment_link", "object_type": "payment_link", "object_id": "plink_1", "to": "+91******0000", "status": "failed", "attempts": 3, "last_error": "HTTP 500", "livemode": False, "created_at": "2026-12-01T00:00:00Z", "sent_at": None}
+
+    client, server, _ = make_client(
+        [
+            json_response(201, dict(ep, secret="whsec_abc")),
+            json_response(200, dict(ep, kinds=["payment_link", "receipt"])),
+            json_response(200, {"object": "message_endpoint_test", "message_id": "msg_9", "delivered": False, "error": "HTTP 500"}),
+            json_response(200, {"object": "list", "data": [msg("msg_2")], "has_more": True, "next_cursor": "msg_2"}),
+            json_response(200, {"object": "list", "data": [msg("msg_1")], "has_more": False, "next_cursor": "msg_1"}),
+        ]
+    )
+    e = client.admin.message_endpoints.create(
+        url="https://hooks.example.com/wa", channel="whatsapp", kinds=[paymesh.CustomerMessageKind.PAYMENT_LINK]
+    )
+    assert isinstance(e, paymesh.MessageEndpoint) and e.secret == "whsec_abc" and e.last_sent_at is None
+    e = client.admin.message_endpoints.update("mep_1", kinds=["payment_link", "receipt"])
+    assert e.kinds == ["payment_link", "receipt"]
+    t = client.admin.message_endpoints.test("mep_1", to="+919800000000")
+    assert isinstance(t, paymesh.MessageEndpointTest) and t.delivered is False and t.error == "HTTP 500"
+    page = client.admin.customer_messages.list(status="failed", object_id="plink_1")
+    items = list(page.auto_paging_iter())
+    assert [m.id for m in items] == ["msg_2", "msg_1"]
+    assert isinstance(items[0], paymesh.CustomerMessage) and items[1].to == "+91******0000"
+    r = server.requests
+    assert [(x.method, x.url.path) for x in r] == [
+        ("POST", "/v1/admin/message_endpoints"),
+        ("PATCH", "/v1/admin/message_endpoints/mep_1"),
+        ("POST", "/v1/admin/message_endpoints/mep_1/test"),
+        ("GET", "/v1/admin/customer_messages"),
+        ("GET", "/v1/admin/customer_messages"),
+    ]
+    assert json.loads(r[0].content) == {"url": "https://hooks.example.com/wa", "channel": "whatsapp", "kinds": ["payment_link"]}
+    assert r[0].headers.get("Idempotency-Key")
+    assert json.loads(r[1].content) == {"kinds": ["payment_link", "receipt"]}
+    assert json.loads(r[2].content) == {"to": "+919800000000"}
+    assert r[3].url.params["status"] == "failed" and "starting_after" not in r[3].url.params
+    assert r[4].url.params["starting_after"] == "msg_2" and r[4].url.params["object_id"] == "plink_1"
 
 
 def test_coupons() -> None:

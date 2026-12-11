@@ -43,12 +43,12 @@ func checkReminders(days []int, before bool, expiresAt *time.Time, n *NotifyInpu
 	if before && expiresAt == nil {
 		return nil, apierr.Invalid("remind_before_expiry", "remind_before_expiry needs expires_at")
 	}
-	if (len(out) > 0 || before) && (n == nil || n.Email == "") {
+	if (len(out) > 0 || before) && (n == nil || n.Email == "" && n.Phone == "") {
 		param := "reminder_days"
 		if len(out) == 0 {
 			param = "remind_before_expiry"
 		}
-		return nil, apierr.Invalid(param, "reminders are e-mailed: they need customer_notify.email")
+		return nil, apierr.Invalid(param, "reminders go to the customer: they need customer_notify.email or phone")
 	}
 	return out, nil
 }
@@ -83,7 +83,8 @@ func (l *link) nextReminder(now time.Time) *time.Time {
 // remindable reports whether l still gets reminders at now: a live, active link with an address
 // that has not been paid (in full, when paid in parts).
 func (l *link) remindable(now time.Time) bool {
-	if l.Environment != "live" || l.NotifyMasked == nil || l.NotifyMasked.Email == "" || l.effectiveStatus(now) != LinkActive {
+	if l.Environment != "live" || l.NotifyMasked == nil || l.NotifyMasked.Email == "" && l.NotifyMasked.Phone == "" ||
+		l.effectiveStatus(now) != LinkActive {
 		return false
 	}
 	if l.AcceptPartial {
@@ -170,23 +171,30 @@ func (s *Service) remind(ctx context.Context, sc db.Scope, id string) error {
 		// next_reminder_at is rescheduled by every change of the link (scheduleReminder), so a due one
 		// is sent while the link still takes reminders; it need not be one of the scheduled days: a
 		// reminder postponed by the hourly limit is due an hour later.
-		if !l.remindable(now) || !s.mail.Enabled() ||
-			l.EmailedAt != nil && now.Sub(*l.EmailedAt) < linkEmailInterval {
+		if !l.remindable(now) || !s.mail.Enabled() && !s.engine.Messages.Enabled() ||
+			l.lastSent() != nil && now.Sub(*l.lastSent()) < linkEmailInterval {
 			return s.scheduleReminder(ctx, tx, l) // not due any more, or skipped
 		}
 		n, err := s.linkNotify(ctx, tx, l)
-		if err != nil || n.Email == "" {
+		if err != nil || n.Email == "" && n.Phone == "" {
 			if err == nil {
 				err = s.setReminder(ctx, tx, l, nil)
 			}
 			return err
 		}
-		if _, err := s.notifyCustomer(ctx, tx, t.Name, l, &n, true); err != nil {
+		sent, err := s.notifyCustomer(ctx, tx, t.Name, l, &n, true)
+		if err != nil {
 			if ae, ok := apierr.As(err); ok && ae.Code == "rate_limited" {
 				later := now.Add(reminderPostpone)
 				return s.setReminder(ctx, tx, l, &later)
 			}
 			return err
+		}
+		if !sent {
+			// Nothing went: no e-mail (none sent by this server, or none given) and no message (no
+			// endpoint asks for reminders, the number is not international, or the hourly limit).
+			// reminders_sent counts what reached the customer.
+			return s.scheduleReminder(ctx, tx, l)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE payment_links SET reminders_sent = reminders_sent + 1 WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
 			l.ID, sc.TenantID, sc.Environment); err != nil {

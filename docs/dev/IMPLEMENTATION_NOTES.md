@@ -2045,3 +2045,30 @@ threat model T37.
 - **Review** (independent): three gaps fixed with tests in `internal/exports/review37_test.go`: sessions created
   for the customer were missing, text values that read as JSON changed type, and a mandate's UPI ID was missing. A
   retried read transaction now restarts its page in both export paths.
+
+### 10.46 SMS and WhatsApp through the merchant's endpoint
+
+Migration 0045, package `internal/messages`, guide `docs/guides/customer-messages.md`, threat model T38.
+
+- **No provider of PayMesh's.** India's SMS rules (DLT-registered sender and templates) and WhatsApp's approved
+  templates tie messages to the merchant's own accounts, and an open-source server cannot hold either. So the
+  merchant registers a message endpoint per channel; PayMesh posts each message there, signed like a webhook (same
+  headers and secret scheme, same address rules and dialler as webhook endpoints), with ready SMS text (plain
+  characters, at most 640) and a template named after its kind with variables for WhatsApp.
+- **Messages ride on the existing notices.** Payment links (`customer_notify.phone`, also for reminders and Send),
+  subscription notices (`notify_customer`, the customer's phone) and receipts (the phone given with the payment) call
+  `messages.Send` next to the e-mail, in the same transaction but inside a savepoint, so a message never fails the
+  change. An endpoint lists the kinds it wants; nothing is sent without one. Unlike e-mail, messages go in test mode
+  too: the endpoint is the merchant's own, and that is how they try it.
+- **Content lives only while it travels.** Each message is a `customer_messages` row whose phone number and text are
+  encrypted (`payload_enc`, in `vault.EncryptedColumns`, now checked complete by a test) until it is delivered or
+  given up; the record with the masked number is kept 90 days. Delivery is a job with about a day of retries; 4xx
+  answers other than 408 and 429 are final. Payment links record SMS sends in `messaged_at`, so they do not use up
+  the e-mail limit, and a link is sent again at most hourly by either.
+- **Review** (independent): five defects fixed with tests in `review38_test.go` files: queued messages of an erased
+  customer were still delivered (erasure now gives them up), the endpoint test could send twice, testing a paused
+  endpoint left a queued message behind, deleting an endpoint left queued content, and reminders that sent nothing were
+  counted. Merchant text is cleaned of control and bidi characters.
+- **Not done:** message language and formatting (English, plain text), a list of messages per customer in the
+  customer data export (records hold masked numbers only), a lock on the hourly counts (concurrent sends can overshoot
+  by the transactions running at once).

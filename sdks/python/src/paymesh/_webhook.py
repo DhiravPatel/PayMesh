@@ -15,7 +15,7 @@ import time
 from typing import Dict, List, Optional, Union
 
 from ._errors import SignatureVerificationError
-from ._models import Event
+from ._models import CustomerMessagePayload, Event
 
 DEFAULT_TOLERANCE = 300
 
@@ -151,3 +151,26 @@ class Webhook:
         if not isinstance(data, dict):
             raise SignatureVerificationError("Webhook payload is not a JSON object")
         return Event(data)
+
+    @staticmethod
+    def construct_customer_message(
+        payload: Payload,
+        sig_header: Union[str, bytes, None],
+        timestamp_header: Union[str, bytes, int, None],
+        secret: str,
+        tolerance: Optional[int] = DEFAULT_TOLERANCE,
+    ) -> CustomerMessagePayload:
+        """Verify a customer message posted to your message endpoint and return its payload.
+
+        Messages are signed exactly like webhooks, with the message endpoint's secret
+        (``PayMesh-Event-Id`` carries the message id). Arguments as for :meth:`construct_event`.
+        Raises :class:`paymesh.SignatureVerificationError` on any failure.
+        """
+        Webhook.verify_signature(payload, sig_header, timestamp_header, secret, tolerance)
+        try:
+            data = json.loads(_to_bytes(payload).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise SignatureVerificationError("Message payload is not valid JSON") from exc
+        if not isinstance(data, dict):
+            raise SignatureVerificationError("Message payload is not a JSON object")
+        return CustomerMessagePayload(data)

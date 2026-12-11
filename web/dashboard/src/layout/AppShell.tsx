@@ -26,6 +26,7 @@ export const NAV: { to: string; label: string; end?: boolean; icon: GlyphName; g
   { to: '/risk', label: 'Risk', icon: 'risk', group: 'Orchestration' },
   { to: '/alerts', label: 'Alerts', icon: 'alerts', group: 'Operations' },
   { to: '/webhooks', label: 'Webhooks', icon: 'webhooks', group: 'Operations' },
+  { to: '/customer-messages', label: 'Customer messages', icon: 'phone', group: 'Operations' },
   { to: '/reconciliation', label: 'Reconciliation', icon: 'reconciliation', group: 'Operations' },
   { to: '/analytics', label: 'Analytics', icon: 'analytics', group: 'Operations' },
   { to: '/developers', label: 'Developers', icon: 'developers', group: 'Workspace' },

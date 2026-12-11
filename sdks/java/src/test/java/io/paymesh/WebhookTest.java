@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.paymesh.exception.SignatureVerificationException;
+import io.paymesh.model.CustomerMessagePayload;
 import io.paymesh.model.Event;
 import io.paymesh.model.Payment;
 import io.paymesh.model.PaymentMethodToken;
@@ -224,5 +225,35 @@ class WebhookTest {
     assertEquals(serverSigs[0], Webhook.generateTestSignatureHeader(bytes(ServerVector.BODY), ServerVector.ACTIVE, ServerVector.TS));
     assertEquals(serverSigs[1], Webhook.generateTestSignatureHeader(bytes(ServerVector.BODY), ServerVector.PREVIOUS, ServerVector.TS));
     assertTrue(serverSigs[0].matches("v1=[0-9a-f]{64}"));
+  }
+
+  // ---------------------------------------------------------------- customer messages
+
+  private static final String MESSAGE = "{\"id\":\"msg_01\",\"object\":\"customer_message\",\"kind\":\"payment_link\","
+      + "\"channel\":\"whatsapp\",\"to\":\"+919800000000\",\"text\":\"Pay ₹2,500.00 to Shop: https://pay.example/l/1\","
+      + "\"template\":\"payment_link\",\"variables\":{\"merchant\":\"Shop\",\"amount\":\"₹2,500.00\",\"url\":\"https://pay.example/l/1\"},"
+      + "\"object_type\":\"payment_link\",\"object_id\":\"plink_1\",\"livemode\":false,\"created_at\":\"2026-12-10T00:00:00Z\"}";
+
+  @Test
+  void constructsASignedCustomerMessage() {
+    String sig = Webhook.generateTestSignatureHeader(bytes(MESSAGE), SECRET, TS);
+    CustomerMessagePayload m = Webhook.constructCustomerMessage(bytes(MESSAGE), sig, Long.toString(TS), SECRET, 300, at(TS + 5));
+    assertEquals("msg_01", m.getId());
+    assertEquals("whatsapp", m.getChannel());
+    assertEquals("+919800000000", m.getTo());
+    assertEquals("payment_link", m.getTemplate());
+    assertEquals("₹2,500.00", m.getVariables().get("amount"));
+    assertEquals("plink_1", m.getObjectId());
+    assertEquals("msg_01", m.getRawString("id"));
+  }
+
+  @Test
+  void rejectsACustomerMessageWithAWrongSignature() {
+    String wrong = Webhook.generateTestSignatureHeader(bytes(MESSAGE), "whsec_other", TS);
+    assertThrows(SignatureVerificationException.class,
+        () -> Webhook.constructCustomerMessage(bytes(MESSAGE), wrong, Long.toString(TS), SECRET, 300, at(TS)));
+    String sig = Webhook.generateTestSignatureHeader(bytes(MESSAGE), SECRET, TS);
+    assertThrows(SignatureVerificationException.class, () -> Webhook.constructCustomerMessage(
+        bytes(MESSAGE.replace("+919800000000", "+919811111111")), sig, Long.toString(TS), SECRET, 300, at(TS)));
   }
 }

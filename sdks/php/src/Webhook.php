@@ -48,6 +48,34 @@ final class Webhook
     }
 
     /**
+     * Verifies a customer message posted to your message endpoint (signed exactly like a webhook,
+     * with the endpoint's secret; PayMesh-Event-Id is the message id) and returns it.
+     *
+     * @param string $payload the raw request body exactly as received (not re-encoded JSON)
+     * @throws SignatureVerificationException
+     */
+    public static function constructCustomerMessage(
+        string $payload,
+        ?string $sigHeader,
+        ?string $tsHeader,
+        string $secret,
+        int $tolerance = self::DEFAULT_TOLERANCE,
+        ?int $now = null,
+    ): CustomerMessagePayload {
+        self::verifySignature($payload, $sigHeader, $tsHeader, $secret, $tolerance, $now);
+        try {
+            $data = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new SignatureVerificationException('Customer message payload is not valid JSON', 0, $e);
+        }
+        if (!is_array($data) || array_is_list($data)) {
+            throw new SignatureVerificationException('Customer message payload is not a JSON object');
+        }
+
+        return new CustomerMessagePayload($data);
+    }
+
+    /**
      * @throws SignatureVerificationException
      */
     public static function verifySignature(

@@ -138,3 +138,39 @@ def test_bytes_headers_accepted() -> None:
     ts = int(time.time())
     sig = ("v1=" + _sign(RAW, SECRET, ts)).encode()
     assert Webhook.construct_event(bytearray(RAW), sig, str(ts).encode(), SECRET).id == "evt_1"
+
+
+MESSAGE = json.dumps(
+    {
+        "id": "msg_1",
+        "object": "customer_message",
+        "kind": "payment_link",
+        "channel": "sms",
+        "to": "+919800000000",
+        "text": "Pay 250.00 to Acme: https://pay.example/l/1",
+        "template": "payment_link",
+        "variables": {"merchant": "Acme", "amount": "250.00", "url": "https://pay.example/l/1"},
+        "object_type": "payment_link",
+        "object_id": "plink_1",
+        "livemode": False,
+        "created_at": "2026-12-01T07:00:00Z",
+    },
+    separators=(",", ":"),
+).encode()
+
+
+def test_customer_message_with_a_valid_signature() -> None:
+    ts = int(time.time())
+    headers = Webhook.generate_test_headers(MESSAGE, SECRET, ts, event_id="msg_1")
+    m = Webhook.construct_customer_message(MESSAGE, headers["PayMesh-Signature"], headers["PayMesh-Timestamp"], SECRET)
+    assert isinstance(m, paymesh.CustomerMessagePayload)
+    assert m.id == "msg_1" and m.channel == "sms" and m.to == "+919800000000"
+    assert m.variables["amount"] == "250.00"
+
+
+def test_customer_message_with_a_wrong_signature_is_rejected() -> None:
+    ts = int(time.time())
+    with pytest.raises(SignatureVerificationError):
+        Webhook.construct_customer_message(MESSAGE, "v1=" + _sign(MESSAGE, "whsec_other", ts), str(ts), SECRET)
+    with pytest.raises(SignatureVerificationError):
+        Webhook.construct_customer_message(MESSAGE + b" ", "v1=" + _sign(MESSAGE, SECRET, ts), str(ts), SECRET)

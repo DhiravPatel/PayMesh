@@ -1586,6 +1586,114 @@ export interface AlertChannelTest {
   error: string | null;
 }
 
+/** A kind of customer message a message endpoint can ask for (`test` is only sent by `messageEndpoints.test`). */
+export type CustomerMessageKind =
+  | "payment_link"
+  | "payment_link_reminder"
+  | "subscription_approval"
+  | "subscription_started"
+  | "subscription_payment_failed"
+  | "subscription_cancelled"
+  | "subscription_continues"
+  | "subscription_price_change"
+  | "receipt";
+
+/**
+ * The merchant's https endpoint for SMS or WhatsApp messages to customers. PayMesh posts each message there
+ * (`CustomerMessagePayload`, signed like a webhook) and the endpoint sends it with the merchant's own provider.
+ */
+export interface MessageEndpoint {
+  id: string;
+  object: "message_endpoint";
+  channel: Loose<"sms" | "whatsapp">;
+  /** The host of the URL; the URL itself is kept secret. */
+  target: string;
+  kinds: Loose<CustomerMessageKind>[];
+  status: Loose<"active" | "paused">;
+  last_sent_at?: Timestamp | null;
+  last_error?: string | null;
+  last_error_at?: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+  /** Signs the messages (`PayMesh-Signature`, as webhooks); only in the create response. */
+  secret?: string;
+  deleted?: boolean;
+}
+
+export interface MessageEndpointCreateParams {
+  /** https, public, as for webhook endpoints. */
+  url: string;
+  /** One endpoint per channel and environment. */
+  channel: "sms" | "whatsapp";
+  kinds: CustomerMessageKind[];
+}
+
+export interface MessageEndpointUpdateParams {
+  kinds?: CustomerMessageKind[];
+  status?: "active" | "paused";
+}
+
+export interface MessageEndpointTestParams {
+  /** A phone number in international format, such as `+919800000000`. */
+  to: string;
+}
+
+export interface MessageEndpointTest {
+  object: "message_endpoint_test";
+  message_id: string;
+  /** False with the reason in `error` when the endpoint did not accept the message. */
+  delivered: boolean;
+  error?: string;
+}
+
+/** A message sent to a customer: the phone number is masked and the text is not kept. */
+export interface CustomerMessage {
+  id: string;
+  object: "customer_message";
+  endpoint_id: string;
+  channel: Loose<"sms" | "whatsapp">;
+  kind: Loose<CustomerMessageKind | "test">;
+  /** `payment_link`, `subscription`, `payment` or `message_endpoint`. */
+  object_type: string;
+  object_id: string;
+  /** The phone number, masked. */
+  to: string;
+  status: Loose<"queued" | "sent" | "failed">;
+  attempts: number;
+  last_error?: string | null;
+  livemode: boolean;
+  created_at: Timestamp;
+  sent_at?: Timestamp | null;
+}
+
+export interface CustomerMessageListParams {
+  status?: "queued" | "sent" | "failed";
+  /** Messages about this payment link, subscription or payment. */
+  object_id?: string;
+}
+
+/**
+ * What a message endpoint receives. `text` is ready to send as SMS (at most 640 characters); for WhatsApp use
+ * `template` (the kind) and `variables` with your approved template. Dedupe on `id`.
+ * Verify and parse it with `webhooks.constructCustomerMessage`.
+ */
+export interface CustomerMessagePayload {
+  id: string;
+  object: "customer_message";
+  kind: Loose<CustomerMessageKind | "test">;
+  channel: Loose<"sms" | "whatsapp">;
+  /** The customer's phone number in international format. */
+  to: string;
+  text: string;
+  template: string;
+  /** merchant, amount, url and, by kind, description, plan, date, price, order_id, expires_at. */
+  variables: Record<string, string>;
+  object_type: string;
+  object_id: string;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
 export interface WebhookDelivery {
   id: string;
   object?: string;
