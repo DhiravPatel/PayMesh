@@ -34,6 +34,17 @@ __all__ = [
     "PaymentMethodToken",
     "Export",
     "PaymentLink",
+    "PaymentPage",
+    "PaymentPageItem",
+    "PaymentPageCustomerFields",
+    "PaymentPageField",
+    "PaymentPageOrder",
+    "PaymentPageOrderLine",
+    "PaymentPageOrderCustomer",
+    "PaymentPageAnswer",
+    "Batch",
+    "BatchRow",
+    "BatchRowError",
     "Mandate",
     "Plan",
     "Coupon",
@@ -104,6 +115,13 @@ __all__ = [
     "AnalyticsBreakdownDimension",
     "PaymentLinkStatus",
     "PaymentLinkAmountType",
+    "PaymentPageStatus",
+    "PaymentPageItemAmountType",
+    "PaymentPageFieldType",
+    "PaymentPageOrderStatus",
+    "BatchType",
+    "BatchStatus",
+    "BatchRowStatus",
     "PaymentMethodTokenStatus",
     "ExportStatus",
     "ExportObject",
@@ -439,6 +457,9 @@ class CheckoutSession(PayMeshObject):
     url: str
     client_secret: Optional[str]
     payment_id: Optional[str]
+    #: The payment link or payment page that opened the session.
+    payment_link_id: Optional[str]
+    payment_page_id: Optional[str]
     return_url: Optional[str]
     ui: Optional[PayMeshObject]
     expires_at: str
@@ -575,6 +596,192 @@ class PaymentLink(PayMeshObject):
     presets: Optional[List[int]]
     created_at: str
     livemode: bool
+
+
+class PaymentPageItem(PayMeshObject):
+    """Something to pay for on a payment page.
+
+    ``stock`` is how many can be sold in all (``None`` for no limit) and ``sold`` how many were.
+    ``min_amount`` and ``max_amount`` are there when ``amount_type`` is ``customer_choice``.
+    """
+
+    id: str
+    name: str
+    description: Optional[str]
+    amount_type: str
+    amount: int
+    min_amount: Optional[int]
+    max_amount: Optional[int]
+    required: bool
+    max_quantity: int
+    stock: Optional[int]
+    sold: int
+
+
+class PaymentPageCustomerFields(PayMeshObject):
+    """Which contact details a payment page asks for: ``required``, ``optional`` or ``off``."""
+
+    name: str
+    email: str
+    phone: str
+
+
+class PaymentPageField(PayMeshObject):
+    """One of your own questions on a payment page; ``options`` are the choices of a ``select``."""
+
+    key: str
+    label: str
+    type: str
+    required: bool
+    options: Optional[List[str]]
+
+
+class PaymentPage(PayMeshObject):
+    """A public page with one or more things to pay for; share its ``url``.
+
+    Models are dicts, so read the items as ``page["items"]`` (a list of ``PaymentPageItem``):
+    ``page.items`` is the ``dict`` method. ``amount_paid`` adds up the paid orders, refunds not
+    deducted. ``qr_code`` (an SVG image) is only there with ``retrieve(id, expand=["qr_code"])``.
+    """
+
+    OBJECT_NAME = "payment_page"
+    id: str
+    object: str
+    url: str
+    slug: str
+    status: str
+    title: str
+    description: Optional[str]
+    currency: str
+    customer_fields: PaymentPageCustomerFields
+    fields: List[PaymentPageField]
+    button_text: Optional[str]
+    success_message: Optional[str]
+    theme_color: Optional[str]
+    allowed_methods: Optional[List[str]]
+    return_url: Optional[str]
+    metadata: Dict[str, str]
+    expires_at: Optional[str]
+    orders_paid: int
+    amount_paid: int
+    qr_code: Optional[str]
+    livemode: bool
+    created_at: str
+    updated_at: str
+
+    _nested = {
+        "items": PaymentPageItem,
+        "customer_fields": PaymentPageCustomerFields,
+        "fields": PaymentPageField,
+    }
+
+
+class PaymentPageOrderLine(PayMeshObject):
+    """What was ordered of one item, as it was then."""
+
+    item_id: str
+    name: str
+    unit_amount: int
+    quantity: int
+    amount: int
+
+
+class PaymentPageOrderCustomer(PayMeshObject):
+    name: Optional[str]
+    email: Optional[str]
+    phone: Optional[str]
+
+
+class PaymentPageAnswer(PayMeshObject):
+    """A customer's answer to one of your questions."""
+
+    key: str
+    label: str
+    value: str
+
+
+class PaymentPageOrder(PayMeshObject):
+    """What one customer ordered on a payment page.
+
+    ``customer`` is masked and ``answers`` is ``None`` without ``expand=["customer_pii"]``; events
+    carry neither. The customer of an ``open`` order may still be paying, or may have left.
+    """
+
+    OBJECT_NAME = "payment_page_order"
+    id: str
+    object: str
+    payment_page_id: str
+    checkout_session_id: str
+    payment_id: Optional[str]
+    status: str
+    amount: int
+    currency: str
+    lines: List[PaymentPageOrderLine]
+    customer: Optional[PaymentPageOrderCustomer]
+    answers: Optional[List[PaymentPageAnswer]]
+    paid_at: Optional[str]
+    livemode: bool
+    created_at: str
+
+    _nested = {
+        "lines": PaymentPageOrderLine,
+        "customer": PaymentPageOrderCustomer,
+        "answers": PaymentPageAnswer,
+    }
+
+
+class Batch(PayMeshObject):
+    """Many payment links or refunds made in the background.
+
+    ``created`` counts the rows whose payment link or refund exists (a refund may still fail at the
+    provider) and ``skipped`` those not made because the batch was cancelled. ``error`` says why
+    PayMesh stopped the batch. One that waits for a limit has ``wait_until`` and ``wait_reason``.
+    """
+
+    OBJECT_NAME = "batch"
+    id: str
+    object: str
+    type: str
+    name: Optional[str]
+    status: str
+    error: Optional[str]
+    total: int
+    pending: int
+    created: int
+    failed: int
+    skipped: int
+    wait_until: Optional[str]
+    wait_reason: Optional[str]
+    livemode: bool
+    created_at: str
+    completed_at: Optional[str]
+
+
+class BatchRowError(PayMeshObject):
+    code: str
+    param: Optional[str]
+    message: str
+
+
+class BatchRow(PayMeshObject):
+    """One row of a batch: ``object_id`` is the payment link or refund it made, or ``error`` says
+    why it was not made. ``row_number`` is its place in the request, from 1."""
+
+    OBJECT_NAME = "batch_row"
+    id: str
+    object: str
+    row_number: int
+    status: str
+    object_id: Optional[str]
+    url: Optional[str]
+    error: Optional[BatchRowError]
+    amount: Optional[int]
+    currency: Optional[str]
+    reference: Optional[str]
+    payment_id: Optional[str]
+    order_id: Optional[str]
+
+    _nested = {"error": BatchRowError}
 
 
 class Mandate(PayMeshObject):
@@ -1636,7 +1843,8 @@ class AnalyticsBreakdownDimension:
     PROVIDER = "provider"
     CONNECTION = "connection"
     SOURCE = "source"
-    """``subscription``, ``mandate``, ``payment_link``, ``checkout``, ``saved_method`` or ``api``."""
+    """``subscription``, ``mandate``, ``payment_link``, ``payment_page``, ``checkout``, ``saved_method`` or
+    ``api``."""
     CHANNEL = "channel"
     CARD_NETWORK = "card_network"
     CARD_TYPE = "card_type"
@@ -1700,6 +1908,53 @@ class PaymentLinkAmountType:
     FIXED = "fixed"
     CUSTOMER_CHOICE = "customer_choice"
     """The customer chooses the amount; ``amount`` is the suggestion."""
+
+
+class PaymentPageStatus:
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    EXPIRED = "expired"
+
+
+class PaymentPageItemAmountType:
+    FIXED = "fixed"
+    CUSTOMER_CHOICE = "customer_choice"
+    """The customer types the amount; ``amount`` is the suggestion."""
+
+
+class PaymentPageFieldType:
+    TEXT = "text"
+    TEXTAREA = "textarea"
+    NUMBER = "number"
+    DATE = "date"
+    SELECT = "select"
+    CHECKBOX = "checkbox"
+
+
+class PaymentPageOrderStatus:
+    OPEN = "open"
+    PAID = "paid"
+
+
+class BatchType:
+    PAYMENT_LINKS = "payment_links"
+    REFUNDS = "refunds"
+
+
+class BatchStatus:
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    """Every row was tried; some may have failed."""
+    CANCELLED = "cancelled"
+
+
+class BatchRowStatus:
+    PENDING = "pending"
+    CREATED = "created"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    """The batch was cancelled first."""
 
 
 class InvoiceStatus:
@@ -1841,6 +2096,8 @@ class EventType:
     PAYMENT_LINK_PAID = "payment_link.paid"
     PAYMENT_LINK_COMPLETED = "payment_link.completed"
     PAYMENT_LINK_EXPIRED = "payment_link.expired"
+    PAYMENT_PAGE_ORDER_PAID = "payment_page_order.paid"
+    BATCH_COMPLETED = "batch.completed"
     PAYMENT_METHOD_ATTACHED = "payment_method.attached"
     PAYMENT_METHOD_DETACHED = "payment_method.detached"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"

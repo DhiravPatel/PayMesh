@@ -131,6 +131,14 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/payment_links/{id}/send", s.handleSendLink)
 	httpx.Route(m, "PATCH /v1/payment_links/{id}", s.handleUpdateLink)
 	httpx.Route(m, "POST /v1/payment_links/{id}/activate", s.handleActivateLink)
+	httpx.Route(m, "POST /v1/payment_pages", s.handleCreatePage)
+	httpx.Route(m, "GET /v1/payment_pages", s.handleListPages)
+	httpx.Route(m, "GET /v1/payment_pages/{id}", s.handleGetPage)
+	httpx.Route(m, "PATCH /v1/payment_pages/{id}", s.handleUpdatePage)
+	httpx.Route(m, "POST /v1/payment_pages/{id}/activate", s.pageAction(s.ActivatePage))
+	httpx.Route(m, "POST /v1/payment_pages/{id}/deactivate", s.pageAction(s.DeactivatePage))
+	httpx.Route(m, "GET /v1/payment_page_orders", s.handleListOrders)
+	httpx.Route(m, "GET /v1/payment_page_orders/{id}", s.handleGetOrder)
 	httpx.Route(m, "POST /v1/customer_portal/sessions", s.handleCreatePortal)
 	httpx.Route(m, "POST /v1/customer_portal/sessions/{id}/expire", s.handleExpirePortal)
 	httpx.Route(m, "GET /v1/payment_methods", s.handlePaymentMethods)
@@ -171,6 +179,8 @@ func (s *Service) Routes(m httpx.Mux) {
 	m.Handle("POST /portal/{cps_id}/methods/{pmt_id}/remove", s.pageHandler(s.handlePortalRemove))
 	m.Handle("GET /pay/{token}", s.pageHandler(s.handleLinkLanding))
 	m.Handle("POST /pay/{token}", s.pageHandler(s.handleLinkStart))
+	m.Handle("GET /page/{slug}", s.pageHandler(s.handlePage))
+	m.Handle("POST /page/{slug}", s.pageHandler(s.handlePageOrder))
 }
 
 // Job kinds owned by the checkout service.

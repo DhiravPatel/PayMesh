@@ -1,6 +1,11 @@
 import type { RequestOptions, WithResponse } from "../core.js";
 import type { ListParams, PagePromise } from "../pagination.js";
 import type {
+  Batch,
+  BatchCreateParams,
+  BatchListParams,
+  BatchRow,
+  BatchRowListParams,
   CheckoutSession,
   CheckoutSessionCreateParams,
   Customer,
@@ -47,6 +52,12 @@ import type {
   PaymentLinkListParams,
   PaymentLinkUpdateParams,
   PaymentMethodToken,
+  PaymentPage,
+  PaymentPageCreateParams,
+  PaymentPageListParams,
+  PaymentPageOrder,
+  PaymentPageOrderListParams,
+  PaymentPageUpdateParams,
   Refund,
   RefundCreateParams,
   RefundListParams,
@@ -207,6 +218,84 @@ export class PaymentLinks extends APIResource {
   /** E-mail an active live link to its `customer_notify.email` again (at most once an hour). */
   send(id: string, options?: RequestOptions): Promise<WithResponse<PaymentLink>> {
     return this._post<PaymentLink>(`/v1/payment_links/${seg(id)}/send`, undefined, options);
+  }
+}
+
+/** `/v1/payment_pages`. */
+export class PaymentPages extends APIResource {
+  /** Create a public page with things to pay for; share its `url`. */
+  create(params: PaymentPageCreateParams, options?: RequestOptions): Promise<WithResponse<PaymentPage>> {
+    return this._post<PaymentPage>("/v1/payment_pages", params, options);
+  }
+
+  /** `{ expand: ["qr_code"] }` adds a QR code of the page's address as an SVG image. */
+  retrieve(id: string, params?: ExpandParams, options?: RequestOptions): Promise<WithResponse<PaymentPage>> {
+    return this._get<PaymentPage>(`/v1/payment_pages/${seg(id)}`, params, options);
+  }
+
+  list(params?: PaymentPageListParams, options?: RequestOptions): PagePromise<PaymentPage> {
+    return this._list<PaymentPage>("/v1/payment_pages", params, options);
+  }
+
+  /**
+   * Absent fields are kept; an empty text clears an optional one and `null` clears `expires_at`.
+   * `items` and `fields` replace the whole list. Customers who already continued to the payment
+   * keep what they chose.
+   */
+  update(id: string, params: PaymentPageUpdateParams, options?: RequestOptions): Promise<WithResponse<PaymentPage>> {
+    return this._send<PaymentPage>("PATCH", `/v1/payment_pages/${seg(id)}`, params, options);
+  }
+
+  /** Open a deactivated page again. */
+  activate(id: string, options?: RequestOptions): Promise<WithResponse<PaymentPage>> {
+    return this._post<PaymentPage>(`/v1/payment_pages/${seg(id)}/activate`, undefined, options);
+  }
+
+  /** Close the page. A payment already waiting for the customer may still complete. */
+  deactivate(id: string, options?: RequestOptions): Promise<WithResponse<PaymentPage>> {
+    return this._post<PaymentPage>(`/v1/payment_pages/${seg(id)}/deactivate`, undefined, options);
+  }
+}
+
+/** `/v1/payment_page_orders`. */
+export class PaymentPageOrders extends APIResource {
+  /** `{ expand: ["customer_pii"] }` unmasks the customer and adds `answers` (scope `customers:read_pii`; audited). */
+  retrieve(id: string, params?: ExpandParams, options?: RequestOptions): Promise<WithResponse<PaymentPageOrder>> {
+    return this._get<PaymentPageOrder>(`/v1/payment_page_orders/${seg(id)}`, params, options);
+  }
+
+  /** Newest first. Unpaid orders are removed some weeks after their checkout session expired. */
+  list(params?: PaymentPageOrderListParams, options?: RequestOptions): PagePromise<PaymentPageOrder> {
+    return this._list<PaymentPageOrder>("/v1/payment_page_orders", params, options);
+  }
+}
+
+/** `/v1/batches`: many payment links or refunds at once. */
+export class Batches extends APIResource {
+  /**
+   * Make up to 1,000 payment links or refunds in the background. Every row is checked first: if any
+   * has a mistake, nothing is made and the error's `details.rows` lists them.
+   */
+  create(params: BatchCreateParams, options?: RequestOptions): Promise<WithResponse<Batch>> {
+    return this._post<Batch>("/v1/batches", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<Batch>> {
+    return this._get<Batch>(`/v1/batches/${seg(id)}`, undefined, options);
+  }
+
+  list(params?: BatchListParams, options?: RequestOptions): PagePromise<Batch> {
+    return this._list<Batch>("/v1/batches", params, options);
+  }
+
+  /** The rows in the order of the request, with what each made or why it was not made. */
+  listRows(id: string, params?: BatchRowListParams, options?: RequestOptions): PagePromise<BatchRow> {
+    return this._list<BatchRow>(`/v1/batches/${seg(id)}/rows`, params, options);
+  }
+
+  /** Skip the rows not made yet. What was made stays. */
+  cancel(id: string, options?: RequestOptions): Promise<WithResponse<Batch>> {
+    return this._post<Batch>(`/v1/batches/${seg(id)}/cancel`, undefined, options);
   }
 }
 

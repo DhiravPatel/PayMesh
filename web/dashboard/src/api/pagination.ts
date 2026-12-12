@@ -64,6 +64,22 @@ function lastId<T>(page?: ListResponse<T>): string | undefined {
   return last?.id;
 }
 
+/** Fetches up to `most` rows, newest first. `more` says that there are others. */
+export async function fetchUpTo<T>(
+  most: number,
+  fetchPage: (cursor: { limit: number; starting_after?: string }) => Promise<ListResponse<T>>,
+): Promise<{ items: T[]; more: boolean }> {
+  const items: T[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await fetchPage({ limit: Math.min(100, most - items.length), starting_after: cursor });
+    items.push(...page.data);
+    cursor = page.next_cursor ?? lastId(page);
+    if (!page.has_more || !cursor || page.data.length === 0) return { items, more: false };
+    if (items.length >= most) return { items, more: true };
+  }
+}
+
 /**
  * Fetches every page (bounded) — for small reference lists such as connections used in selects.
  */

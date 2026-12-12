@@ -64,6 +64,9 @@ mvn -f /path/to/paymesh/sdks/java/pom.xml install
 | Create payment | `paymesh.payments.create({...})` | `client.Payments.Create(ctx, &paymesh.PaymentCreateParams{...})` | `client.payments.create(amount=..., ...)` |
 | Checkout session | `paymesh.checkout.sessions.create` | `client.Checkout.Sessions.Create` | `client.checkout.sessions.create` |
 | Customer portal link (`url` only in the create response; `expire` revokes it) | `paymesh.customerPortal.sessions.create` | `client.CustomerPortal.Sessions.Create` | `client.customer_portal.sessions.create` |
+| Payment page (`items` and `fields` replace the whole list on update) | `paymesh.paymentPages.create` / `update` | `client.PaymentPages.Create` / `Update` | `client.payment_pages.create` / `update` |
+| Orders of payment pages (`expand` `customer_pii` for the customer and answers) | `paymesh.paymentPageOrders.list` | `client.PaymentPageOrders.List` / `Iter` | `client.payment_page_orders.list` |
+| Many payment links or refunds at once | `paymesh.batches.create` / `listRows` | `client.Batches.Create` / `ListRows` | `client.batches.create` / `list_rows` |
 | Customer data export (access request: queues an export of all the customer's personal data, in clear; scopes `exports:write` and `customers:read_pii`; download it with `GET /v1/admin/exports/{id}/download` once `completed`) | `paymesh.customers.exportData` | `client.Customers.ExportData` | `client.customers.export_data` |
 | Mandate debit | `paymesh.mandates.createExecution` | `client.Mandates.CreateExecution` | `client.mandates.create_execution` |
 | Dispute evidence (send `submit: true` to submit it to the provider; otherwise it is saved as a draft) | `paymesh.disputes.submitEvidence` | `client.Disputes.SubmitEvidence` | `client.disputes.submit_evidence` |

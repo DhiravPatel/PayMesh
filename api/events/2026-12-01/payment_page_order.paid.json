@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/payment_page_order.paid.json",
+  "title": "payment_page_order.paid",
+  "description": "An order of a payment page was paid (without the customer and their answers). Envelope per spec 07 §7.2.1; `data.object` is a PaymentPageOrder rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "payment_page_order.paid"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/PaymentPageOrder"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Amount": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Amount in minor units (paise for INR, cents for USD). 1 ≤ amount ≤ 10^15. Never a float.",
+      "minimum": 1,
+      "maximum": 1000000000000000,
+      "examples": [
+        250000
+      ]
+    },
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "PaymentPageAnswer": {
+      "type": "object",
+      "required": [
+        "key",
+        "label",
+        "value"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "PaymentPageOrder": {
+      "type": "object",
+      "required": [
+        "id",
+        "object",
+        "payment_page_id",
+        "checkout_session_id",
+        "status",
+        "amount",
+        "currency",
+        "lines",
+        "livemode",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ppo_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "payment_page_order"
+        },
+        "payment_page_id": {
+          "type": "string",
+          "pattern": "^ppg_[0-9A-Za-z]+$"
+        },
+        "checkout_session_id": {
+          "type": "string",
+          "pattern": "^cs_[0-9A-Za-z]+$"
+        },
+        "payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$",
+          "description": "The payment that paid it."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "paid"
+          ],
+          "description": "An `open` order's customer may still be paying, or may have left without paying."
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PaymentPageOrderLine"
+          }
+        },
+        "customer": {
+          "$ref": "#/$defs/PaymentPageOrderCustomer"
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PaymentPageAnswer"
+          },
+          "description": "With `expand[]=customer_pii` only."
+        },
+        "paid_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        }
+      }
+    },
+    "PaymentPageOrderCustomer": {
+      "type": "object",
+      "description": "Masked without `expand[]=customer_pii`.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        }
+      }
+    },
+    "PaymentPageOrderLine": {
+      "type": "object",
+      "description": "What was ordered of one item, as it was then.",
+      "required": [
+        "item_id",
+        "name",
+        "unit_amount",
+        "quantity",
+        "amount"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string",
+          "pattern": "^ppi_[0-9A-Za-z]+$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "unit_amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        }
+      }
+    }
+  }
+}

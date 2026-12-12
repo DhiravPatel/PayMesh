@@ -216,6 +216,9 @@ type RefundParams struct {
 	// (09 §9.4 "refunds above threshold"), so splitting a refund does not avoid re-authentication.
 	ReauthThreshold int64
 	Reauthenticated bool
+	// Within, when set, runs in the transaction that creates the refund, before anything is sent:
+	// the refund exists only if it succeeds (internal/batches).
+	Within func(ctx context.Context, tx db.Tx, refundID string) error
 }
 
 // RefundWindow is the rolling period over which per-actor refund limits add up.
@@ -246,22 +249,8 @@ func (e *Engine) emitRefund(ctx context.Context, tx db.Tx, r *Refund, types ...s
 // CreateRefund creates and sends a refund on the connection that captured the payment
 // (REQ-RFD-001..009). Refunds never fail over.
 func (e *Engine) CreateRefund(ctx context.Context, s db.Scope, rp RefundParams) (*RefundObject, error) {
-	if rp.Reason != "" && !refundReasons[rp.Reason] {
-		return nil, apierr.Invalid("reason", "reason must be one of requested_by_customer, duplicate, fraudulent, order_cancelled, other")
-	}
-	switch rp.Speed {
-	case "", "normal", "instant":
-	default:
-		return nil, apierr.Invalid("speed", "speed must be normal or instant")
-	}
-	if len(rp.RefundReference) > 64 {
-		return nil, apierr.Invalid("refund_reference", "refund_reference must be at most 64 characters")
-	}
-	if err := customers.ValidateMetadata(rp.Metadata); err != nil {
+	if err := CheckRefund(rp); err != nil {
 		return nil, err
-	}
-	if rp.Amount != nil && *rp.Amount <= 0 {
-		return nil, apierr.Param("amount_invalid", "amount", "amount must be a positive integer in minor units")
 	}
 	var refundID string
 	err := e.DB.Tenant(ctx, s, func(tx db.Tx) error {
@@ -281,6 +270,11 @@ func (e *Engine) CreateRefund(ctx context.Context, s db.Scope, rp RefundParams) 
 			return err
 		}
 		refundID = r.ID
+		if rp.Within != nil {
+			if err := rp.Within(ctx, tx, r.ID); err != nil {
+				return err
+			}
+		}
 		if rp.IdempotencyKey != "" {
 			return idempotency.AttachResource(ctx, tx, s, rp.IdempotencyKey, r.ID)
 		}
@@ -293,6 +287,28 @@ func (e *Engine) CreateRefund(ctx context.Context, s db.Scope, rp RefundParams) 
 		return nil, err
 	}
 	return e.GetRefund(ctx, s, refundID)
+}
+
+// CheckRefund validates the fields of a refund, without looking at its payment.
+func CheckRefund(rp RefundParams) error {
+	if rp.Reason != "" && !refundReasons[rp.Reason] {
+		return apierr.Invalid("reason", "reason must be one of requested_by_customer, duplicate, fraudulent, order_cancelled, other")
+	}
+	switch rp.Speed {
+	case "", "normal", "instant":
+	default:
+		return apierr.Invalid("speed", "speed must be normal or instant")
+	}
+	if len(rp.RefundReference) > 64 {
+		return apierr.Invalid("refund_reference", "refund_reference must be at most 64 characters")
+	}
+	if err := customers.ValidateMetadata(rp.Metadata); err != nil {
+		return err
+	}
+	if rp.Amount != nil && *rp.Amount <= 0 {
+		return apierr.Param("amount_invalid", "amount", "amount must be a positive integer in minor units")
+	}
+	return nil
 }
 
 // pickCharge resolves RefundParams.ProviderPaymentID to the attempt that took that charge. The

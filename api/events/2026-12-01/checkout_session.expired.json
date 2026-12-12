@@ -171,6 +171,10 @@
           "type": "string",
           "pattern": "^plink_[0-9A-Za-z]+$"
         },
+        "payment_page_id": {
+          "type": "string",
+          "pattern": "^ppg_[0-9A-Za-z]+$"
+        },
         "description": {
           "type": "string"
         },

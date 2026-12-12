@@ -272,6 +272,18 @@
       "schema": "payment_link.expired.json"
     },
     {
+      "type": "payment_page_order.paid",
+      "object": "PaymentPageOrder",
+      "when": "An order of a payment page was paid (without the customer and their answers)",
+      "schema": "payment_page_order.paid.json"
+    },
+    {
+      "type": "batch.completed",
+      "object": "Batch",
+      "when": "Every row of a batch was tried",
+      "schema": "batch.completed.json"
+    },
+    {
       "type": "payment_method.attached",
       "object": "PaymentMethodToken",
       "when": "A payment method was saved for a customer",

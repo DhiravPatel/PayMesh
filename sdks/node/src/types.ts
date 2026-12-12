@@ -157,6 +157,8 @@ export type EventType = Loose<
   | "payment_link.paid"
   | "payment_link.completed"
   | "payment_link.expired"
+  | "payment_page_order.paid"
+  | "batch.completed"
   | "payment_method.attached"
   | "payment_method.detached"
   | "connection.health_changed"
@@ -428,6 +430,10 @@ export interface CheckoutSession {
   /** Only in the create response; pass to checkout.js for embedded mode. */
   client_secret?: string;
   payment_id?: string;
+  /** The payment link that opened the session. */
+  payment_link_id?: string;
+  /** The payment page that opened the session. */
+  payment_page_id?: string;
   return_url: string;
   ui: CheckoutUI;
   expires_at: Timestamp;
@@ -760,6 +766,330 @@ export interface PaymentLinkListParams {
   accept_partial?: boolean;
   /** `gte` and `lt` are supported. */
   created?: RangeFilter<string>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Payment pages
+// ---------------------------------------------------------------------------------------------
+
+export type PaymentPageStatus = Loose<"active" | "inactive" | "expired">;
+
+/** `customer_choice`: the customer types the amount and `amount` is the suggestion. */
+export type PaymentPageItemAmountType = Loose<"fixed" | "customer_choice">;
+
+export type PaymentPageCustomerField = Loose<"required" | "optional" | "off">;
+
+export type PaymentPageFieldType = Loose<"text" | "textarea" | "number" | "date" | "select" | "checkbox">;
+
+/** Which contact details the page asks for. One left out is `off`. */
+export interface PaymentPageCustomerFields {
+  name?: PaymentPageCustomerField;
+  email?: PaymentPageCustomerField;
+  phone?: PaymentPageCustomerField;
+}
+
+/** One of your own questions on the page. */
+export interface PaymentPageField {
+  /** Lower-case letters, digits and underscores, starting with a letter. */
+  key: string;
+  /** The question shown to the customer. */
+  label: string;
+  /** Default `text`. */
+  type?: PaymentPageFieldType;
+  required?: boolean;
+  /** The choices of a `select`. */
+  options?: string[];
+}
+
+/** Something to pay for on a payment page. */
+export interface PaymentPageItem {
+  id: string;
+  name: string;
+  description?: string;
+  amount_type: PaymentPageItemAmountType;
+  amount: number;
+  /** customer_choice only. */
+  min_amount?: number;
+  /** customer_choice only. */
+  max_amount?: number;
+  /** Every order has at least one. */
+  required: boolean;
+  /** How many one order may have. */
+  max_quantity: number;
+  /** How many can be sold in all; `null` for no limit. */
+  stock: number | null;
+  sold: number;
+}
+
+/** An item of a new or changed page. Do not send `sold`. */
+export interface PaymentPageItemInput {
+  /** Updates only: the item to keep. One without an `id` is new. */
+  id?: string;
+  name: string;
+  description?: string;
+  /** Default `fixed`. */
+  amount_type?: PaymentPageItemAmountType;
+  amount: number;
+  /** customer_choice only. The least the customer may pay. */
+  min_amount?: number;
+  /** customer_choice only. The most the customer may pay. */
+  max_amount?: number;
+  /** Every order must have at least one. Always so for a page's only item. */
+  required?: boolean;
+  /** How many one order may have: 1–100, default 1. */
+  max_quantity?: number;
+  /** How many can be sold in all, including those already sold; `null` for no limit. */
+  stock?: number | null;
+}
+
+/** A public page with one or more things to pay for. Each order on it is a `PaymentPageOrder`. */
+export interface PaymentPage {
+  id: string;
+  object: "payment_page";
+  /** The public address to share. */
+  url: string;
+  slug: string;
+  status: PaymentPageStatus;
+  title: string;
+  description?: string;
+  currency: string;
+  items: PaymentPageItem[];
+  customer_fields: PaymentPageCustomerFields;
+  /** Your own questions. */
+  fields: PaymentPageField[];
+  button_text?: string;
+  /** Shown after the payment. */
+  success_message?: string;
+  /** `#RRGGBB`. */
+  theme_color?: string;
+  allowed_methods?: PaymentMethodType[];
+  return_url?: string;
+  metadata?: Metadata;
+  expires_at?: Timestamp | null;
+  orders_paid: number;
+  /** What paid orders add up to, refunds not deducted. */
+  amount_paid: number;
+  /** A QR code of `url` as an SVG image; only with `expand: ["qr_code"]` on one page. */
+  qr_code?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface PaymentPageCreateParams {
+  title: string;
+  /** Plain text; each line is a paragraph. */
+  description?: string;
+  /** The end of the page's address, `/page/{slug}`; a random one without it. */
+  slug?: string;
+  currency: string;
+  /** 1–20 items. */
+  items: PaymentPageItemInput[];
+  /** Without it the page asks for a name and an e-mail address, and optionally a phone number. */
+  customer_fields?: PaymentPageCustomerFields;
+  /** Up to 10 of your own questions. */
+  fields?: PaymentPageField[];
+  /** Default `Continue to payment`. */
+  button_text?: string;
+  /** Shown after the payment. */
+  success_message?: string;
+  /** `#RRGGBB`. */
+  theme_color?: string;
+  allowed_methods?: PaymentMethodType[];
+  /** Must be on one of the account's `return_url_domains` when that list is set. */
+  return_url?: string;
+  metadata?: Metadata;
+  /** After this the page takes no payments. */
+  expires_at?: Timestamp;
+}
+
+/**
+ * Absent fields are kept; an empty text clears an optional one and `null` clears `expires_at`.
+ * The currency never changes.
+ */
+export interface PaymentPageUpdateParams {
+  title?: string;
+  description?: string;
+  slug?: string;
+  /**
+   * Replaces the whole list: an item sent with its `id` keeps its sales, one without is new, and
+   * one left out is no longer offered.
+   */
+  items?: PaymentPageItemInput[];
+  /** Replaces all three. */
+  customer_fields?: PaymentPageCustomerFields;
+  /** Replaces the whole list; `[]` removes every question. */
+  fields?: PaymentPageField[];
+  button_text?: string;
+  success_message?: string;
+  theme_color?: string;
+  /** `[]` allows every method. */
+  allowed_methods?: PaymentMethodType[];
+  return_url?: string;
+  metadata?: Metadata;
+  expires_at?: Timestamp | null;
+}
+
+export interface PaymentPageListParams {
+  limit?: number;
+  starting_after?: string;
+  status?: PaymentPageStatus;
+}
+
+/** The customer of an `open` order may still be paying, or may have left without paying. */
+export type PaymentPageOrderStatus = Loose<"open" | "paid">;
+
+/** What was ordered of one item, as it was then. */
+export interface PaymentPageOrderLine {
+  item_id: string;
+  name: string;
+  unit_amount: number;
+  quantity: number;
+  amount: number;
+}
+
+export interface PaymentPageOrderCustomer {
+  name?: string;
+  email?: string;
+  phone?: string;
+}
+
+/** A customer's answer to one of your questions. */
+export interface PaymentPageAnswer {
+  key: string;
+  label: string;
+  value: string;
+}
+
+/** What one customer ordered on a payment page. */
+export interface PaymentPageOrder {
+  id: string;
+  object: "payment_page_order";
+  payment_page_id: string;
+  checkout_session_id: string;
+  /** The payment that paid it. */
+  payment_id?: string;
+  status: PaymentPageOrderStatus;
+  amount: number;
+  currency: string;
+  lines: PaymentPageOrderLine[];
+  /** Masked without `expand: ["customer_pii"]`; absent in events. */
+  customer?: PaymentPageOrderCustomer;
+  /** Only with `expand: ["customer_pii"]`. */
+  answers?: PaymentPageAnswer[];
+  paid_at?: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+export interface PaymentPageOrderListParams {
+  limit?: number;
+  starting_after?: string;
+  payment_page_id?: string;
+  /** The order this payment paid. */
+  payment_id?: string;
+  status?: PaymentPageOrderStatus;
+  /** `gte` and `lt` are supported. */
+  created?: RangeFilter<string>;
+  /** `["customer_pii"]` unmasks the customers and adds `answers` (scope `customers:read_pii`; audited). */
+  expand?: string[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Batches
+// ---------------------------------------------------------------------------------------------
+
+export type BatchType = Loose<"payment_links" | "refunds">;
+
+/** `completed` once every row was tried; some may have failed. */
+export type BatchStatus = Loose<"pending" | "running" | "completed" | "cancelled">;
+
+export type BatchRowStatus = Loose<"pending" | "created" | "failed" | "skipped">;
+
+/** Many payment links or refunds made in the background. */
+export interface Batch {
+  id: string;
+  object: "batch";
+  type: BatchType;
+  name?: string;
+  status: BatchStatus;
+  /** Why PayMesh stopped the batch, for example because its API key was revoked. */
+  error?: string;
+  total: number;
+  pending: number;
+  /** Rows whose payment link or refund exists. A refund may still fail at the provider. */
+  created: number;
+  failed: number;
+  /** Rows not made because the batch was cancelled. */
+  skipped: number;
+  /** The batch waits for a limit (`wait_reason`) and goes on then. */
+  wait_until?: Timestamp;
+  wait_reason?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+  completed_at?: Timestamp | null;
+}
+
+/** A row of a `refunds` batch. It names the payment by `payment_id` or by `order_id`, not both. */
+export interface BatchRefundRow {
+  payment_id?: string;
+  /** The order whose paid payment is refunded. */
+  order_id?: string;
+  /** Without it, all that can still be refunded. */
+  amount?: number;
+  reason?: RefundReason;
+  speed?: RefundSpeed;
+  /** Unique among your refunds. With one in every row, sending the same rows again refunds nothing twice. */
+  refund_reference?: string;
+  metadata?: Metadata;
+}
+
+/** Up to 1,000 rows of one kind, in a request of at most 256 KiB. */
+export type BatchCreateParams =
+  | {
+      type: "payment_links";
+      /** To find the batch again, such as the name of the spreadsheet. */
+      name?: string;
+      rows: PaymentLinkCreateParams[];
+    }
+  | {
+      type: "refunds";
+      /** To find the batch again, such as the name of the spreadsheet. */
+      name?: string;
+      rows: BatchRefundRow[];
+    };
+
+export interface BatchListParams {
+  limit?: number;
+  starting_after?: string;
+  type?: BatchType;
+  status?: BatchStatus;
+}
+
+/** One row of a batch, with what it made or why it was not made. */
+export interface BatchRow {
+  id: string;
+  object: "batch_row";
+  /** The row's place in the request, from 1. */
+  row_number: number;
+  status: BatchRowStatus;
+  /** The payment link or refund made. */
+  object_id?: string;
+  /** The payment link's URL. */
+  url?: string;
+  error?: { code: string; param?: string; message: string };
+  amount?: number;
+  currency?: string;
+  /** The link's `reference` or the refund's `refund_reference`. */
+  reference?: string;
+  payment_id?: string;
+  order_id?: string;
+}
+
+export interface BatchRowListParams {
+  limit?: number;
+  starting_after?: string;
+  status?: BatchRowStatus;
 }
 
 // ---------------------------------------------------------------------------------------------

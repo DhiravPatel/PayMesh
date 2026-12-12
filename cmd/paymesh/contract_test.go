@@ -277,6 +277,42 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(201, "POST", "/v1/payment_links", `{"amount":90000,"currency":"INR","accept_partial":true,"min_partial_amount":10000,"reference":"INV-8"}`)
 	a.call(201, "POST", "/v1/payment_links", `{"amount":50000,"currency":"INR","amount_type":"customer_choice","min_amount":10000,"max_amount":500000,"presets":[25000,100000]}`)
 
+	// Payment pages and batches.
+	payPage := a.call(201, "POST", "/v1/payment_pages", `{"title":"Workshop","description":"Two hours","slug":"contract-workshop","currency":"INR",
+		"items":[{"name":"Place","description":"One seat","amount":50000,"amount_type":"fixed","required":true,"max_quantity":4,"stock":20},
+		{"name":"Gift","amount":1000,"amount_type":"customer_choice","min_amount":100,"max_amount":9000}],
+		"customer_fields":{"name":"required","email":"required","phone":"optional"},"fields":[{"key":"level","label":"Level","type":"select","required":true,"options":["A","B"]}],
+		"button_text":"Book","success_message":"Thanks","theme_color":"#112233","allowed_methods":["upi"],"return_url":"https://shop.example/r","metadata":{"k":"v"},"expires_at":"`+end+`"}`)
+	pageID, item := str(payPage, "id"), str(payPage["items"].([]any)[0].(map[string]any), "id")
+	if p := a.call(200, "GET", "/v1/payment_pages/"+pageID+"?expand%5B%5D=qr_code", ""); !strings.HasPrefix(str(p, "qr_code"), "<svg") {
+		t.Errorf("qr_code of a page: %v", p["qr_code"])
+	}
+	a.call(200, "GET", "/v1/payment_pages?limit=2&status=active", "")
+	a.call(200, "PATCH", "/v1/payment_pages/"+pageID, `{"title":"Workshop 2","description":"","slug":"contract-workshop-2","items":[{"id":"`+item+`","name":"Seat","amount":60000}],
+		"customer_fields":{"email":"optional"},"fields":[],"button_text":"","success_message":"","theme_color":"","allowed_methods":[],"return_url":"","metadata":{},"expires_at":null}`)
+	a.call(200, "POST", "/v1/payment_pages/"+pageID+"/deactivate", "")
+	a.call(200, "POST", "/v1/payment_pages/"+pageID+"/activate", "")
+	for _, buyer := range []string{"a@example.com", "b@example.com"} {
+		r := httptest.NewRequest("POST", "/page/contract-workshop-2", strings.NewReader("qty_"+item+"=1&email="+buyer))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusSeeOther {
+			t.Fatalf("order on a payment page: %d %s", w.Code, w.Body)
+		}
+	}
+	orders := a.call(200, "GET", "/v1/payment_page_orders?limit=5&status=open&payment_page_id="+pageID+"&created%5Bgte%5D=2026-01-01T00:00:00Z", "")["data"].([]any)
+	if len(orders) != 2 {
+		t.Fatalf("orders %v", orders)
+	}
+	a.call(200, "GET", "/v1/payment_page_orders/"+str(orders[0].(map[string]any), "id")+"?expand%5B%5D=customer_pii", "")
+	batch := str(a.call(201, "POST", "/v1/batches", `{"type":"payment_links","name":"June","rows":[{"amount":100,"currency":"INR"},{"amount":200,"currency":"INR"}]}`), "id")
+	a.call(201, "POST", "/v1/batches", `{"type":"refunds","rows":[{"payment_id":"`+paid+`","amount":10,"currency":"INR","reason":"other","speed":"normal","refund_reference":"b-1","metadata":{"k":"v"}},{"order_id":"o-1"}]}`)
+	a.call(200, "GET", "/v1/batches/"+batch, "")
+	a.call(200, "GET", "/v1/batches?type=payment_links&status=pending", "")
+	a.call(200, "GET", "/v1/batches/"+batch+"/rows?status=pending&limit=1", "")
+	a.call(200, "POST", "/v1/batches/"+batch+"/cancel", "")
+
 	// Alerts.
 	channel := str(a.call(201, "POST", "/v1/admin/alert_channels", `{"type":"email","name":"Ops","email":"ops@example.com","alerts":["breaker_open"]}`), "id")
 	a.call(200, "GET", "/v1/admin/alert_channels", "")
@@ -318,7 +354,7 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "GET", "/v1/admin/reconciliation/runs?limit=2", "")
 	a.call(200, "GET", "/v1/admin/reconciliation/runs/"+run, "")
 	a.call(200, "GET", "/v1/admin/reconciliation/runs/"+run+"/items?limit=2", "")
-	item := ids.New(ids.ReconItem)
+	item = ids.New(ids.ReconItem)
 	if err := d.System(ctx, func(tx db.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO reconciliation_items (id, tenant_id, environment, run_id, outcome, details, status)
 			VALUES ($1,$2,'test',$3,'amount_mismatch','{}','open')`, item, tenantID, run)
@@ -382,6 +418,10 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 		{stl + "/transactions", nil},
 		{"/v1/admin/audit_events", []string{"actor=none", "action=none.none", "object_id=none", "from=" + future, "to=" + past}},
 		{"/v1/payment_links", nil},
+		{"/v1/payment_pages", []string{"status=inactive"}},
+		{"/v1/payment_page_orders", []string{"payment_page_id=ppg_none", "payment_id=pay_none", "status=paid", "created[gte]=" + future, "created[lt]=" + past}},
+		{"/v1/batches", []string{"status=running"}},
+		{"/v1/batches/" + batch + "/rows", []string{"status=failed"}},
 		{"/v1/admin/api_keys", nil},
 	} {
 		get := func(q string) []any {
@@ -418,7 +458,7 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	for _, op := range spec.Operations() {
 		p := op.Path
 		mine := strings.HasPrefix(p, "/v1/payment") || strings.HasPrefix(p, "/v1/mandates") || strings.HasPrefix(p, "/v1/plans") || strings.HasPrefix(p, "/v1/coupons") || strings.HasPrefix(p, "/v1/subscriptions") || strings.HasPrefix(p, "/v1/refunds") ||
-			strings.HasPrefix(p, "/v1/checkout/") || strings.HasPrefix(p, "/v1/admin/alert") || strings.HasPrefix(p, "/v1/admin/reconciliation/") ||
+			strings.HasPrefix(p, "/v1/checkout/") || strings.HasPrefix(p, "/v1/batches") || strings.HasPrefix(p, "/v1/admin/alert") || strings.HasPrefix(p, "/v1/admin/reconciliation/") ||
 			strings.HasPrefix(p, "/v1/admin/settlements")
 		if mine && !spec.Covered(op.Key()) && notCalled[op.Key()] == "" {
 			t.Errorf("%s: no successful call was checked; add one here", op.Key())

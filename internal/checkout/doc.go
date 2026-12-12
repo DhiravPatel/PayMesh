@@ -24,6 +24,9 @@
 //	POST /v1/payment_links/{id}/deactivate      payments:write or payment_links:write
 //	POST /v1/payment_links/{id}/activate        payments:write or payment_links:write
 //	POST /v1/payment_links/{id}/send            payments:write or payment_links:write
+//	POST /v1/payment_pages                      payments:write or payment_links:write; also PATCH, /activate, /deactivate
+//	GET  /v1/payment_pages[/{id}]               payments:read or payment_links:read
+//	GET  /v1/payment_page_orders[/{id}]         payments:read or payment_links:read
 //	GET  /v1/payment_methods                    payments:read, checkout:write, or a publishable key
 //
 // Browser API (IsPublicAPIPath reports these paths):
@@ -59,6 +62,8 @@
 //	GET  /checkout/assets/{file}                 embedded CSS/JS
 //	GET  /pay/{token}                            payment link landing (410 when closed)
 //	POST /pay/{token}                            opens a session for the link → 303
+//	GET  /page/{slug}                            a payment page (410 when closed or sold out)
+//	POST /page/{slug}                            saves an order and opens its session → 303
 //
 // A link with the secret in its query moves it to a cookie and redirects to the clean URL, so it
 // does not stay in the address bar or the history; browsers without cookies keep the old URL

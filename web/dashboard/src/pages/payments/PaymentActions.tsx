@@ -6,18 +6,13 @@ import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { SelectField, TextField } from '../../components/Field';
 import { Callout } from '../../components/Misc';
 import { describeError } from '../../api/errors';
+import { humanize } from '../../lib/format';
 import { amountHelp, formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
 import { isUnclear, useApiMutation } from '../../lib/useApiMutation';
 import { useCan } from '../../lib/permissions';
-import { useConnections } from '../../lib/queries';
+import { REFUND_REASONS, useConnections } from '../../lib/queries';
 
-const REFUND_REASONS = [
-  { value: 'requested_by_customer', label: 'Requested by customer' },
-  { value: 'duplicate', label: 'Duplicate' },
-  { value: 'fraudulent', label: 'Fraudulent' },
-  { value: 'order_cancelled', label: 'Order cancelled' },
-  { value: 'other', label: 'Other' },
-];
+const REASON_OPTIONS = REFUND_REASONS.map((value) => ({ value, label: humanize(value) }));
 
 const CANCEL_REASONS = [
   { value: 'requested_by_customer', label: 'Requested by customer' },
@@ -342,7 +337,7 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
             error={amountInput ? amountError : 'Amount is required'}
             required
           />
-          <SelectField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} options={REFUND_REASONS} />
+          <SelectField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} options={REASON_OPTIONS} />
           <SelectField
             label="Speed"
             value={speed}

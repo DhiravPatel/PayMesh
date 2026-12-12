@@ -150,6 +150,9 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.customers` | `create`, `retrieve`, `update`, `delete`, `list`, `list_payment_methods`, `delete_payment_method`, `export_data` |
 | `client.customer_portal.sessions` | `create`, `expire` |
 | `client.payment_links` | `create`, `retrieve`, `list`, `update`, `deactivate`, `activate`, `send` |
+| `client.payment_pages` | `create`, `retrieve(id, expand=["qr_code"])`, `list`, `update`, `activate`, `deactivate` |
+| `client.payment_page_orders` | `retrieve(id, expand=["customer_pii"])`, `list` |
+| `client.batches` (many payment links or refunds at once) | `create`, `retrieve`, `list`, `list_rows`, `cancel` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
 | `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |
 | `client.disputes` | `list`, `retrieve`, `submit_evidence`, `list_defense_reasons`, `accept` |
@@ -238,6 +241,48 @@ In `update`, absent arguments are kept and `None` clears `expires_at`, `max_uses
 `customer_notify`, `reference`, `min_partial_amount`, `reminder_days`, `min_amount`,
 `max_amount` and `presets` (sent as JSON `null`).
 The amount, currency, methods and `return_url` cannot change.
+
+### Payment pages
+
+```python
+page = client.payment_pages.create(
+    title="Winter fair", currency="INR",
+    items=[{"name": "Ticket", "amount": 50000, "max_quantity": 5, "stock": 200}],
+    fields=[{"key": "company", "label": "Company"}],
+)
+print(page.url)
+
+# items and fields replace the whole list. An item sent with its id keeps its sales.
+ticket = page["items"][0]  # models are dicts, so page.items is the dict method
+client.payment_pages.update(
+    page.id,
+    items=[{"id": ticket.id, "name": "Ticket", "amount": 60000, "stock": None},  # no limit
+           {"name": "Poster", "amount": 20000}],
+    fields=[], expires_at=None, button_text="",
+)
+
+orders = client.payment_page_orders.list(payment_page_id=page.id, status="paid", expand=["customer_pii"])
+for order in orders.auto_paging_iter():
+    print(order.customer.email, [(line.name, line.quantity) for line in order.lines], order.answers)
+```
+
+### Batches
+
+```python
+batch = client.batches.create(
+    type="refunds",  # or "payment_links", with what payment_links.create takes
+    rows=[{"order_id": "order_12345", "refund_reference": "R-1"},
+          {"payment_id": "pay_...", "amount": 5000, "refund_reference": "R-2"}],
+)
+```
+
+Up to 1,000 rows and 256 KiB. If any row has a mistake nothing is made and the error's `details["rows"]` lists
+the mistakes; otherwise wait for the `batch.completed` webhook, then read what failed:
+
+```python
+for row in client.batches.list_rows(batch.id, status="failed").auto_paging_iter():
+    print(row.row_number, row.error.message)
+```
 
 ### Models
 

@@ -56,6 +56,8 @@ export type GlyphName =
   | 'invoices'
   | 'disputes'
   | 'links'
+  | 'pages'
+  | 'batches'
   | 'alerts'
   | 'customers'
   | 'mandates'
@@ -124,6 +126,13 @@ const GLYPHS: Record<GlyphName, ReactElement> = {
       <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
     </>
   ),
+  pages: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2.5" />
+      <path d="M3 8.5h18M7 13h10M7 17h5" />
+    </>
+  ),
+  batches: <path d="M9 6h12M9 12h12M9 18h12M3.5 6h1M3.5 12h1M3.5 18h1" />,
   alerts: (
     <>
       <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />

@@ -184,6 +184,11 @@ addition:
   PayU's failure code and mode fields are not covered by its hash and are still read.
 - **Payment links.** Payments already in flight when a link reaches `max_uses` can still
   complete, so `uses` can exceed `max_uses` by those payments.
+- **[Payment pages](../guides/payment-pages.md).** A payment PayMesh had given up on that succeeds later can sell
+  more of an item than its `stock`; it is logged. Refunds do not restock. An account can take an address (`slug`)
+  that another account of the installation wanted.
+- **[Batches](../guides/bulk-operations.md) make one row at a time**, so a batch of 1,000 refunds takes as long as
+  1,000 refunds. Rolling the API key that created one stops it when the old key stops working.
 - **Uploads are scanned only with ClamAV configured.** Without `PAYMESH_CLAMAV_ADDR` types are
   checked by content only. Files stored before it was set are not scanned later. It was tested
   against a simulated daemon, not a real one. The upload quota can be overshot by uploads in

@@ -5,6 +5,7 @@ import io.paymesh.net.ApiRequestor;
 import io.paymesh.net.ApiResponse;
 import io.paymesh.net.Sleeper;
 import io.paymesh.service.AdminService;
+import io.paymesh.service.BatchService;
 import io.paymesh.service.CheckoutSessionService;
 import io.paymesh.service.CustomerPortalSessionService;
 import io.paymesh.service.CustomerService;
@@ -17,6 +18,8 @@ import io.paymesh.service.PlanService;
 import io.paymesh.service.SubscriptionService;
 import io.paymesh.service.PaymentLinkService;
 import io.paymesh.service.PaymentMethodService;
+import io.paymesh.service.PaymentPageOrderService;
+import io.paymesh.service.PaymentPageService;
 import io.paymesh.service.PaymentService;
 import io.paymesh.service.RefundService;
 import java.net.http.HttpClient;
@@ -65,6 +68,9 @@ public final class PayMeshClient {
   private final DisputeService disputes;
   private final EventService events;
   private final PaymentLinkService paymentLinks;
+  private final PaymentPageService paymentPages;
+  private final PaymentPageOrderService paymentPageOrders;
+  private final BatchService batches;
   private final PaymentMethodService paymentMethods;
   private final AdminService admin;
 
@@ -104,6 +110,9 @@ public final class PayMeshClient {
     this.disputes = new DisputeService(requestor);
     this.events = new EventService(requestor);
     this.paymentLinks = new PaymentLinkService(requestor);
+    this.paymentPages = new PaymentPageService(requestor);
+    this.paymentPageOrders = new PaymentPageOrderService(requestor);
+    this.batches = new BatchService(requestor);
     this.paymentMethods = new PaymentMethodService(requestor);
     this.admin = new AdminService(requestor);
   }
@@ -163,6 +172,19 @@ public final class PayMeshClient {
 
   public PaymentLinkService paymentLinks() {
     return paymentLinks;
+  }
+
+  public PaymentPageService paymentPages() {
+    return paymentPages;
+  }
+
+  public PaymentPageOrderService paymentPageOrders() {
+    return paymentPageOrders;
+  }
+
+  /** Many payment links or refunds at once ({@code /v1/batches}). */
+  public BatchService batches() {
+    return batches;
   }
 
   public PaymentMethodService paymentMethods() {

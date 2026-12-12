@@ -9,10 +9,12 @@ import { Money, PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime, humanize } from '../../lib/format';
+import { useCan } from '../../lib/permissions';
 
 const STATUSES = ['pending', 'processing', 'succeeded', 'failed', 'unknown', 'cancelled'];
 
 export default function RefundsList() {
+  const canRefund = useCan('refunds:create');
   const [status, setStatus] = useState('');
   const [paymentId, setPaymentId] = useState('');
   const filters = { status: status || undefined, payment_id: paymentId.trim() || undefined };
@@ -20,7 +22,22 @@ export default function RefundsList() {
 
   return (
     <>
-      <PageHeader title="Refunds" subtitle="Refunds are created from a payment’s detail page." />
+      <PageHeader
+        title="Refunds"
+        subtitle="Refund one payment from its detail page, or many with a file."
+        actions={
+          <>
+            <Link to="/batches?type=refunds" className="btn btn--secondary">
+              Batches
+            </Link>
+            {canRefund && (
+              <Link to="/batches/new?type=refunds" className="btn btn--secondary">
+                Bulk refund
+              </Link>
+            )}
+          </>
+        }
+      />
       <div className="filters__form filters__form--inline" role="search" aria-label="Refund filters">
         <SelectField
           label="Status"

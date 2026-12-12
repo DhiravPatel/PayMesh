@@ -1543,7 +1543,7 @@ const (
 	BreakdownMethod          AnalyticsBreakdownDimension = "method"
 	BreakdownProvider        AnalyticsBreakdownDimension = "provider"
 	BreakdownConnection      AnalyticsBreakdownDimension = "connection"
-	BreakdownSource          AnalyticsBreakdownDimension = "source" // subscription, mandate, payment_link, checkout, saved_method, api
+	BreakdownSource          AnalyticsBreakdownDimension = "source" // subscription, mandate, payment_link, payment_page, checkout, saved_method, api
 	BreakdownChannel         AnalyticsBreakdownDimension = "channel"
 	BreakdownCardNetwork     AnalyticsBreakdownDimension = "card_network"
 	BreakdownCardType        AnalyticsBreakdownDimension = "card_type"

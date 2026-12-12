@@ -82,6 +82,16 @@ public final class Event extends ApiResource {
     return getDataObject(PaymentLink.class);
   }
 
+  /** {@code payment_page_order.paid}. */
+  public PaymentPageOrder getDataObjectAsPaymentPageOrder() {
+    return getDataObject(PaymentPageOrder.class);
+  }
+
+  /** {@code batch.completed}. */
+  public Batch getDataObjectAsBatch() {
+    return getDataObject(Batch.class);
+  }
+
   /** {@code payment_method.attached} and {@code payment_method.detached}. */
   public PaymentMethodToken getDataObjectAsPaymentMethodToken() {
     return getDataObject(PaymentMethodToken.class);

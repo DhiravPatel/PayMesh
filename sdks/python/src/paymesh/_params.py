@@ -285,6 +285,107 @@ class PaymentLinkListParams(ListParams, total=False):
     accept_partial: bool
 
 
+# ---------------------------------------------------------------------------- payment pages
+
+
+class _PaymentPageCreateRequired(TypedDict):
+    title: str
+    currency: str
+    #: 1 to 20 items, such as ``{"name": "Ticket", "amount": 50000, "max_quantity": 5, "stock": 200}``.
+    #: Also ``description``, ``required`` and, for ``"amount_type": "customer_choice"``,
+    #: ``min_amount`` and ``max_amount``. Without a ``stock`` there is no limit.
+    items: Sequence[Mapping[str, Any]]
+
+
+class PaymentPageCreateParams(_PaymentPageCreateRequired, RequestOptions, total=False):
+    #: Plain text; each line is a paragraph.
+    description: str
+    #: The end of the page's address, ``/page/{slug}``; a random one without it.
+    slug: str
+    #: ``name``, ``email`` and ``phone``, each ``required``, ``optional`` or ``off``; one left out
+    #: is ``off``. Without it: name and e-mail required, phone optional.
+    customer_fields: Mapping[str, str]
+    #: Up to 10 of your own questions, such as ``{"key": "size", "label": "Size", "type": "select",
+    #: "required": True, "options": ["S", "M"]}``.
+    fields: Sequence[Mapping[str, Any]]
+    button_text: str
+    #: Shown after the payment.
+    success_message: str
+    #: ``#RRGGBB``.
+    theme_color: str
+    allowed_methods: Sequence[str]
+    return_url: str
+    metadata: Mapping[str, str]
+    #: After this the page takes no payments.
+    expires_at: Timestamp
+
+
+class PaymentPageUpdateParams(RequestOptions, total=False):
+    """Absent fields are kept, ``""`` clears an optional text and ``None`` clears ``expires_at``."""
+
+    title: str
+    description: str
+    slug: str
+    #: Replaces the whole list: an item sent with its ``id`` keeps its sales, one without is new,
+    #: and one left out is no longer offered. ``"stock": None`` is no limit. Do not send ``sold``.
+    items: Sequence[Mapping[str, Any]]
+    #: Replaces all three.
+    customer_fields: Mapping[str, str]
+    #: Replaces the whole list; ``[]`` removes every question.
+    fields: Sequence[Mapping[str, Any]]
+    button_text: str
+    success_message: str
+    theme_color: str
+    #: ``[]`` allows every method.
+    allowed_methods: Sequence[str]
+    return_url: str
+    metadata: Mapping[str, str]
+    #: ``None`` removes the expiry.
+    expires_at: Optional[Timestamp]
+
+
+class PaymentPageListParams(ListParams, total=False):
+    #: ``active``, ``inactive`` or ``expired``.
+    status: str
+
+
+class PaymentPageOrderListParams(ListParams, total=False):
+    payment_page_id: str
+    #: The order this payment paid.
+    payment_id: str
+    #: ``open`` or ``paid``.
+    status: str
+    expand: Sequence[str]
+
+
+# ---------------------------------------------------------------------------- batches
+
+
+class _BatchCreateRequired(TypedDict):
+    #: ``payment_links`` or ``refunds``.
+    type: str
+    #: Up to 1,000, 256 KiB in all. For ``payment_links`` what ``payment_links.create`` takes; for ``refunds``
+    #: ``payment_id`` or ``order_id``, and optionally ``amount``, ``reason``, ``speed``,
+    #: ``refund_reference`` and ``metadata``.
+    rows: Sequence[Mapping[str, Any]]
+
+
+class BatchCreateParams(_BatchCreateRequired, RequestOptions, total=False):
+    #: To find the batch again, such as the name of the spreadsheet.
+    name: str
+
+
+class BatchListParams(ListParams, total=False):
+    type: str
+    #: ``pending``, ``running``, ``completed`` or ``cancelled``.
+    status: str
+
+
+class BatchRowListParams(ListParams, total=False):
+    #: ``pending``, ``created``, ``failed`` or ``skipped``.
+    status: str
+
+
 # ---------------------------------------------------------------------------- mandates
 
 

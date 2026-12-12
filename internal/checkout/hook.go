@@ -13,7 +13,7 @@ import (
 // row lock, always in that order). It
 //
 //   - completes the session when its payment succeeds or is authorized (checkout_session.completed),
-//     and counts a use of the payment link the session came from;
+//     and counts a use of the payment link, or the order of the payment page, the session came from;
 //   - keeps payment_id pointing at the session's current payment (a new payment replaces a failed
 //     one; a stale update of an older failed payment never takes it back);
 //   - tells the subscription charge the session pays about its payment;
@@ -45,8 +45,13 @@ func (s *Service) onPayment(ctx context.Context, tx db.Tx, p *payments.Payment) 
 			s.log.Warn("payment succeeded for a checkout session that is no longer open",
 				"payment_id", p.ID, "checkout_session_id", cs.ID, "session_status", cs.Status, "session_payment_id", cs.PaymentID)
 		}
-		if paymentSuccess(status) && cs.PaymentLinkID != "" { // the link received the money all the same
+		switch { // the link or page received the money all the same
+		case paymentSuccess(status) && cs.PaymentLinkID != "":
 			return s.countLinkUse(ctx, tx, cs, p)
+		case paymentSuccess(status) && cs.PaymentPageID != "":
+			return s.countPageOrder(ctx, tx, cs, p)
+		case terminalFailure(status) && cs.PaymentID == p.ID: // an authorization was voided or ran out
+			return releasePageStock(ctx, tx, cs)
 		}
 		return nil
 	}
@@ -61,10 +66,16 @@ func (s *Service) onPayment(ctx context.Context, tx db.Tx, p *payments.Payment) 
 		if cs.PaymentLinkID != "" {
 			return s.countLinkUse(ctx, tx, cs, p)
 		}
+		if cs.PaymentPageID != "" {
+			return s.countPageOrder(ctx, tx, cs, p)
+		}
 		return nil
 	}
 	if terminalFailure(status) && (cs.PaymentID == "" || cs.PaymentID == p.ID) {
 		if err := releaseLinkAmount(ctx, tx, cs); err != nil {
+			return err
+		}
+		if err := releasePageStock(ctx, tx, cs); err != nil {
 			return err
 		}
 	}

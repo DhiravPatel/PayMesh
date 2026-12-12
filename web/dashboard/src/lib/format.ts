@@ -66,6 +66,11 @@ export function humanize(value?: string | null): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** "the address is taken" → "The address is taken": the API's messages start in lower case. */
+export function sentence(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 /** Whole days from now until `ts` (negative when past). */
 export function daysUntil(ts: string, now: Date = new Date()): number {
   const ms = new Date(ts).getTime() - now.getTime();

@@ -3,6 +3,16 @@
 All notable changes to the `paymesh` Python SDK. The SDK follows semantic versioning,
 independently of the PayMesh API version.
 
+## Unreleased
+
+### Added
+
+- `client.payment_pages` and `client.payment_page_orders`: public pages with items, stock and your
+  own questions, and the orders made on them.
+- `client.batches`: create many payment links or refunds in one request.
+- Events `payment_page_order.paid` and `batch.completed`; `CheckoutSession.payment_page_id` and
+  `payment_link_id`.
+
 ## 0.1.0 — 2026-12-04
 
 Initial release. Pins `PayMesh-Version: 2026-12-01`.

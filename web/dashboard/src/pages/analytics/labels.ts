@@ -31,6 +31,7 @@ const SOURCES: Record<string, string> = {
   subscription: 'Subscriptions',
   mandate: 'Mandates',
   payment_link: 'Payment links',
+  payment_page: 'Payment pages',
   checkout: 'Checkout',
   saved_method: 'Saved payment methods',
   api: 'API',

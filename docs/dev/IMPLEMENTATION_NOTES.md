@@ -2124,3 +2124,39 @@ Results: [performance](../operations/performance.md). Defects found while taking
 - **Tests:** `seed.sql` had an interval PostgreSQL refuses; two tests of customer messages and one of payment links
   broke the tenant guard (`make test-integration` hung); the checkout harness now has the server's separate lookup
   pool, without which a cache miss during many simultaneous payments could deadlock the single test pool.
+
+### 10.49 Payment pages and batches
+
+Migration 0046. Guides: `docs/guides/payment-pages.md`, `docs/guides/bulk-operations.md`. Threat model T39 and T40.
+
+**Payment pages** (`internal/checkout/paypage.go`, `pageorder.go`, `pageform.go`):
+
+- **A page opens checkout sessions, like a link.** The customer's form becomes an order (`payment_page_orders` with
+  its lines) and a session for the total, in one transaction; everything after that is the existing checkout. A
+  session knows its page (`payment_page_id`), and the payment hook marks the order paid, counts the sales and sends
+  `payment_page_order.paid`. As for links, only captured payments count.
+- **Orders snapshot what was bought** (name, price, quantity), so later changes of a page do not change them. Items
+  left out of an update are only marked `removed`.
+- **Stock is held while a payment runs**, not by ordering: an order holds its items (`reserved`) from the start of
+  its payment until it is paid or fails. The items are locked in id order, after the session, in both the
+  reservation and the hook, which keeps them from deadlocking. The hook counts on the page before it locks the items,
+  because a change of the page locks the page and then its items. Items without stock are never locked at payment start.
+- **Buyers are guests.** What they enter is encrypted on the order, erased with the payment's other personal data
+  (`eraseAround`), and shown only with `customer_pii`. Events carry neither the customer nor the answers.
+- **Card numbers in the form** are refused by the page itself, with an explanation, so the route skips the generic
+  body scan, whose JSON error a customer would not understand.
+- **Not done:** pictures (the page's CSP allows none and there is no public file hosting), discounts, shipping, tax
+  at checkout, frames on other sites.
+
+**Batches** (`internal/batches`):
+
+- **Exactly once, by one transaction.** `payments.RefundParams.Within` and `checkout.CreateLinkWithin` run the
+  batch's step inside the transaction that creates the object; the step sets the row to `created` only while it is
+  `pending`. No idempotency key or lock has to survive a crash. The batch lock only saves work: `TestBatchOfRefundsOnce`
+  deletes it while four workers run (without the step, 12 payments got 23 refunds).
+- **Permission is looked up while it runs** from `api_keys` or `memberships`, per 45-second slice.
+- **At most four batches run at once** over all replicas, so they cannot take every worker. A job runs 45 seconds and
+  then lets others in. A sweep restarts batches whose job gave up.
+- **1,000 rows and 256 KiB**, the API's normal body limit, so that existing proxies need no change.
+- **Not done:** partial submission (valid rows of a request with mistakes), CSV on the server (the dashboard reads
+  it), scheduled batches.

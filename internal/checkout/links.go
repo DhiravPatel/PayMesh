@@ -346,17 +346,33 @@ func maskNotify(n *NotifyInput) *NotifyInput {
 	return m
 }
 
+// CheckLink validates the fields of a new payment link, without creating it.
+func (s *Service) CheckLink(ctx context.Context, sc db.Scope, p *CreateLinkParams) error {
+	t, err := s.tenants.Get(ctx, sc.TenantID)
+	if err != nil {
+		return err
+	}
+	if err := validateLink(p, sc.Environment, t.Settings.AllowedCurrencies, s.now()); err != nil {
+		return err
+	}
+	return payments.CheckReturnDomain(t, p.ReturnURL, sc.Environment)
+}
+
 // CreateLink creates a payment link. actor is recorded in the audit log.
 func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParams, actor *audit.Event) (*LinkObject, error) {
+	return s.CreateLinkWithin(ctx, sc, p, actor, nil)
+}
+
+// CreateLinkWithin is CreateLink with a step of the caller in the same transaction: the link exists
+// only if it succeeds (internal/batches).
+func (s *Service) CreateLinkWithin(ctx context.Context, sc db.Scope, p CreateLinkParams, actor *audit.Event,
+	within func(ctx context.Context, tx db.Tx, linkID string) error) (*LinkObject, error) {
 	t, err := s.tenants.Get(ctx, sc.TenantID)
 	if err != nil {
 		return nil, err
 	}
 	now := s.now()
-	if err := validateLink(&p, sc.Environment, t.Settings.AllowedCurrencies, now); err != nil {
-		return nil, err
-	}
-	if err := payments.CheckReturnDomain(t, p.ReturnURL, sc.Environment); err != nil {
+	if err := s.CheckLink(ctx, sc, &p); err != nil {
 		return nil, err
 	}
 	l := &link{ID: ids.New(ids.PaymentLink), TenantID: sc.TenantID, Environment: sc.Environment, Token: ids.Random(linkTokenLen),
@@ -398,6 +414,11 @@ func (s *Service) CreateLink(ctx context.Context, sc db.Scope, p CreateLinkParam
 		}
 		if err := idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), l.ID); err != nil {
 			return err
+		}
+		if within != nil {
+			if err := within(ctx, tx, l.ID); err != nil {
+				return err
+			}
 		}
 		notified, err := s.notifyCustomer(ctx, tx, t.Name, l, p.CustomerNotify, false)
 		if err != nil {

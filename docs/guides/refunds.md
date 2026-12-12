@@ -3,6 +3,8 @@
 One refund API for every provider, with over-refund protection that holds even under concurrent
 requests.
 
+To refund many payments at once, use a [batch](bulk-operations.md).
+
 ## Create a refund
 
 ```http

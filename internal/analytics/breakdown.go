@@ -41,12 +41,13 @@ var dimensionKey = map[string]string{
 }
 
 // sourceKey is how a payment was made: a subscription's charge, another mandate execution, a payment
-// link, a checkout session, a saved method or the API.
+// link or page, a checkout session, a saved method or the API.
 const sourceKey = `CASE
 	WHEN EXISTS (SELECT 1 FROM subscription_charges sch WHERE sch.tenant_id = p.tenant_id AND sch.payment_id = p.id) THEN 'subscription'
 	WHEN p.mandate_id IS NOT NULL THEN 'mandate'
 	WHEN cs.subscription_charge_id IS NOT NULL THEN 'subscription'
 	WHEN cs.payment_link_id IS NOT NULL THEN 'payment_link'
+	WHEN cs.payment_page_id IS NOT NULL THEN 'payment_page'
 	WHEN p.checkout_session_id IS NOT NULL THEN 'checkout'
 	WHEN p.token_id IS NOT NULL THEN 'saved_method'
 	ELSE 'api' END`

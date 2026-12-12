@@ -169,6 +169,9 @@ const refund = await paymesh.refunds.create({
 | `customers` | `create`, `retrieve`, `update`, `delete`, `list`, `listPaymentMethods`, `deletePaymentMethod`, `exportData` |
 | `customerPortal.sessions` | `create`, `expire` |
 | `paymentLinks` | `create`, `retrieve`, `list`, `update`, `deactivate`, `activate`, `send` |
+| `paymentPages` | `create`, `retrieve(id, { expand })`, `list`, `update`, `activate`, `deactivate` |
+| `paymentPageOrders` | `retrieve(id, { expand })`, `list` |
+| `batches` (many payment links or refunds at once) | `create`, `retrieve`, `list`, `listRows`, `cancel` |
 | `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |
 | `invoices` | `create(paymentId, ...)`, `retrieve`, `list`, `createCreditNote` |
 | `disputes` | `list`, `retrieve`, `submitEvidence`, `listDefenseReasons`, `accept`, `recordAccepted` |
@@ -209,6 +212,35 @@ const tip = await paymesh.paymentLinks.create({
   min_amount: 10000, max_amount: 500000, presets: [25000, 50000, 100000],
 });
 await paymesh.paymentLinks.update(tip.id, { max_amount: null, presets: null });
+```
+
+A payment page sells several things at one public address. `items` and `fields` replace the whole list:
+
+```ts
+const page = await paymesh.paymentPages.create({
+  title: "Winter fair", currency: "INR",
+  items: [{ name: "Ticket", amount: 50000, max_quantity: 5, stock: 200 }],
+  fields: [{ key: "company", label: "Company" }],
+});
+await paymesh.paymentPages.update(page.id, {
+  // An item sent with its id keeps its sales; `stock: null` is no limit.
+  items: [{ id: page.items[0].id, name: "Ticket", amount: 60000, stock: null }, { name: "Poster", amount: 20000 }],
+  fields: [], expires_at: null, button_text: "",
+});
+for await (const order of paymesh.paymentPageOrders.list({ payment_page_id: page.id, status: "paid", expand: ["customer_pii"] })) {
+  console.log(order.customer?.email, order.lines, order.answers);
+}
+```
+
+A batch makes up to 1,000 payment links or refunds (256 KiB a request). If any row has a mistake nothing is made and the
+error's `details.rows` lists the mistakes; otherwise wait for the `batch.completed` webhook:
+
+```ts
+const batch = await paymesh.batches.create({
+  type: "refunds", // or "payment_links", with what `paymentLinks.create` takes
+  rows: [{ order_id: "order_12345", refund_reference: "R-1" }, { payment_id: "pay_...", amount: 5000, refund_reference: "R-2" }],
+});
+for await (const row of paymesh.batches.listRows(batch.id, { status: "failed" })) console.log(row.row_number, row.error?.message);
 ```
 
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown

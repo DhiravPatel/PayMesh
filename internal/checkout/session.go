@@ -83,6 +83,7 @@ type session struct {
 	SecretHash     []byte
 	PaymentID      string
 	PaymentLinkID  string
+	PaymentPageID  string // its order is in payment_page_orders
 	ConnectionID   string // test payment of this connection (testpayment.go)
 	ChargeID       string // the subscription charge it pays
 	Metadata       map[string]string
@@ -103,14 +104,14 @@ func (cs *session) expiredAt(now time.Time) bool { return !now.Before(cs.Expires
 const sessionCols = `id, tenant_id, environment, status, amount, currency, order_id, allowed_methods, method_order,
 	coalesce(customer_id,''), customer_enc, coalesce(description,''), coalesce(return_url,''), ui, client_secret_hash,
 	coalesce(payment_id,''), coalesce(payment_link_id,''), coalesce(connection_id,''), metadata, expires_at, completed_at, version, created_at, updated_at,
-	coalesce(subscription_charge_id,'')`
+	coalesce(subscription_charge_id,''), coalesce(payment_page_id,'')`
 
 func scanSession(row pgx.Row) (*session, error) {
 	var cs session
 	var ui, meta []byte
 	if err := row.Scan(&cs.ID, &cs.TenantID, &cs.Environment, &cs.Status, &cs.Amount, &cs.Currency, &cs.OrderID, &cs.AllowedMethods,
 		&cs.MethodOrder, &cs.CustomerID, &cs.CustomerEnc, &cs.Description, &cs.ReturnURL, &ui, &cs.SecretHash, &cs.PaymentID,
-		&cs.PaymentLinkID, &cs.ConnectionID, &meta, &cs.ExpiresAt, &cs.CompletedAt, &cs.Version, &cs.CreatedAt, &cs.UpdatedAt, &cs.ChargeID); err != nil {
+		&cs.PaymentLinkID, &cs.ConnectionID, &meta, &cs.ExpiresAt, &cs.CompletedAt, &cs.Version, &cs.CreatedAt, &cs.UpdatedAt, &cs.ChargeID, &cs.PaymentPageID); err != nil {
 		return nil, db.NotFound(err)
 	}
 	cs.Currency = strings.TrimSpace(cs.Currency)
@@ -133,11 +134,11 @@ func loadSession(ctx context.Context, tx db.Tx, sc db.Scope, id string, forUpdat
 func insertSession(ctx context.Context, tx db.Tx, cs *session) error {
 	_, err := tx.Exec(ctx, `INSERT INTO checkout_sessions (id, tenant_id, environment, status, amount, currency, order_id, allowed_methods,
 		method_order, customer_id, customer_enc, description, return_url, ui, client_secret_hash, payment_link_id, metadata, expires_at,
-		created_at, updated_at, connection_id, subscription_charge_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,NULLIF($12,''),NULLIF($13,''),$14,$15,NULLIF($16,''),$17,$18,$19,$19,NULLIF($20,''),NULLIF($21,''))`,
+		created_at, updated_at, connection_id, subscription_charge_id, payment_page_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,NULLIF($12,''),NULLIF($13,''),$14,$15,NULLIF($16,''),$17,$18,$19,$19,NULLIF($20,''),NULLIF($21,''),NULLIF($22,''))`,
 		cs.ID, cs.TenantID, cs.Environment, cs.Status, cs.Amount, cs.Currency, cs.OrderID, cs.AllowedMethods, cs.MethodOrder,
 		cs.CustomerID, cs.CustomerEnc, cs.Description, cs.ReturnURL, mustJSON(cs.UI), cs.SecretHash, cs.PaymentLinkID,
-		mustJSON(cs.Metadata), cs.ExpiresAt, cs.CreatedAt, cs.ConnectionID, cs.ChargeID)
+		mustJSON(cs.Metadata), cs.ExpiresAt, cs.CreatedAt, cs.ConnectionID, cs.ChargeID, cs.PaymentPageID)
 	return err
 }
 
@@ -252,6 +253,9 @@ type CreateSessionParams struct {
 	connectionID string
 	// Internal: pays a subscription charge (return_url optional).
 	chargeID string
+	// Internal: sessions created by a payment page (return_url optional), and what is saved with them.
+	paymentPageID string
+	withSession   func(ctx context.Context, tx db.Tx, cs *session) error
 }
 
 var (
@@ -306,7 +310,7 @@ func validateSession(p *CreateSessionParams, env string, allowedCurrencies []str
 		}
 	}
 	p.AllowedMethods, p.MethodOrder = allowed, order
-	if p.ReturnURL == "" && p.paymentLinkID == "" && p.connectionID == "" && p.chargeID == "" {
+	if p.ReturnURL == "" && p.paymentLinkID == "" && p.connectionID == "" && p.chargeID == "" && p.paymentPageID == "" {
 		return apierr.Invalid("return_url", "return_url is required")
 	}
 	if p.ReturnURL != "" && !payments.ValidURL(p.ReturnURL, env) {
@@ -403,6 +407,7 @@ type SessionObject struct {
 	ClientSecret   string            `json:"client_secret,omitempty"`
 	PaymentID      string            `json:"payment_id,omitempty"`
 	PaymentLinkID  string            `json:"payment_link_id,omitempty"`
+	PaymentPageID  string            `json:"payment_page_id,omitempty"`
 	ReturnURL      string            `json:"return_url"`
 	UI             UI                `json:"ui"`
 	Description    string            `json:"description,omitempty"`
@@ -418,7 +423,7 @@ type SessionObject struct {
 func (s *Service) render(cs *session, secret string) SessionObject {
 	o := SessionObject{ID: cs.ID, Object: "checkout_session", Status: cs.Status, Amount: cs.Amount, Currency: cs.Currency,
 		OrderID: cs.OrderID, AllowedMethods: cs.AllowedMethods, MethodOrder: cs.MethodOrder, URL: s.sessionURL(cs.ID, secret),
-		ClientSecret: secret, PaymentID: cs.PaymentID, PaymentLinkID: cs.PaymentLinkID, ReturnURL: cs.ReturnURL, UI: cs.UI,
+		ClientSecret: secret, PaymentID: cs.PaymentID, PaymentLinkID: cs.PaymentLinkID, PaymentPageID: cs.PaymentPageID, ReturnURL: cs.ReturnURL, UI: cs.UI,
 		Description: cs.Description, Metadata: cs.Metadata, ExpiresAt: stamp.At(ms(cs.ExpiresAt)), CreatedAt: stamp.At(ms(cs.CreatedAt)),
 		Livemode: cs.Environment == "live"}
 	if o.UI.Mode == "" {
@@ -456,9 +461,9 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 	if err := validateSession(&p, sc.Environment, t.Settings.AllowedCurrencies); err != nil {
 		return nil, err
 	}
-	// A payment link was checked when it was created. A domain removed since must not stop its
+	// A payment link or page was checked when it was created. A domain removed since must not stop its
 	// customers from paying; they just are not sent there afterwards (allowedReturn).
-	if p.paymentLinkID == "" {
+	if p.paymentLinkID == "" && p.paymentPageID == "" {
 		if err := payments.CheckReturnDomain(t, p.ReturnURL, sc.Environment); err != nil {
 			return nil, err
 		}
@@ -466,7 +471,7 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 	now := s.now()
 	cs := &session{ID: ids.New(ids.CheckoutSession), TenantID: sc.TenantID, Environment: sc.Environment, Status: StatusOpen,
 		Amount: p.Amount, Currency: p.Currency, OrderID: p.OrderID, AllowedMethods: p.AllowedMethods, MethodOrder: p.MethodOrder,
-		Description: p.Description, ReturnURL: p.ReturnURL, UI: *p.UI, PaymentLinkID: p.paymentLinkID, ConnectionID: p.connectionID, ChargeID: p.chargeID, Metadata: p.Metadata,
+		Description: p.Description, ReturnURL: p.ReturnURL, UI: *p.UI, PaymentLinkID: p.paymentLinkID, PaymentPageID: p.paymentPageID, ConnectionID: p.connectionID, ChargeID: p.chargeID, Metadata: p.Metadata,
 		ExpiresAt: now.Add(time.Duration(p.ExpiresIn) * time.Second), CreatedAt: now, Version: 1}
 	if cs.Metadata == nil {
 		cs.Metadata = map[string]string{}
@@ -505,6 +510,11 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 		}
 		if err := insertSession(ctx, tx, cs); err != nil {
 			return err
+		}
+		if p.withSession != nil {
+			if err := p.withSession(ctx, tx, cs); err != nil {
+				return err
+			}
 		}
 		return idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), cs.ID)
 	})

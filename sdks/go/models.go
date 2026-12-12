@@ -458,14 +458,16 @@ type CheckoutSession struct {
 	MethodOrder    []PaymentMethodType   `json:"method_order,omitempty"`
 	URL            string                `json:"url"`
 	// ClientSecret is returned only by the create call.
-	ClientSecret string             `json:"client_secret,omitempty"`
-	PaymentID    string             `json:"payment_id,omitempty"`
-	ReturnURL    string             `json:"return_url,omitempty"`
-	UI           *CheckoutSessionUI `json:"ui,omitempty"`
-	ExpiresAt    time.Time          `json:"expires_at"`
-	CreatedAt    time.Time          `json:"created_at"`
-	Livemode     bool               `json:"livemode"`
-	Metadata     map[string]string  `json:"metadata,omitempty"`
+	ClientSecret  string             `json:"client_secret,omitempty"`
+	PaymentID     string             `json:"payment_id,omitempty"`
+	PaymentLinkID string             `json:"payment_link_id,omitempty"` // the payment link that opened it
+	PaymentPageID string             `json:"payment_page_id,omitempty"` // the payment page that opened it
+	ReturnURL     string             `json:"return_url,omitempty"`
+	UI            *CheckoutSessionUI `json:"ui,omitempty"`
+	ExpiresAt     time.Time          `json:"expires_at"`
+	CreatedAt     time.Time          `json:"created_at"`
+	Livemode      bool               `json:"livemode"`
+	Metadata      map[string]string  `json:"metadata,omitempty"`
 }
 
 // ---- customer ----

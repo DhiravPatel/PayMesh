@@ -179,6 +179,8 @@ bin/paymesh sandbox start                   # sets up the database, prints the k
   [saved methods](docs/guides/saved-methods.md) ·
   [recurring payments](docs/guides/recurring-payments.md) ·
   [payment links](docs/guides/payment-links.md) ·
+  [payment pages](docs/guides/payment-pages.md) ·
+  [bulk payment links and refunds](docs/guides/bulk-operations.md) ·
   [customer portal](docs/guides/customer-portal.md) ·
   [customer data](docs/guides/customer-data.md) ·
   [SMS and WhatsApp](docs/guides/customer-messages.md) ·

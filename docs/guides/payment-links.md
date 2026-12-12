@@ -38,6 +38,9 @@ of it, as an SVG image.
 | `amount_type`, `min_amount`, `max_amount`, `presets` | [The customer chooses the amount](#the-customer-chooses-the-amount). |
 | `allowed_methods`, `return_url`, `metadata` | As for checkout sessions (`api/openapi.yaml`). Payments of the link carry `metadata.payment_link_id`. |
 
+To create many links at once, use a [batch](bulk-operations.md); to let customers choose what they buy, use a
+[payment page](payment-pages.md).
+
 ## What the customer sees
 
 The link opens a page with the amount and your account's name, and continues to the payment page at

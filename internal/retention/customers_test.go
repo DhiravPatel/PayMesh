@@ -697,6 +697,12 @@ func TestCustomerRetentionErasesGuestPayments(t *testing.T) {
 		h.exec(`INSERT INTO payment_links (id, tenant_id, environment, token, status, amount, currency, customer_notify_enc, created_at)
 			VALUES ($1,$2,$3,$1,'active',100,'INR','\x01',$4)`, id, h.sc.TenantID, h.sc.Environment, at)
 	}
+	h.exec(`INSERT INTO payment_pages (id, tenant_id, environment, slug, title, currency) VALUES ('ppg_guest',$1,$2,'guest-page','Page','INR')`,
+		h.sc.TenantID, h.sc.Environment)
+	for id, cs := range map[string]string{"ppo_old": session, "ppo_new": h.session("", "open", fresh)} {
+		h.exec(`INSERT INTO payment_page_orders (id, tenant_id, environment, page_id, session_id, amount, currency, details_enc)
+			VALUES ($1,$2,$3,'ppg_guest',$4,100,'INR','\x01')`, id, h.sc.TenantID, h.sc.Environment, cs)
+	}
 
 	h.pass()
 	for id, read := range gone {
@@ -714,6 +720,10 @@ func TestCustomerRetentionErasesGuestPayments(t *testing.T) {
 	}
 	if h.count(`SELECT count(*) FROM checkout_sessions WHERE customer_enc IS NOT NULL`) != 0 {
 		t.Error("the session keeps its prefill")
+	}
+	if h.count(`SELECT count(*) FROM payment_page_orders WHERE details_enc IS NOT NULL AND id='ppo_new'`) != 1 ||
+		h.count(`SELECT count(*) FROM payment_page_orders WHERE details_enc IS NOT NULL`) != 1 {
+		t.Error("only the old payment page order must lose its details")
 	}
 	if h.count(`SELECT count(*) FROM payment_links WHERE customer_notify_enc IS NOT NULL AND id='plink_new'`) != 1 ||
 		h.count(`SELECT count(*) FROM payment_links WHERE customer_notify_enc IS NOT NULL`) != 1 {

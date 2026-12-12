@@ -1264,6 +1264,147 @@ export interface PaymentLink {
   presets?: number[];
 }
 
+// ---------------------------------------------------------------------------
+// Payment pages and batches
+// ---------------------------------------------------------------------------
+
+export interface PaymentPageItem {
+  id: Id;
+  name: string;
+  description?: string;
+  /** customer_choice: the customer types the amount and amount is the suggestion. */
+  amount_type: Open<'fixed' | 'customer_choice'>;
+  amount: number;
+  min_amount?: number;
+  max_amount?: number;
+  required: boolean;
+  max_quantity: number;
+  /** How many can be sold in all; null for no limit. */
+  stock?: number | null;
+  sold: number;
+}
+
+export type AskFor = 'required' | 'optional' | 'off';
+
+export interface PaymentPageCustomerFields {
+  name?: Open<AskFor>;
+  email?: Open<AskFor>;
+  phone?: Open<AskFor>;
+}
+
+export interface PaymentPageField {
+  key: string;
+  label: string;
+  type?: Open<'text' | 'textarea' | 'number' | 'date' | 'select' | 'checkbox'>;
+  required?: boolean;
+  /** The choices of a select. */
+  options?: string[];
+}
+
+export interface PaymentPage {
+  id: Id;
+  object: 'payment_page';
+  /** The public address. */
+  url: string;
+  slug: string;
+  status: Open<'active' | 'inactive' | 'expired'>;
+  title: string;
+  description?: string;
+  currency: string;
+  items: PaymentPageItem[];
+  customer_fields: PaymentPageCustomerFields;
+  fields: PaymentPageField[];
+  button_text?: string;
+  success_message?: string;
+  theme_color?: string;
+  allowed_methods?: string[];
+  return_url?: string;
+  metadata?: Metadata;
+  expires_at?: Timestamp | null;
+  orders_paid: number;
+  /** What paid orders add up to, refunds not deducted. */
+  amount_paid: number;
+  /** SVG image, only on a single page with expand[]=qr_code. */
+  qr_code?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface PaymentPageOrder {
+  id: Id;
+  object: 'payment_page_order';
+  payment_page_id: Id;
+  checkout_session_id: Id;
+  payment_id?: Id;
+  /** An open order has not been paid: its customer may still be paying, or may have left. */
+  status: Open<'open' | 'paid'>;
+  amount: number;
+  currency: string;
+  lines: { item_id: Id; name: string; unit_amount: number; quantity: number; amount: number }[];
+  /** Masked without expand[]=customer_pii. */
+  customer?: { name?: string; email?: string; phone?: string };
+  /** With expand[]=customer_pii only. */
+  answers?: { key: string; label: string; value: string }[];
+  paid_at?: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+export type BatchType = 'payment_links' | 'refunds';
+export type BatchStatus = Open<'pending' | 'running' | 'completed' | 'cancelled'>;
+
+export interface Batch {
+  id: Id;
+  object: 'batch';
+  type: Open<BatchType>;
+  name?: string;
+  status: BatchStatus;
+  /** Why PayMesh stopped the batch. */
+  error?: string;
+  total: number;
+  pending: number;
+  created: number;
+  failed: number;
+  skipped: number;
+  /** The batch waits for a limit and goes on then. */
+  wait_until?: Timestamp;
+  wait_reason?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+  completed_at?: Timestamp | null;
+}
+
+export interface BatchRow {
+  id: Id;
+  object: 'batch_row';
+  /** The row's place in the request, from 1. */
+  row_number: number;
+  status: Open<'pending' | 'created' | 'failed' | 'skipped'>;
+  /** The payment link or refund made. */
+  object_id?: Id;
+  /** The payment link's URL. */
+  url?: string;
+  error?: { code: string; param?: string; message: string };
+  amount?: number;
+  /** Payment links only: a refund's row does not say the currency of its payment. */
+  currency?: string;
+  /** The link's reference or the refund's refund_reference. */
+  reference?: string;
+  payment_id?: Id;
+  order_id?: string;
+}
+
+/** A row of a batch of refunds names its payment by payment_id or order_id. */
+export interface BatchRefundRow {
+  payment_id?: string;
+  order_id?: string;
+  /** Without it, all that can still be refunded. */
+  amount?: number;
+  reason?: string;
+  refund_reference?: string;
+}
+
 export interface Alert {
   id: Id;
   object: 'alert';

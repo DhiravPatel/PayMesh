@@ -27,6 +27,7 @@ import (
 	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/backlog"
+	"github.com/paymesh/paymesh/internal/batches"
 	"github.com/paymesh/paymesh/internal/checkout"
 	"github.com/paymesh/paymesh/internal/config"
 	"github.com/paymesh/paymesh/internal/connections"
@@ -177,6 +178,7 @@ type stack struct {
 	users    *auth.Users
 	alerts   *alerts.Service
 	messages *messages.Service
+	batches  *batches.Service
 }
 
 func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, error) {
@@ -287,6 +289,8 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.eng.SessionHook = s.checkout.Hook()
 	s.eng.Mail = s.mail
 	s.eng.Messages = s.messages
+	s.batches = &batches.Service{DB: d, Vault: s.v, Checkout: s.checkout, Payments: s.eng, Tenants: s.tenants,
+		BaseURL: strings.TrimRight(c.BaseURL(), "/"), Log: log.With("component", "batches")}
 	s.subs = subscriptions.New(d, s.eng, s.mail, log)
 	s.checkout.Charges, s.checkout.Subscriptions = s.subs, s.subs
 	s.invoices = invoices.New(d, s.eng, s.mail, log)
@@ -295,6 +299,17 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 		out := make([]invoices.Item, 0, len(items))
 		for _, it := range items {
 			out = append(out, invoices.Item{Description: it.Description, Amount: it.Amount})
+		}
+		if err != nil || len(out) > 0 {
+			return out, err
+		}
+		lines, err := checkout.PageItems(ctx, tx, sc, paymentID) // what was bought on a payment page
+		for _, l := range lines {
+			d := l.Name
+			if l.Quantity > 1 {
+				d = fmt.Sprintf("%s x %d", l.Name, l.Quantity)
+			}
+			out = append(out, invoices.Item{Description: d, Amount: l.Amount})
 		}
 		return out, err
 	}
@@ -419,6 +434,14 @@ func (s *stack) apiServer() (*api.Server, error) {
 				o, err := s.checkout.GetLink(ctx, sc, id)
 				return o, err == nil, err
 			},
+			"ppg_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+				o, err := s.checkout.GetPage(ctx, sc, id)
+				return o, err == nil, err
+			},
+			"bat_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+				o, err := s.batches.Get(ctx, sc, id)
+				return o, err == nil, err
+			},
 			// Without its client_secret, which is shown once.
 			"cs_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
 				o, err := s.checkout.GetSession(ctx, sc, id)
@@ -442,7 +465,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},
 		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.subs, s.invoices, s.files, s.recon,
-			s.analytic, s.exports, s.alerts, s.messages, licenseModule{s.ed}},
+			s.analytic, s.exports, s.alerts, s.messages, s.batches, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
 		PageKey: deriveKey(peps.Current, "api-page-key"),
@@ -516,6 +539,7 @@ func (s *stack) worker() *jobs.Runner {
 	// Problems that need a person, every minute (14 §14.3.3).
 	s.alerts.Register(r)
 	s.messages.Register(r)
+	s.batches.Register(r)
 	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
 	// hashes plus a mask, hourly until none is left.
 	risk.Register(r, s.d, peppers(s.c, s.kek), s.log)

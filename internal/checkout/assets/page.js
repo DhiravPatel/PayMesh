@@ -83,6 +83,41 @@
     }
   }
 
+  // Payment page: the running total. The server works out the real one.
+  var form = document.getElementById('pm-page');
+  var totalBox = document.getElementById('pm-total');
+  if (form && totalBox) {
+    var exponent = parseInt(form.getAttribute('data-exponent'), 10) || 0;
+    var currency = form.getAttribute('data-currency');
+    var showTotal = function () {
+      var scale = Math.pow(10, exponent);
+      var total = 0;
+      var list = form.querySelectorAll('[data-pm-price],[data-pm-amount]');
+      for (var i = 0; i < list.length; i++) {
+        var el = list[i];
+        if (el.hasAttribute('data-pm-amount')) {
+          var typed = Number(el.value.replace(/,/g, ''));
+          if (typed > 0) { total += Math.round(typed * scale); }
+        } else if (el.type !== 'checkbox' || el.checked) {
+          total += Math.max(parseInt(el.value, 10) || 0, 0) * Number(el.getAttribute('data-pm-price'));
+        }
+      }
+      var text;
+      try {
+        text = new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en', { style: 'currency', currency: currency,
+          minimumFractionDigits: exponent, maximumFractionDigits: exponent }).format(total / scale);
+      } catch (e) {
+        text = currency + ' ' + (total / scale).toFixed(exponent);
+      }
+      document.getElementById('pm-total-amount').textContent = text;
+      totalBox.hidden = false;
+    };
+    form.addEventListener('input', showTotal);
+    form.addEventListener('change', showTotal);
+    window.addEventListener('pageshow', showTotal);
+    showTotal();
+  }
+
   // Receipt.
   var print = document.getElementById('pm-print');
   if (print) {

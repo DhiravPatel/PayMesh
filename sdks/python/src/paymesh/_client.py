@@ -11,6 +11,7 @@ import httpx
 
 from ._async_resources import (
     AsyncAdmin,
+    AsyncBatches,
     AsyncCheckout,
     AsyncCustomerPortal,
     AsyncCustomers,
@@ -22,6 +23,8 @@ from ._async_resources import (
     AsyncPlans,
     AsyncSubscriptions,
     AsyncPaymentLinks,
+    AsyncPaymentPageOrders,
+    AsyncPaymentPages,
     AsyncPayments,
     AsyncRefunds,
 )
@@ -37,6 +40,7 @@ from ._models import PayMeshObject
 from ._pagination import AsyncPage, Page
 from ._resources import (
     Admin,
+    Batches,
     Checkout,
     CustomerPortal,
     Customers,
@@ -48,6 +52,8 @@ from ._resources import (
     Plans,
     Subscriptions,
     PaymentLinks,
+    PaymentPageOrders,
+    PaymentPages,
     Payments,
     Refunds,
 )
@@ -98,6 +104,9 @@ class Client(BaseClient):
         self.customers = Customers(self)
         self.customer_portal = CustomerPortal(self)
         self.payment_links = PaymentLinks(self)
+        self.payment_pages = PaymentPages(self)
+        self.payment_page_orders = PaymentPageOrders(self)
+        self.batches = Batches(self)
         self.mandates = Mandates(self)
         self.plans = Plans(self)
         self.coupons = Coupons(self)
@@ -216,6 +225,9 @@ class AsyncClient(BaseClient):
         self.customers = AsyncCustomers(self)
         self.customer_portal = AsyncCustomerPortal(self)
         self.payment_links = AsyncPaymentLinks(self)
+        self.payment_pages = AsyncPaymentPages(self)
+        self.payment_page_orders = AsyncPaymentPageOrders(self)
+        self.batches = AsyncBatches(self)
         self.mandates = AsyncMandates(self)
         self.plans = AsyncPlans(self)
         self.coupons = AsyncCoupons(self)

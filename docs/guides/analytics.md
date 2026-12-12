@@ -69,7 +69,7 @@ gross volume.
 |---|---|
 | `method` | UPI, card, netbanking, wallet, EMI and so on. |
 | `provider`, `connection` | The connection that took the payment. Connection rows carry its name and provider. |
-| `source` | How the payment was made: `subscription` (a subscription's charge), `mandate` (another mandate execution), `payment_link`, `checkout` (a checkout session), `saved_method` or `api`. |
+| `source` | How the payment was made: `subscription` (a subscription's charge), `mandate` (another mandate execution), `payment_link`, `payment_page`, `checkout` (a checkout session), `saved_method` or `api`. |
 | `channel` | `web`, `app`, `pos`, `api` or `recurring`, as you set it on the payment. |
 | `card_network`, `card_type`, `card_country` | What the provider reported about the card. |
 | `upi_app`, `bank`, `wallet` | What the provider reported about the UPI app, bank or wallet. |

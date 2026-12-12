@@ -22,6 +22,7 @@ export function useConnections() {
 
 export const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'SGD', 'AED', 'JPY', 'KWD', 'BHD', 'AUD', 'CAD'];
 export const METHODS = ['upi', 'card', 'netbanking', 'wallet', 'emi', 'bnpl', 'paylater', 'bank_transfer', 'international_apm'];
+export const REFUND_REASONS = ['requested_by_customer', 'duplicate', 'fraudulent', 'order_cancelled', 'other'];
 export const PAYMENT_STATUSES = [
   'created',
   'requires_review',

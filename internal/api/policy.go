@@ -128,6 +128,9 @@ var publicLimits = map[string][]PublicLimit{
 	"POST /checkout/mandate/{mandate_id}/start": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "mandate_id", Limit: RateLimit{Rate: 10.0 / 3600, Burst: 10}}},
 	"GET /checkout/mandate/{mandate_id}/done":   mandateReturnLimits,
 	"POST /checkout/mandate/{mandate_id}/done":  mandateReturnLimits,
+	// A payment page: like a link, an order opens a session. A popular page has many buyers at once.
+	"GET /page/{slug}":  {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
+	"POST /page/{slug}": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "slug", Limit: RateLimit{Rate: 20, Burst: 400}}},
 	// The hosted form post starts a payment.
 	"POST /checkout/{cs_id}/pay": {{By: "ip", Limit: RateLimit{Rate: 1, Burst: 20}}},
 	"GET /pay/{token}":           {{By: "ip", Limit: RateLimit{Rate: 5, Burst: 60}}},
@@ -198,6 +201,9 @@ func builtinPolicies() map[string]RoutePolicy {
 	// Providers that return the customer with a form post: the body is not read.
 	m[normalizePattern("POST /checkout/return/{attempt_id}/done")] = RoutePolicy{Auth: AuthNone, BodyLimit: -1, SkipPAN: true}
 	m[normalizePattern("POST /checkout/mandate/{mandate_id}/done")] = RoutePolicy{Auth: AuthNone, BodyLimit: -1, SkipPAN: true}
+	// A payment page's form looks for card numbers itself, so that the customer reads why on the page
+	// (internal/checkout/pageform.go).
+	m[normalizePattern("POST /page/{slug}")] = RoutePolicy{Auth: AuthNone, SkipPAN: true}
 	for p, lims := range publicLimits {
 		pol := m[normalizePattern(p)]
 		pol.Public = lims

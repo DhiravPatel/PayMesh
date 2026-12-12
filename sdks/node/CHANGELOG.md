@@ -3,6 +3,14 @@
 All notable changes to `@paymesh/node` are documented here. The SDK follows semver independently of
 the PayMesh API version.
 
+## Unreleased
+
+- `paymentPages` and `paymentPageOrders`: public pages with items, stock and your own questions, and
+  the orders made on them.
+- `batches`: create many payment links or refunds in one request.
+- Event types `payment_page_order.paid` and `batch.completed`; `CheckoutSession.payment_page_id` and
+  `payment_link_id`.
+
 ## 0.1.0 (2026-12-04)
 
 Initial release.

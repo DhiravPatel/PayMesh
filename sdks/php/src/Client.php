@@ -60,6 +60,9 @@ final class Client
     public readonly Service\DisputeService $disputes;
     public readonly Service\EventService $events;
     public readonly Service\PaymentLinkService $paymentLinks;
+    public readonly Service\PaymentPageService $paymentPages;
+    public readonly Service\PaymentPageOrderService $paymentPageOrders;
+    public readonly Service\BatchService $batches;
     public readonly Service\PaymentMethodService $paymentMethods;
     public readonly Service\AdminService $admin;
 
@@ -123,6 +126,9 @@ final class Client
         $this->disputes = new Service\DisputeService($this->requestor);
         $this->events = new Service\EventService($this->requestor);
         $this->paymentLinks = new Service\PaymentLinkService($this->requestor);
+        $this->paymentPages = new Service\PaymentPageService($this->requestor);
+        $this->paymentPageOrders = new Service\PaymentPageOrderService($this->requestor);
+        $this->batches = new Service\BatchService($this->requestor);
         $this->paymentMethods = new Service\PaymentMethodService($this->requestor);
         $this->admin = new Service\AdminService($this->requestor);
     }

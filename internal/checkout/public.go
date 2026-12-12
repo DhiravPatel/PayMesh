@@ -64,7 +64,7 @@ type sessionState struct {
 	payment  *payments.Object
 	eligible []EligibleMethod
 	// linkClosed: the session came from a payment link that no longer takes payments
-	// (completed, deactivated or expired), or the subscription charge it pays is not open any more.
+	// (completed, deactivated or expired) or a payment page that is closed, or the subscription charge it pays is not open any more.
 	// No new payment may start in it.
 	linkClosed bool
 }
@@ -79,6 +79,9 @@ func (s *Service) loadState(ctx context.Context, sc db.Scope, id string) (*sessi
 		}
 		if st.cs.PaymentLinkID != "" && st.cs.Status == StatusOpen {
 			st.linkClosed, err = linkClosed(ctx, tx, st.cs, s.now())
+		}
+		if err == nil && st.cs.PaymentPageID != "" && st.cs.Status == StatusOpen {
+			st.linkClosed, err = pageClosed(ctx, tx, st.cs, s.now())
 		}
 		if st.cs.ChargeID != "" && st.cs.Status == StatusOpen && s.Charges != nil {
 			var open bool
@@ -188,7 +191,7 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 		if cs.ChargeID != "" {
 			return nil, errChargeClosed()
 		}
-		return nil, apierr.New("checkout_session_closed", "the payment link of this checkout session no longer accepts payments")
+		return nil, apierr.New("checkout_session_closed", "the payment link or page of this checkout session no longer accepts payments")
 	}
 	if err := resolveMethod(cs, st.eligible, pm); err != nil {
 		return nil, err
@@ -218,7 +221,7 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 				return s.PublicSession(ctx, sc, id)
 			}
 		}
-		if err := s.reserveLinkAmount(ctx, sc, cs); err != nil {
+		if err := s.reserve(ctx, sc, cs); err != nil {
 			return nil, err
 		}
 		if err := s.newPayment(ctx, sc, cs, pm, o); err != nil {
@@ -229,7 +232,7 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 		if err := s.claim(ctx, sc, cs); err != nil {
 			return nil, err
 		}
-		if err := s.reserveLinkAmount(ctx, sc, cs); err != nil {
+		if err := s.reserve(ctx, sc, cs); err != nil {
 			return nil, err
 		}
 		if _, err := s.engine.Confirm(ctx, sc, cur.ID, payments.ConfirmParams{Method: pm, ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo}); err != nil {
@@ -292,6 +295,9 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	}
 	if cs.PaymentLinkID != "" && len(meta) < 50 {
 		meta["payment_link_id"] = cs.PaymentLinkID
+	}
+	if cs.PaymentPageID != "" && len(meta) < 50 {
+		meta["payment_page_id"] = cs.PaymentPageID
 	}
 	var route *payments.RoutingOverride
 	if cs.ConnectionID != "" {

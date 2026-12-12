@@ -49,12 +49,20 @@ const (
 	File            = "file_"
 	Export          = "exp_"
 	PaymentLink     = "plink_"
-	Invoice         = "inv_"
-	Alert           = "alr_"
-	AlertChannel    = "alc_"
-	Request         = "req_"
-	BlocklistEntry  = "ble_"
-	Session         = "ses_"
+	// PaymentPage is a public page with items to pay for; PaymentPageItem one of them, and
+	// PaymentPageOrder what one customer chose on it.
+	PaymentPage      = "ppg_"
+	PaymentPageItem  = "ppi_"
+	PaymentPageOrder = "ppo_"
+	// Batch makes many payment links or refunds; BatchRow is one of them.
+	Batch          = "bat_"
+	BatchRow       = "batr_"
+	Invoice        = "inv_"
+	Alert          = "alr_"
+	AlertChannel   = "alc_"
+	Request        = "req_"
+	BlocklistEntry = "ble_"
+	Session        = "ses_"
 	// SecurityKey is a registered WebAuthn credential (security key or passkey).
 	SecurityKey = "wac_"
 )

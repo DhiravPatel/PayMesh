@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/batch.completed.json",
+  "title": "batch.completed",
+  "description": "Every row of a batch was tried. Envelope per spec 07 §7.2.1; `data.object` is a Batch rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "batch.completed"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Batch"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Batch": {
+      "type": "object",
+      "required": [
+        "id",
+        "object",
+        "type",
+        "status",
+        "total",
+        "pending",
+        "created",
+        "failed",
+        "skipped",
+        "livemode",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^bat_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "batch"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "payment_links",
+            "refunds"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "cancelled"
+          ],
+          "description": "`completed` once every row was tried; some may have failed."
+        },
+        "error": {
+          "type": "string",
+          "description": "Why PayMesh stopped the batch, for example because the API key that created it was revoked."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "created": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Rows whose payment link or refund exists. A refund may still fail at the provider."
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Rows not made because the batch was cancelled."
+        },
+        "wait_until": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The batch waits for a limit, such as the payment links e-mailed in an hour, and goes on then."
+        },
+        "wait_reason": {
+          "type": "string"
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "completed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

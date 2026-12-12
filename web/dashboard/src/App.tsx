@@ -25,6 +25,12 @@ const InvoicesList = lazy(() => import('./pages/invoices/InvoicesList'));
 const InvoiceDetail = lazy(() => import('./pages/invoices/InvoiceDetail'));
 const PaymentLinksList = lazy(() => import('./pages/links/PaymentLinksList'));
 const PaymentLinkDetail = lazy(() => import('./pages/links/PaymentLinkDetail'));
+const PaymentPagesList = lazy(() => import('./pages/paymentpages/PaymentPagesList'));
+const PaymentPageEditor = lazy(() => import('./pages/paymentpages/PaymentPageEditor'));
+const PaymentPageDetail = lazy(() => import('./pages/paymentpages/PaymentPageDetail'));
+const BatchesList = lazy(() => import('./pages/batches/BatchesList'));
+const NewBatch = lazy(() => import('./pages/batches/NewBatch'));
+const BatchDetail = lazy(() => import('./pages/batches/BatchDetail'));
 const AlertsPage = lazy(() => import('./pages/alerts/AlertsPage'));
 const DisputesList = lazy(() => import('./pages/disputes/DisputesList'));
 const DisputeDetail = lazy(() => import('./pages/disputes/DisputeDetail'));
@@ -145,6 +151,13 @@ export function AppRoutes() {
           <Route path="payments/:id" element={<PaymentDetail />} />
           <Route path="payment-links" element={<PaymentLinksList />} />
           <Route path="payment-links/:id" element={<PaymentLinkDetail />} />
+          <Route path="payment-pages" element={<PaymentPagesList />} />
+          <Route path="payment-pages/new" element={<PaymentPageEditor />} />
+          <Route path="payment-pages/:id" element={<PaymentPageDetail />} />
+          <Route path="payment-pages/:id/edit" element={<PaymentPageEditor />} />
+          <Route path="batches" element={<BatchesList />} />
+          <Route path="batches/new" element={<NewBatch />} />
+          <Route path="batches/:id" element={<BatchDetail />} />
           <Route path="refunds" element={<RefundsList />} />
           <Route path="refunds/:id" element={<RefundDetail />} />
           <Route path="invoices" element={<InvoicesList />} />

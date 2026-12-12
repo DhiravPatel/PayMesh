@@ -135,6 +135,8 @@ tags:
 - name: Refunds
 - name: Customers
 - name: Payment links
+- name: Payment pages
+- name: Batches
 - name: Mandates
 - name: Subscriptions
 - name: Invoices
@@ -2714,6 +2716,814 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentLink'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_pages:
+    post:
+      operationId: createPaymentPage
+      summary: Create a payment page
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        A public page with one or more things to pay for. Customers choose items, fill in your fields and continue to the hosted checkout; each order is kept as a payment page order. `payment_links:write` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentPageCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listPaymentPages
+      summary: List payment pages
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        `payment_links:read` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - active
+          - inactive
+          - expired
+        description: Pages in this status.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPageList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_pages/{id}:
+    get:
+      operationId: getPaymentPage
+      summary: Retrieve a payment page
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ppg_
+        description: Payment page ID.
+      - $ref: '#/components/parameters/Expand'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updatePaymentPage
+      summary: Update a payment page
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Absent fields are kept; an empty text clears an optional one, and `null` clears `expires_at`. `items` and `fields` replace the whole list: an item sent with its `id` keeps its sales, one without is new, and one left out is no longer offered. The currency never changes. Customers who already continued to the payment keep what they chose.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ppg_
+        description: Payment page ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentPageUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_pages/{id}/activate:
+    post:
+      operationId: activatePaymentPage
+      summary: Activate a payment page
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Opens a deactivated page again.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ppg_
+        description: Payment page ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_pages/{id}/deactivate:
+    post:
+      operationId: deactivatePaymentPage
+      summary: Deactivate a payment page
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Closes the page (`410`). A payment already waiting for the customer may still complete.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ppg_
+        description: Payment page ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_page_orders:
+    get:
+      operationId: listPaymentPageOrders
+      summary: List payment page orders
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        What customers ordered on payment pages, newest first. Orders whose customer never tried to pay are removed some weeks after their checkout session expired. The customer is masked and `answers` are left out unless you ask for `expand[]=customer_pii`, which needs `customers:read_pii` and is audited.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: payment_page_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^ppg_
+        description: Orders of this page.
+      - name: payment_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^pay_
+        description: The order this payment paid.
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+          - paid
+        description: Orders in this status.
+      - $ref: '#/components/parameters/CreatedGte'
+      - $ref: '#/components/parameters/CreatedLt'
+      - $ref: '#/components/parameters/Expand'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPageOrderList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_page_orders/{id}:
+    get:
+      operationId: getPaymentPageOrder
+      summary: Retrieve a payment page order
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        The customer is masked and `answers` are left out unless you ask for `expand[]=customer_pii`, which needs `customers:read_pii` and is audited.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ppo_
+        description: Payment page order ID.
+      - $ref: '#/components/parameters/Expand'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPageOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/batches:
+    post:
+      operationId: createBatch
+      summary: Create many payment links or refunds
+      tags:
+      - Batches
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Takes up to 1,000 rows and makes them one after the other in the background. Every row is checked first: if any has a mistake, nothing is created and `error.details.rows` lists them. Needs the scopes of what the batch makes: `payments:write` or `payment_links:write` for payment links, `refunds:write` for refunds.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listBatches
+      summary: List batches
+      tags:
+      - Batches
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        Newest first. A key that may read only payment links or only refunds gets those batches.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: type
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - payment_links
+          - refunds
+        description: Batches that make this.
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - running
+          - completed
+          - cancelled
+        description: Batches in this status.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/batches/{id}:
+    get:
+      operationId: getBatch
+      summary: Retrieve a batch
+      tags:
+      - Batches
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        Needs the read scopes of what the batch makes.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^bat_
+        description: Batch ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/batches/{id}/rows:
+    get:
+      operationId: listBatchRows
+      summary: List the rows of a batch
+      tags:
+      - Batches
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        In the order of the request, with what each row made or why it was not. Needs the read scopes of what the batch makes.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^bat_
+        description: Batch ID.
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - created
+          - failed
+          - skipped
+        description: Rows in this status.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchRowList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/batches/{id}/cancel:
+    post:
+      operationId: cancelBatch
+      summary: Cancel a batch
+      tags:
+      - Batches
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Skips the rows not made yet. What was made stays. Needs the scopes of what the batch makes: `payments:write` or `payment_links:write` for payment links, `refunds:write` for refunds.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^bat_
+        description: Batch ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -9996,7 +10806,7 @@ paths:
       x-paymesh-scopes:
       - analytics:read
       description: |-
-        Payments split by method, provider, connection, source (`subscription`, `mandate`, `payment_link`, `checkout`, `saved_method`, `api`), channel, the method details providers report (card network, card type, issuer country, UPI app, bank, wallet), failure code or category (failed payments only), or local time (`hour_of_day` 0–23, `day_of_week` 1 Monday – 7 Sunday, `weekday_hour` as `<day>-<hour>`; every key is returned, in order). Other dimensions are sorted by payments, with the rest summed in `other`. Default range: the last 30 days; at most 366 days. Computed from the payment records directly (exact); payments count by the time they were created, refunds by when they were made and disputes by when they were opened, in the account's time zone.
+        Payments split by method, provider, connection, source (`subscription`, `mandate`, `payment_link`, `payment_page`, `checkout`, `saved_method`, `api`), channel, the method details providers report (card network, card type, issuer country, UPI app, bank, wallet), failure code or category (failed payments only), or local time (`hour_of_day` 0–23, `day_of_week` 1 Monday – 7 Sunday, `weekday_hour` as `<day>-<hour>`; every key is returned, in order). Other dimensions are sorted by payments, with the rest summed in `other`. Default range: the last 30 days; at most 366 days. Computed from the payment records directly (exact); payments count by the time they were created, refunds by when they were made and disputes by when they were opened, in the account's time zone.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -12641,6 +13451,52 @@ paths:
           description: Unknown link.
         '410':
           description: Link inactive, expired or used up.
+  /page/{slug}:
+    get:
+      operationId: paymentPageLanding
+      summary: Payment page
+      tags:
+      - Pages
+      security: []
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: HTML page.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Unknown page.
+        '410':
+          description: Page closed, expired or sold out.
+    post:
+      operationId: paymentPageOrder
+      summary: Order on a payment page
+      description: The page's form. What it needs depends on the page.
+      tags:
+      - Pages
+      security: []
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '303':
+          description: Redirect to a new checkout session.
+        '404':
+          description: Unknown page.
+        '410':
+          description: Page closed, expired or sold out.
+        '422':
+          description: HTML page that says what to correct.
   /sandbox/{page}:
     get:
       operationId: sandboxPage
@@ -14752,6 +15608,90 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  payment_page_order.paid:
+    post:
+      operationId: event_payment_page_order_paid
+      summary: '`payment_page_order.paid` — An order of a payment page was paid (without the customer and their answers)'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: payment_page_order.paid
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/PaymentPageOrder'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  batch.completed:
+    post:
+      operationId: event_batch_completed
+      summary: '`batch.completed` — Every row of a batch was tried'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: batch.completed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Batch'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   payment_method.attached:
     post:
       operationId: event_payment_method_attached
@@ -15178,7 +16118,7 @@ components:
       required: false
       style: form
       explode: true
-      description: 'Include related objects inline (max depth 2). Payments: `attempts`, `refunds`. Customers: `customer_pii` (unmasked personal data; needs `customers:read_pii`, and the read is audited). Invoices: `customer_pii` (the buyer, likewise). Webhook deliveries: `attempts`. One payment link: `qr_code`. Routing decisions: `inputs`. Other values are ignored.'
+      description: 'Include related objects inline (max depth 2). Payments: `attempts`, `refunds`. Customers: `customer_pii` (unmasked personal data; needs `customers:read_pii`, and the read is audited). Invoices: `customer_pii` (the buyer, likewise). Webhook deliveries: `attempts`. Payment page orders: `customer_pii` (the customer and their answers, likewise). One payment link or payment page: `qr_code`. Routing decisions: `inputs`. Other values are ignored.'
       schema:
         type: array
         items:
@@ -15806,6 +16746,8 @@ components:
       - payment_link.paid
       - payment_link.completed
       - payment_link.expired
+      - payment_page_order.paid
+      - batch.completed
       - payment_method.attached
       - payment_method.detached
       - connection.health_changed
@@ -16046,6 +16988,25 @@ components:
                 draft_reason:
                   type: string
                   description: 'For `invoice_details_missing`: what the invoice needs, as the invoice''s `draft_reason`.'
+                invalid_rows:
+                  type: integer
+                  description: For a refused batch, how many rows have a mistake.
+                rows:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                    - row
+                    - message
+                    properties:
+                      row:
+                        type: integer
+                        description: From 1, as in the request.
+                      param:
+                        type: string
+                      message:
+                        type: string
+                  description: For a refused batch, its first 50 mistakes.
                 refundable:
                   type: integer
                   description: 'For `refund_amount_exceeds_refundable`: what can still be refunded, in minor units.'
@@ -17222,6 +18183,9 @@ components:
         payment_link_id:
           type: string
           pattern: '^plink_[0-9A-Za-z]+$'
+        payment_page_id:
+          type: string
+          pattern: '^ppg_[0-9A-Za-z]+$'
         description:
           type: string
         completed_at:
@@ -17802,6 +18766,687 @@ components:
         phone:
           type: string
       additionalProperties: false
+    PaymentPage:
+      type: object
+      required:
+      - id
+      - object
+      - url
+      - slug
+      - status
+      - title
+      - currency
+      - items
+      - customer_fields
+      - fields
+      - orders_paid
+      - amount_paid
+      - livemode
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          pattern: ^ppg_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: payment_page
+        url:
+          type: string
+          format: uri
+          description: The public address to share.
+        slug:
+          type: string
+        status:
+          type: string
+          enum:
+          - active
+          - inactive
+          - expired
+        title:
+          type: string
+        description:
+          type: string
+        currency:
+          $ref: '#/components/schemas/Currency'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageItem'
+        customer_fields:
+          $ref: '#/components/schemas/PaymentPageCustomerFields'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageField'
+          maxItems: 10
+          description: Your own questions on the page.
+        button_text:
+          type: string
+          maxLength: 30
+          description: The text of the button; `Continue to payment` without one.
+        success_message:
+          type: string
+          maxLength: 500
+          description: Shown after the payment.
+        theme_color:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: The colour of buttons, as `#RRGGBB`.
+        allowed_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentMethodType'
+        return_url:
+          type: string
+          description: Where the customer can go after paying. Must be on one of the account's `return_url_domains` when that list is set.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        expires_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        orders_paid:
+          type: integer
+          format: int64
+          minimum: 0
+        amount_paid:
+          type: integer
+          format: int64
+          minimum: 0
+          description: What paid orders add up to, refunds not deducted.
+        qr_code:
+          type: string
+          description: A QR code of `url` as an SVG image; only with `expand[]=qr_code` on one payment page.
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        updated_at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+    PaymentPageItem:
+      type: object
+      required:
+      - id
+      - name
+      - amount_type
+      - amount
+      - required
+      - max_quantity
+      - sold
+      properties:
+        id:
+          type: string
+          pattern: ^ppi_[0-9A-Za-z]+$
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 300
+        amount_type:
+          type: string
+          enum:
+          - fixed
+          - customer_choice
+          description: '`customer_choice`: the customer types the amount; `amount` is the suggestion.'
+        amount:
+          $ref: '#/components/schemas/Amount'
+        min_amount:
+          $ref: '#/components/schemas/Amount'
+        max_amount:
+          $ref: '#/components/schemas/Amount'
+        required:
+          type: boolean
+          description: Every order has at least one.
+        max_quantity:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: How many one order may have.
+        stock:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+          description: How many can be sold in all; `null` for no limit. A payment in progress holds what it pays for, so customers paying at once cannot buy more than there is.
+        sold:
+          type: integer
+          format: int64
+          minimum: 0
+    PaymentPageItemInput:
+      type: object
+      required:
+      - name
+      - amount
+      properties:
+        id:
+          type: string
+          pattern: ^ppi_[0-9A-Za-z]+$
+          description: Updates only. The item to keep.
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 300
+        amount_type:
+          type: string
+          enum:
+          - fixed
+          - customer_choice
+          description: '`customer_choice`: the customer types the amount; `amount` is the suggestion.'
+        amount:
+          $ref: '#/components/schemas/Amount'
+        min_amount:
+          $ref: '#/components/schemas/Amount'
+        max_amount:
+          $ref: '#/components/schemas/Amount'
+        required:
+          type: boolean
+          description: Every order must have at least one. Always so for a page's only item.
+        max_quantity:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 1
+          description: How many one order may have. 1 for items whose customer chooses the amount.
+        stock:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+          maximum: 1000000000
+          description: How many can be sold in all, including those already sold.
+      additionalProperties: false
+    PaymentPageCustomerFields:
+      type: object
+      description: Which contact details the page asks for.
+      properties:
+        name:
+          type: string
+          enum:
+          - required
+          - optional
+          - 'off'
+          description: Without `customer_fields`, `required`; left out of it, `off`.
+        email:
+          type: string
+          enum:
+          - required
+          - optional
+          - 'off'
+          description: Without `customer_fields`, `required`; left out of it, `off`.
+        phone:
+          type: string
+          enum:
+          - required
+          - optional
+          - 'off'
+          description: Without `customer_fields`, `optional`; left out of it, `off`.
+      additionalProperties: false
+    PaymentPageField:
+      type: object
+      required:
+      - key
+      - label
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{0,39}$
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: The question shown to the customer.
+        type:
+          type: string
+          enum:
+          - text
+          - textarea
+          - number
+          - date
+          - select
+          - checkbox
+          default: text
+        required:
+          type: boolean
+        options:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+          maxItems: 30
+          description: The choices of a `select`.
+      additionalProperties: false
+    PaymentPageCreateRequest:
+      type: object
+      required:
+      - title
+      - currency
+      - items
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 2000
+          description: Plain text; each line is a paragraph.
+        slug:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$
+          description: The end of the page's address, `/page/{slug}`. Unique on this installation; a random one without it.
+        currency:
+          $ref: '#/components/schemas/Currency'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageItemInput'
+          minItems: 1
+          maxItems: 20
+        customer_fields:
+          $ref: '#/components/schemas/PaymentPageCustomerFields'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageField'
+          maxItems: 10
+          description: Your own questions on the page.
+        button_text:
+          type: string
+          maxLength: 30
+          description: The text of the button; `Continue to payment` without one.
+        success_message:
+          type: string
+          maxLength: 500
+          description: Shown after the payment.
+        theme_color:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: The colour of buttons, as `#RRGGBB`.
+        allowed_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentMethodType'
+        return_url:
+          type: string
+          description: Where the customer can go after paying. Must be on one of the account's `return_url_domains` when that list is set.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        expires_at:
+          type: string
+          format: date-time
+          description: After this the page takes no payments.
+      additionalProperties: false
+    PaymentPageUpdateRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 2000
+        slug:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$
+          description: The end of the page's address, `/page/{slug}`. Unique on this installation; a random one without it.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageItemInput'
+          minItems: 1
+          maxItems: 20
+        customer_fields:
+          $ref: '#/components/schemas/PaymentPageCustomerFields'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageField'
+          maxItems: 10
+          description: Your own questions on the page.
+        button_text:
+          type: string
+          maxLength: 30
+          description: The text of the button; `Continue to payment` without one.
+        success_message:
+          type: string
+          maxLength: 500
+          description: Shown after the payment.
+        theme_color:
+          type: string
+          pattern: '^(#[0-9A-Fa-f]{6})?$'
+          description: The colour of buttons, as `#RRGGBB`.
+        allowed_methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentMethodType'
+        return_url:
+          type: string
+          description: Where the customer can go after paying. Must be on one of the account's `return_url_domains` when that list is set.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        expires_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+      additionalProperties: false
+    PaymentPageOrder:
+      type: object
+      required:
+      - id
+      - object
+      - payment_page_id
+      - checkout_session_id
+      - status
+      - amount
+      - currency
+      - lines
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^ppo_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: payment_page_order
+        payment_page_id:
+          type: string
+          pattern: ^ppg_[0-9A-Za-z]+$
+        checkout_session_id:
+          type: string
+          pattern: ^cs_[0-9A-Za-z]+$
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+          description: The payment that paid it.
+        status:
+          type: string
+          enum:
+          - open
+          - paid
+          description: An `open` order's customer may still be paying, or may have left without paying.
+        amount:
+          $ref: '#/components/schemas/Amount'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageOrderLine'
+        customer:
+          $ref: '#/components/schemas/PaymentPageOrderCustomer'
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageAnswer'
+          description: With `expand[]=customer_pii` only.
+        paid_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+    PaymentPageOrderLine:
+      type: object
+      description: What was ordered of one item, as it was then.
+      required:
+      - item_id
+      - name
+      - unit_amount
+      - quantity
+      - amount
+      properties:
+        item_id:
+          type: string
+          pattern: ^ppi_[0-9A-Za-z]+$
+        name:
+          type: string
+        unit_amount:
+          $ref: '#/components/schemas/Amount'
+        quantity:
+          type: integer
+          minimum: 1
+        amount:
+          $ref: '#/components/schemas/Amount'
+    PaymentPageOrderCustomer:
+      type: object
+      description: Masked without `expand[]=customer_pii`.
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+    PaymentPageAnswer:
+      type: object
+      required:
+      - key
+      - label
+      - value
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        value:
+          type: string
+    Batch:
+      type: object
+      required:
+      - id
+      - object
+      - type
+      - status
+      - total
+      - pending
+      - created
+      - failed
+      - skipped
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^bat_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: batch
+        type:
+          type: string
+          enum:
+          - payment_links
+          - refunds
+        name:
+          type: string
+        status:
+          type: string
+          enum:
+          - pending
+          - running
+          - completed
+          - cancelled
+          description: '`completed` once every row was tried; some may have failed.'
+        error:
+          type: string
+          description: Why PayMesh stopped the batch, for example because the API key that created it was revoked.
+        total:
+          type: integer
+          minimum: 1
+        pending:
+          type: integer
+          minimum: 0
+        created:
+          type: integer
+          minimum: 0
+          description: Rows whose payment link or refund exists. A refund may still fail at the provider.
+        failed:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+          description: Rows not made because the batch was cancelled.
+        wait_until:
+          type: string
+          format: date-time
+          description: The batch waits for a limit, such as the payment links e-mailed in an hour, and goes on then.
+        wait_reason:
+          type: string
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.
+        completed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    BatchCreateRequest:
+      type: object
+      required:
+      - type
+      - rows
+      properties:
+        type:
+          type: string
+          enum:
+          - payment_links
+          - refunds
+        name:
+          type: string
+          maxLength: 100
+          description: To find the batch again, such as the name of the spreadsheet.
+        rows:
+          type: array
+          items:
+            anyOf:
+            - $ref: '#/components/schemas/PaymentLinkCreateRequest'
+            - $ref: '#/components/schemas/BatchRefundRow'
+          minItems: 1
+          maxItems: 1000
+          description: For `payment_links`, what `POST /v1/payment_links` takes; for `refunds`, a payment and what to refund of it.
+      additionalProperties: false
+    BatchRefundRow:
+      type: object
+      description: Names the payment by `payment_id` or by your `order_id`.
+      properties:
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+        order_id:
+          type: string
+          maxLength: 64
+          description: The order whose paid payment is refunded.
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Without it, all that can still be refunded.
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The currency `amount` was worked out in. The row fails if the payment is in another one.
+        reason:
+          type: string
+          enum:
+          - requested_by_customer
+          - duplicate
+          - fraudulent
+          - order_cancelled
+          - other
+        speed:
+          type: string
+          enum:
+          - normal
+          - instant
+        refund_reference:
+          type: string
+          maxLength: 64
+          description: Your own reference, unique among your refunds. With one in every row, sending the same rows again refunds nothing twice.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+      additionalProperties: false
+    BatchRow:
+      type: object
+      required:
+      - id
+      - object
+      - row_number
+      - status
+      properties:
+        id:
+          type: string
+          pattern: ^batr_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: batch_row
+        row_number:
+          type: integer
+          minimum: 1
+          description: The row's place in the request, from 1.
+        status:
+          type: string
+          enum:
+          - pending
+          - created
+          - failed
+          - skipped
+        object_id:
+          type: string
+          description: The payment link or refund made.
+        url:
+          type: string
+          format: uri
+          description: The payment link's URL.
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+            param:
+              type: string
+            message:
+              type: string
+        amount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        reference:
+          type: string
+          description: The link's `reference` or the refund's `refund_reference`.
+        payment_id:
+          type: string
+        order_id:
+          type: string
     PaymentLinkCreateRequest:
       type: object
       required:
@@ -24387,6 +26032,98 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PaymentMethodToken'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    PaymentPageList:
+      type: object
+      description: Cursor-paginated list of PaymentPage objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPage'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    PaymentPageOrderList:
+      type: object
+      description: Cursor-paginated list of PaymentPageOrder objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentPageOrder'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    BatchList:
+      type: object
+      description: Cursor-paginated list of Batch objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Batch'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    BatchRowList:
+      type: object
+      description: Cursor-paginated list of BatchRow objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/BatchRow'
         has_more:
           type: boolean
         next_cursor:

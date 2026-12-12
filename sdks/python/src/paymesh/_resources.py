@@ -24,6 +24,8 @@ from ._models import (
     AnalyticsRevenue,
     AnalyticsSummary,
     ApiKey,
+    Batch,
+    BatchRow,
     CheckoutSession,
     Connection,
     ConnectionHealth,
@@ -49,6 +51,8 @@ from ._models import (
     Payment,
     PaymentLink,
     PaymentMethodToken,
+    PaymentPage,
+    PaymentPageOrder,
     PayMeshObject,
     ReconciliationItem,
     ReconciliationRun,
@@ -83,6 +87,9 @@ if TYPE_CHECKING:
         AnalyticsRevenueParams,
         ApiKeyCreateParams,
         ApiKeyRollParams,
+        BatchCreateParams,
+        BatchListParams,
+        BatchRowListParams,
         CheckoutSessionCreateParams,
         ConnectionCreateParams,
         ConnectionHealthOverrideParams,
@@ -129,6 +136,10 @@ if TYPE_CHECKING:
         PaymentLinkListParams,
         PaymentLinkUpdateParams,
         PaymentListParams,
+        PaymentPageCreateParams,
+        PaymentPageListParams,
+        PaymentPageOrderListParams,
+        PaymentPageUpdateParams,
         PaymentReviewParams,
         ReconciliationItemListParams,
         ReconciliationItemResolveParams,
@@ -347,6 +358,82 @@ class PaymentLinks(SyncResource):
     def send(self, id: str, **params: Unpack[RequestOptions]) -> PaymentLink:
         """E-mail an active live link to its ``customer_notify.email`` again."""
         return self._request("POST", "/v1/payment_links/%s/send" % _p(id), params, PaymentLink)
+
+
+class PaymentPages(SyncResource):
+    def create(self, **params: Unpack[PaymentPageCreateParams]) -> PaymentPage:
+        """Create a public page with things to pay for; share its ``url``."""
+        return self._request("POST", "/v1/payment_pages", params, PaymentPage)
+
+    def retrieve(self, id: str, **params: Unpack[RetrieveParams]) -> PaymentPage:
+        """Pass ``expand=["qr_code"]`` for a QR code of the page's address as an SVG image."""
+        return self._request("GET", "/v1/payment_pages/%s" % _p(id), params, PaymentPage)
+
+    def list(self, **params: Unpack[PaymentPageListParams]) -> Page[PaymentPage]:
+        return self._list("/v1/payment_pages", params, PaymentPage)
+
+    def update(self, id: str, **params: Unpack[PaymentPageUpdateParams]) -> PaymentPage:
+        """Absent fields are kept, ``""`` clears an optional text and ``None`` clears ``expires_at``.
+
+        ``items`` and ``fields`` replace the whole list. The currency never changes, and customers
+        who already continued to the payment keep what they chose.
+        """
+        body: Any = dict(params)
+        if "expires_at" in body and body["expires_at"] is None:
+            body["expires_at"] = _NULL
+        return self._request("PATCH", "/v1/payment_pages/%s" % _p(id), body, PaymentPage)
+
+    def activate(self, id: str, **params: Unpack[RequestOptions]) -> PaymentPage:
+        """Open a deactivated page again."""
+        return self._request(
+            "POST", "/v1/payment_pages/%s/activate" % _p(id), params, PaymentPage
+        )
+
+    def deactivate(self, id: str, **params: Unpack[RequestOptions]) -> PaymentPage:
+        """Close the page. A payment already waiting for the customer may still complete."""
+        return self._request(
+            "POST", "/v1/payment_pages/%s/deactivate" % _p(id), params, PaymentPage
+        )
+
+
+class PaymentPageOrders(SyncResource):
+    def retrieve(self, id: str, **params: Unpack[RetrieveParams]) -> PaymentPageOrder:
+        """Pass ``expand=["customer_pii"]`` (scope ``customers:read_pii``; audited) for the
+        unmasked customer and their ``answers``."""
+        return self._request(
+            "GET", "/v1/payment_page_orders/%s" % _p(id), params, PaymentPageOrder
+        )
+
+    def list(self, **params: Unpack[PaymentPageOrderListParams]) -> Page[PaymentPageOrder]:
+        """Newest first. Filters: payment_page_id, payment_id, status, created={"gte": ..., "lt": ...}.
+
+        Unpaid orders are removed some weeks after their checkout session expired.
+        """
+        return self._list("/v1/payment_page_orders", params, PaymentPageOrder)
+
+
+class Batches(SyncResource):
+    def create(self, **params: Unpack[BatchCreateParams]) -> Batch:
+        """Make up to 1,000 payment links or refunds in the background.
+
+        Every row is checked first: if any has a mistake, nothing is made and the error's
+        ``details["rows"]`` lists them.
+        """
+        return self._request("POST", "/v1/batches", params, Batch)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Batch:
+        return self._request("GET", "/v1/batches/%s" % _p(id), params, Batch)
+
+    def list(self, **params: Unpack[BatchListParams]) -> Page[Batch]:
+        return self._list("/v1/batches", params, Batch)
+
+    def list_rows(self, id: str, **params: Unpack[BatchRowListParams]) -> Page[BatchRow]:
+        """The rows in the order of the request, with what each made or why it was not made."""
+        return self._list("/v1/batches/%s/rows" % _p(id), params, BatchRow)
+
+    def cancel(self, id: str, **params: Unpack[RequestOptions]) -> Batch:
+        """Skip the rows not made yet. What was made stays."""
+        return self._request("POST", "/v1/batches/%s/cancel" % _p(id), params, Batch)
 
 
 class Mandates(SyncResource):

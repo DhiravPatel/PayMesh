@@ -164,6 +164,9 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `Customers` | `Create`, `Retrieve`, `Update`, `Delete`, `List`, `Iter`, `ListPaymentMethods`, `IterPaymentMethods`, `DeletePaymentMethod`, `ExportData` |
 | `CustomerPortal.Sessions` | `Create`, `Expire` |
 | `PaymentLinks` | `Create`, `Retrieve`, `Update`, `List`, `Iter`, `Activate`, `Deactivate`, `Send` |
+| `PaymentPages` | `Create`, `Retrieve`, `Update`, `List`, `Iter`, `Activate`, `Deactivate` |
+| `PaymentPageOrders` | `Retrieve`, `List`, `Iter` |
+| `Batches` (many payment links or refunds at once) | `Create`, `Retrieve`, `List`, `Iter`, `ListRows`, `IterRows`, `Cancel` |
 | `Mandates` | `Create`, `Retrieve`, `List`, `Iter`, `CreateExecution`, `Pause`, `Resume`, `Revoke` |
 | `Invoices` | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `CreateCreditNote` |
 | `Disputes` | `List`, `Iter`, `Retrieve`, `SubmitEvidence`, `ListDefenseReasons`, `Accept`, `RecordAccepted` |
@@ -183,6 +186,49 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 Every params struct embeds `paymesh.Params`; `Params.Extra` adds top-level body fields the
 SDK does not model yet. Enum types (`PaymentStatus`, `NextActionType`, ...) are plain
 strings: new server values decode fine, so always keep a `default` branch.
+
+### Payment pages
+
+```go
+page, err := client.PaymentPages.Create(ctx, &paymesh.PaymentPageCreateParams{
+	Title: "Winter fair", Currency: "INR",
+	Items: []paymesh.PaymentPageItemInput{
+		{Name: "Ticket", Amount: 50000, MaxQuantity: 5, Stock: paymesh.Int64(200)},
+	},
+	Fields: []paymesh.PaymentPageField{{Key: "company", Label: "Company"}},
+})
+// share page.URL
+
+// Items and Fields replace the whole list; send an item with its ID to keep its sales.
+ticket := page.Items[0].Input()
+ticket.Stock = nil // no limit
+page, err = client.PaymentPages.Update(ctx, page.ID, &paymesh.PaymentPageUpdateParams{
+	Items:          []paymesh.PaymentPageItemInput{ticket, {Name: "Poster", Amount: 20000}},
+	Fields:         []paymesh.PaymentPageField{}, // empty, not nil: no questions
+	ButtonText:     paymesh.String(""),           // the default text
+	ClearExpiresAt: true,
+})
+
+orders := client.PaymentPageOrders.Iter(ctx, &paymesh.PaymentPageOrderListParams{
+	PaymentPageID: page.ID, Status: paymesh.PaymentPageOrderPaid,
+	Expand: []string{"customer_pii"}, // the customer and their answers; needs customers:read_pii
+})
+```
+
+### Batches
+
+```go
+batch, err := client.Batches.Create(ctx, &paymesh.BatchCreateParams{
+	Type: paymesh.BatchRefunds,
+	Rows: []any{ // up to 1,000 and 256 KiB; PaymentLinkCreateParams for type payment_links
+		paymesh.BatchRefundRow{OrderID: "order_12345", RefundReference: "R-1"},
+		paymesh.BatchRefundRow{PaymentID: "pay_...", Amount: paymesh.Int64(5000), RefundReference: "R-2"},
+	},
+})
+// A mistake in any row creates nothing: see (*paymesh.Error).Details["rows"]. Otherwise wait for
+// the batch.completed webhook, then read what failed:
+rows := client.Batches.IterRows(ctx, batch.ID, &paymesh.BatchRowListParams{Status: paymesh.BatchRowFailed})
+```
 
 ## Pagination
 

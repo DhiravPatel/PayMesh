@@ -366,6 +366,15 @@ No migration.
   payment links, reminders, subscription notices and receipts also go to the customer's phone. Nothing is sent
   until you add one. `customer_notify.phone` of payment links is now used.
 
+## Changes with migration 0046
+
+- **[Payment pages](payment-pages.md):** public pages at `/page/*`, which a proxy in front of PayMesh must pass on
+  like `/pay/*`. Nothing changes until you create one. Create the first one when every replica and worker is upgraded:
+  an old one does not mark orders as paid and does not hold stock.
+- **[Bulk payment links and refunds](bulk-operations.md):** `POST /v1/batches`, made by the worker.
+- **New events** `payment_page_order.paid` and `batch.completed`. Endpoints subscribed to `*` receive them.
+- The analytics breakdown by `source` has a new value, `payment_page`.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

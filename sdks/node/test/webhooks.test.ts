@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
-import type { Event, PaymentMethodToken } from "../src/index.js";
+import type { Batch, Event, PaymentMethodToken, PaymentPageOrder } from "../src/index.js";
 
 const secret = "whsec_test_secret";
 const now = 1764399600;
@@ -40,6 +40,18 @@ describe("webhooks.constructEvent", () => {
     expect(ev.type).toBe("payment_method.detached");
     expect(ev.data.object.status).toBe("detached");
     expect(ev.data.object.customer_id).toBe("cus_01");
+  });
+
+  it("returns payment_page_order.paid and batch.completed events with their objects", () => {
+    const deliver = (type: string, object: unknown) => {
+      const raw = JSON.stringify({ ...event, type, data: { object } });
+      return paymesh.webhooks.constructEvent(raw, `v1=${sign(raw, secret, now)}`, String(now), secret, 300, now);
+    };
+    const paid: Event<PaymentPageOrder> = deliver("payment_page_order.paid", { id: "ppo_1", object: "payment_page_order", payment_page_id: "ppg_1", checkout_session_id: "cs_1", payment_id: "pay_1", status: "paid", amount: 100, currency: "INR", lines: [] });
+    expect(paid.data.object.payment_page_id).toBe("ppg_1");
+    const done: Event<Batch> = deliver("batch.completed", { id: "bat_1", object: "batch", type: "refunds", status: "completed", total: 2, created: 1, failed: 1 });
+    expect(done.type).toBe("batch.completed");
+    expect(done.data.object.failed).toBe(1);
   });
 
   it("verifies a valid signature (string body) and returns the parsed event", () => {

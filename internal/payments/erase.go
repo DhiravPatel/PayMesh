@@ -329,7 +329,7 @@ func (e *Engine) EraseGuestPayments(ctx context.Context, s db.Scope, ps []GuestP
 	return erased, nil
 }
 
-// eraseAround scrubs what surrounds a batch of payments: checkout session prefills, stored
+// eraseAround scrubs what surrounds a batch of payments: checkout session prefills, payment page orders, stored
 // idempotent responses, and the customer's IP in request logs.
 func (e *Engine) eraseAround(ctx context.Context, tx db.Tx, s db.Scope, b *erasedBatch, sum *ErasureSummary) error {
 	if len(b.sessions) > 0 {
@@ -339,6 +339,11 @@ func (e *Engine) eraseAround(ctx context.Context, tx db.Tx, s db.Scope, b *erase
 			return err
 		}
 		sum.Sessions += int(tag.RowsAffected())
+		// What the customer entered on a payment page.
+		if _, err := tx.Exec(ctx, `UPDATE payment_page_orders SET details_enc=NULL
+			WHERE tenant_id=$1 AND environment=$2 AND session_id = ANY($3) AND details_enc IS NOT NULL`, s.TenantID, s.Environment, b.sessions); err != nil {
+			return err
+		}
 	}
 	n, err := e.Customers.ScrubStoredResponses(ctx, tx, s, b.objects)
 	sum.StoredResponses += n

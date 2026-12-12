@@ -3,6 +3,14 @@
 All notable changes to `github.com/paymesh/paymesh-go` are documented here. The SDK follows
 semantic versioning independently of the PayMesh API version.
 
+## Unreleased
+
+- `PaymentPages` and `PaymentPageOrders`: public pages with items, stock and your own questions,
+  and the orders made on them.
+- `Batches`: create many payment links or refunds in one request.
+- `Event.Data.PaymentPageOrder()` and `.Batch()` for the `payment_page_order.paid` and
+  `batch.completed` events; `CheckoutSession.PaymentPageID` and `.PaymentLinkID`.
+
 ## 0.1.0 — 2026-12-04
 
 Initial release. Default `PayMesh-Version: 2026-12-01`.

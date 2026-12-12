@@ -29,7 +29,7 @@
 <div id="pm-root" data-kind="{{.Root.Kind}}" data-poll="{{.Root.Poll}}" data-poll-src="{{.Root.PollURL}}" data-client-secret="{{.Root.ClientSecret}}" data-session-id="{{.Root.SessionID}}" data-session-status="{{.Root.SessionStatus}}" data-payment-id="{{.Root.PaymentID}}" data-payment-status="{{.Root.PaymentStatus}}" data-action-ref="{{.Root.ActionRef}}" data-reload-href="{{.Root.ReloadURL}}"{{if .Root.Done}} data-done="1"{{end}}>
 <div id="pm-live" class="pm-sr" role="status" aria-live="polite" aria-atomic="true"></div>
 {{if .Alert}}<div class="pm-alert" role="alert"><span class="pm-alert-icon" aria-hidden="true">!</span><p><span class="pm-sr">Error: </span>{{.Alert}}</p></div>{{end}}
-{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "start"}}{{template "start" .}}{{else if eq .State "subscription"}}{{template "subscription" .}}{{else if eq .State "receipt"}}{{template "receipt" .}}{{else if eq .State "invoice"}}{{template "invoice" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "portal"}}{{template "portal" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
+{{if eq .State "methods"}}{{template "methods" .}}{{else if eq .State "action"}}{{template "action" .}}{{else if eq .State "start"}}{{template "start" .}}{{else if eq .State "subscription"}}{{template "subscription" .}}{{else if eq .State "receipt"}}{{template "receipt" .}}{{else if eq .State "invoice"}}{{template "invoice" .}}{{else if eq .State "waiting"}}{{template "waiting" .}}{{else if eq .State "link"}}{{template "link" .}}{{else if eq .State "portal"}}{{template "portal" .}}{{else if eq .State "page"}}{{template "paypage" .}}{{else if eq .State "error"}}{{template "error" .}}{{else}}{{template "result" .}}{{end}}
 </div>
 </main>
 </div>
@@ -317,6 +317,46 @@
 <form method="post" action="{{.FormAction}}" data-auto-submit>
 <button class="pm-btn pm-btn-block" type="submit">Continue to payment</button>
 </form>
+{{end}}
+{{end}}
+
+{{define "paypage"}}
+<h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
+{{with .Page}}
+{{range .Paragraphs}}<p>{{.}}</p>
+{{end}}
+{{if .Closed}}<p class="pm-notice" role="status">{{.Closed}}</p>{{else}}
+<form class="pm-form" id="pm-page" method="post" action="{{$.FormAction}}" novalidate data-currency="{{.Currency}}" data-exponent="{{.Exponent}}">
+<ul class="pm-items">{{range .Items}}<li class="pm-item{{if .SoldOut}} pm-sold-out{{end}}">
+<div class="pm-item-text">
+{{if .SoldOut}}<p class="pm-item-name">{{.Name}}</p>{{else if .Choice}}<label class="pm-item-name" for="pm-a-{{.ID}}">{{.Name}} ({{$.Page.Currency}}){{if not .Required}} <span class="pm-help-inline">(optional)</span>{{end}}</label>{{else if and .Required (eq .Max 1)}}<p class="pm-item-name">{{.Name}}</p>{{else}}<label class="pm-item-name" for="pm-q-{{.ID}}">{{.Name}}{{if gt .Max 1}} <span class="pm-sr">quantity</span>{{end}}</label>{{end}}
+{{if .Description}}<p class="pm-help">{{.Description}}</p>{{end}}
+{{if .Help}}<p class="pm-help" id="pm-h-{{.ID}}">{{.Help}}</p>{{end}}
+{{if .Error}}<p class="pm-field-error" id="pm-e-{{.ID}}">{{.Error}}</p>{{end}}
+</div>
+<div class="pm-item-choose">
+{{if not .Choice}}<p class="pm-item-price">{{.Price}}</p>{{end}}
+{{if .SoldOut}}<p class="pm-help">Sold out</p>
+{{else if .Choice}}<input class="pm-input" id="pm-a-{{.ID}}" name="amount_{{.ID}}" type="text" inputmode="decimal" autocomplete="off" maxlength="20" value="{{.Amount}}" data-pm-amount{{if or .Help .Error}} aria-describedby="{{if .Help}}pm-h-{{.ID}}{{end}}{{if .Error}} pm-e-{{.ID}}{{end}}"{{end}}{{if .Error}} aria-invalid="true"{{end}}{{if .Required}} required{{end}}>
+{{else if and .Required (eq .Max 1)}}<input type="hidden" name="qty_{{.ID}}" value="1" data-pm-price="{{.Minor}}">
+{{else if eq .Max 1}}<input class="pm-check" id="pm-q-{{.ID}}" name="qty_{{.ID}}" type="checkbox" value="1" data-pm-price="{{.Minor}}"{{if eq .Quantity "1"}} checked{{end}}{{if .Error}} aria-invalid="true" aria-describedby="pm-e-{{.ID}}"{{end}}>
+{{else}}<input class="pm-input pm-qty" id="pm-q-{{.ID}}" name="qty_{{.ID}}" type="number" inputmode="numeric" min="{{.Min}}" max="{{.Max}}" step="1" value="{{.Quantity}}" data-pm-price="{{.Minor}}"{{if or .Help .Error}} aria-describedby="{{if .Help}}pm-h-{{.ID}}{{end}}{{if .Error}} pm-e-{{.ID}}{{end}}"{{end}}{{if .Error}} aria-invalid="true"{{end}}>{{end}}
+</div>
+</li>
+{{end}}</ul>
+<p class="pm-page-total" id="pm-total" aria-live="polite" hidden>Total <strong id="pm-total-amount"></strong></p>
+{{range .Asks}}<div class="pm-field">
+{{if eq .Type "checkbox"}}<div class="pm-option"><input type="checkbox" id="pm-{{.Name}}" name="{{.Name}}" value="yes"{{if .Value}} checked{{end}}{{if .Required}} required{{end}}{{if .Error}} aria-invalid="true" aria-describedby="pm-{{.Name}}-error"{{end}}><label for="pm-{{.Name}}">{{.Label}}{{if not .Required}} <span class="pm-help-inline">(optional)</span>{{end}}</label></div>
+{{else}}<label for="pm-{{.Name}}">{{.Label}}{{if not .Required}} <span class="pm-help-inline">(optional)</span>{{end}}</label>
+{{if eq .Type "select"}}<select id="pm-{{.Name}}" class="pm-select" name="{{.Name}}"{{if .Required}} required{{end}}{{if .Error}} aria-invalid="true" aria-describedby="pm-{{.Name}}-error"{{end}}><option value="">Choose</option>{{range .Options}}<option value="{{.Value}}"{{if .Checked}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+{{else if eq .Type "textarea"}}<textarea id="pm-{{.Name}}" class="pm-input" name="{{.Name}}" rows="3" maxlength="{{.MaxLength}}"{{if .Required}} required{{end}}{{if .Error}} aria-invalid="true" aria-describedby="pm-{{.Name}}-error"{{end}}>{{.Value}}</textarea>
+{{else}}<input id="pm-{{.Name}}" class="pm-input" name="{{.Name}}" type="{{if eq .Type "number"}}text{{else}}{{.Type}}{{end}}"{{if eq .Type "number"}} inputmode="decimal"{{end}} maxlength="{{.MaxLength}}" autocomplete="{{.Autocomplete}}" value="{{.Value}}"{{if .Required}} required{{end}}{{if .Error}} aria-invalid="true" aria-describedby="pm-{{.Name}}-error"{{end}}>{{end}}{{end}}
+{{if .Error}}<p class="pm-field-error" id="pm-{{.Name}}-error">{{.Error}}</p>{{end}}
+</div>
+{{end}}
+<button type="submit" class="pm-btn pm-btn-block">{{.Button}}</button>
+<p class="pm-help">You choose how to pay on the next page.</p>
+</form>{{end}}
 {{end}}
 {{end}}
 

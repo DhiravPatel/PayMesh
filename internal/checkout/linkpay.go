@@ -155,6 +155,15 @@ type linkAmountError string
 
 func (e linkAmountError) Error() string { return string(e) }
 
+// reserve holds what session cs is about to pay for: the amount of a link paid in parts, the stock of
+// a payment page's items.
+func (s *Service) reserve(ctx context.Context, sc db.Scope, cs *session) error {
+	if err := s.reserveLinkAmount(ctx, sc, cs); err != nil {
+		return err
+	}
+	return s.reservePageStock(ctx, sc, cs)
+}
+
 // reserveLinkAmount holds the amount of session cs on its link, which is paid in parts, before its
 // payment starts. The link row is locked, so two customers paying at once cannot pay more than is
 // due between them: what is paid plus what other open sessions hold must leave room for this one.
@@ -220,11 +229,20 @@ func (s *Service) reserveLinkAmount(ctx context.Context, sc db.Scope, cs *sessio
 // releaseUnstarted gives back what session cs held when its payment could not be started (Pay
 // failed after reserveLinkAmount): unless a payment of the session is running, nothing holds it.
 func (s *Service) releaseUnstarted(ctx context.Context, sc db.Scope, cs *session) {
-	if cs.PaymentLinkID == "" {
+	if cs.PaymentLinkID == "" && cs.PaymentPageID == "" {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
 	err := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
+		if cs.PaymentPageID != "" {
+			_, err := tx.Exec(ctx, `UPDATE payment_page_orders o SET reserved = false
+				WHERE o.session_id = $1 AND o.tenant_id = $2 AND o.environment = $3 AND o.reserved
+				AND NOT EXISTS (SELECT 1 FROM checkout_sessions cs JOIN payments p ON p.id = cs.payment_id AND p.tenant_id = $2
+					WHERE cs.id = $1 AND cs.tenant_id = $2
+					AND p.status IN ('requires_review','requires_customer_action','processing','authorized','succeeded'))`,
+				cs.ID, sc.TenantID, sc.Environment)
+			return err
+		}
 		_, err := tx.Exec(ctx, `UPDATE checkout_sessions cs SET link_reserved = false
 			WHERE cs.id = $1 AND cs.tenant_id = $2 AND cs.environment = $3 AND cs.link_reserved
 			AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.id = cs.payment_id AND p.tenant_id = $2
@@ -233,7 +251,7 @@ func (s *Service) releaseUnstarted(ctx context.Context, sc db.Scope, cs *session
 		return err
 	})
 	if err != nil {
-		s.log.Warn("payment link amount not released", "checkout_session_id", cs.ID, "error", err)
+		s.log.Warn("payment link amount or payment page stock not released", "checkout_session_id", cs.ID, "error", err)
 	}
 }
 

@@ -197,6 +197,17 @@ describe("resource routes", () => {
     ["paymentLinks.update", (p) => p.paymentLinks.update("plink_1", { description: "Invoice 1042", max_uses: 5, remind_before_expiry: false }), "PATCH", "/v1/payment_links/plink_1", { description: "Invoice 1042", max_uses: 5, remind_before_expiry: false }],
     ["paymentLinks.update clears fields with null", (p) => p.paymentLinks.update("plink_1", { expires_at: null, max_uses: null, customer_notify: null, reference: null, min_partial_amount: null, reminder_days: null }), "PATCH", "/v1/payment_links/plink_1", { expires_at: null, max_uses: null, customer_notify: null, reference: null, min_partial_amount: null, reminder_days: null }],
     ["paymentLinks.activate", (p) => p.paymentLinks.activate("plink_1"), "POST", "/v1/payment_links/plink_1/activate"],
+    ["paymentPages.create", (p) => p.paymentPages.create({ title: "Fair", currency: "INR", slug: "fair", items: [{ name: "Ticket", amount: 50000, required: true, max_quantity: 5, stock: 0 }, { name: "Donation", amount_type: "customer_choice", amount: 10000, min_amount: 1000, max_amount: 900000 }], customer_fields: { name: "required", email: "off" }, fields: [{ key: "size", label: "Size", type: "select", options: ["S", "M"] }], theme_color: "#112233", expires_at: "2027-01-31T00:00:00.000Z" }), "POST", "/v1/payment_pages", { title: "Fair", currency: "INR", slug: "fair", items: [{ name: "Ticket", amount: 50000, required: true, max_quantity: 5, stock: 0 }, { name: "Donation", amount_type: "customer_choice", amount: 10000, min_amount: 1000, max_amount: 900000 }], customer_fields: { name: "required", email: "off" }, fields: [{ key: "size", label: "Size", type: "select", options: ["S", "M"] }], theme_color: "#112233", expires_at: "2027-01-31T00:00:00.000Z" }],
+    ["paymentPages.retrieve", (p) => p.paymentPages.retrieve("ppg_1"), "GET", "/v1/payment_pages/ppg_1"],
+    ["paymentPages.update keeps absent fields", (p) => p.paymentPages.update("ppg_1", { title: "Winter fair" }), "PATCH", "/v1/payment_pages/ppg_1", { title: "Winter fair" }],
+    ["paymentPages.update sends null, empty lists and empty texts", (p) => p.paymentPages.update("ppg_1", { items: [{ id: "ppi_1", name: "Ticket", amount: 50000, max_quantity: 5, stock: null }, { name: "Poster", amount: 100 }], expires_at: null, fields: [], allowed_methods: [], description: "", button_text: "", success_message: "", theme_color: "", return_url: "" }), "PATCH", "/v1/payment_pages/ppg_1", { items: [{ id: "ppi_1", name: "Ticket", amount: 50000, max_quantity: 5, stock: null }, { name: "Poster", amount: 100 }], expires_at: null, fields: [], allowed_methods: [], description: "", button_text: "", success_message: "", theme_color: "", return_url: "" }],
+    ["paymentPages.activate", (p) => p.paymentPages.activate("ppg_1"), "POST", "/v1/payment_pages/ppg_1/activate", {}],
+    ["paymentPages.deactivate", (p) => p.paymentPages.deactivate("ppg_1"), "POST", "/v1/payment_pages/ppg_1/deactivate", {}],
+    ["paymentPageOrders.retrieve", (p) => p.paymentPageOrders.retrieve("ppo_1"), "GET", "/v1/payment_page_orders/ppo_1"],
+    ["batches.create payment links", (p) => p.batches.create({ type: "payment_links", name: "December", rows: [{ amount: 100, currency: "INR", reference: "INV-1" }, { amount: 200, currency: "INR", reminder_days: [3], customer_notify: { email: "a@b.c" } }] }), "POST", "/v1/batches", { type: "payment_links", name: "December", rows: [{ amount: 100, currency: "INR", reference: "INV-1" }, { amount: 200, currency: "INR", reminder_days: [3], customer_notify: { email: "a@b.c" } }] }],
+    ["batches.create refunds", (p) => p.batches.create({ type: "refunds", rows: [{ payment_id: "pay_1" }, { order_id: "order_2", amount: 500, reason: "duplicate", refund_reference: "R-2" }] }), "POST", "/v1/batches", { type: "refunds", rows: [{ payment_id: "pay_1" }, { order_id: "order_2", amount: 500, reason: "duplicate", refund_reference: "R-2" }] }],
+    ["batches.retrieve", (p) => p.batches.retrieve("bat_1"), "GET", "/v1/batches/bat_1"],
+    ["batches.cancel", (p) => p.batches.cancel("bat_1"), "POST", "/v1/batches/bat_1/cancel", {}],
     ["mandates.createExecution", (p) => p.mandates.createExecution("mdt_1", { amount: 49900, order_id: "o" }), "POST", "/v1/mandates/mdt_1/executions"],
     ["mandates.pause", (p) => p.mandates.pause("mdt_1"), "POST", "/v1/mandates/mdt_1/pause"],
     ["mandates.resume", (p) => p.mandates.resume("mdt_1"), "POST", "/v1/mandates/mdt_1/resume"],
@@ -316,6 +327,89 @@ describe("resource routes", () => {
     expect(calls[3]!.url.searchParams.get("status")).toBe("failed");
     expect(calls[4]!.url.searchParams.get("starting_after")).toBe("msg_2");
     expect(calls[4]!.url.searchParams.get("object_id")).toBe("plink_1");
+  });
+
+  it("paymentPages.list filters and auto-pages, and retrieve expands the QR code", async () => {
+    const page = (id: string) => ({ id, object: "payment_page", url: "https://pay.example/page/fair", slug: "fair", status: "active", title: "Fair", currency: "INR", items: [{ id: "ppi_1", name: "Ticket", amount_type: "fixed", amount: 50000, required: true, max_quantity: 5, stock: null, sold: 7 }], customer_fields: { name: "required", email: "required", phone: "optional" }, fields: [], expires_at: null, orders_paid: 7, amount_paid: 350000, livemode: false, created_at: "2026-12-10T00:00:00.000Z", updated_at: "2026-12-10T00:00:00.000Z" });
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [page("ppg_2")], has_more: true, next_cursor: "ppg_2" } },
+      { status: 200, body: { object: "list", data: [page("ppg_1")], has_more: false, next_cursor: "ppg_1" } },
+      { status: 200, body: { ...page("ppg_1"), qr_code: "<svg/>" } },
+    ]);
+    const all = await paymesh.paymentPages.list({ status: "active", limit: 1 }).toArray();
+    expect(all.map((p) => p.id)).toEqual(["ppg_2", "ppg_1"]);
+    expect(all[0]!.items[0]!.stock).toBeNull();
+    expect(all[0]!.items[0]!.sold).toBe(7);
+    expect(calls[0]!.url.pathname).toBe("/v1/payment_pages");
+    expect(calls[1]!.url.search).toBe("?status=active&limit=1&starting_after=ppg_2");
+    const p = await paymesh.paymentPages.retrieve("ppg_1", { expand: ["qr_code"] });
+    expect(p.qr_code).toBe("<svg/>");
+    expect(calls[2]!.url.searchParams.getAll("expand[]")).toEqual(["qr_code"]);
+    expect(calls[2]!.headers["idempotency-key"]).toBeUndefined();
+  });
+
+  it("paymentPages and batches send an Idempotency-Key on every write", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: { id: "x" } }]);
+    await paymesh.paymentPages.create({ title: "Fair", currency: "INR", items: [{ name: "Ticket", amount: 1 }] });
+    await paymesh.paymentPages.update("ppg_1", { title: "Fair" }, { idempotencyKey: "page-1" });
+    await paymesh.paymentPages.activate("ppg_1");
+    await paymesh.paymentPages.deactivate("ppg_1");
+    await paymesh.batches.create({ type: "refunds", rows: [{ payment_id: "pay_1" }] }, { idempotencyKey: "batch-1" });
+    await paymesh.batches.cancel("bat_1");
+    const keys = calls.map((c) => c.headers["idempotency-key"]);
+    expect(keys[1]).toBe("page-1");
+    expect(keys[4]).toBe("batch-1");
+    for (const i of [0, 2, 3, 5]) expect(keys[i]).toMatch(UUID_V4);
+  });
+
+  it("paymentPageOrders.list sends every filter and auto-pages", async () => {
+    const order = (id: string) => ({ id, object: "payment_page_order", payment_page_id: "ppg_1", checkout_session_id: "cs_1", payment_id: "pay_1", status: "paid", amount: 100000, currency: "INR", lines: [{ item_id: "ppi_1", name: "Ticket", unit_amount: 50000, quantity: 2, amount: 100000 }], customer: { name: "Asha", email: "asha@example.com" }, answers: [{ key: "size", label: "Size", value: "M" }], paid_at: "2026-12-10T00:05:00.000Z", livemode: false, created_at: "2026-12-10T00:00:00.000Z" });
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [order("ppo_2")], has_more: true, next_cursor: "ppo_2" } },
+      { status: 200, body: { object: "list", data: [order("ppo_1")], has_more: false, next_cursor: "ppo_1" } },
+      { status: 200, body: order("ppo_1") },
+    ]);
+    const filters = { payment_page_id: "ppg_1", payment_id: "pay_1", status: "paid", created: { gte: "2026-12-01T00:00:00Z", lt: "2026-12-11T00:00:00Z" }, expand: ["customer_pii"] };
+    const all = await paymesh.paymentPageOrders.list(filters).toArray();
+    expect(all.map((o) => o.id)).toEqual(["ppo_2", "ppo_1"]);
+    expect(all[0]!.lines[0]!.quantity).toBe(2);
+    expect(all[0]!.answers?.[0]?.value).toBe("M");
+    for (const c of calls) {
+      expect(c.url.pathname).toBe("/v1/payment_page_orders");
+      const q = c.url.searchParams;
+      expect([q.get("payment_page_id"), q.get("payment_id"), q.get("status")]).toEqual(["ppg_1", "pay_1", "paid"]);
+      expect([q.get("created[gte]"), q.get("created[lt]")]).toEqual(["2026-12-01T00:00:00Z", "2026-12-11T00:00:00Z"]);
+      expect(q.getAll("expand[]")).toEqual(["customer_pii"]);
+    }
+    expect(calls[0]!.url.searchParams.has("starting_after")).toBe(false);
+    expect(calls[1]!.url.searchParams.get("starting_after")).toBe("ppo_2");
+    const one = await paymesh.paymentPageOrders.retrieve("ppo_1", { expand: ["customer_pii"] });
+    expect(one.customer?.email).toBe("asha@example.com");
+    expect(calls[2]!.url.searchParams.getAll("expand[]")).toEqual(["customer_pii"]);
+  });
+
+  it("batches.list filters; batches.listRows auto-pages", async () => {
+    const batch = { id: "bat_1", object: "batch", type: "refunds", status: "completed", total: 2, pending: 0, created: 1, failed: 1, skipped: 0, livemode: false, created_at: "2026-12-10T00:00:00.000Z", completed_at: "2026-12-10T00:01:00.000Z" };
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [batch], has_more: false, next_cursor: "bat_1" } },
+      { status: 200, body: { object: "list", data: [{ id: "batr_1", object: "batch_row", row_number: 1, status: "created", object_id: "rfd_1", payment_id: "pay_1" }], has_more: true, next_cursor: "batr_1" } },
+      { status: 200, body: { object: "list", data: [{ id: "batr_2", object: "batch_row", row_number: 2, status: "failed", payment_id: "pay_2", error: { code: "refund_amount_exceeds", param: "amount", message: "too much" } }], has_more: false, next_cursor: "batr_2" } },
+      { status: 200, body: { object: "list", data: [], has_more: false, next_cursor: null } },
+    ]);
+    const page = await paymesh.batches.list({ type: "refunds", status: "completed", limit: 5 });
+    expect(page.data[0]!.failed).toBe(1);
+    expect(calls[0]!.url.pathname).toBe("/v1/batches");
+    expect(calls[0]!.url.search).toBe("?type=refunds&status=completed&limit=5");
+    const rows = await paymesh.batches.listRows("bat_1").toArray();
+    expect(rows.map((r) => r.row_number)).toEqual([1, 2]);
+    expect(rows[0]!.object_id).toBe("rfd_1");
+    expect(rows[1]!.error?.code).toBe("refund_amount_exceeds");
+    expect(calls[1]!.url.pathname).toBe("/v1/batches/bat_1/rows");
+    expect(calls[1]!.url.search).toBe("");
+    expect(calls[2]!.url.pathname).toBe("/v1/batches/bat_1/rows");
+    expect(calls[2]!.url.searchParams.get("starting_after")).toBe("batr_1");
+    await paymesh.batches.listRows("bat_1", { status: "failed", limit: 100 });
+    expect(calls[3]!.url.search).toBe("?status=failed&limit=100");
   });
 
   it("customers.exportData creates a customer data export", async () => {

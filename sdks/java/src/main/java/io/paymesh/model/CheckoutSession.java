@@ -16,6 +16,8 @@ public class CheckoutSession extends ApiResource {
   private String url;
   private String clientSecret;
   private String paymentId;
+  private String paymentLinkId;
+  private String paymentPageId;
   private String returnUrl;
   private JsonNode ui;
   private String expiresAt;
@@ -65,6 +67,16 @@ public class CheckoutSession extends ApiResource {
 
   public String getPaymentId() {
     return paymentId;
+  }
+
+  /** The payment link that opened the session, or null. */
+  public String getPaymentLinkId() {
+    return paymentLinkId;
+  }
+
+  /** The payment page that opened the session, or null. */
+  public String getPaymentPageId() {
+    return paymentPageId;
   }
 
   public String getReturnUrl() {

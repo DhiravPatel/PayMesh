@@ -12,7 +12,10 @@ public enum AnalyticsBreakdownDimension {
   METHOD("method"),
   PROVIDER("provider"),
   CONNECTION("connection"),
-  /** {@code subscription}, {@code mandate}, {@code payment_link}, {@code checkout}, {@code saved_method} or {@code api}. */
+  /**
+   * {@code subscription}, {@code mandate}, {@code payment_link}, {@code payment_page}, {@code checkout}, {@code saved_method}
+   * or {@code api}.
+   */
   SOURCE("source"),
   CHANNEL("channel"),
   CARD_NETWORK("card_network"),

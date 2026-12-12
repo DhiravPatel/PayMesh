@@ -129,6 +129,7 @@ type pageView struct {
 	Partial                           *partialView // a payment link paid in parts
 	Choice                            *choiceView  // a payment link whose customer chooses the amount
 	Portal                            *portalView  // the customer portal (portal.go)
+	Page                              *formView    // a payment page (pageform.go)
 
 	status     int
 	tenant     *tenant.Tenant
@@ -411,6 +412,9 @@ func (s *Service) sessionView(r *http.Request, sc db.Scope, id string, acc pageA
 	switch {
 	case cs.Status == StatusComplete:
 		s.successView(v, cs.ReturnURL, cs.ID, p, cs.Status)
+		if cs.PaymentPageID != "" {
+			return v, s.pageThanks(ctx, cs, v)
+		}
 		return v, nil
 	case cs.Status != StatusOpen:
 		s.closedView(v, cs.ReturnURL, cs.ID, p, cs.Status)
@@ -916,6 +920,8 @@ func formAlert(ae *apierr.Error, sel *formSel) string {
 			return "Your bank is not available right now. Choose another bank or payment method."
 		}
 		return "Choose your bank."
+	case ae.Param == "items": // a payment page's items ran out
+		return "Sorry, " + ae.Message + ". Open the page again to change what you buy."
 	case ae.Code == "payment_method_not_enabled":
 		return "This payment method is not available right now. Choose another payment method."
 	case ae.Code == "routing_no_eligible_provider":
@@ -1139,14 +1145,7 @@ func (s *Service) linkPage(w http.ResponseWriter, r *http.Request, l *link, aler
 			dec, _ := sdk.FormatDecimal(p, l.Currency)
 			c.Presets = append(c.Presets, choice{Value: dec, Label: formatAmount(p, l.Currency)})
 		}
-		switch {
-		case l.MinAmount != nil && l.MaxAmount != nil:
-			c.Help = "Between " + formatAmount(*l.MinAmount, l.Currency) + " and " + formatAmount(*l.MaxAmount, l.Currency) + "."
-		case l.MinAmount != nil:
-			c.Help = "At least " + formatAmount(*l.MinAmount, l.Currency) + "."
-		case l.MaxAmount != nil:
-			c.Help = "At most " + formatAmount(*l.MaxAmount, l.Currency) + "."
-		}
+		c.Help = amountHelp(l)
 		v.Choice, v.Alert, v.AmountLabel = c, alert, "Suggested"
 	}
 	if alert != "" {

@@ -110,21 +110,31 @@ export default function PaymentLinksList() {
         title="Payment links"
         subtitle="Take a payment without writing code: share the link or its QR code."
         actions={
-          canManage && (
-            <Button
-              variant="primary"
-              onClick={() => {
-                setF(EMPTY);
-                setPartial(false);
-                setChoice(false);
-                setChoiceDraft(emptyChoice());
-                setBeforeExpiry(false);
-                setCreating(true);
-              }}
-            >
-              Create link
-            </Button>
-          )
+          <>
+            <Link to="/batches?type=payment_links" className="btn btn--secondary">
+              Batches
+            </Link>
+            {canManage && (
+              <>
+                <Link to="/batches/new?type=payment_links" className="btn btn--secondary">
+                  Bulk create
+                </Link>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setF(EMPTY);
+                    setPartial(false);
+                    setChoice(false);
+                    setChoiceDraft(emptyChoice());
+                    setBeforeExpiry(false);
+                    setCreating(true);
+                  }}
+                >
+                  Create link
+                </Button>
+              </>
+            )}
+          </>
         }
       />
       <div className="filters__form filters__form--inline" role="search" aria-label="Payment link filters">

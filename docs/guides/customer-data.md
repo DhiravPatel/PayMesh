@@ -42,7 +42,7 @@ Look these up yourself where your law asks for them.
 - The file expires with other exports (7 days). Creating and downloading it are audited
   (`customer.data_exported`, `export.downloaded`).
 - Payment providers keep their own records of these payments; ask them for those. Payments made without the
-  customer's id (with customer details inline) are not found by it.
+  customer's id (with customer details inline, or on a [payment page](payment-pages.md)) are not found by it.
 
 ## A request to delete their data
 

@@ -81,7 +81,7 @@ export interface PaymentLinkInput {
   description?: string;
   expires_at?: string;
   max_uses?: number;
-  customer_notify?: { email: string };
+  customer_notify?: { email?: string; phone?: string };
   reference?: string;
   accept_partial?: boolean;
   min_partial_amount?: number;
@@ -136,6 +136,72 @@ export const refunds = {
 
 /** Unmasked personal data (customers:read_pii); every such read is audited. */
 const pii = (on: boolean): Query | undefined => (on ? { 'expand[]': ['customer_pii'] } : undefined);
+
+export interface PaymentPageItemInput {
+  /** Updates only: the item to keep, with its sales. */
+  id?: string;
+  name: string;
+  description?: string;
+  amount_type?: 'fixed' | 'customer_choice';
+  amount: number;
+  min_amount?: number;
+  max_amount?: number;
+  required?: boolean;
+  max_quantity?: number;
+  stock?: number;
+}
+
+/** PATCH /v1/payment_pages/{id}: absent fields are kept, an empty text clears one, and null clears expires_at. */
+export interface PaymentPageUpdate {
+  title?: string;
+  description?: string;
+  slug?: string;
+  /** Replaces the whole list. */
+  items?: PaymentPageItemInput[];
+  customer_fields?: T.PaymentPageCustomerFields;
+  /** Replaces the whole list. */
+  fields?: T.PaymentPageField[];
+  button_text?: string;
+  success_message?: string;
+  theme_color?: string;
+  allowed_methods?: string[];
+  return_url?: string;
+  expires_at?: string | null;
+}
+
+/** POST /v1/payment_pages. The currency never changes. */
+export interface PaymentPageInput extends PaymentPageUpdate {
+  title: string;
+  currency: string;
+  items: PaymentPageItemInput[];
+}
+
+/** Payment pages have the permissions of payment links. */
+export const paymentPages = {
+  list: (q: ListQuery & { status?: string } = {}) => list<T.PaymentPage>('/v1/payment_pages', q),
+  get: (id: string) => api.get<T.PaymentPage>(`/v1/payment_pages/${enc(id)}`, { query: { 'expand[]': ['qr_code'] } }),
+  create: (body: PaymentPageInput, key?: string) => api.post<T.PaymentPage>('/v1/payment_pages', body, k(key)),
+  update: (id: string, body: PaymentPageUpdate, key?: string) => api.patch<T.PaymentPage>(`/v1/payment_pages/${enc(id)}`, body, k(key)),
+  deactivate: (id: string, key?: string) => api.post<T.PaymentPage>(`/v1/payment_pages/${enc(id)}/deactivate`, {}, k(key)),
+  activate: (id: string, key?: string) => api.post<T.PaymentPage>(`/v1/payment_pages/${enc(id)}/activate`, {}, k(key)),
+  orders: (q: ListQuery & { payment_page_id?: string; status?: string }, showPii = false) =>
+    list<T.PaymentPageOrder>('/v1/payment_page_orders', { ...q, ...pii(showPii) }),
+};
+
+export interface BatchInput {
+  type: T.BatchType;
+  name?: string;
+  rows: (PaymentLinkInput | T.BatchRefundRow)[];
+}
+
+/** Many payment links or refunds from one request: the permissions of what the batch makes. */
+export const batches = {
+  list: (q: ListQuery & { type?: string; status?: string } = {}) => list<T.Batch>('/v1/batches', q),
+  get: (id: string) => api.get<T.Batch>(`/v1/batches/${enc(id)}`),
+  rows: (id: string, q: ListQuery & { status?: string } = {}) => list<T.BatchRow>(`/v1/batches/${enc(id)}/rows`, q),
+  create: (body: BatchInput, key?: string) => api.post<T.Batch>('/v1/batches', body, k(key)),
+  cancel: (id: string, key?: string) => api.post<T.Batch>(`/v1/batches/${enc(id)}/cancel`, {}, k(key)),
+};
 
 export interface InvoiceFilters {
   payment_id?: string;

@@ -84,10 +84,10 @@ Requirements for any proxy:
 - A response timeout of at least 100 seconds for `POST /v1/disputes/{id}/evidence`: every evidence file is sent to the provider while
   the request waits.
 - No caching of `/checkout/*` (except `/checkout/assets/*` and `/checkout/v1/checkout.js`) and
-  `/pay/*`. A CDN rule such as "cache everything" that ignores `Cache-Control: no-store` could show
+  `/pay/*` and `/page/*`. A CDN rule such as "cache everything" that ignores `Cache-Control: no-store` could show
   one customer another customer's payment page.
 - Access logs must not store the query string or the `Location` and `Set-Cookie` response headers
-  of `/checkout/*` and `/pay/*`: they carry checkout secrets.
+  of `/checkout/*`, `/pay/*` and `/page/*`: they carry checkout secrets.
 - No response buffering for `/v1/events/stream` (Server-Sent Events used by `paymesh listen`).
 - Pass `X-Forwarded-For` / `X-Forwarded-Proto`, and list the proxy's addresses in
   `PAYMESH_TRUSTED_PROXIES` (only those CIDRs may set `X-Forwarded-For`).
