@@ -39,6 +39,18 @@ type formView struct {
 	Currency   string
 	Exponent   int
 	One        bool // one item at a fixed price, in quantity one: the total is its price
+	Coupon     *couponView
+}
+
+// couponView is the discount code field of a page that accepts codes.
+type couponView struct {
+	Value, Error string
+	// The code applied, and what it takes off, for page.js: a percentage in basis points or an amount.
+	Applied    string
+	Label      string // "Discount (SAVE10)"
+	Off        string // formatted, of the total shown
+	PercentOff int
+	AmountOff  int64
 }
 
 // itemView is one item of the form.
@@ -117,6 +129,8 @@ type pageForm struct {
 	lines   []OrderLine
 	details orderDetails
 	total   int64
+	coupon  *pageCoupon
+	off     int64 // what the coupon takes off total
 }
 
 func (f *pageForm) fail(input, msg string) {
@@ -311,7 +325,11 @@ func (s *Service) handlePageOrder(w http.ResponseWriter, r *http.Request) error 
 		return s.showPage(w, r, p, held, f)
 	}
 	f.read(p, held)
-	if len(f.errs) > 0 {
+	if err := s.readCoupon(ctx, p, f); err != nil {
+		return err
+	}
+	// "Apply" shows the discount; the customer continues with the button.
+	if len(f.errs) > 0 || f.values.Get("apply") != "" {
 		return s.showPage(w, r, p, held, f)
 	}
 	o, err := s.startPageSession(ctx, p, f)
@@ -328,17 +346,51 @@ func (s *Service) handlePageOrder(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
+// readCoupon checks the discount code of a submitted form, if the page accepts codes.
+func (s *Service) readCoupon(ctx context.Context, p *payPage, f *pageForm) error {
+	code := f.value("coupon", 40)
+	if !p.AllowCoupons || code == "" {
+		if f.values.Get("apply") != "" && p.AllowCoupons && f.errs["coupon"] == "" {
+			f.fail("coupon", "Enter a discount code.")
+		}
+		return nil
+	}
+	c, _, err := s.couponByCode(ctx, p, code)
+	var bad errCode
+	if errors.As(err, &bad) {
+		f.fail("coupon", string(bad))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if f.total <= 0 { // nothing chosen yet: the items say so
+		return nil
+	}
+	off := c.off(f.total)
+	if off >= f.total {
+		f.fail("coupon", "This discount code cannot be used for this order.")
+		return nil
+	}
+	f.coupon, f.off = c, off
+	return nil
+}
+
 // startPageSession opens the checkout session of an order.
 func (s *Service) startPageSession(ctx context.Context, p *payPage, f *pageForm) (*SessionObject, error) {
 	ttl := pageSessionTTL
 	if p.ExpiresAt != nil && p.ExpiresAt.Sub(s.now()) < ttl {
 		ttl = max(p.ExpiresAt.Sub(s.now()), time.Minute)
 	}
-	cp := CreateSessionParams{Amount: f.total, Currency: p.Currency, OrderID: p.ID + "_" + ids.Random(10), AllowedMethods: p.AllowedMethods,
+	var disc *OrderDiscount
+	if f.coupon != nil {
+		disc = &OrderDiscount{CouponID: f.coupon.ID, Code: f.coupon.Code, Amount: f.off}
+	}
+	cp := CreateSessionParams{Amount: f.total - f.off, Currency: p.Currency, OrderID: p.ID + "_" + ids.Random(10), AllowedMethods: p.AllowedMethods,
 		ReturnURL: p.ReturnURL, Description: strings.ToValidUTF8(truncate(p.Title, maxDescription), ""), ExpiresIn: int(ttl / time.Second),
 		Metadata: p.sessionMetadata(), paymentPageID: p.ID,
 		withSession: func(ctx context.Context, tx db.Tx, cs *session) error {
-			return s.insertOrder(ctx, tx, p, cs, f.lines, f.details)
+			return s.insertOrder(ctx, tx, p, cs, f.lines, f.details, disc)
 		}}
 	if d := f.details; d.Name != "" || d.Email != "" || d.Phone != "" {
 		cp.Customer = &CustomerInput{Name: d.Name, Email: d.Email, Phone: d.Phone}
@@ -398,6 +450,18 @@ func (s *Service) showPage(w http.ResponseWriter, r *http.Request, p *payPage, h
 		return nil
 	}
 	fv.Asks = f.asks(p)
+	if p.AllowCoupons {
+		c := &couponView{Value: f.values.Get("coupon"), Error: f.errs["coupon"]}
+		if f.coupon != nil {
+			c.Applied, c.Label, c.Off = f.coupon.Code, "Discount ("+f.coupon.Code+")", "−"+formatAmount(f.off, p.Currency)
+			if f.coupon.PercentOff != nil {
+				c.PercentOff = *f.coupon.PercentOff
+			} else {
+				c.AmountOff = *f.coupon.AmountOff
+			}
+		}
+		fv.Coupon = c
+	}
 	if len(f.errs) > 0 {
 		v.status = http.StatusUnprocessableEntity
 		if v.Alert = f.errs[""]; v.Alert == "" {

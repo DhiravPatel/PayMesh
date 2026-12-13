@@ -96,6 +96,8 @@ type BatchRefundRow struct {
 	PaymentID string `json:"payment_id,omitempty"`
 	OrderID   string `json:"order_id,omitempty"` // the order whose paid payment is refunded
 	Amount    *int64 `json:"amount,omitempty"`   // nil: all that can still be refunded
+	// Currency is the one Amount was worked out in; the row fails if the payment is in another one.
+	Currency string `json:"currency,omitempty"`
 	// Reason: requested_by_customer, duplicate, fraudulent, order_cancelled, other.
 	Reason string `json:"reason,omitempty"`
 	Speed  string `json:"speed,omitempty"` // normal or instant

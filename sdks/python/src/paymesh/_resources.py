@@ -407,7 +407,7 @@ class PaymentPageOrders(SyncResource):
     def list(self, **params: Unpack[PaymentPageOrderListParams]) -> Page[PaymentPageOrder]:
         """Newest first. Filters: payment_page_id, payment_id, status, created={"gte": ..., "lt": ...}.
 
-        Unpaid orders are removed some weeks after their checkout session expired.
+        Unpaid orders are kept.
         """
         return self._list("/v1/payment_page_orders", params, PaymentPageOrder)
 

@@ -20,7 +20,7 @@ final class PaymentPageOrderService extends AbstractService
 
     /**
      * Newest first. Filters: payment_page_id, payment_id (the order it paid), status (open or paid) and
-     * created (['gte' => ..., 'lt' => ...]). Unpaid orders are removed some weeks after their checkout session expired.
+     * created (['gte' => ..., 'lt' => ...]). Unpaid orders are kept.
      */
     public function list(array $params = [], array $opts = []): Collection
     {

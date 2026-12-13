@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,6 +38,29 @@ const (
 	DurationForever   = "forever"
 )
 
+// Where a coupon can be used (applies_to).
+const (
+	AppliesSubscriptions = "subscriptions"
+	AppliesPaymentPages  = "payment_pages" // internal/checkout/pagecoupon.go
+)
+
+// checkAppliesTo validates applies_to and returns it without repeats.
+func checkAppliesTo(in []string) ([]string, error) {
+	var out []string
+	for _, a := range in {
+		if a != AppliesSubscriptions && a != AppliesPaymentPages {
+			return nil, apierr.Invalid("applies_to", "applies_to may list subscriptions and payment_pages")
+		}
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return nil, apierr.Invalid("applies_to", "applies_to must list where the coupon can be used")
+	}
+	return out, nil
+}
+
 var codeRe = regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{2,39}$`)
 
 // Coupon is a coupons row and its API representation.
@@ -54,13 +78,14 @@ type Coupon struct {
 	RedeemBy        *stamp.Time       `json:"redeem_by,omitempty"`
 	TimesRedeemed   int               `json:"times_redeemed"`
 	Active          bool              `json:"active"`
+	AppliesTo       []string          `json:"applies_to"` // subscriptions, payment_pages
 	Metadata        map[string]string `json:"metadata"`
 	Livemode        bool              `json:"livemode"`
 	CreatedAt       stamp.Time        `json:"created_at"`
 }
 
 const couponCols = `id, environment, coalesce(code,''), name, percent_off, amount_off, coalesce(currency,''), duration, duration_periods,
-	max_redemptions, redeem_by, times_redeemed, active, metadata, created_at`
+	max_redemptions, redeem_by, times_redeemed, active, metadata, created_at, applies_to`
 
 func scanCoupon(row pgx.Row) (*Coupon, error) {
 	c := Coupon{Object: "coupon"}
@@ -68,7 +93,7 @@ func scanCoupon(row pgx.Row) (*Coupon, error) {
 	var redeem *time.Time
 	var meta []byte
 	if err := row.Scan(&c.ID, &env, &c.Code, &c.Name, &c.PercentOff, &c.AmountOff, &c.Currency, &c.Duration, &c.DurationPeriods,
-		&c.MaxRedemptions, &redeem, &c.TimesRedeemed, &c.Active, &meta, &c.CreatedAt); err != nil {
+		&c.MaxRedemptions, &redeem, &c.TimesRedeemed, &c.Active, &meta, &c.CreatedAt, &c.AppliesTo); err != nil {
 		return nil, db.NotFound(err)
 	}
 	c.Livemode, c.RedeemBy, c.Currency = env == "live", stamp.Ptr(redeem), strings.TrimSpace(c.Currency)
@@ -97,6 +122,8 @@ func (c *Coupon) usable(currency string, now time.Time) string {
 		return "the coupon could only be redeemed until " + c.RedeemBy.Std().Format(time.RFC3339)
 	case c.MaxRedemptions != nil && c.TimesRedeemed >= *c.MaxRedemptions:
 		return "the coupon has been used up"
+	case !slices.Contains(c.AppliesTo, AppliesSubscriptions):
+		return "the coupon is not for subscriptions (applies_to)"
 	case c.Currency != "" && c.Currency != currency:
 		return fmt.Sprintf("the coupon takes %s off, the subscription is in %s", c.Currency, currency)
 	}
@@ -212,9 +239,20 @@ func (s *Service) createCoupon(w http.ResponseWriter, r *http.Request) error {
 		MaxRedemptions  *int              `json:"max_redemptions"`
 		RedeemBy        *time.Time        `json:"redeem_by"`
 		Metadata        map[string]string `json:"metadata"`
+		AppliesTo       []string          `json:"applies_to"`
 	}
 	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
+	}
+	if req.AppliesTo == nil {
+		req.AppliesTo = []string{AppliesSubscriptions}
+	}
+	appliesTo, err := checkAppliesTo(req.AppliesTo)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(appliesTo, AppliesPaymentPages) && strings.TrimSpace(req.Code) == "" {
+		return apierr.Invalid("code", "customers type a code on payment pages: give the coupon a code")
 	}
 	req.Name, req.Code, req.Currency = strings.TrimSpace(req.Name), strings.ToUpper(strings.TrimSpace(req.Code)), strings.ToUpper(req.Currency)
 	switch {
@@ -251,13 +289,13 @@ func (s *Service) createCoupon(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx, sc := r.Context(), httpx.Scope(r)
 	var c *Coupon
-	err := s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+	err = s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
 		var err error
 		c, err = scanCoupon(tx.QueryRow(ctx, `INSERT INTO coupons (id, tenant_id, environment, code, name, percent_off, amount_off, currency, duration,
-				duration_periods, max_redemptions, redeem_by, metadata)
-			VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,$13) RETURNING `+couponCols, ids.New(ids.Coupon), sc.TenantID,
+				duration_periods, max_redemptions, redeem_by, metadata, applies_to)
+			VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,$13,$14) RETURNING `+couponCols, ids.New(ids.Coupon), sc.TenantID,
 			sc.Environment, req.Code, req.Name, req.PercentOff, req.AmountOff, req.Currency, req.Duration, req.DurationPeriods, req.MaxRedemptions,
-			req.RedeemBy, mustJSON(req.Metadata)))
+			req.RedeemBy, mustJSON(req.Metadata), appliesTo))
 		if db.IsUniqueViolation(err) {
 			return apierr.Invalid("code", "another coupon has the code %s", req.Code)
 		}
@@ -354,9 +392,10 @@ func (s *Service) updateCoupon(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req struct {
-		Name     *string           `json:"name"`
-		Active   *bool             `json:"active"`
-		Metadata map[string]string `json:"metadata"`
+		Name      *string           `json:"name"`
+		Active    *bool             `json:"active"`
+		Metadata  map[string]string `json:"metadata"`
+		AppliesTo []string          `json:"applies_to"`
 	}
 	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
@@ -373,13 +412,23 @@ func (s *Service) updateCoupon(w http.ResponseWriter, r *http.Request) error {
 	if req.Metadata != nil {
 		meta = mustJSON(req.Metadata)
 	}
+	var appliesTo []string
+	if req.AppliesTo != nil {
+		if appliesTo, err = checkAppliesTo(req.AppliesTo); err != nil {
+			return err
+		}
+	}
 	ctx, sc := r.Context(), httpx.Scope(r)
 	var c *Coupon
 	err = s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
 		var err error
-		if c, err = scanCoupon(tx.QueryRow(ctx, `UPDATE coupons SET name=coalesce($4,name), active=coalesce($5,active), metadata=coalesce($6::jsonb,metadata)
-			WHERE id=$1 AND tenant_id=$2 AND environment=$3 RETURNING `+couponCols, id, sc.TenantID, sc.Environment, req.Name, req.Active, meta)); err != nil {
+		if c, err = scanCoupon(tx.QueryRow(ctx, `UPDATE coupons SET name=coalesce($4,name), active=coalesce($5,active), metadata=coalesce($6::jsonb,metadata),
+			applies_to=coalesce($7::text[],applies_to) WHERE id=$1 AND tenant_id=$2 AND environment=$3 RETURNING `+couponCols,
+			id, sc.TenantID, sc.Environment, req.Name, req.Active, meta, appliesTo)); err != nil {
 			return err
+		}
+		if slices.Contains(c.AppliesTo, AppliesPaymentPages) && c.Code == "" {
+			return apierr.Invalid("applies_to", "a coupon without a code cannot be used on payment pages")
 		}
 		return writeAudit(ctx, tx, r, "coupon.updated", "coupon", id, map[string]any{"active": c.Active})
 	})

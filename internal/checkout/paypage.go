@@ -119,6 +119,7 @@ type payPage struct {
 	Fields                       []PageField
 	ButtonText, SuccessMessage   string
 	ThemeColor                   string
+	AllowCoupons                 bool
 	AllowedMethods               []string
 	ReturnURL                    string
 	Metadata                     map[string]string
@@ -149,14 +150,14 @@ func (p *payPage) effectiveStatus(now time.Time) string {
 
 const pageCols = `id, tenant_id, environment, slug, status, title, coalesce(description,''), currency, collect, fields, coalesce(button_text,''),
 	coalesce(success_message,''), coalesce(theme_color,''), allowed_methods, coalesce(return_url,''), metadata, expires_at, orders_paid, amount_paid,
-	created_at, updated_at`
+	created_at, updated_at, allow_coupons`
 
 func scanPage(row pgx.Row) (*payPage, error) {
 	var p payPage
 	var collect, fields, meta []byte
 	if err := row.Scan(&p.ID, &p.TenantID, &p.Environment, &p.Slug, &p.Status, &p.Title, &p.Description, &p.Currency, &collect, &fields,
 		&p.ButtonText, &p.SuccessMessage, &p.ThemeColor, &p.AllowedMethods, &p.ReturnURL, &meta, &p.ExpiresAt, &p.OrdersPaid, &p.AmountPaid,
-		&p.CreatedAt, &p.UpdatedAt); err != nil {
+		&p.CreatedAt, &p.UpdatedAt, &p.AllowCoupons); err != nil {
 		return nil, db.NotFound(err)
 	}
 	p.Currency = strings.TrimSpace(p.Currency)
@@ -237,6 +238,7 @@ type PageObject struct {
 	ButtonText     string            `json:"button_text,omitempty"`
 	SuccessMessage string            `json:"success_message,omitempty"`
 	ThemeColor     string            `json:"theme_color,omitempty"`
+	AllowCoupons   bool              `json:"allow_coupons"`
 	AllowedMethods []string          `json:"allowed_methods,omitempty"`
 	ReturnURL      string            `json:"return_url,omitempty"`
 	Metadata       map[string]string `json:"metadata"`
@@ -252,7 +254,7 @@ type PageObject struct {
 func (s *Service) renderPayPage(p *payPage) *PageObject {
 	o := &PageObject{ID: p.ID, Object: "payment_page", URL: s.baseURL + "/page/" + p.Slug, Slug: p.Slug, Status: p.effectiveStatus(s.now()),
 		Title: p.Title, Description: p.Description, Currency: p.Currency, Items: p.Items, CustomerFields: p.Collect, Fields: p.Fields,
-		ButtonText: p.ButtonText, SuccessMessage: p.SuccessMessage, ThemeColor: p.ThemeColor, AllowedMethods: p.AllowedMethods,
+		ButtonText: p.ButtonText, SuccessMessage: p.SuccessMessage, ThemeColor: p.ThemeColor, AllowCoupons: p.AllowCoupons, AllowedMethods: p.AllowedMethods,
 		ReturnURL: p.ReturnURL, Metadata: p.Metadata, OrdersPaid: p.OrdersPaid, AmountPaid: p.AmountPaid, Livemode: p.Environment == "live",
 		CreatedAt: stamp.At(ms(p.CreatedAt)), UpdatedAt: stamp.At(ms(p.UpdatedAt))}
 	if o.Items == nil {
@@ -280,6 +282,7 @@ type CreatePageParams struct {
 	ButtonText     string            `json:"button_text,omitempty"`
 	SuccessMessage string            `json:"success_message,omitempty"`
 	ThemeColor     string            `json:"theme_color,omitempty"`
+	AllowCoupons   bool              `json:"allow_coupons,omitempty"`
 	AllowedMethods []string          `json:"allowed_methods,omitempty"`
 	ReturnURL      string            `json:"return_url,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
@@ -474,7 +477,7 @@ func (s *Service) CreatePage(ctx context.Context, sc db.Scope, in CreatePagePara
 	now := s.now()
 	p := &payPage{ID: ids.New(ids.PaymentPage), TenantID: sc.TenantID, Environment: sc.Environment, Slug: in.Slug, Status: PageActive,
 		Title: in.Title, Description: in.Description, Currency: in.Currency, Fields: in.Fields, ButtonText: strings.TrimSpace(in.ButtonText),
-		SuccessMessage: strings.TrimSpace(in.SuccessMessage), ThemeColor: in.ThemeColor, AllowedMethods: in.AllowedMethods, ReturnURL: in.ReturnURL,
+		SuccessMessage: strings.TrimSpace(in.SuccessMessage), ThemeColor: in.ThemeColor, AllowCoupons: in.AllowCoupons, AllowedMethods: in.AllowedMethods, ReturnURL: in.ReturnURL,
 		Metadata: in.Metadata, CreatedAt: now, UpdatedAt: now, Collect: CustomerFields{Name: askRequired, Email: askRequired, Phone: askOptional}}
 	if in.CustomerFields != nil {
 		p.Collect = *in.CustomerFields
@@ -503,10 +506,10 @@ func (s *Service) CreatePage(ctx context.Context, sc db.Scope, in CreatePagePara
 	}
 	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO payment_pages (id, tenant_id, environment, slug, status, title, description, currency, collect, fields,
-			button_text, success_message, theme_color, allowed_methods, return_url, metadata, expires_at, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,NULLIF($11,''),NULLIF($12,''),NULLIF($13,''),$14,NULLIF($15,''),$16,$17,$18,$18)`,
+			button_text, success_message, theme_color, allowed_methods, return_url, metadata, expires_at, created_at, updated_at, allow_coupons)
+			VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,NULLIF($11,''),NULLIF($12,''),NULLIF($13,''),$14,NULLIF($15,''),$16,$17,$18,$18,$19)`,
 			p.ID, sc.TenantID, sc.Environment, p.Slug, p.Status, p.Title, p.Description, p.Currency, mustJSON(p.Collect), mustJSON(fieldsOf(p)),
-			p.ButtonText, p.SuccessMessage, p.ThemeColor, nilIfEmpty(p.AllowedMethods), p.ReturnURL, mustJSON(p.Metadata), p.ExpiresAt, now); err != nil {
+			p.ButtonText, p.SuccessMessage, p.ThemeColor, nilIfEmpty(p.AllowedMethods), p.ReturnURL, mustJSON(p.Metadata), p.ExpiresAt, now, p.AllowCoupons); err != nil {
 			if db.IsUniqueViolation(err, "payment_pages_slug_key") {
 				return slugTaken(p.Slug)
 			}
@@ -573,6 +576,7 @@ type UpdatePageParams struct {
 	ButtonText     *string           `json:"button_text,omitempty"`
 	SuccessMessage *string           `json:"success_message,omitempty"`
 	ThemeColor     *string           `json:"theme_color,omitempty"`
+	AllowCoupons   *bool             `json:"allow_coupons,omitempty"`
 	AllowedMethods *[]string         `json:"allowed_methods,omitempty"`
 	ReturnURL      *string           `json:"return_url,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
@@ -615,6 +619,9 @@ func (s *Service) UpdatePage(ctx context.Context, sc db.Scope, id string, in Upd
 		if in.AllowedMethods != nil {
 			p.AllowedMethods = *in.AllowedMethods
 		}
+		if in.AllowCoupons != nil {
+			p.AllowCoupons = *in.AllowCoupons
+		}
 		if in.Metadata != nil {
 			p.Metadata = in.Metadata
 		}
@@ -625,10 +632,10 @@ func (s *Service) UpdatePage(ctx context.Context, sc db.Scope, id string, in Upd
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE payment_pages SET slug=$4, title=$5, description=NULLIF($6,''), collect=$7, fields=$8, button_text=NULLIF($9,''),
-			success_message=NULLIF($10,''), theme_color=NULLIF($11,''), allowed_methods=$12, return_url=NULLIF($13,''), metadata=$14, expires_at=$15
+			success_message=NULLIF($10,''), theme_color=NULLIF($11,''), allowed_methods=$12, return_url=NULLIF($13,''), metadata=$14, expires_at=$15, allow_coupons=$16
 			WHERE id=$1 AND tenant_id=$2 AND environment=$3`, p.ID, sc.TenantID, sc.Environment, p.Slug, p.Title, p.Description, mustJSON(p.Collect),
 			mustJSON(fieldsOf(p)), p.ButtonText, p.SuccessMessage, p.ThemeColor, nilIfEmpty(p.AllowedMethods), p.ReturnURL, mustJSON(p.Metadata),
-			p.ExpiresAt); err != nil {
+			p.ExpiresAt, p.AllowCoupons); err != nil {
 			if db.IsUniqueViolation(err, "payment_pages_slug_key") {
 				return slugTaken(p.Slug)
 			}

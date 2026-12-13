@@ -92,8 +92,8 @@ describe('readSheet', () => {
     expect(before.rows.map((r) => [r.lookup, r.body])).toEqual([['id:pay_1', undefined], ['id:pay_2', undefined], [undefined, { order_id: 'ORD-3' }]]);
     const payment = (key: string) => ({ currency: key === 'id:pay_1' ? 'INR' : 'JPY' });
     expect(read('refunds', text, { payment }).rows.map((r) => r.body)).toEqual([
-      { payment_id: 'pay_1', amount: 50000, reason: 'order_cancelled', refund_reference: 'R1' },
-      { payment_id: 'pay_2', amount: 500 },
+      { payment_id: 'pay_1', amount: 50000, currency: 'INR', reason: 'order_cancelled', refund_reference: 'R1' },
+      { payment_id: 'pay_2', amount: 500, currency: 'JPY' },
       { order_id: 'ORD-3' },
     ]);
   });
@@ -208,7 +208,7 @@ describe('creating a batch', () => {
     await waitFor(() =>
       expect(sent(calls, 'POST', '/v1/batches')).toEqual({
         type: 'refunds',
-        rows: [{ payment_id: 'pay_1', amount: 500, refund_reference: 'R1' }, { order_id: 'ORD-9', amount: 250 }, { payment_id: 'pay_3', refund_reference: 'R3' }],
+        rows: [{ payment_id: 'pay_1', amount: 500, currency: 'JPY', refund_reference: 'R1' }, { order_id: 'ORD-9', amount: 250, currency: 'INR' }, { payment_id: 'pay_3', refund_reference: 'R3' }],
       }),
     );
   });

@@ -16,7 +16,7 @@ public final class BatchService extends BaseService {
   /**
    * {@code {type, rows, name}}: up to 1,000 rows in a request of at most 256 KiB, made one after the other in the background. For {@code type}
    * {@code payment_links} a row is what {@link PaymentLinkService#create} takes; for {@code refunds} it is
-   * {@code {payment_id or order_id, amount, reason, speed, refund_reference, metadata}}. Every row is checked first: if any
+   * {@code {payment_id or order_id, amount, currency, reason, speed, refund_reference, metadata}}. Every row is checked first: if any
    * has a mistake, nothing is made and {@link io.paymesh.exception.PayMeshException#getDetails()} lists them in {@code rows}.
    */
   public Batch create(Map<String, Object> params) {

@@ -76,6 +76,7 @@ type OrderObject struct {
 	Amount            int64          `json:"amount"`
 	Currency          string         `json:"currency"`
 	Lines             []OrderLine    `json:"lines"`
+	Discount          *OrderDiscount `json:"discount,omitempty"`
 	Customer          *OrderCustomer `json:"customer,omitempty"`
 	Answers           []Answer       `json:"answers,omitempty"`
 	PaidAt            *stamp.Time    `json:"paid_at"`
@@ -83,8 +84,15 @@ type OrderObject struct {
 	CreatedAt         stamp.Time     `json:"created_at"`
 }
 
+// OrderDiscount is what a discount code took off an order. The order's amount is after it.
+type OrderDiscount struct {
+	CouponID string `json:"coupon_id"`
+	Code     string `json:"code"`
+	Amount   int64  `json:"amount"`
+}
+
 // insertOrder saves what the customer chose, in the transaction that creates session cs.
-func (s *Service) insertOrder(ctx context.Context, tx db.Tx, p *payPage, cs *session, lines []OrderLine, d orderDetails) error {
+func (s *Service) insertOrder(ctx context.Context, tx db.Tx, p *payPage, cs *session, lines []OrderLine, d orderDetails, disc *OrderDiscount) error {
 	id := ids.New(ids.PaymentPageOrder)
 	var enc []byte
 	if d.Name != "" || d.Email != "" || d.Phone != "" || len(d.Answers) > 0 {
@@ -93,8 +101,14 @@ func (s *Service) insertOrder(ctx context.Context, tx db.Tx, p *payPage, cs *ses
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO payment_page_orders (id, tenant_id, environment, page_id, session_id, amount, currency, details_enc, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, p.TenantID, p.Environment, p.ID, cs.ID, cs.Amount, cs.Currency, enc, cs.CreatedAt); err != nil {
+	var coupon any
+	var off int64
+	if disc != nil {
+		coupon, off = disc.CouponID, disc.Amount
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO payment_page_orders (id, tenant_id, environment, page_id, session_id, amount, currency, details_enc, created_at,
+		coupon_id, discount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, p.TenantID, p.Environment, p.ID, cs.ID, cs.Amount, cs.Currency, enc,
+		cs.CreatedAt, coupon, off); err != nil {
 		return err
 	}
 	for _, l := range lines {
@@ -161,8 +175,16 @@ func (s *Service) reservePageStock(ctx context.Context, sc db.Scope, cs *session
 			return err
 		}
 		items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*PageItem, error) { return scanItem(row) })
-		if err != nil || len(items) == 0 {
+		if err != nil {
 			return err
+		}
+		var coupon string
+		if err := tx.QueryRow(ctx, `SELECT coalesce(coupon_id,'') FROM payment_page_orders WHERE session_id = $1 AND tenant_id = $2 AND environment = $3`,
+			cs.ID, sc.TenantID, sc.Environment).Scan(&coupon); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if len(items) == 0 && coupon == "" {
+			return nil
 		}
 		held, err := heldStock(ctx, tx, sc, cs.PaymentPageID, cs.ID)
 		if err != nil {
@@ -174,6 +196,11 @@ func (s *Service) reservePageStock(ctx context.Context, sc db.Scope, cs *session
 					return apierr.Invalid("items", "%s is sold out", it.Name)
 				}
 				return apierr.Invalid("items", "only %d of %s are left", left, it.Name)
+			}
+		}
+		if coupon != "" { // after the items, in the order the payment hook locks them
+			if err := reserveCoupon(ctx, tx, sc, cs, coupon); err != nil {
+				return err
 			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE payment_page_orders SET reserved = true WHERE session_id = $1 AND tenant_id = $2 AND environment = $3
@@ -260,6 +287,11 @@ func (s *Service) countPageOrder(ctx context.Context, tx db.Tx, cs *session, p *
 	if err != nil || len(list) == 0 {
 		return err
 	}
+	if d := list[0].discount; d != nil { // after the items, as when the payment started
+		if err := s.redeemCoupon(ctx, tx, sc, d.CouponID, p.ID); err != nil {
+			return err
+		}
+	}
 	list[0].enc = nil // events carry no personal data, masked or not
 	o, err := s.renderOrder(ctx, tx, list[0], false)
 	if err != nil {
@@ -269,13 +301,18 @@ func (s *Service) countPageOrder(ctx context.Context, tx db.Tx, cs *session, p *
 	return err
 }
 
-// PageItems returns what a payment of a payment page paid for, for its invoice.
+// PageItems returns what a payment of a payment page paid for, for its invoice. A discount is a line
+// with a negative amount and no item.
 func PageItems(ctx context.Context, tx db.Tx, sc db.Scope, paymentID string) ([]OrderLine, error) {
 	list, err := loadOrders(ctx, tx, sc, `o.payment_id = $3`, paymentID)
 	if err != nil || len(list) == 0 {
 		return nil, err
 	}
-	return list[0].lines, nil
+	out := list[0].lines
+	if d := list[0].discount; d != nil && d.Amount > 0 {
+		out = append(out, OrderLine{Name: "Discount (" + d.Code + ")", Quantity: 1, UnitAmount: -d.Amount, Amount: -d.Amount})
+	}
+	return out, nil
 }
 
 // ---------------- reading orders ----------------
@@ -288,6 +325,7 @@ type order struct {
 	paidAt                                             *time.Time
 	createdAt                                          time.Time
 	lines                                              []OrderLine
+	discount                                           *OrderDiscount
 }
 
 // orderLines reads the lines of the orders that cond (over o, $3) picks, by session id.
@@ -315,15 +353,21 @@ func orderLines(ctx context.Context, tx db.Tx, sc db.Scope, cond string, arg any
 // loadOrders reads the orders that cond (over o, $3...) picks, with their lines.
 func loadOrders(ctx context.Context, tx db.Tx, sc db.Scope, cond string, args ...any) ([]*order, error) {
 	rows, err := tx.Query(ctx, `SELECT o.id, o.page_id, o.session_id, o.status, o.amount, o.currency, o.details_enc, coalesce(o.payment_id,''),
-		o.paid_at, o.created_at FROM payment_page_orders o WHERE o.tenant_id = $1 AND o.environment = $2 AND `+cond,
+		o.paid_at, o.created_at, coalesce(o.coupon_id,''), coalesce(c.code,''), o.discount
+		FROM payment_page_orders o LEFT JOIN coupons c ON c.id = o.coupon_id AND c.tenant_id = o.tenant_id WHERE o.tenant_id = $1 AND o.environment = $2 AND `+cond,
 		append([]any{sc.TenantID, sc.Environment}, args...)...)
 	if err != nil {
 		return nil, err
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*order, error) {
 		o := &order{sc: sc}
-		err := row.Scan(&o.id, &o.pageID, &o.sessionID, &o.status, &o.amount, &o.currency, &o.enc, &o.paymentID, &o.paidAt, &o.createdAt)
+		var d OrderDiscount
+		err := row.Scan(&o.id, &o.pageID, &o.sessionID, &o.status, &o.amount, &o.currency, &o.enc, &o.paymentID, &o.paidAt, &o.createdAt,
+			&d.CouponID, &d.Code, &d.Amount)
 		o.currency = strings.TrimSpace(o.currency)
+		if d.CouponID != "" {
+			o.discount = &d
+		}
 		return o, err
 	})
 	if err != nil || len(list) == 0 {
@@ -346,7 +390,7 @@ func loadOrders(ctx context.Context, tx db.Tx, sc db.Scope, cond string, args ..
 // renderOrder builds the API representation; full shows the customer and their answers.
 func (s *Service) renderOrder(ctx context.Context, tx db.Tx, o *order, full bool) (*OrderObject, error) {
 	out := &OrderObject{ID: o.id, Object: "payment_page_order", PaymentPageID: o.pageID, CheckoutSessionID: o.sessionID, PaymentID: o.paymentID,
-		Status: o.status, Amount: o.amount, Currency: o.currency, Lines: o.lines, Livemode: o.sc.Environment == "live",
+		Status: o.status, Amount: o.amount, Currency: o.currency, Lines: o.lines, Discount: o.discount, Livemode: o.sc.Environment == "live",
 		CreatedAt: stamp.At(ms(o.createdAt))}
 	if o.paidAt != nil {
 		t := ms(*o.paidAt)

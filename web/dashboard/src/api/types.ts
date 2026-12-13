@@ -1401,6 +1401,8 @@ export interface BatchRefundRow {
   order_id?: string;
   /** Without it, all that can still be refunded. */
   amount?: number;
+  /** The currency of amount: the row fails if the payment is in another one. */
+  currency?: string;
   reason?: string;
   refund_reference?: string;
 }

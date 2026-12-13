@@ -1037,6 +1037,8 @@ export interface BatchRefundRow {
   order_id?: string;
   /** Without it, all that can still be refunded. */
   amount?: number;
+  /** The currency `amount` was worked out in; the row fails if the payment is in another one. */
+  currency?: string;
   reason?: RefundReason;
   speed?: RefundSpeed;
   /** Unique among your refunds. With one in every row, sending the same rows again refunds nothing twice. */

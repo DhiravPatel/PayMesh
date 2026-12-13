@@ -264,7 +264,7 @@ export class PaymentPageOrders extends APIResource {
     return this._get<PaymentPageOrder>(`/v1/payment_page_orders/${seg(id)}`, params, options);
   }
 
-  /** Newest first. Unpaid orders are removed some weeks after their checkout session expired. */
+  /** Newest first. Unpaid orders are kept. */
   list(params?: PaymentPageOrderListParams, options?: RequestOptions): PagePromise<PaymentPageOrder> {
     return this._list<PaymentPageOrder>("/v1/payment_page_orders", params, options);
   }

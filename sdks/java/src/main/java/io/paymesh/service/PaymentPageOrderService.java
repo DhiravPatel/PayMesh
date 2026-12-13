@@ -25,7 +25,7 @@ public final class PaymentPageOrderService extends BaseService {
 
   /**
    * Newest first. Filters: {@code payment_page_id}, {@code payment_id} (the order it paid), {@code status} (open, paid) and
-   * {@code created} ({@code {gte=..., lt=...}}). Unpaid orders are removed some weeks after their checkout session expired.
+   * {@code created} ({@code {gte=..., lt=...}}). Unpaid orders are kept.
    */
   public PagedList<PaymentPageOrder> list(Map<String, Object> params) {
     return list(params, RequestOptions.NONE);

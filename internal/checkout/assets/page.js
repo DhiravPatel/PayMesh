@@ -102,14 +102,29 @@
           total += Math.max(parseInt(el.value, 10) || 0, 0) * Number(el.getAttribute('data-pm-price'));
         }
       }
-      var text;
-      try {
-        text = new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en', { style: 'currency', currency: currency,
-          minimumFractionDigits: exponent, maximumFractionDigits: exponent }).format(total / scale);
-      } catch (e) {
-        text = currency + ' ' + (total / scale).toFixed(exponent);
+      var money = function (minor) {
+        try {
+          return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en', { style: 'currency', currency: currency,
+            minimumFractionDigits: exponent, maximumFractionDigits: exponent }).format(minor / scale);
+        } catch (e) {
+          return currency + ' ' + (minor / scale).toFixed(exponent);
+        }
+      };
+      // A code that was applied counts while it is still in the field; the server works it out again.
+      var discount = document.getElementById('pm-discount');
+      var codeInput = document.getElementById('pm-coupon');
+      if (discount) {
+        var off = 0;
+        if (codeInput && codeInput.value.trim().toUpperCase() === discount.getAttribute('data-code')) {
+          var percent = Number(discount.getAttribute('data-percent'));
+          off = percent > 0 ? Math.floor((total * percent * 2 + 10000) / 20000) : Number(discount.getAttribute('data-amount'));
+          off = Math.min(off, total);
+        }
+        discount.hidden = off <= 0;
+        document.getElementById('pm-discount-amount').textContent = '\u2212' + money(off);
+        total -= off;
       }
-      document.getElementById('pm-total-amount').textContent = text;
+      document.getElementById('pm-total-amount').textContent = money(total);
       totalBox.hidden = false;
     };
     form.addEventListener('input', showTotal);

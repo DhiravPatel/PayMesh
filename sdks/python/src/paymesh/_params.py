@@ -366,7 +366,7 @@ class _BatchCreateRequired(TypedDict):
     type: str
     #: Up to 1,000, 256 KiB in all. For ``payment_links`` what ``payment_links.create`` takes; for ``refunds``
     #: ``payment_id`` or ``order_id``, and optionally ``amount``, ``reason``, ``speed``,
-    #: ``refund_reference`` and ``metadata``.
+    #: ``currency``, ``refund_reference`` and ``metadata``.
     rows: Sequence[Mapping[str, Any]]
 
 

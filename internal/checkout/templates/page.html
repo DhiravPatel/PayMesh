@@ -327,6 +327,7 @@
 {{end}}
 {{if .Closed}}<p class="pm-notice" role="status">{{.Closed}}</p>{{else}}
 <form class="pm-form" id="pm-page" method="post" action="{{$.FormAction}}" novalidate data-currency="{{.Currency}}" data-exponent="{{.Exponent}}">
+{{if .Coupon}}<button type="submit" class="pm-sr" tabindex="-1" aria-hidden="true">{{.Button}}</button>{{end}}
 <ul class="pm-items">{{range .Items}}<li class="pm-item{{if .SoldOut}} pm-sold-out{{end}}">
 <div class="pm-item-text">
 {{if .SoldOut}}<p class="pm-item-name">{{.Name}}</p>{{else if .Choice}}<label class="pm-item-name" for="pm-a-{{.ID}}">{{.Name}} ({{$.Page.Currency}}){{if not .Required}} <span class="pm-help-inline">(optional)</span>{{end}}</label>{{else if and .Required (eq .Max 1)}}<p class="pm-item-name">{{.Name}}</p>{{else}}<label class="pm-item-name" for="pm-q-{{.ID}}">{{.Name}}{{if gt .Max 1}} <span class="pm-sr">quantity</span>{{end}}</label>{{end}}
@@ -344,7 +345,14 @@
 </div>
 </li>
 {{end}}</ul>
-<p class="pm-page-total" id="pm-total" aria-live="polite" hidden>Total <strong id="pm-total-amount"></strong></p>
+{{with .Coupon}}<div class="pm-field">
+<label for="pm-coupon">Discount code <span class="pm-help-inline">(optional)</span></label>
+<div class="pm-coupon-row"><input id="pm-coupon" class="pm-input" name="coupon" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" value="{{.Value}}"{{if .Error}} aria-invalid="true" aria-describedby="pm-coupon-error"{{end}}>
+<button type="submit" name="apply" value="1" class="pm-btn pm-btn-secondary" formnovalidate>Apply</button></div>
+{{if .Error}}<p class="pm-field-error" id="pm-coupon-error">{{.Error}}</p>{{end}}
+{{if .Applied}}<p class="pm-page-discount" id="pm-discount" data-code="{{.Applied}}" data-percent="{{.PercentOff}}" data-amount="{{.AmountOff}}"><span>{{.Label}}</span> <strong id="pm-discount-amount">{{.Off}}</strong></p>{{end}}
+</div>
+{{end}}<p class="pm-page-total" id="pm-total" aria-live="polite" hidden>Total <strong id="pm-total-amount"></strong></p>
 {{range .Asks}}<div class="pm-field">
 {{if eq .Type "checkbox"}}<div class="pm-option"><input type="checkbox" id="pm-{{.Name}}" name="{{.Name}}" value="yes"{{if .Value}} checked{{end}}{{if .Required}} required{{end}}{{if .Error}} aria-invalid="true" aria-describedby="pm-{{.Name}}-error"{{end}}><label for="pm-{{.Name}}">{{.Label}}{{if not .Required}} <span class="pm-help-inline">(optional)</span>{{end}}</label></div>
 {{else}}<label for="pm-{{.Name}}">{{.Label}}{{if not .Required}} <span class="pm-help-inline">(optional)</span>{{end}}</label>

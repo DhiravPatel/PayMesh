@@ -354,8 +354,7 @@ func (s *PaymentPageOrdersService) Retrieve(ctx context.Context, id string, para
 	return doObj[PaymentPageOrder](ctx, s.c, http.MethodGet, pathf("/v1/payment_page_orders/%s", id), encodeQuery(params), nil, opts)
 }
 
-// List returns one page of orders, newest first. Unpaid orders are removed some weeks after their
-// checkout session expired.
+// List returns one page of orders, newest first. Unpaid orders are kept.
 func (s *PaymentPageOrdersService) List(ctx context.Context, params *PaymentPageOrderListParams, opts ...RequestOption) (*List[PaymentPageOrder], error) {
 	return getList[PaymentPageOrder](ctx, s.c, "/v1/payment_page_orders", encodeQuery(params), opts)
 }
