@@ -1236,6 +1236,9 @@ var currencySymbols = map[string]string{"INR": "₹", "USD": "$", "EUR": "€", 
 
 // formatAmount renders minor units for display: ₹1,23,456.50 (Indian grouping for INR),
 // $1,234.50, or "JPY 1,234".
+// FormatAmount renders an amount for people, such as ₹1,50,000.00 or $1,500.00.
+func FormatAmount(amount int64, currency string) string { return formatAmount(amount, currency) }
+
 func formatAmount(amount int64, currency string) string {
 	dec, err := sdk.FormatDecimal(amount, currency)
 	if err != nil {

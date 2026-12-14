@@ -183,6 +183,7 @@ const refund = await paymesh.refunds.create({
 | `admin.webhookEndpoints` | `create`, `retrieve`, `list`, `update`, `delete`, `rotateSecret`, `test`, `pause`, `resume`, `deliveries` |
 | `admin.messageEndpoints` (SMS/WhatsApp to customers through your provider; `secret` only from `create`) | `create`, `list`, `update`, `delete`, `test` |
 | `admin.customerMessages` | `list` (auto-pages) |
+| `admin.reportSchedules` (a summary or an export e-mailed to members every day, week or month) | `create`, `list`, `retrieve`, `update`, `delete`, `send`, `listRuns`, `listRecipients({ kind })` (members who may receive it) |
 | `admin.events` | `redeliver` |
 | `admin.apiKeys` | `create`, `list`, `roll`, `delete` |
 | `admin.reconciliation` | `createRun`, `listRuns`, `retrieveRun`, `listItems`, `resolveItem`, `feeAudit` |

@@ -27,6 +27,7 @@ import { amountHelp, formatMoney, minorToDecimalString, parseMajorToMinor } from
 import { useSession } from '../../lib/session';
 import { stableStringify, useApiMutation } from '../../lib/useApiMutation';
 import { describeError } from '../../api/errors';
+import { downloadExport } from '../../lib/exportFile';
 import { tenant as tenantApi } from '../../api/endpoints';
 
 const TABS = ['tenant', 'users', 'audit', 'exports', 'license', 'security'] as const;
@@ -391,19 +392,6 @@ export function exportObjectsLabel(objects: string[]): string {
 
 export function exportFormatLabel(format: string): string {
   return EXPORT_FORMAT_LABELS[format] ?? format.toUpperCase();
-}
-
-async function downloadExport(exp: DataExport): Promise<void> {
-  const res = await exportsApi.download(exp.id);
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `paymesh-export-${exp.id}.${exp.format === 'jsonl' || exp.format === 'json' ? exp.format : 'csv'}`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 function ExportsTab() {

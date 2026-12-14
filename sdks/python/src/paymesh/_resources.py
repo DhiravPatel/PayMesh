@@ -37,6 +37,7 @@ from ._models import (
     Event,
     MessageEndpoint,
     MessageEndpointTest,
+    DeletedObject,
     Export,
     Invoice,
     Mandate,
@@ -57,6 +58,9 @@ from ._models import (
     ReconciliationItem,
     ReconciliationRun,
     Refund,
+    ReportRecipient,
+    ReportRun,
+    ReportSchedule,
     RoutingDecision,
     RoutingPolicy,
     RoutingPolicyVersion,
@@ -147,6 +151,9 @@ if TYPE_CHECKING:
         ReconciliationRunListParams,
         RefundCreateParams,
         RefundListParams,
+        ReportRecipientListParams,
+        ReportScheduleCreateParams,
+        ReportScheduleUpdateParams,
         RequestOptions,
         RetrieveParams,
         RoutingDecisionListParams,
@@ -819,6 +826,51 @@ class AdminCustomerMessages(SyncResource):
         return self._list("/v1/admin/customer_messages", params, CustomerMessage)
 
 
+class AdminReportSchedules(SyncResource):
+    """A summary of the business, or an export of the records, e-mailed to members of the
+    account every day, week or month. At most 20 schedules of each kind."""
+
+    def create(self, **params: Unpack[ReportScheduleCreateParams]) -> ReportSchedule:
+        return self._request("POST", "/v1/admin/report_schedules", params, ReportSchedule)
+
+    def list(self, **params: Unpack[ListParams]) -> Page[ReportSchedule]:
+        """Newest first."""
+        return self._list("/v1/admin/report_schedules", params, ReportSchedule)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> ReportSchedule:
+        return self._request(
+            "GET", "/v1/admin/report_schedules/%s" % _p(id), params, ReportSchedule
+        )
+
+    def update(self, id: str, **params: Unpack[ReportScheduleUpdateParams]) -> ReportSchedule:
+        """Absent fields are kept; pause with ``status="paused"`` and resume with ``"active"``."""
+        return self._request(
+            "PATCH", "/v1/admin/report_schedules/%s" % _p(id), params, ReportSchedule
+        )
+
+    def delete(self, id: str, **params: Unpack[RequestOptions]) -> DeletedObject:
+        """The reports it sent are deleted with it."""
+        return self._request(
+            "DELETE", "/v1/admin/report_schedules/%s" % _p(id), params, DeletedObject
+        )
+
+    def send(self, id: str, **params: Unpack[RequestOptions]) -> ReportRun:
+        """Sends the report of the last complete period now, besides the schedule. At most 10
+        an hour for each account."""
+        return self._request(
+            "POST", "/v1/admin/report_schedules/%s/send" % _p(id), params, ReportRun
+        )
+
+    def list_runs(self, id: str, **params: Unpack[ListParams]) -> Page[ReportRun]:
+        """The reports it sent, newest first."""
+        return self._list("/v1/admin/report_schedules/%s/runs" % _p(id), params, ReportRun)
+
+    def list_recipients(self, **params: Unpack[ReportRecipientListParams]) -> Page[ReportRecipient]:
+        """The active members who may receive a ``kind=`` of report, for choosing
+        ``recipients``."""
+        return self._list("/v1/admin/report_recipients", params, ReportRecipient)
+
+
 class AdminWebhookEndpoints(SyncResource):
     def create(self, **params: Unpack[WebhookEndpointCreateParams]) -> WebhookEndpoint:
         """Returns ``secret`` (``whsec_...``) once."""
@@ -1020,6 +1072,7 @@ class Admin(SyncResource):
         self.alert_channels = AdminAlertChannels(client)
         self.message_endpoints = AdminMessageEndpoints(client)
         self.customer_messages = AdminCustomerMessages(client)
+        self.report_schedules = AdminReportSchedules(client)
         self.webhook_endpoints = AdminWebhookEndpoints(client)
         self.events = AdminEvents(client)
         self.api_keys = AdminApiKeys(client)

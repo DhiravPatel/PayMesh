@@ -382,6 +382,11 @@ No migration.
   `allow_coupons`, off for the pages you have. Upgrade every replica before you turn it on: an older replica does
   not count a code's use when it records the payment.
 
+## Changes with migration 0048
+
+- **[Scheduled reports](reports.md):** summaries and exports e-mailed to members of the account. Nothing is sent
+  until you schedule one.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

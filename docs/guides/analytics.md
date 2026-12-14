@@ -122,3 +122,5 @@ The funnel shows where payments are lost. Each step has a count and a rate relat
 These figures read the range's payments when you ask for them. They use the indexes PayMesh keeps on account and
 creation time, and each request may run for at most 60 seconds. For a year of a large account, prefer `month`
 intervals and cache the result on your side.
+
+To receive these figures by e-mail every day, week or month, schedule a [report](reports.md).

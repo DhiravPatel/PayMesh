@@ -13,6 +13,11 @@ the PayMesh API version.
 - Discount codes on payment pages: `Coupon.applies_to` (`subscriptions`, `payment_pages`; on `coupons.create`
   and `coupons.update`), `PaymentPage.allow_coupons` (on `paymentPages.create` and `update`) and
   `PaymentPageOrder.discount` (`coupon_id`, `code`, `amount`), also in `payment_page_order.paid` events.
+- `admin.reportSchedules`: a summary of the business or an export of the records e-mailed to members of
+  the account every day, week or month (`create`, `list`, `retrieve`, `update` with `status: "paused"` to
+  pause and `currency: ""` to go back to the account's currency, `delete`, `send` to send one now,
+  `listRuns`, `listRecipients({ kind })` for the members who may receive a kind of report); types
+  `ReportSchedule`, `ReportRun` and `ReportRecipient`.
 
 ## 0.1.0 (2026-12-04)
 

@@ -51,6 +51,7 @@ import (
 	"github.com/paymesh/paymesh/internal/ratelimit"
 	"github.com/paymesh/paymesh/internal/recon"
 	"github.com/paymesh/paymesh/internal/registry"
+	"github.com/paymesh/paymesh/internal/reports"
 	"github.com/paymesh/paymesh/internal/retention"
 	"github.com/paymesh/paymesh/internal/risk"
 	"github.com/paymesh/paymesh/internal/stamp"
@@ -179,6 +180,7 @@ type stack struct {
 	alerts   *alerts.Service
 	messages *messages.Service
 	batches  *batches.Service
+	reports  *reports.Service
 }
 
 func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, error) {
@@ -322,6 +324,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.analytic = analytics.New(d, log)
 	s.exports = exports.New(d, s.v, s.files, log)
 	s.retain = retention.New(d, log)
+	s.reports = &reports.Service{DB: d, Tenants: s.tenants, Analytics: s.analytic, Exports: s.exports, Mail: s.mail, Log: log.With("component", "reports")}
 
 	if s.sbx != nil {
 		reg := s.reg
@@ -465,7 +468,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},
 		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.subs, s.invoices, s.files, s.recon,
-			s.analytic, s.exports, s.alerts, s.messages, s.batches, licenseModule{s.ed}},
+			s.analytic, s.exports, s.alerts, s.messages, s.batches, s.reports, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
 		PageKey: deriveKey(peps.Current, "api-page-key"),
@@ -540,6 +543,7 @@ func (s *stack) worker() *jobs.Runner {
 	s.alerts.Register(r)
 	s.messages.Register(r)
 	s.batches.Register(r)
+	s.reports.Register(r)
 	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
 	// hashes plus a mask, hourly until none is left.
 	risk.Register(r, s.d, peppers(s.c, s.kek), s.log)

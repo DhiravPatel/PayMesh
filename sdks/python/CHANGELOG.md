@@ -16,6 +16,13 @@ independently of the PayMesh API version.
   `coupons.update`), `PaymentPage.allow_coupons` (on `payment_pages.create` and `update`) and
   `PaymentPageOrder.discount` (`PaymentPageOrderDiscount`: `coupon_id`, `code`, `amount`), also in
   `payment_page_order.paid` events.
+- `client.admin.report_schedules`: a summary of the business or an export of the records e-mailed to
+  members of the account every day, week or month (`create`, `list`, `retrieve`, `update` with
+  `status="paused"` to pause and `currency=""` to go back to the account's currency, `delete`
+  returning a `DeletedObject`, `send` to send one now, `list_runs`, `list_recipients(kind=...)` for
+  the members who may receive a kind of report); models `ReportSchedule`, `ReportRun` and
+  `ReportRecipient`, constants `ReportScheduleKind`,
+  `ReportScheduleFrequency`, `ReportScheduleStatus` and `ReportRunStatus`.
 
 ## 0.1.0 — 2026-12-04
 

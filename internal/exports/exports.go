@@ -173,6 +173,9 @@ type CreateParams struct {
 	IncludePII bool
 	// Audit is written in the creating transaction (ObjectID filled in).
 	Audit *audit.Event
+	// Within, when set, runs in the creating transaction: the export exists only if it succeeds
+	// (internal/reports).
+	Within func(ctx context.Context, tx db.Tx, exportID string) error
 }
 
 // Create validates and queues an export.
@@ -232,6 +235,11 @@ func (s *Service) Create(ctx context.Context, sc db.Scope, p CreateParams) (*Exp
 		if err := jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobBuild, TenantID: sc.TenantID, Environment: sc.Environment,
 			Payload: map[string]string{"export_id": id}, UniqueKey: JobBuild + ":" + id, MaxAttempts: 5}); err != nil {
 			return err
+		}
+		if p.Within != nil {
+			if err := p.Within(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		if p.Audit != nil {
 			e := *p.Audit

@@ -31,6 +31,7 @@ export const NAV: { to: string; label: string; end?: boolean; icon: GlyphName; g
   { to: '/customer-messages', label: 'Customer messages', icon: 'phone', group: 'Operations' },
   { to: '/reconciliation', label: 'Reconciliation', icon: 'reconciliation', group: 'Operations' },
   { to: '/analytics', label: 'Analytics', icon: 'analytics', group: 'Operations' },
+  { to: '/reports', label: 'Reports', icon: 'reports', group: 'Operations' },
   { to: '/developers', label: 'Developers', icon: 'developers', group: 'Workspace' },
   { to: '/settings', label: 'Settings', icon: 'settings', group: 'Workspace' },
 ];

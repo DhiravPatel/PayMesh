@@ -47,6 +47,12 @@ import type {
   ReconciliationItemResolveParams,
   ReconciliationRun,
   ReconciliationRunCreateParams,
+  ReportRecipient,
+  ReportRecipientListParams,
+  ReportRun,
+  ReportSchedule,
+  ReportScheduleCreateParams,
+  ReportScheduleUpdateParams,
   RoutingDecision,
   RoutingPolicy,
   RoutingPolicyParams,
@@ -314,6 +320,50 @@ export class CustomerMessages extends APIResource {
   }
 }
 
+/**
+ * `/v1/admin/report_schedules`: a summary of the business, or an export of the records, e-mailed to members
+ * of the account every day, week or month. At most 20 schedules of each kind.
+ */
+export class ReportSchedules extends APIResource {
+  create(params: ReportScheduleCreateParams, options?: RequestOptions): Promise<WithResponse<ReportSchedule>> {
+    return this._post<ReportSchedule>("/v1/admin/report_schedules", params, options);
+  }
+
+  /** Newest first. */
+  list(params?: ListParams, options?: RequestOptions): PagePromise<ReportSchedule> {
+    return this._list<ReportSchedule>("/v1/admin/report_schedules", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<ReportSchedule>> {
+    return this._get<ReportSchedule>(`/v1/admin/report_schedules/${seg(id)}`, undefined, options);
+  }
+
+  /** Absent fields are kept; pause with `status: "paused"` and resume with `"active"`. */
+  update(id: string, params: ReportScheduleUpdateParams, options?: RequestOptions): Promise<WithResponse<ReportSchedule>> {
+    return this._send<ReportSchedule>("PATCH", `/v1/admin/report_schedules/${seg(id)}`, params, options);
+  }
+
+  /** The reports it sent are deleted with it. */
+  delete(id: string, options?: RequestOptions): Promise<WithResponse<DeletedObject>> {
+    return this._send<DeletedObject>("DELETE", `/v1/admin/report_schedules/${seg(id)}`, undefined, options);
+  }
+
+  /** Send the report of the last complete period now, besides the schedule. At most 10 an hour per account. */
+  send(id: string, options?: RequestOptions): Promise<WithResponse<ReportRun>> {
+    return this._post<ReportRun>(`/v1/admin/report_schedules/${seg(id)}/send`, undefined, options);
+  }
+
+  /** The reports it sent, newest first; `for await` iterates over all pages. */
+  listRuns(id: string, params?: ListParams, options?: RequestOptions): PagePromise<ReportRun> {
+    return this._list<ReportRun>(`/v1/admin/report_schedules/${seg(id)}/runs`, params, options);
+  }
+
+  /** `GET /v1/admin/report_recipients`: the active members who may receive a `kind` of report, for choosing `recipients`. */
+  listRecipients(params: ReportRecipientListParams, options?: RequestOptions): PagePromise<ReportRecipient> {
+    return this._list<ReportRecipient>("/v1/admin/report_recipients", params, options);
+  }
+}
+
 /** `/v1/admin/events/{id}/redeliver`. */
 export class AdminEvents extends APIResource {
   /** Manually redeliver an event to an endpoint (same event ID; audited). */
@@ -461,6 +511,7 @@ export class Admin {
   readonly alertChannels: AlertChannels;
   readonly messageEndpoints: MessageEndpoints;
   readonly customerMessages: CustomerMessages;
+  readonly reportSchedules: ReportSchedules;
   readonly events: AdminEvents;
   readonly apiKeys: ApiKeys;
   readonly reconciliation: Reconciliation;
@@ -476,6 +527,7 @@ export class Admin {
     this.alertChannels = new AlertChannels(client);
     this.messageEndpoints = new MessageEndpoints(client);
     this.customerMessages = new CustomerMessages(client);
+    this.reportSchedules = new ReportSchedules(client);
     this.events = new AdminEvents(client);
     this.apiKeys = new ApiKeys(client);
     this.reconciliation = new Reconciliation(client);

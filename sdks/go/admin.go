@@ -20,6 +20,7 @@ type AdminService struct {
 	AlertChannels    *AlertChannelsService
 	MessageEndpoints *MessageEndpointsService
 	CustomerMessages *CustomerMessagesService
+	ReportSchedules  *ReportSchedulesService
 	Events           *AdminEventsService
 	APIKeys          *APIKeysService
 	Reconciliation   *ReconciliationService
@@ -37,6 +38,7 @@ func newAdminService(c *Client) *AdminService {
 		AlertChannels:    &AlertChannelsService{c},
 		MessageEndpoints: &MessageEndpointsService{c},
 		CustomerMessages: &CustomerMessagesService{c},
+		ReportSchedules:  &ReportSchedulesService{c},
 		Events:           &AdminEventsService{c},
 		APIKeys:          &APIKeysService{c},
 		Reconciliation:   &ReconciliationService{c},

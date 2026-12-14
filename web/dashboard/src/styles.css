@@ -3064,3 +3064,17 @@ select.input {
     border-radius: 0 0 var(--radius) var(--radius);
   }
 }
+
+/* ---------- Reports ---------- */
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.run-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+  max-width: 22rem;
+}

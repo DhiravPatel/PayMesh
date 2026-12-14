@@ -69,6 +69,7 @@ export type GlyphName =
   | 'reconciliation'
   | 'payouts'
   | 'analytics'
+  | 'reports'
   | 'developers'
   | 'settings'
   | 'volume'
@@ -192,6 +193,12 @@ const GLYPHS: Record<GlyphName, ReactElement> = {
     </>
   ),
   analytics: <path d="M18 20V10M12 20V4M6 20v-6" />,
+  reports: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3 7 9 6 9-6" />
+    </>
+  ),
   developers: (
     <>
       <path d="m16 18 6-6-6-6" />

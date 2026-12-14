@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import type { CouponInput, CouponUpdate } from '../api/endpoints';
-import type { PaymentPageOrderDiscount } from '../api/types';
+import type { PaymentPageOrderDiscount, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest } from '../api/types';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
 import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
 import { BATCH_STATUSES } from '../pages/batches/BatchesList';
@@ -11,6 +11,7 @@ import { MESSAGE_KINDS } from '../pages/messages/CustomerMessagesPage';
 import { ordersTable } from '../pages/paymentpages/PageOrders';
 import { ASK_OPTIONS, FIELD_TYPES, PAGE_STATUSES, createBody, emptyPage, readDraft } from '../pages/paymentpages/pageDraft';
 import { MRR_KINDS } from '../pages/subscriptions/Revenue';
+import { EXPORT_OBJECTS, FORMATS, FREQUENCIES, KINDS, RUN_STATUSES, SCHEDULE_STATUSES, createBody as reportCreateBody, draftOf as reportDraftOf, emptyDraft as emptyReport, updateBody as reportUpdateBody } from '../pages/reports/schedule';
 import { COUPON_USES } from './coupons';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
 import { currencyExponent } from './money';
@@ -143,4 +144,89 @@ it('reads the discount of an order as the API gives it', () => {
   expect(requiredOf('PaymentPageOrderDiscount')).toEqual(read);
   expect(propertiesOf('PaymentPageOrderDiscount')).toEqual(read);
   expect(ordersTable([])[0]).toEqual(expect.arrayContaining(['amount', 'discount_code', 'discount_amount']));
+});
+
+it('knows the kinds, frequencies, records and states of reports', () => {
+  const values = (list: ReadonlyArray<{ value: string }>) => list.map((x) => x.value).sort();
+  for (const schema of ['ReportSchedule', 'ReportScheduleCreateRequest']) expect([schema, values(KINDS)]).toEqual([schema, enumOfProperty(schema, 'kind')]);
+  for (const schema of ['ReportSchedule', 'ReportScheduleCreateRequest', 'ReportScheduleUpdateRequest']) {
+    expect([schema, values(FREQUENCIES)]).toEqual([schema, enumOfProperty(schema, 'frequency')]);
+    expect([schema, values(FORMATS)]).toEqual([schema, enumOfProperty(schema, 'format')]);
+    expect([schema, values(EXPORT_OBJECTS)]).toEqual([schema, itemEnumOf(schema, 'objects')]);
+  }
+  expect([...SCHEDULE_STATUSES].sort()).toEqual(enumOfProperty('ReportSchedule', 'status'));
+  expect([...SCHEDULE_STATUSES].sort()).toEqual(enumOfProperty('ReportScheduleUpdateRequest', 'status'));
+  expect([...RUN_STATUSES].sort()).toEqual(enumOfProperty('ReportRun', 'status'));
+});
+
+it('reads report schedules and their reports as the API gives them', () => {
+  // Every property of the types, listed by the compiler; `?` marks the optional ones.
+  const schedule = {
+    id: 1, object: 1, name: 1, kind: 1, frequency: 1, weekday: '?', month_day: '?', hour: 1, currency: '?', objects: '?', format: '?', recipients: 1, status: 1, next_run_at: 1,
+    livemode: 1, created_at: 1, updated_at: 1,
+  } satisfies Record<keyof ReportSchedule, 1 | '?'>;
+  const run = {
+    id: 1, object: 1, schedule_id: 1, period_from: 1, period_to: 1, manual: 1, status: 1, export_id: '?', recipients: 1, error: '?', created_at: 1, sent_at: 1,
+  } satisfies Record<keyof ReportRun, 1 | '?'>;
+  for (const [schema, shape] of [['ReportSchedule', schedule], ['ReportRun', run]] as const) {
+    expect([schema, Object.keys(shape).sort()]).toEqual([schema, propertiesOf(schema)]);
+    expect([schema, Object.entries(shape).filter(([, v]) => v === 1).map(([k]) => k).sort()]).toEqual([schema, requiredOf(schema)]);
+  }
+});
+
+it('sends report schedules as the API takes them', () => {
+  const create = Object.keys({
+    name: 1, kind: 1, frequency: 1, weekday: 1, month_day: 1, hour: 1, currency: 1, objects: 1, format: 1, recipients: 1,
+  } satisfies Record<keyof ReportScheduleCreateRequest, 1>).sort();
+  const update = Object.keys({
+    name: 1, frequency: 1, weekday: 1, month_day: 1, hour: 1, currency: 1, objects: 1, format: 1, recipients: 1, status: 1,
+  } satisfies Record<keyof ReportScheduleUpdateRequest, 1>).sort();
+  expect(create).toEqual(propertiesOf('ReportScheduleCreateRequest'));
+  expect(update).toEqual(propertiesOf('ReportScheduleUpdateRequest'));
+
+  const summary = { ...emptyReport(['usr_1']), name: 'Sales' };
+  const exp = { ...summary, kind: 'export' as const, frequency: 'monthly' as const };
+  for (const body of [reportCreateBody(summary), reportCreateBody(exp)]) {
+    expect(Object.keys(body).filter((p) => !create.includes(p))).toEqual([]);
+    expect(requiredOf('ReportScheduleCreateRequest').filter((p) => !(p in body))).toEqual([]);
+  }
+  const saved: ReportSchedule = {
+    id: 'rps_1', object: 'report_schedule', name: 'Sales', kind: 'export', frequency: 'daily', hour: 9, objects: ['payments'], format: 'csv', recipients: ['usr_1'], status: 'active',
+    next_run_at: null, livemode: false, created_at: '', updated_at: '',
+  };
+  const changed = reportUpdateBody({ ...reportDraftOf(saved), name: 'Fees', frequency: 'weekly', hour: 7, objects: ['refunds'], format: 'jsonl', recipients: ['usr_2'] }, saved);
+  expect(Object.keys(changed).sort()).toEqual(['format', 'frequency', 'hour', 'name', 'objects', 'recipients', 'weekday']);
+  expect(Object.keys(changed).filter((p) => !update.includes(p))).toEqual([]);
+
+  // A summary goes back to the account's currency with an empty text; a new one leaves it out.
+  const inUsd: ReportSchedule = { ...saved, kind: 'summary', objects: undefined, format: undefined, currency: 'USD' };
+  const back = reportUpdateBody({ ...reportDraftOf(inUsd), currency: '' }, inUsd);
+  expect(back).toEqual({ currency: '' });
+  expect(reportCreateBody(summary)).not.toHaveProperty('currency');
+  const pattern = (schema: string) => /\n {8}currency:\n(?: {10}.*\n)*? {10}pattern: (\S+)\n/.exec(`\n${schemaBlock(schema)}`)?.[1] ?? '';
+  expect(pattern('ReportScheduleUpdateRequest')).not.toBe('');
+  expect(new RegExp(pattern('ReportScheduleUpdateRequest')).test(back.currency!)).toBe(true);
+  expect(new RegExp(pattern('ReportScheduleCreateRequest')).test('')).toBe(false); // so a new one never sends it
+  expect(new RegExp(pattern('ReportScheduleUpdateRequest')).test('USD')).toBe(true);
+});
+
+it('reads who may receive a report as the API gives it', () => {
+  const recipient = { id: 1, object: 1, name: '?', email: 1, role: 1 } satisfies Record<keyof ReportRecipient, 1 | '?'>;
+  expect(Object.keys(recipient).sort()).toEqual(propertiesOf('ReportRecipient'));
+  expect(Object.entries(recipient).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('ReportRecipient'));
+  expect(schemaBlock('ReportRecipientList')).toContain("$ref: '#/components/schemas/ReportRecipient'");
+  // The kinds it is asked for are the kinds of report.
+  const path = openapi.split('\n  /v1/admin/report_recipients:\n')[1]?.split(/\n {2}\/v1\//)[0] ?? '';
+  const kinds = Array.from(path.split(/- name: kind\n/)[1]?.split('enum:')[1]?.split(/\n {6}-/)[0]?.matchAll(/^ {10}- ([a-z_]+)$/gm) ?? [], (m) => m[1]!);
+  expect(kinds.sort()).toEqual(KINDS.map((k) => k.value as string).sort());
+});
+
+it('calls report routes that exist', () => {
+  const endpoints = readFileSync('src/api/endpoints.ts', 'utf8');
+  const used = new Set(Array.from(endpoints.matchAll(/['`](\/v1\/admin\/(?:report_schedules|report_recipients|exports)[^'`]*)['`]/g), (m) => m[1]!.replace(/\$\{enc\(id\)\}/, '{id}')));
+  expect([...used].sort()).toEqual([
+    '/v1/admin/exports', '/v1/admin/exports/{id}', '/v1/admin/exports/{id}/download',
+    '/v1/admin/report_recipients', '/v1/admin/report_schedules', '/v1/admin/report_schedules/{id}', '/v1/admin/report_schedules/{id}/runs', '/v1/admin/report_schedules/{id}/send',
+  ]);
+  for (const path of used) expect(openapi).toContain(`\n  ${path}:\n`);
 });

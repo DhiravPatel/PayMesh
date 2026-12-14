@@ -35,6 +35,7 @@ from ._models import (
     Event,
     MessageEndpoint,
     MessageEndpointTest,
+    DeletedObject,
     Export,
     Invoice,
     Mandate,
@@ -55,6 +56,9 @@ from ._models import (
     ReconciliationItem,
     ReconciliationRun,
     Refund,
+    ReportRecipient,
+    ReportRun,
+    ReportSchedule,
     RoutingDecision,
     RoutingPolicy,
     RoutingPolicyVersion,
@@ -145,6 +149,9 @@ if TYPE_CHECKING:
         ReconciliationRunListParams,
         RefundCreateParams,
         RefundListParams,
+        ReportRecipientListParams,
+        ReportScheduleCreateParams,
+        ReportScheduleUpdateParams,
         RequestOptions,
         RetrieveParams,
         RoutingDecisionListParams,
@@ -817,6 +824,51 @@ class AsyncAdminCustomerMessages(AsyncResource):
         return await self._list("/v1/admin/customer_messages", params, CustomerMessage)
 
 
+class AsyncAdminReportSchedules(AsyncResource):
+    """A summary of the business, or an export of the records, e-mailed to members of the
+    account every day, week or month. At most 20 schedules of each kind."""
+
+    async def create(self, **params: Unpack[ReportScheduleCreateParams]) -> ReportSchedule:
+        return await self._request("POST", "/v1/admin/report_schedules", params, ReportSchedule)
+
+    async def list(self, **params: Unpack[ListParams]) -> AsyncPage[ReportSchedule]:
+        """Newest first."""
+        return await self._list("/v1/admin/report_schedules", params, ReportSchedule)
+
+    async def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> ReportSchedule:
+        return await self._request(
+            "GET", "/v1/admin/report_schedules/%s" % _p(id), params, ReportSchedule
+        )
+
+    async def update(self, id: str, **params: Unpack[ReportScheduleUpdateParams]) -> ReportSchedule:
+        """Absent fields are kept; pause with ``status="paused"`` and resume with ``"active"``."""
+        return await self._request(
+            "PATCH", "/v1/admin/report_schedules/%s" % _p(id), params, ReportSchedule
+        )
+
+    async def delete(self, id: str, **params: Unpack[RequestOptions]) -> DeletedObject:
+        """The reports it sent are deleted with it."""
+        return await self._request(
+            "DELETE", "/v1/admin/report_schedules/%s" % _p(id), params, DeletedObject
+        )
+
+    async def send(self, id: str, **params: Unpack[RequestOptions]) -> ReportRun:
+        """Sends the report of the last complete period now, besides the schedule. At most 10
+        an hour for each account."""
+        return await self._request(
+            "POST", "/v1/admin/report_schedules/%s/send" % _p(id), params, ReportRun
+        )
+
+    async def list_runs(self, id: str, **params: Unpack[ListParams]) -> AsyncPage[ReportRun]:
+        """The reports it sent, newest first."""
+        return await self._list("/v1/admin/report_schedules/%s/runs" % _p(id), params, ReportRun)
+
+    async def list_recipients(self, **params: Unpack[ReportRecipientListParams]) -> AsyncPage[ReportRecipient]:
+        """The active members who may receive a ``kind=`` of report, for choosing
+        ``recipients``."""
+        return await self._list("/v1/admin/report_recipients", params, ReportRecipient)
+
+
 class AsyncAdminWebhookEndpoints(AsyncResource):
     async def create(self, **params: Unpack[WebhookEndpointCreateParams]) -> WebhookEndpoint:
         """Returns ``secret`` (``whsec_...``) once."""
@@ -1018,6 +1070,7 @@ class AsyncAdmin(AsyncResource):
         self.alert_channels = AsyncAdminAlertChannels(client)
         self.message_endpoints = AsyncAdminMessageEndpoints(client)
         self.customer_messages = AsyncAdminCustomerMessages(client)
+        self.report_schedules = AsyncAdminReportSchedules(client)
         self.webhook_endpoints = AsyncAdminWebhookEndpoints(client)
         self.events = AsyncAdminEvents(client)
         self.api_keys = AsyncAdminApiKeys(client)

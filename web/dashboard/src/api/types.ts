@@ -2022,6 +2022,8 @@ export interface User {
   id: Id;
   object: 'user';
   email: string;
+  /** The member's name, when they gave one. */
+  name?: string;
   role: Role;
   mfa_enabled: boolean;
   status: Open<'active' | 'invited' | 'disabled'>;
@@ -2081,7 +2083,8 @@ export interface DataExport {
   format: Open<'csv' | 'jsonl' | 'json'>;
   from: Timestamp;
   to: Timestamp;
-  status: Open<'queued' | 'running' | 'completed' | 'failed'>;
+  /** `expired`: the file was deleted after expires_at; it cannot be downloaded any more. */
+  status: Open<'queued' | 'running' | 'completed' | 'failed' | 'expired'>;
   row_count?: number;
   file_id?: Id;
   /** Personal data is in clear. */
@@ -2102,4 +2105,100 @@ export interface License {
   expires_at?: Timestamp;
   features?: string[];
   [key: string]: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Report schedules (/v1/admin/report_schedules)
+// ---------------------------------------------------------------------------
+export type ReportKind = Open<'summary' | 'export'>;
+export type ReportFrequency = Open<'daily' | 'weekly' | 'monthly'>;
+export type ReportExportObject = Open<'payments' | 'refunds' | 'attempts' | 'events' | 'disputes' | 'customers' | 'reconciliation_items' | 'invoices'>;
+export type ReportFormat = Open<'csv' | 'jsonl'>;
+
+/** A report e-mailed to members of the account for the last day, week (Monday to Sunday) or month, in the account's time zone. */
+export interface ReportSchedule {
+  id: Id;
+  object: 'report_schedule';
+  name: string;
+  /** `summary`: sales, refunds, disputes, customers, payment methods and failures. `export`: a file, downloaded in the dashboard. */
+  kind: ReportKind;
+  frequency: ReportFrequency;
+  /** Weekly only. 1 is Monday, 7 Sunday. */
+  weekday?: number;
+  /** Monthly only, 1 to 28. */
+  month_day?: number;
+  /** The hour it is sent, 0 to 23, in the account's time zone. */
+  hour: number;
+  /** Summary only. Absent: the account's currency. */
+  currency?: string;
+  /** Export only. */
+  objects?: ReportExportObject[];
+  /** Export only. */
+  format?: ReportFormat;
+  /** User ids of members of the account, 1 to 20. */
+  recipients: Id[];
+  status: Open<'active' | 'paused'>;
+  /** Null while paused. */
+  next_run_at: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/** POST /v1/admin/report_schedules. */
+export interface ReportScheduleCreateRequest {
+  name: string;
+  kind: ReportKind;
+  frequency: ReportFrequency;
+  weekday?: number;
+  month_day?: number;
+  hour?: number;
+  currency?: string;
+  objects?: ReportExportObject[];
+  format?: ReportFormat;
+  recipients: Id[];
+}
+
+/** PATCH /v1/admin/report_schedules/{id}: absent fields are kept; the kind never changes. A new frequency needs its weekday or month_day. */
+export interface ReportScheduleUpdateRequest {
+  name?: string;
+  frequency?: ReportFrequency;
+  weekday?: number;
+  month_day?: number;
+  hour?: number;
+  /** Summary only. An empty text goes back to the account's currency. */
+  currency?: string;
+  objects?: ReportExportObject[];
+  format?: ReportFormat;
+  recipients?: Id[];
+  status?: Open<'active' | 'paused'>;
+}
+
+/** GET /v1/admin/report_recipients: an active member of the account who may receive a kind of report. */
+export interface ReportRecipient {
+  id: Id;
+  object: 'report_recipient';
+  name?: string;
+  email: string;
+  role: Role;
+}
+
+/** One report of a schedule, for the period [period_from, period_to). */
+export interface ReportRun {
+  id: Id;
+  object: 'report_run';
+  schedule_id: Id;
+  period_from: Timestamp;
+  period_to: Timestamp;
+  /** Sent with "Send now", besides the schedule. */
+  manual: boolean;
+  status: Open<'pending' | 'sent' | 'failed'>;
+  /** Export reports only. */
+  export_id?: Id;
+  /** How many members it was e-mailed to. */
+  recipients: number;
+  /** Why it was not sent. */
+  error?: string;
+  created_at: Timestamp;
+  sent_at: Timestamp | null;
 }

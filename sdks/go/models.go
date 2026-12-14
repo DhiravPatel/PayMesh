@@ -1096,3 +1096,10 @@ type PlaceOfSupply struct {
 
 // Invoice decodes data.object (invoice.issued, credit_note.issued) as an Invoice.
 func (d EventData) Invoice() (*Invoice, error) { return decodeAs[Invoice](d.Object) }
+
+// DeletedObject is the response of a delete that returns no object.
+type DeletedObject struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Deleted bool   `json:"deleted"`
+}

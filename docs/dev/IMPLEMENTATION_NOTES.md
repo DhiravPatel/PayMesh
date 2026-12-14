@@ -2178,3 +2178,22 @@ Migration 0047 (committed before this phase's tests, so a schema fix would need 
 - **Honoured once given.** A code deactivated or expired after the customer continued still applies to that order;
   only one used up meanwhile is refused at the payment.
 - **Not done:** discounts on single items, a minimum order, one use per customer (buyers are guests).
+
+### 10.51 Scheduled reports
+
+Migration 0048, package `internal/reports`, guide `docs/guides/reports.md`, threat model T41.
+
+- **Members, not addresses.** Recipients are user ids. That rules out the easiest leak (a schedule that mails the
+  figures or the records outside the company) without a list of allowed domains. Who may receive a kind of report
+  is the role's scope (summary: `analytics:read`, export: `exports:write`) in the schedule's mode, checked again for
+  every report; changing a schedule re-checks only a changed recipient list, so a member who left does not lock it.
+- **Exactly once per period.** The minute cron locks due schedules (`SKIP LOCKED`), inserts the report's run (unique
+  on schedule and period start, except "send now") and moves the schedule on in one transaction; the e-mails are
+  queued in the transaction that marks the run sent. An export is created with `exports.CreateParams.Within`, which
+  stores its id on the run in the export's transaction, so a retried job never makes a second export.
+- **Local calendar.** Periods are the account's day, Monday-to-Sunday week or calendar month; times are computed with
+  the account's location. A skipped hour (spring clock change) runs at the hour after it; Go's `time.Date` would put
+  it before (found by `TestScheduleTimes`). After an outage only the latest period is sent.
+- **The summary reuses business analytics** (revenue with its comparison, method and failure breakdowns, customers)
+  and the amount formatting of hosted pages (`checkout.FormatAmount`). It holds no customer names.
+- **Not done:** HTML e-mail, other languages, Slack or webhook delivery, attaching files, custom periods.

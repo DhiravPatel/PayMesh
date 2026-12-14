@@ -164,6 +164,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.admin.webhook_endpoints` | `create`, `retrieve`, `list`, `update`, `delete`, `rotate_secret`, `test`, `pause`, `resume`, `deliveries` |
 | `client.admin.message_endpoints` (SMS/WhatsApp to customers through your provider; `secret` only from `create`) | `create`, `list`, `update`, `delete`, `test` |
 | `client.admin.customer_messages` | `list` (`auto_paging_iter()`) |
+| `client.admin.report_schedules` (a summary or an export e-mailed to members every day, week or month) | `create`, `list`, `retrieve`, `update`, `delete`, `send`, `list_runs` (`auto_paging_iter()`), `list_recipients(kind=...)` (members who may receive it) |
 | `client.admin.events` | `redeliver` |
 | `client.admin.api_keys` | `create`, `list`, `roll`, `delete` |
 | `client.admin.reconciliation` | `create_run`, `list_runs`, `retrieve_run`, `list_items`, `resolve_item`, `fee_audit` |

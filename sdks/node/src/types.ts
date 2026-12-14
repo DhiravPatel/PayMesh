@@ -2051,6 +2051,121 @@ export interface CustomerMessagePayload {
   created_at: Timestamp;
 }
 
+/** What a scheduled export holds. */
+export type ReportExportObject =
+  | "payments"
+  | "refunds"
+  | "attempts"
+  | "events"
+  | "disputes"
+  | "customers"
+  | "reconciliation_items"
+  | "invoices";
+
+/**
+ * A report e-mailed to members of the account for the last day, week or month in the account's time zone:
+ * a `summary` of the business, or an `export` of the records (a link to it in the dashboard).
+ */
+export interface ReportSchedule {
+  id: string;
+  object: "report_schedule";
+  /** `summary` e-mails sales, refunds, disputes, customers, payment methods and failures; `export` makes an export and e-mails a link to it. */
+  kind: Loose<"summary" | "export">;
+  name: string;
+  /** `daily` covers the day before; `weekly` Monday to Sunday before; `monthly` the calendar month before. */
+  frequency: Loose<"daily" | "weekly" | "monthly">;
+  /** Weekly only. 1 is Monday, 7 Sunday. */
+  weekday?: number;
+  /** Monthly only, 1 to 28. */
+  month_day?: number;
+  /** The hour it is sent (0 to 23), in the account's time zone. */
+  hour: number;
+  /** Summary only. */
+  currency?: string;
+  /** Export only. */
+  objects?: Loose<ReportExportObject>[];
+  /** Export only. */
+  format?: Loose<"csv" | "jsonl">;
+  /** Members of the account, by user id (`usr_...`). */
+  recipients: string[];
+  status: Loose<"active" | "paused">;
+  /** When the next report is sent; `null` while paused. */
+  next_run_at: Timestamp | null;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface ReportScheduleCreateParams {
+  kind: "summary" | "export";
+  name: string;
+  frequency: "daily" | "weekly" | "monthly";
+  /** Required for `weekly`. 1 is Monday, 7 Sunday. */
+  weekday?: number;
+  /** Required for `monthly`, 1 to 28. */
+  month_day?: number;
+  /** 0 to 23 in the account's time zone. Default 9. */
+  hour?: number;
+  /** Summary only. Default, the account's currency. */
+  currency?: string;
+  /** Export only: what it holds. */
+  objects?: ReportExportObject[];
+  /** Export only. Default `csv`. */
+  format?: "csv" | "jsonl";
+  /** 1 to 20 members of the account, by user id. A summary needs members who may read analytics; an export, members who may make exports. */
+  recipients: string[];
+}
+
+/** Absent fields are kept; the kind never changes. A new `frequency` needs its `weekday` or `month_day` in the same request. */
+export interface ReportScheduleUpdateParams {
+  name?: string;
+  frequency?: "daily" | "weekly" | "monthly";
+  weekday?: number;
+  month_day?: number;
+  hour?: number;
+  /** Summary only. `""` goes back to the account's currency. */
+  currency?: string;
+  objects?: ReportExportObject[];
+  format?: "csv" | "jsonl";
+  recipients?: string[];
+  /** `paused` stops the reports until it is `active` again. */
+  status?: "active" | "paused";
+}
+
+/** An active member of the account who may receive a kind of report (`reportSchedules.listRecipients`). */
+export interface ReportRecipient {
+  /** The user id (`usr_...`) to put in `recipients`. */
+  id: string;
+  object: "report_recipient";
+  name?: string;
+  email: string;
+  role: string;
+}
+
+export interface ReportRecipientListParams {
+  kind: "summary" | "export";
+}
+
+/** One report sent by a schedule. */
+export interface ReportRun {
+  id: string;
+  object: "report_run";
+  schedule_id: string;
+  period_from: Timestamp;
+  period_to: Timestamp;
+  /** Sent with `reportSchedules.send`, besides the schedule. */
+  manual: boolean;
+  status: Loose<"pending" | "sent" | "failed">;
+  /** Export reports only. */
+  export_id?: string;
+  /** How many members it was e-mailed to. */
+  recipients: number;
+  /** Why it was not sent. */
+  error?: string;
+  created_at: Timestamp;
+  sent_at: Timestamp | null;
+}
+
 export interface WebhookDelivery {
   id: string;
   object?: string;

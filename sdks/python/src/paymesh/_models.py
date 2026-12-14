@@ -79,6 +79,10 @@ __all__ = [
     "CustomerMessage",
     "CustomerMessagePayload",
     "CustomerMessageKind",
+    "ReportSchedule",
+    "ReportRun",
+    "ReportRecipient",
+    "DeletedObject",
     "WebhookEndpoint",
     "WebhookDelivery",
     "ApiKey",
@@ -124,6 +128,10 @@ __all__ = [
     "BatchType",
     "BatchStatus",
     "BatchRowStatus",
+    "ReportScheduleKind",
+    "ReportScheduleFrequency",
+    "ReportScheduleStatus",
+    "ReportRunStatus",
     "PaymentMethodTokenStatus",
     "ExportStatus",
     "ExportObject",
@@ -1364,6 +1372,73 @@ class CustomerMessagePayload(PayMeshObject):
     created_at: str
 
 
+class ReportSchedule(PayMeshObject):
+    """A report e-mailed to members of the account for the last day, week or month in the
+    account's time zone: a ``summary`` of the business, or an ``export`` of the records (a link
+    to it in the dashboard). ``weekday`` is for ``weekly`` (1 Monday, 7 Sunday), ``month_day``
+    for ``monthly``; ``currency`` is for summaries, ``objects`` and ``format`` for exports.
+    ``next_run_at`` is ``None`` while paused."""
+
+    OBJECT_NAME = "report_schedule"
+    id: str
+    object: str
+    kind: str
+    name: str
+    frequency: str
+    weekday: Optional[int]
+    month_day: Optional[int]
+    hour: int
+    currency: Optional[str]
+    objects: Optional[List[str]]
+    format: Optional[str]
+    recipients: List[str]
+    status: str
+    next_run_at: Optional[str]
+    livemode: bool
+    created_at: str
+    updated_at: str
+
+
+class ReportRun(PayMeshObject):
+    """One report sent by a schedule. ``manual`` is true when sent with
+    ``report_schedules.send``; ``recipients`` is how many members it was e-mailed to;
+    ``export_id`` is for export reports and ``error`` says why it was not sent."""
+
+    OBJECT_NAME = "report_run"
+    id: str
+    object: str
+    schedule_id: str
+    period_from: str
+    period_to: str
+    manual: bool
+    status: str
+    export_id: Optional[str]
+    recipients: int
+    error: Optional[str]
+    created_at: str
+    sent_at: Optional[str]
+
+
+class ReportRecipient(PayMeshObject):
+    """An active member of the account who may receive a kind of report
+    (``report_schedules.list_recipients``); put ``id`` in ``recipients``."""
+
+    OBJECT_NAME = "report_recipient"
+    id: str
+    object: str
+    name: Optional[str]
+    email: str
+    role: str
+
+
+class DeletedObject(PayMeshObject):
+    """The response of a delete that returns no object: ``id``, ``object`` and ``deleted``."""
+
+    id: str
+    object: str
+    deleted: bool
+
+
 class WebhookEndpoint(PayMeshObject):
     OBJECT_NAME = "webhook_endpoint"
     id: str
@@ -1981,6 +2056,30 @@ class BatchRowStatus:
     FAILED = "failed"
     SKIPPED = "skipped"
     """The batch was cancelled first."""
+
+
+class ReportScheduleKind:
+    SUMMARY = "summary"
+    """Sales, refunds, disputes, customers, payment methods and failures."""
+    EXPORT = "export"
+    """An export of the records, linked in the e-mail."""
+
+
+class ReportScheduleFrequency:
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+
+
+class ReportScheduleStatus:
+    ACTIVE = "active"
+    PAUSED = "paused"
+
+
+class ReportRunStatus:
+    PENDING = "pending"
+    SENT = "sent"
+    FAILED = "failed"
 
 
 class InvoiceStatus:

@@ -8674,6 +8674,467 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/admin/report_schedules:
+    post:
+      operationId: createReportSchedule
+      summary: Schedule a report
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - exports:write
+      description: |-
+        E-mails a summary of the business, or an export of the records, for the last day, week or month in the account's time zone, to members of the account. A summary needs recipients who may read analytics; an export, recipients who may make exports. At most 20 schedules in each mode.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportScheduleCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listReportSchedules
+      summary: List report schedules
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - analytics:read
+      description: |-
+        Newest first.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportScheduleList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/report_schedules/{id}:
+    get:
+      operationId: getReportSchedule
+      summary: Retrieve a report schedule
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - analytics:read
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^rps_
+        description: Report schedule ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updateReportSchedule
+      summary: Update a report schedule
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - exports:write
+      description: |-
+        Absent fields are kept; the kind never changes. A new `frequency` needs its `weekday` or `month_day` in the same request. `status` `paused` stops the reports until it is `active` again.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^rps_
+        description: Report schedule ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportScheduleUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deleteReportSchedule
+      summary: Delete a report schedule
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - exports:write
+      description: |-
+        Its reports sent are deleted with it.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^rps_
+        description: Report schedule ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedObject'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/report_schedules/{id}/send:
+    post:
+      operationId: sendReportSchedule
+      summary: Send a report now
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - exports:write
+      description: |-
+        Sends the report of the last complete period now, besides the schedule. At most 10 an hour for each account (`429`).
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^rps_
+        description: Report schedule ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportRun'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/report_schedules/{id}/runs:
+    get:
+      operationId: listReportRuns
+      summary: List the reports of a schedule
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - analytics:read
+      description: |-
+        Newest first.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^rps_
+        description: Report schedule ID.
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportRunList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/report_recipients:
+    get:
+      operationId: listReportRecipients
+      summary: List who may receive a report
+      tags:
+      - Administration
+      x-paymesh-scopes:
+      - exports:write
+      description: |-
+        The active members of the account who may receive a kind of report, for choosing recipients. Finance users and auditors may schedule reports but not list the account's users.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: kind
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - summary
+          - export
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportRecipientList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/alert_channels:
     post:
       operationId: createAlertChannel
@@ -27136,6 +27597,399 @@ components:
         created_at:
           type: string
           format: date-time
+    ReportSchedule:
+      type: object
+      required:
+      - id
+      - object
+      - name
+      - kind
+      - frequency
+      - hour
+      - recipients
+      - status
+      - next_run_at
+      - livemode
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          pattern: ^rps_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: report_schedule
+        kind:
+          type: string
+          enum:
+          - summary
+          - export
+          description: '`summary` e-mails sales, refunds, disputes, customers, payment methods and failures. `export` makes an export and e-mails a link to it in the dashboard, where it is downloaded after signing in.'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        frequency:
+          type: string
+          enum:
+          - daily
+          - weekly
+          - monthly
+          description: '`daily` covers the day before; `weekly` the week from Monday to Sunday before; `monthly` the calendar month before.'
+        weekday:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: Weekly only. 1 is Monday, 7 Sunday.
+        month_day:
+          type: integer
+          minimum: 1
+          maximum: 28
+          description: Monthly only.
+        hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+          description: The hour it is sent, in the account's time zone. Default 9.
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: Summary only. Default, the account's currency.
+        objects:
+          type: array
+          items:
+            type: string
+            enum:
+            - payments
+            - refunds
+            - attempts
+            - events
+            - disputes
+            - customers
+            - reconciliation_items
+            - invoices
+          minItems: 1
+          description: Export only. What it holds.
+        format:
+          type: string
+          enum:
+          - csv
+          - jsonl
+          description: Export only. Default csv.
+        recipients:
+          type: array
+          items:
+            type: string
+            pattern: ^usr_[0-9A-Za-z]+$
+          minItems: 1
+          maxItems: 20
+          description: Members of the account, by user id. Who may still see the report is checked again for every report; the others are left out.
+        status:
+          type: string
+          enum:
+          - active
+          - paused
+        next_run_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: When the next report is sent; `null` while paused.
+        livemode:
+          type: boolean
+          description: '`true` for objects in the live environment, `false` in test.'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ReportScheduleCreateRequest:
+      type: object
+      required:
+      - name
+      - kind
+      - frequency
+      - recipients
+      properties:
+        kind:
+          type: string
+          enum:
+          - summary
+          - export
+          description: '`summary` e-mails sales, refunds, disputes, customers, payment methods and failures. `export` makes an export and e-mails a link to it in the dashboard, where it is downloaded after signing in.'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        frequency:
+          type: string
+          enum:
+          - daily
+          - weekly
+          - monthly
+          description: '`daily` covers the day before; `weekly` the week from Monday to Sunday before; `monthly` the calendar month before.'
+        weekday:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: Weekly only. 1 is Monday, 7 Sunday.
+        month_day:
+          type: integer
+          minimum: 1
+          maximum: 28
+          description: Monthly only.
+        hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+          description: The hour it is sent, in the account's time zone. Default 9.
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: Summary only. Default, the account's currency.
+        objects:
+          type: array
+          items:
+            type: string
+            enum:
+            - payments
+            - refunds
+            - attempts
+            - events
+            - disputes
+            - customers
+            - reconciliation_items
+            - invoices
+          minItems: 1
+          description: Export only. What it holds.
+        format:
+          type: string
+          enum:
+          - csv
+          - jsonl
+          description: Export only. Default csv.
+        recipients:
+          type: array
+          items:
+            type: string
+            pattern: ^usr_[0-9A-Za-z]+$
+          minItems: 1
+          maxItems: 20
+          description: Members of the account, by user id. Who may still see the report is checked again for every report; the others are left out.
+      additionalProperties: false
+    ReportScheduleUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        frequency:
+          type: string
+          enum:
+          - daily
+          - weekly
+          - monthly
+          description: '`daily` covers the day before; `weekly` the week from Monday to Sunday before; `monthly` the calendar month before.'
+        weekday:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: Weekly only. 1 is Monday, 7 Sunday.
+        month_day:
+          type: integer
+          minimum: 1
+          maximum: 28
+          description: Monthly only.
+        hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+          description: The hour it is sent, in the account's time zone. Default 9.
+        currency:
+          type: string
+          pattern: ^([A-Z]{3})?$
+          description: Summary only. An empty text goes back to the account's currency.
+        objects:
+          type: array
+          items:
+            type: string
+            enum:
+            - payments
+            - refunds
+            - attempts
+            - events
+            - disputes
+            - customers
+            - reconciliation_items
+            - invoices
+          minItems: 1
+          description: Export only. What it holds.
+        format:
+          type: string
+          enum:
+          - csv
+          - jsonl
+          description: Export only. Default csv.
+        recipients:
+          type: array
+          items:
+            type: string
+            pattern: ^usr_[0-9A-Za-z]+$
+          minItems: 1
+          maxItems: 20
+          description: Members of the account, by user id. Who may still see the report is checked again for every report; the others are left out.
+        status:
+          type: string
+          enum:
+          - active
+          - paused
+      additionalProperties: false
+    ReportRun:
+      type: object
+      required:
+      - id
+      - object
+      - schedule_id
+      - period_from
+      - period_to
+      - manual
+      - status
+      - recipients
+      - created_at
+      - sent_at
+      properties:
+        id:
+          type: string
+          pattern: ^rpr_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: report_run
+        schedule_id:
+          type: string
+          pattern: ^rps_[0-9A-Za-z]+$
+        period_from:
+          type: string
+          format: date-time
+        period_to:
+          type: string
+          format: date-time
+        manual:
+          type: boolean
+          description: Sent with "send now", besides the schedule.
+        status:
+          type: string
+          enum:
+          - pending
+          - sent
+          - failed
+        export_id:
+          type: string
+          pattern: ^exp_[0-9A-Za-z]+$
+          description: Export reports only.
+        recipients:
+          type: integer
+          minimum: 0
+          description: How many members it was e-mailed to.
+        error:
+          type: string
+          description: Why it was not sent.
+        created_at:
+          type: string
+          format: date-time
+        sent_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    ReportScheduleList:
+      type: object
+      description: Cursor-paginated list of ReportSchedule objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReportSchedule'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    ReportRunList:
+      type: object
+      description: Cursor-paginated list of ReportRun objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReportRun'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
+    ReportRecipient:
+      type: object
+      required:
+      - id
+      - object
+      - email
+      - role
+      properties:
+        id:
+          type: string
+          pattern: ^usr_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: report_recipient
+        name:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+    ReportRecipientList:
+      type: object
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReportRecipient'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
     AlertChannel:
       type: object
       required:

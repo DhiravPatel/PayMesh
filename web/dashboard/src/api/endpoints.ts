@@ -636,8 +636,24 @@ export const exportsApi = {
   list: (q: ListQuery = {}) => list<T.DataExport>('/v1/admin/exports', q),
   create: (body: { objects: string[]; from: string; to: string; format: 'csv' | 'jsonl' }, key?: string) =>
     api.post<T.DataExport>('/v1/admin/exports', body, k(key)),
+  get: (id: string) => api.get<T.DataExport>(`/v1/admin/exports/${enc(id)}`),
   downloadUrl: (id: string) => `/v1/admin/exports/${enc(id)}/download`,
   download: (id: string) => api.get<Response>(`/v1/admin/exports/${enc(id)}/download`, { raw: true }),
+};
+
+/** Reports e-mailed on a schedule. Reading needs analytics:read; the rest exports:write. */
+export const reportSchedules = {
+  list: (q: ListQuery = {}) => list<T.ReportSchedule>('/v1/admin/report_schedules', q),
+  get: (id: string) => api.get<T.ReportSchedule>(`/v1/admin/report_schedules/${enc(id)}`),
+  create: (body: T.ReportScheduleCreateRequest, key?: string) => api.post<T.ReportSchedule>('/v1/admin/report_schedules', body, k(key)),
+  update: (id: string, body: T.ReportScheduleUpdateRequest, key?: string) =>
+    api.patch<T.ReportSchedule>(`/v1/admin/report_schedules/${enc(id)}`, body, k(key)),
+  remove: (id: string) => api.delete<{ id: string; deleted: boolean }>(`/v1/admin/report_schedules/${enc(id)}`),
+  /** Sends the report of the last complete period now. At most 10 an hour for each account (429). */
+  send: (id: string, key?: string) => api.post<T.ReportRun>(`/v1/admin/report_schedules/${enc(id)}/send`, {}, k(key)),
+  runs: (id: string, q: ListQuery = {}) => list<T.ReportRun>(`/v1/admin/report_schedules/${enc(id)}/runs`, q),
+  /** The active members who may receive a kind of report (one list, sorted by e-mail). Needs exports:write. */
+  recipients: (kind: T.ReportKind) => list<T.ReportRecipient>('/v1/admin/report_recipients', { kind }),
 };
 
 export const license = {

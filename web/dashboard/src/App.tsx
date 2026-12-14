@@ -58,6 +58,9 @@ const PayoutDetail = lazy(() => import('./pages/payouts/PayoutDetail'));
 const ReconRunsList = lazy(() => import('./pages/reconciliation/ReconRunsList'));
 const ReconRunDetail = lazy(() => import('./pages/reconciliation/ReconRunDetail'));
 const AnalyticsPage = lazy(() => import('./pages/analytics/AnalyticsPage'));
+const ReportsList = lazy(() => import('./pages/reports/ReportsList'));
+const ReportEditor = lazy(() => import('./pages/reports/ReportEditor'));
+const ReportDetail = lazy(() => import('./pages/reports/ReportDetail'));
 const DevelopersPage = lazy(() => import('./pages/developers/DevelopersPage'));
 const EventDetail = lazy(() => import('./pages/developers/EventDetail'));
 const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'));
@@ -190,6 +193,11 @@ export function AppRoutes() {
           <Route path="reconciliation" element={<ReconRunsList />} />
           <Route path="reconciliation/:id" element={<ReconRunDetail />} />
           <Route path="analytics" element={<AnalyticsPage />} />
+          <Route path="reports" element={<ReportsList />} />
+          <Route path="reports/new" element={<ReportEditor />} />
+          {/* The e-mail of an export report links to /dashboard/reports/{schedule id}. */}
+          <Route path="reports/:id" element={<ReportDetail />} />
+          <Route path="reports/:id/edit" element={<ReportEditor />} />
           <Route path="developers" element={<Navigate to="/developers/api-keys" replace />} />
           <Route path="developers/events/:id" element={<EventDetail />} />
           <Route path="developers/:tab" element={<DevelopersPage />} />

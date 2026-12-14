@@ -15,6 +15,14 @@ semantic versioning independently of the PayMesh API version.
   `PaymentPage.AllowCoupons` (on `PaymentPageCreateParams`, and `*bool` on
   `PaymentPageUpdateParams` so `Bool(false)` is sent) and `PaymentPageOrder.Discount`
   (`PaymentPageOrderDiscount`: `CouponID`, `Code`, `Amount`), also in `payment_page_order.paid` events.
+- `Admin.ReportSchedules`: a summary of the business or an export of the records e-mailed to members
+  of the account every day, week or month (`Create`, `List`/`Iter`, `Retrieve`, `Update` with
+  `Status: ReportSchedulePaused` to pause, `Delete` returning a `DeletedObject`, `Send` to send one
+  now, `ListRuns`/`IterRuns`, `ListRecipients` for the members who may receive a kind of report);
+  types `ReportSchedule`, `ReportRun`, `ReportRecipient` and the `ReportScheduleKind`,
+  `ReportScheduleFrequency`, `ReportScheduleStatus` and `ReportRunStatus` constants. `Hour` is an
+  `*int` on the params so `Int(0)` (midnight) is sent, and `ReportScheduleUpdateParams.Currency` a
+  `*string` so `String("")` (back to the account's currency) is sent.
 
 ## 0.1.0 — 2026-12-04
 

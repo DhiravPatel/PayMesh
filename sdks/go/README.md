@@ -178,6 +178,7 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `Admin.WebhookEndpoints` | `Create`, `Retrieve`, `List`, `Iter`, `Update`, `Delete`, `RotateSecret`, `Test`, `Pause`, `Resume`, `Deliveries`, `IterDeliveries` |
 | `Admin.MessageEndpoints` (SMS/WhatsApp to customers through your provider; `Secret` only from `Create`) | `Create`, `List`, `Update`, `Delete`, `Test` |
 | `Admin.CustomerMessages` | `List`, `Iter` |
+| `Admin.ReportSchedules` (a summary or an export e-mailed to members every day, week or month) | `Create`, `List`, `Iter`, `Retrieve`, `Update`, `Delete`, `Send`, `ListRuns`, `IterRuns`, `ListRecipients` (members who may receive a kind) |
 | `Admin.Events` | `Redeliver` |
 | `Admin.APIKeys` | `Create`, `List`, `Iter`, `Roll`, `Delete` |
 | `Admin.Reconciliation` | `CreateRun`, `RetrieveRun`, `ListRuns`, `IterRuns`, `ListItems`, `IterItems`, `ResolveItem`, `FeeAudit` |

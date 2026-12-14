@@ -48,5 +48,6 @@ export {
   AlertChannels,
   CustomerMessages,
   MessageEndpoints,
+  ReportSchedules,
   WebhookEndpoints,
 } from "./resources/admin.js";

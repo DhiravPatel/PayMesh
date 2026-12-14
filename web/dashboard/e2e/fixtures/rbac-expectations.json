@@ -1136,6 +1136,168 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/report_recipients",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/report_schedules/{id}/runs",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/report_schedules/{id}/send",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/admin/report_schedules/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/report_schedules/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/admin/report_schedules/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/report_schedules",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/report_schedules",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "finance",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/request_logs",
       "allowed": {
         "live": [

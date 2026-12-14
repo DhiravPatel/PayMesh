@@ -8,11 +8,15 @@ import io.paymesh.model.AnalyticsCustomers;
 import io.paymesh.model.AnalyticsFunnel;
 import io.paymesh.model.AnalyticsRevenue;
 import io.paymesh.model.CustomerMessage;
+import io.paymesh.model.DeletedObject;
 import io.paymesh.model.MessageEndpoint;
 import io.paymesh.model.MessageEndpointTest;
 import io.paymesh.model.MrrMovement;
 import io.paymesh.model.MrrMovementKind;
 import io.paymesh.model.PayMeshObject;
+import io.paymesh.model.ReportRecipient;
+import io.paymesh.model.ReportRun;
+import io.paymesh.model.ReportSchedule;
 import io.paymesh.model.SubscriptionMetrics;
 import io.paymesh.net.ApiRequestor;
 import io.paymesh.net.ApiResponse;
@@ -36,6 +40,7 @@ public final class AdminService {
   private final AlertChannels alertChannels;
   private final MessageEndpoints messageEndpoints;
   private final CustomerMessages customerMessages;
+  private final ReportSchedules reportSchedules;
   private final Events events;
   private final Reconciliation reconciliation;
   private final Analytics analytics;
@@ -60,6 +65,7 @@ public final class AdminService {
     this.alertChannels = new AlertChannels(requestor);
     this.messageEndpoints = new MessageEndpoints(requestor);
     this.customerMessages = new CustomerMessages(requestor);
+    this.reportSchedules = new ReportSchedules(requestor);
     this.events = new Events(requestor);
     this.reconciliation = new Reconciliation(requestor);
     this.analytics = new Analytics(requestor);
@@ -112,6 +118,10 @@ public final class AdminService {
 
   public CustomerMessages customerMessages() {
     return customerMessages;
+  }
+
+  public ReportSchedules reportSchedules() {
+    return reportSchedules;
   }
 
   public Events events() {
@@ -649,6 +659,112 @@ public final class AdminService {
 
     public PagedList<CustomerMessage> list(Map<String, Object> params, RequestOptions opts) {
       return list("/v1/admin/customer_messages", params, opts, CustomerMessage.class);
+    }
+  }
+
+  /**
+   * Report schedules: a summary of the business, or an export of the records, e-mailed to members
+   * of the account every day, week or month. At most 20 schedules of each kind.
+   */
+  public static final class ReportSchedules extends BaseService {
+    ReportSchedules(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /**
+     * {@code POST /v1/admin/report_schedules {kind, name, frequency, weekday, month_day, hour,
+     * currency, objects, format, recipients}}
+     */
+    public ReportSchedule create(Map<String, Object> params) {
+      return create(params, RequestOptions.NONE);
+    }
+
+    public ReportSchedule create(Map<String, Object> params, RequestOptions opts) {
+      return request("POST", "/v1/admin/report_schedules", params, opts, ReportSchedule.class);
+    }
+
+    /** {@code GET /v1/admin/report_schedules {limit, starting_after}}, newest first. */
+    public PagedList<ReportSchedule> list() {
+      return list(null, RequestOptions.NONE);
+    }
+
+    public PagedList<ReportSchedule> list(Map<String, Object> params) {
+      return list(params, RequestOptions.NONE);
+    }
+
+    public PagedList<ReportSchedule> list(Map<String, Object> params, RequestOptions opts) {
+      return list("/v1/admin/report_schedules", params, opts, ReportSchedule.class);
+    }
+
+    /** {@code GET /v1/admin/report_schedules/{id}} */
+    public ReportSchedule retrieve(String id) {
+      return retrieve(id, RequestOptions.NONE);
+    }
+
+    public ReportSchedule retrieve(String id, RequestOptions opts) {
+      return request("GET", path("/v1/admin/report_schedules/%s", id), null, opts, ReportSchedule.class);
+    }
+
+    /**
+     * {@code PATCH /v1/admin/report_schedules/{id}}: absent fields are kept; {@code status}
+     * {@code paused} stops the reports until it is {@code active} again, and {@code currency}
+     * {@code ""} goes back to the account's currency.
+     */
+    public ReportSchedule update(String id, Map<String, Object> params) {
+      return update(id, params, RequestOptions.NONE);
+    }
+
+    public ReportSchedule update(String id, Map<String, Object> params, RequestOptions opts) {
+      return request("PATCH", path("/v1/admin/report_schedules/%s", id), params, opts, ReportSchedule.class);
+    }
+
+    /** {@code DELETE /v1/admin/report_schedules/{id}}: the reports it sent are deleted with it. */
+    public DeletedObject delete(String id) {
+      return delete(id, RequestOptions.NONE);
+    }
+
+    public DeletedObject delete(String id, RequestOptions opts) {
+      return request("DELETE", path("/v1/admin/report_schedules/%s", id), null, opts, DeletedObject.class);
+    }
+
+    /**
+     * {@code POST /v1/admin/report_schedules/{id}/send}: sends the report of the last complete
+     * period now, besides the schedule. At most 10 an hour for each account.
+     */
+    public ReportRun send(String id) {
+      return send(id, RequestOptions.NONE);
+    }
+
+    public ReportRun send(String id, RequestOptions opts) {
+      return request("POST", path("/v1/admin/report_schedules/%s/send", id), null, opts, ReportRun.class);
+    }
+
+    /** {@code GET /v1/admin/report_schedules/{id}/runs {limit, starting_after}}, newest first. */
+    public PagedList<ReportRun> listRuns(String id) {
+      return listRuns(id, null, RequestOptions.NONE);
+    }
+
+    public PagedList<ReportRun> listRuns(String id, Map<String, Object> params) {
+      return listRuns(id, params, RequestOptions.NONE);
+    }
+
+    public PagedList<ReportRun> listRuns(String id, Map<String, Object> params, RequestOptions opts) {
+      return list(path("/v1/admin/report_schedules/%s/runs", id), params, opts, ReportRun.class);
+    }
+
+    /**
+     * {@code GET /v1/admin/report_recipients {kind}}: the active members of the account who may
+     * receive a kind of report ({@code summary} or {@code export}), for choosing recipients.
+     */
+    public PagedList<ReportRecipient> listRecipients(String kind) {
+      return listRecipients(kind, RequestOptions.NONE);
+    }
+
+    public PagedList<ReportRecipient> listRecipients(String kind, RequestOptions opts) {
+      if (kind == null || kind.isEmpty()) {
+        throw new IllegalArgumentException("kind must not be empty");
+      }
+      return list("/v1/admin/report_recipients", map("kind", kind), opts, ReportRecipient.class);
     }
   }
 

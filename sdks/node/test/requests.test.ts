@@ -260,6 +260,17 @@ describe("resource routes", () => {
     ["admin.messageEndpoints.update kinds", (p) => p.admin.messageEndpoints.update("mep_1", { kinds: ["subscription_started"] }), "PATCH", "/v1/admin/message_endpoints/mep_1", { kinds: ["subscription_started"] }],
     ["admin.messageEndpoints.delete", (p) => p.admin.messageEndpoints.delete("mep_1"), "DELETE", "/v1/admin/message_endpoints/mep_1"],
     ["admin.messageEndpoints.test", (p) => p.admin.messageEndpoints.test("mep_1", { to: "+919800000000" }), "POST", "/v1/admin/message_endpoints/mep_1/test", { to: "+919800000000" }],
+    ["admin.reportSchedules.create summary", (p) => p.admin.reportSchedules.create({ kind: "summary", name: "Weekly sales", frequency: "weekly", weekday: 1, hour: 8, currency: "INR", recipients: ["usr_1", "usr_2"] }), "POST", "/v1/admin/report_schedules", { kind: "summary", name: "Weekly sales", frequency: "weekly", weekday: 1, hour: 8, currency: "INR", recipients: ["usr_1", "usr_2"] }],
+    ["admin.reportSchedules.create export", (p) => p.admin.reportSchedules.create({ kind: "export", name: "Month end", frequency: "monthly", month_day: 1, objects: ["payments", "refunds"], format: "jsonl", recipients: ["usr_1"] }), "POST", "/v1/admin/report_schedules", { kind: "export", name: "Month end", frequency: "monthly", month_day: 1, objects: ["payments", "refunds"], format: "jsonl", recipients: ["usr_1"] }],
+    ["admin.reportSchedules.list", async (p) => { await p.admin.reportSchedules.list(); }, "GET", "/v1/admin/report_schedules"],
+    ["admin.reportSchedules.retrieve", (p) => p.admin.reportSchedules.retrieve("rps_1"), "GET", "/v1/admin/report_schedules/rps_1"],
+    ["admin.reportSchedules.update pauses", (p) => p.admin.reportSchedules.update("rps_1", { status: "paused" }), "PATCH", "/v1/admin/report_schedules/rps_1", { status: "paused" }],
+    ["admin.reportSchedules.update every field", (p) => p.admin.reportSchedules.update("rps_1", { name: "Daily", frequency: "daily", weekday: 3, month_day: 15, hour: 0, currency: "USD", objects: ["invoices"], format: "csv", recipients: ["usr_3"], status: "active" }), "PATCH", "/v1/admin/report_schedules/rps_1", { name: "Daily", frequency: "daily", weekday: 3, month_day: 15, hour: 0, currency: "USD", objects: ["invoices"], format: "csv", recipients: ["usr_3"], status: "active" }],
+    ["admin.reportSchedules.update currency back to the account's", (p) => p.admin.reportSchedules.update("rps_1", { currency: "" }), "PATCH", "/v1/admin/report_schedules/rps_1", { currency: "" }],
+    ["admin.reportSchedules.listRecipients", async (p) => { await p.admin.reportSchedules.listRecipients({ kind: "export" }); }, "GET", "/v1/admin/report_recipients"],
+    ["admin.reportSchedules.delete", (p) => p.admin.reportSchedules.delete("rps_1"), "DELETE", "/v1/admin/report_schedules/rps_1"],
+    ["admin.reportSchedules.send", (p) => p.admin.reportSchedules.send("rps_1"), "POST", "/v1/admin/report_schedules/rps_1/send", {}],
+    ["admin.reportSchedules.listRuns", async (p) => { await p.admin.reportSchedules.listRuns("rps_1"); }, "GET", "/v1/admin/report_schedules/rps_1/runs"],
     ["admin.events.redeliver", (p) => p.admin.events.redeliver("evt_1", { endpoint_id: "we_1" }), "POST", "/v1/admin/events/evt_1/redeliver", { endpoint_id: "we_1" }],
     ["admin.apiKeys.roll", (p) => p.admin.apiKeys.roll("key_1"), "POST", "/v1/admin/api_keys/key_1/roll"],
     ["admin.apiKeys.delete", (p) => p.admin.apiKeys.delete("key_1"), "DELETE", "/v1/admin/api_keys/key_1"],
@@ -332,6 +343,82 @@ describe("resource routes", () => {
     expect(calls[3]!.url.searchParams.get("status")).toBe("failed");
     expect(calls[4]!.url.searchParams.get("starting_after")).toBe("msg_2");
     expect(calls[4]!.url.searchParams.get("object_id")).toBe("plink_1");
+  });
+
+  it("admin.reportSchedules: headers on every call, paused update, delete, send now and paged runs", async () => {
+    const sched = { id: "rps_1", object: "report_schedule", kind: "summary", name: "Weekly sales", frequency: "weekly", weekday: 1, hour: 9, currency: "INR", recipients: ["usr_1"], status: "active", next_run_at: "2026-12-21T03:30:00Z", livemode: false, created_at: "2026-12-14T00:00:00Z", updated_at: "2026-12-14T00:00:00Z" };
+    const run = (id: string, manual: boolean) => ({ id, object: "report_run", schedule_id: "rps_1", period_from: "2026-12-07T00:00:00Z", period_to: "2026-12-14T00:00:00Z", manual, status: "sent", recipients: 1, created_at: "2026-12-14T03:30:00Z", sent_at: "2026-12-14T03:30:05Z" });
+    const { paymesh, calls } = client([
+      { status: 201, body: sched },
+      { status: 200, body: { object: "list", data: [sched], has_more: false, next_cursor: null } },
+      { status: 200, body: sched },
+      { status: 200, body: { ...sched, status: "paused", next_run_at: null } },
+      { status: 201, body: { ...run("rpr_3", true), status: "pending", sent_at: null } },
+      { status: 200, body: { object: "list", data: [run("rpr_2", false)], has_more: true, next_cursor: "rpr_2" } },
+      { status: 200, body: { object: "list", data: [{ ...run("rpr_1", false), status: "failed", recipients: 0, error: "no recipient may see it" }], has_more: false, next_cursor: null } },
+      { status: 200, body: { id: "rps_1", object: "report_schedule", deleted: true } },
+    ]);
+
+    const created = await paymesh.admin.reportSchedules.create({ kind: "summary", name: "Weekly sales", frequency: "weekly", weekday: 1, recipients: ["usr_1"] }, { idempotencyKey: "idem-rps" });
+    expect(created.id).toBe("rps_1");
+    expect(calls[0]!.headers["idempotency-key"]).toBe("idem-rps");
+    expect(calls[0]!.headers["content-type"]).toBe("application/json");
+    expect(calls[0]!.headers["authorization"]).toBe("Bearer sk_test_123");
+
+    const page = await paymesh.admin.reportSchedules.list({ limit: 20 });
+    expect(page.data[0]!.next_run_at).toBe("2026-12-21T03:30:00Z");
+    expect(calls[1]!.url.searchParams.get("limit")).toBe("20");
+    expect(calls[1]!.headers["idempotency-key"]).toBeUndefined();
+    expect(calls[1]!.body).toBeUndefined();
+
+    await paymesh.admin.reportSchedules.retrieve("rps_1");
+    expect(calls[2]!.headers["idempotency-key"]).toBeUndefined();
+
+    const paused = await paymesh.admin.reportSchedules.update("rps_1", { status: "paused" });
+    expect(paused.status).toBe("paused");
+    expect(paused.next_run_at).toBeNull();
+    expect(JSON.parse(calls[3]!.body!)).toEqual({ status: "paused" });
+    expect(calls[3]!.headers["idempotency-key"]).toBeTruthy();
+
+    const sent = await paymesh.admin.reportSchedules.send("rps_1", { idempotencyKey: "idem-send" });
+    expect(sent.object).toBe("report_run");
+    expect(sent.manual).toBe(true);
+    expect(sent.sent_at).toBeNull();
+    expect(sent.lastResponse.status).toBe(201);
+    expect(calls[4]!.method).toBe("POST");
+    expect(calls[4]!.url.pathname).toBe("/v1/admin/report_schedules/rps_1/send");
+    expect(calls[4]!.headers["idempotency-key"]).toBe("idem-send");
+
+    const runs = await paymesh.admin.reportSchedules.listRuns("rps_1", { limit: 1 }).toArray();
+    expect(runs.map((r) => r.id)).toEqual(["rpr_2", "rpr_1"]);
+    expect(runs[1]!.error).toBe("no recipient may see it");
+    expect(calls[5]!.url.pathname).toBe("/v1/admin/report_schedules/rps_1/runs");
+    expect(calls[5]!.url.searchParams.get("starting_after")).toBeNull();
+    expect(calls[6]!.url.pathname).toBe("/v1/admin/report_schedules/rps_1/runs");
+    expect(calls[6]!.url.searchParams.get("starting_after")).toBe("rpr_2");
+    expect(calls[6]!.url.searchParams.get("limit")).toBe("1");
+
+    const deleted = await paymesh.admin.reportSchedules.delete("rps_1");
+    expect(deleted).toMatchObject({ id: "rps_1", object: "report_schedule", deleted: true });
+    expect(calls[7]!.method).toBe("DELETE");
+    expect(calls[7]!.body).toBeUndefined();
+    expect(calls[7]!.headers["idempotency-key"]).toBeTruthy();
+  });
+
+  it("admin.reportSchedules.listRecipients sends kind and parses the members", async () => {
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [{ id: "usr_1", object: "report_recipient", name: "Asha", email: "asha@example.com", role: "owner" }, { id: "usr_2", object: "report_recipient", email: "ravi@example.com", role: "finance" }], has_more: false, next_cursor: null } },
+    ]);
+    const page = await paymesh.admin.reportSchedules.listRecipients({ kind: "summary" });
+    expect(page.data.map((r) => r.id)).toEqual(["usr_1", "usr_2"]);
+    expect(page.data[0]!.name).toBe("Asha");
+    expect(page.data[1]!.name).toBeUndefined();
+    expect(page.data[1]!.role).toBe("finance");
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/admin/report_recipients");
+    expect(calls[0]!.url.search).toBe("?kind=summary");
+    expect(calls[0]!.headers["idempotency-key"]).toBeUndefined();
+    expect(calls[0]!.body).toBeUndefined();
   });
 
   it("paymentPages.list filters and auto-pages, and retrieve expands the QR code", async () => {

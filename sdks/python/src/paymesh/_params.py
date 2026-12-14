@@ -758,6 +758,58 @@ class CustomerMessageListParams(ListParams, total=False):
     object_id: str
 
 
+class _ReportScheduleCreateRequired(TypedDict):
+    kind: str
+    """``summary`` or ``export``."""
+    name: str
+    frequency: str
+    """``daily``, ``weekly`` or ``monthly``."""
+    recipients: Sequence[str]
+    """1 to 20 members of the account, by user id (``usr_...``)."""
+
+
+class ReportScheduleCreateParams(_ReportScheduleCreateRequired, RequestOptions, total=False):
+    weekday: int
+    """Required for ``weekly``: 1 is Monday, 7 Sunday."""
+    month_day: int
+    """Required for ``monthly``: 1 to 28."""
+    hour: int
+    """0 to 23 in the account's time zone. Default 9."""
+    currency: str
+    """Summary only. Default, the account's currency."""
+    objects: Sequence[str]
+    """Export only: :class:`paymesh.ExportObject` values (not ``customer_data``)."""
+    format: str
+    """Export only: ``csv`` (default) or ``jsonl``."""
+
+
+class _ReportRecipientListRequired(TypedDict):
+    kind: str
+    """``summary`` or ``export``."""
+
+
+class ReportRecipientListParams(_ReportRecipientListRequired, RequestOptions, total=False):
+    pass
+
+
+class ReportScheduleUpdateParams(RequestOptions, total=False):
+    """Absent fields are kept; the kind never changes. A new ``frequency`` needs its
+    ``weekday`` or ``month_day`` in the same request."""
+
+    name: str
+    frequency: str
+    weekday: int
+    month_day: int
+    hour: int
+    currency: str
+    """Summary only. ``""`` goes back to the account's currency."""
+    objects: Sequence[str]
+    format: str
+    recipients: Sequence[str]
+    status: str
+    """``paused`` stops the reports until it is ``active`` again."""
+
+
 class WebhookEndpointRotateSecretParams(RequestOptions, total=False):
     overlap_hours: int
 

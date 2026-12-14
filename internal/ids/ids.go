@@ -55,8 +55,11 @@ const (
 	PaymentPageItem  = "ppi_"
 	PaymentPageOrder = "ppo_"
 	// Batch makes many payment links or refunds; BatchRow is one of them.
-	Batch          = "bat_"
-	BatchRow       = "batr_"
+	Batch    = "bat_"
+	BatchRow = "batr_"
+	// ReportSchedule sends a report on a day, week or month; ReportRun is one report sent.
+	ReportSchedule = "rps_"
+	ReportRun      = "rpr_"
 	Invoice        = "inv_"
 	Alert          = "alr_"
 	AlertChannel   = "alc_"
