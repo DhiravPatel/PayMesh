@@ -25,6 +25,7 @@ const (
 	defaultSlice = 45 * time.Second
 	rowsAtOnce   = 50
 	maxRunning   = 4                // batches at once, of PAYMESH_WORKER_CONCURRENCY jobs (32)
+	maxPerTenant = 2                // of them, batches of one account and mode: others are not kept waiting
 	maxAttempts  = 5                // tries of a row that PayMesh itself fails
 	limitPause   = 10 * time.Minute // a limit (payment links e-mailed in an hour) was reached
 )
@@ -140,8 +141,17 @@ func (s *Service) Run(ctx context.Context, sc db.Scope, id string) error {
 		return &jobs.RetryAfter{After: 30 * time.Second, Reason: "another worker runs the batch"}
 	}
 	defer unlock()
+	// One account's batches must not keep the others' waiting: only some of the places are its.
+	mine, ok, err := s.slot(ctx, fmt.Sprintf("batches:%s:%s:slot", sc.TenantID, sc.Environment), maxPerTenant)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return &jobs.RetryAfter{After: 5 * time.Second, Reason: "other batches of the account are running"}
+	}
+	defer mine()
 	// Batches must not take every worker from payments: only a few run at a time.
-	free, ok, err := s.slot(ctx)
+	free, ok, err := s.slot(ctx, "batches:slot", maxRunning)
 	if err != nil {
 		return err
 	}
@@ -155,13 +165,6 @@ func (s *Service) Run(ctx context.Context, sc db.Scope, id string) error {
 	}
 	b, err := s.start(ctx, sc, id)
 	if err != nil || b == nil {
-		return err
-	}
-	g, err := s.permission(ctx, b)
-	if ae, ok := apierr.As(err); ok && ae.Status() < 500 {
-		return s.halt(ctx, sc, id, ae.Message)
-	}
-	if err != nil {
 		return err
 	}
 	for deadline := time.Now().Add(slice); ; {
@@ -179,6 +182,15 @@ func (s *Service) Run(ctx context.Context, sc db.Scope, id string) error {
 			if time.Now().After(deadline) {
 				return &jobs.RetryAfter{After: time.Second, Reason: "more rows are left"}
 			}
+			// Looked up before every row: a key revoked, a member removed or an account suspended
+			// while the batch runs stops it at the next row, not at the next slice.
+			g, err := s.permission(ctx, b)
+			if ae, ok := apierr.As(err); ok && ae.Status() < 500 {
+				return s.halt(ctx, sc, id, ae.Message)
+			}
+			if err != nil {
+				return err
+			}
 			if err := s.row(ctx, b, g, r); err != nil {
 				return err
 			}
@@ -186,10 +198,10 @@ func (s *Service) Run(ctx context.Context, sc db.Scope, id string) error {
 	}
 }
 
-// slot takes one of the places for running batches, shared by all replicas.
-func (s *Service) slot(ctx context.Context) (free func(), ok bool, err error) {
-	for i := range maxRunning {
-		if free, ok, err = s.DB.TryLock(ctx, fmt.Sprintf("batches:slot:%d", i)); err != nil || ok {
+// slot takes one of n places called name for running batches, shared by all replicas.
+func (s *Service) slot(ctx context.Context, name string, n int) (free func(), ok bool, err error) {
+	for i := range n {
+		if free, ok, err = s.DB.TryLock(ctx, fmt.Sprintf("%s:%d", name, i)); err != nil || ok {
 			return free, ok, err
 		}
 	}
@@ -406,6 +418,13 @@ func (s *Service) make(ctx context.Context, b *batch, g grant, r pendingRow) err
 	}
 	rp.Within = func(ctx context.Context, tx db.Tx, refundID string) error {
 		if err := done(ctx, tx, refundID); err != nil {
+			return err
+		}
+		// The row shows what was refunded: the amount of a whole refund, the currency and payment of
+		// a row that named only an amount, or only an order.
+		if _, err := tx.Exec(ctx, `UPDATE batch_rows r SET summary = r.summary || jsonb_build_object('amount', f.amount, 'currency', f.currency, 'payment_id', f.payment_id)
+			FROM refunds f WHERE r.id = $1 AND r.tenant_id = $2 AND r.environment = $3 AND f.id = $4 AND f.tenant_id = $2`,
+			r.ID, b.sc.TenantID, b.sc.Environment, refundID); err != nil {
 			return err
 		}
 		e := ev

@@ -77,7 +77,8 @@ POST /v1/coupons
 - The code takes its percentage, or its amount, off the order's total, once. `duration` only matters for
   subscriptions. A coupon with `amount_off` works only on pages in its currency.
 - **Apply** shows the discount and the new total before the customer continues; any case is accepted.
-- A code that would make an order free is refused: every order is paid.
+- A code that would make an order free is refused: every order is paid. So is one that would take nothing off (a
+  small percentage of a small total), which would only use up a redemption.
 - `max_redemptions` holds like stock: a payment holds its use of the code from its start until it fails, so
   customers paying at the same moment cannot use it more often than allowed. Its use is counted
   (`times_redeemed`) when the order is paid.

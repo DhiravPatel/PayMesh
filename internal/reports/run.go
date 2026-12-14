@@ -89,7 +89,7 @@ func (s *Service) due(ctx context.Context) (n int, err error) {
 				return err
 			}
 			loc, now := location(t), s.now()
-			from, to := x.period(*x.NextRunAt, loc)
+			from, to := x.period(x.latest(now, loc), loc)
 			if t.Status == "active" {
 				if _, err := s.newRun(ctx, tx, x, from, to, false); err != nil {
 					return err
@@ -161,6 +161,11 @@ func (s *Service) Send(ctx context.Context, sc db.Scope, runID string) error {
 	var subject, text string
 	loc := location(t)
 	from, until := run.PeriodFrom.In(loc), run.PeriodTo.In(loc)
+	// The schedule may have changed since the period of this report was chosen (an export can wait
+	// hours): the e-mail names and compares the period the report covers.
+	y := *x
+	y.Frequency = frequencyOf(from, until, x.Frequency)
+	x = &y
 	if x.Kind == KindExport {
 		e, err := s.export(ctx, sc, x, run)
 		if err != nil || e == nil {
@@ -172,30 +177,45 @@ func (s *Service) Send(ctx context.Context, sc db.Scope, runID string) error {
 			return err
 		}
 	}
-	return s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+	err = s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
 		var status string
 		if err := tx.QueryRow(ctx, `SELECT status FROM report_runs WHERE id = $1 AND tenant_id = $2 AND environment = $3 FOR UPDATE`,
 			runID, sc.TenantID, sc.Environment).Scan(&status); err != nil || status != "pending" {
 			return db.NotFound(err)
 		}
-		for _, m := range to {
-			if err := s.Mail.Enqueue(ctx, tx, notify.Message{To: m.Email, Kind: "report", Subject: subject, Text: text}); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, `UPDATE report_runs SET status = 'sent', recipients = $4, sent_at = $5 WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
-			runID, sc.TenantID, sc.Environment, len(to), s.now()); err != nil {
-			return err
-		}
+		// A member whose stored address cannot be used is left out, not everyone's report.
 		var ids []string
 		for _, m := range to {
+			err := s.Mail.Enqueue(ctx, tx, notify.Message{To: m.Email, Kind: "report", Subject: subject, Text: text})
+			if errors.Is(err, notify.ErrRecipient) {
+				s.Log.Warn("report recipient's e-mail address cannot be used", "report_run_id", runID, "user_id", m.ID)
+				continue
+			}
+			if err != nil {
+				return err
+			}
 			ids = append(ids, m.ID)
+		}
+		if len(ids) == 0 {
+			return errNoAddress
+		}
+		if _, err := tx.Exec(ctx, `UPDATE report_runs SET status = 'sent', recipients = $4, sent_at = $5 WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
+			runID, sc.TenantID, sc.Environment, len(ids), s.now()); err != nil {
+			return err
 		}
 		_, err := audit.Write(ctx, tx, audit.Event{TenantID: sc.TenantID, Environment: sc.Environment, ActorType: audit.ActorSystem, ActorID: JobSend,
 			Action: "report.sent", ObjectType: "report_schedule", ObjectID: x.ID, Details: map[string]any{"run_id": runID, "recipients": ids}})
 		return err
 	})
+	if errors.Is(err, errNoAddress) {
+		s.fail(ctx, sc, runID, "none of its recipients has an e-mail address that can be used")
+		return nil
+	}
+	return err
 }
+
+// errNoAddress: no recipient of a report has a usable e-mail address.
+var errNoAddress = errors.New("reports: no usable e-mail address")
 
 // fail marks a report that cannot be sent.
 func (s *Service) fail(ctx context.Context, sc db.Scope, runID, why string) {
@@ -286,7 +306,8 @@ func footer(x *schedule) string {
 
 // summary writes the summary of a period.
 func (s *Service) summary(ctx context.Context, t *tenant.Tenant, x *schedule, from, until time.Time) (string, string, error) {
-	p := analytics.BusinessParams{From: from, To: until, Currency: x.Currency, Interval: "day"}
+	// Compared with the calendar period before: a month with the month before, not with as many days.
+	p := analytics.BusinessParams{From: from, To: until, Currency: x.Currency, Interval: "day", Before: previous(x.Frequency, from)}
 	rev, err := s.Analytics.Revenue(ctx, x.sc, p)
 	if err != nil {
 		return "", "", err

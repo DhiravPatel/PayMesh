@@ -10,6 +10,15 @@ it('reads quoted fields, doubled quotes, and separators and line ends inside quo
   expect(parseCsv('a\n"1\r\n2"')).toEqual([['a'], ['1\r\n2']]);
 });
 
+it('reads a quoted field after the spaces that people type after a separator', () => {
+  expect(parseCsv('amount, description, reference\n499, "Invoice, 7", INV-7')).toEqual([
+    ['amount', ' description', ' reference'],
+    ['499', 'Invoice, 7', ' INV-7'],
+  ]);
+  expect(parseCsv('a\tb\n1\t "x\ty"')).toEqual([['a', 'b'], ['1', 'x\ty']]);
+  expect(parseCsv('a,b\n1, x "y"')).toEqual([['a', 'b'], ['1', ' x "y"']]); // a quote after text is only a character
+});
+
 it('reads every kind of line end, a byte order mark and no line end at the end', () => {
   for (const eol of ['\n', '\r\n', '\r']) {
     expect(parseCsv(`\ufeffa,b${eol}1,2${eol}3,`)).toEqual([['a', 'b'], ['1', '2'], ['3', '']]);

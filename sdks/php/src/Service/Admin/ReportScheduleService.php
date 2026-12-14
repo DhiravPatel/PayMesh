@@ -11,7 +11,7 @@ use PayMesh\Service\AbstractService;
 /**
  * Report schedules: a summary of the business (kind summary), or an export of the records (kind
  * export), e-mailed to members of the account every day, week or month in the account's time
- * zone. At most 20 schedules of each kind. Objects are report_schedule (rps_…) and report_run
+ * zone. At most 20 schedules in each mode (test and live), whatever their kind. Objects are report_schedule (rps_…) and report_run
  * (rpr_…).
  */
 final class ReportScheduleService extends AbstractService

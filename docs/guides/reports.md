@@ -2,7 +2,7 @@
 
 PayMesh can e-mail members of your account a report every day, week or month:
 
-- a **summary**: gross and net volume compared with the period before, successful payments and the success rate,
+- a **summary**: gross and net volume compared with the day, week or calendar month before, successful payments and the success rate,
   the average payment, refunds, disputes, paying customers (new and returning), the payment methods and the most
   common failures; or
 - an **export** of your records (payments, refunds, disputes, customers, invoices and others, as CSV or JSON
@@ -44,7 +44,8 @@ Only members of the account, and only those who may see what it holds:
 - an export goes to members who may make exports: owners, administrators, finance users and auditors.
 
 This is checked when you add a recipient and again for every report: a member who left the account, was disabled
-or lost the permission gets nothing. When nobody is left, the report fails and its error says so. Each report sent
+or lost the permission gets nothing. A member whose e-mail address cannot be used is left out, and the others still
+receive the report. When nobody is left, the report fails and its error says so. Each report sent
 is in the audit log (`report.sent`) with its recipients.
 
 ## Follow, change and stop

@@ -375,8 +375,9 @@ func (s *Service) readCoupon(ctx context.Context, p *payPage, f *pageForm) error
 	if f.total <= 0 { // nothing chosen yet: the items say so
 		return nil
 	}
+	// Nothing off (a small percentage of a small total) would still use up one of its redemptions.
 	off := c.off(f.total)
-	if off >= f.total {
+	if off <= 0 || off >= f.total {
 		f.fail("coupon", "This discount code cannot be used for this order.")
 		return nil
 	}

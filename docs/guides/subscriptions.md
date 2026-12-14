@@ -216,7 +216,8 @@ open **Subscriptions**, then **Coupons**.
 - **Where it can be used:** `applies_to` lists `subscriptions` (the default) and `payment_pages`, where customers type
   the code on [payment pages](payment-pages.md#discount-codes) that accept codes. A coupon for payment pages needs a
   `code`. `PATCH /v1/coupons/{id}` can change `applies_to`; a coupon without `subscriptions` is refused on
-  subscriptions.
+  subscriptions. `max_redemptions` counts both: a use held by a payment running on a payment page is not given
+  to a subscription.
 
 ## Revenue metrics
 

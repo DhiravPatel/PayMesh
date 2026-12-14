@@ -100,6 +100,10 @@ type BusinessParams struct {
 	Currency string
 	Interval string // day, week or month (revenue)
 	Limit    int    // rows (breakdown, customers)
+	// Before, when set, starts the period that From–To is compared with (it ends at From); by
+	// default that period is as long as From–To. A report of a calendar month compares it with the
+	// month before, which is shorter or longer.
+	Before time.Time
 }
 
 // dayAgg is one local day of the payment records.
@@ -301,7 +305,7 @@ func checkRange(from, to time.Time) error {
 }
 
 // Revenue computes the revenue of [from, to) in a currency, per interval, with the period of the
-// same length before it for comparison.
+// same length before it (or from p.Before) for comparison.
 func (s *Service) Revenue(ctx context.Context, sc db.Scope, p BusinessParams) (*Revenue, error) {
 	if err := checkRange(p.From, p.To); err != nil {
 		return nil, err
@@ -318,6 +322,9 @@ func (s *Service) Revenue(ctx context.Context, sc db.Scope, p BusinessParams) (*
 	err := s.businessRead(ctx, sc, p.Currency, func(tx db.Tx, loc *time.Location, cur string) error {
 		out.Currency, out.Timezone = cur, loc.String()
 		prevFrom := p.From.Add(-p.To.Sub(p.From))
+		if !p.Before.IsZero() && p.Before.Before(p.From) {
+			prevFrom = p.Before
+		}
 		cd, err := days(ctx, tx, sc, loc, cur, p.From, p.To)
 		if err != nil {
 			return err

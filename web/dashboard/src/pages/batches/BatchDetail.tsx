@@ -21,28 +21,58 @@ import { useCan } from '../../lib/permissions';
 import { useTenant } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { isRunning, typeLabel } from './BatchesList';
-import { countOf } from './rows';
+import { countOf, lookupKey } from './rows';
+import type { PaymentLookup } from './rows';
+import { usePaymentLookups } from './usePaymentLookups';
 
 export const ROW_STATUSES = ['pending', 'created', 'failed', 'skipped'];
 const POLL = 2000;
 
-/** The rows as a file. `currency` is that of amounts whose row does not say it. */
-export function resultsTable(rows: BatchRow[], currency: string): Cell[][] {
+/**
+ * The currency of a row's amount. A payment link's row always says it; a refund's row says it only
+ * when the request did (the dashboard always sends it, the API does not need it), and its amount is
+ * in the currency of the payment, which need not be the account's.
+ */
+export function rowCurrency(r: BatchRow, type: string, accountCurrency: string, payment?: PaymentLookup): string | undefined {
+  if (r.currency) return r.currency;
+  if (type !== 'refunds') return accountCurrency;
+  return payment && 'currency' in payment ? payment.currency : undefined;
+}
+
+/**
+ * The rows as a file. `currencyOf` says the currency of a row's amount, or undefined when it is not
+ * known: then the amount is only in `amount_minor`, in the smallest unit of that currency.
+ */
+export function resultsTable(rows: BatchRow[], currencyOf: (r: BatchRow) => string | undefined): Cell[][] {
   return [
-    ['row', 'status', 'id', 'url', 'reference', 'payment_id', 'order_id', 'amount', 'currency', 'error'],
-    ...rows.map((r) => [
-      r.row_number,
-      r.status,
-      r.object_id,
-      r.url,
-      r.reference,
-      r.payment_id,
-      r.order_id,
-      r.amount === undefined ? '' : minorToDecimalString(r.amount, r.currency ?? currency),
-      r.amount === undefined ? '' : (r.currency ?? currency),
-      r.error?.message,
-    ]),
+    ['row', 'status', 'id', 'url', 'reference', 'payment_id', 'order_id', 'amount', 'currency', 'error', 'amount_minor'],
+    ...rows.map((r) => {
+      const currency = r.amount === undefined ? undefined : currencyOf(r);
+      return [
+        r.row_number,
+        r.status,
+        r.object_id,
+        r.url,
+        r.reference,
+        r.payment_id,
+        r.order_id,
+        r.amount === undefined || !currency ? '' : minorToDecimalString(r.amount, currency),
+        currency ?? '',
+        r.error?.message,
+        r.amount,
+      ];
+    }),
   ];
+}
+
+/** A refund's amount whose currency is not known yet (or cannot be): in minor units, said so. */
+function AmountOf({ amount, currency }: { amount: number; currency?: string }) {
+  if (currency) return <Money amount={amount} currency={currency} />;
+  return (
+    <>
+      {formatCount(amount)} <span className="muted small">in minor units</span>
+    </>
+  );
 }
 
 export default function BatchDetail() {
@@ -68,6 +98,11 @@ export default function BatchDetail() {
     enabled: q.isSuccess,
     refetchInterval: running ? POLL : false,
   });
+
+  // The payments of refund rows that do not say the currency of their amount (the rows on this page).
+  const type = q.data?.type ?? '';
+  const lookups = usePaymentLookups(type === 'refunds' ? rows.items.filter((r) => r.amount !== undefined && !r.currency && (r.payment_id || r.order_id)).map(lookupKey) : []);
+  const currencyOf = (r: BatchRow) => rowCurrency(r, type, base, r.payment_id || r.order_id ? lookups.get(lookupKey(r)) : undefined);
 
   // Once it has ended: the last rows, and the lists of what it made.
   const wasRunning = useRef(false);
@@ -95,7 +130,7 @@ export default function BatchDetail() {
     setDownloading(true);
     try {
       const all = await fetchAllPages<BatchRow>((c) => batches.rows(id, c));
-      downloadCsv(`${b.id}-results.csv`, resultsTable(all, base));
+      downloadCsv(`${b.id}-results.csv`, resultsTable(all, currencyOf));
     } catch (e) {
       toast.error(describeError(e));
     } finally {
@@ -198,7 +233,7 @@ export default function BatchDetail() {
               {
                 header: 'Amount',
                 align: 'right',
-                cell: (r) => (r.amount === undefined ? (refunds ? 'Everything left' : '—') : <Money amount={r.amount} currency={r.currency ?? base} />),
+                cell: (r) => (r.amount === undefined ? (refunds ? 'Everything left' : '—') : <AmountOf amount={r.amount} currency={currencyOf(r)} />),
               },
               ...(refunds ? [{ header: 'Refund reference', cell: (r: BatchRow) => r.reference || '—', priority: 'low' as const }] : []),
               { header: 'Status', cell: (r) => <StatusBadge status={r.status} /> },

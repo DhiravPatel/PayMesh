@@ -115,6 +115,13 @@ func actorOf(r *http.Request) audit.Event {
 	return e
 }
 
+// lockAccount serialises, until the end of tx, the transactions of an account and mode that count
+// something before adding to it.
+func lockAccount(ctx context.Context, tx db.Tx, sc db.Scope, what string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2 || ':' || $3, 0))`, what, sc.TenantID, sc.Environment)
+	return err
+}
+
 func writeAudit(ctx context.Context, tx db.Tx, e audit.Event, action, id string, details map[string]any) error {
 	e.Action, e.ObjectType, e.ObjectID, e.Details = action, "report_schedule", id, details
 	_, err := audit.Write(ctx, tx, e)
@@ -146,6 +153,9 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) error {
 	x.NextRunAt = &at
 	actor := actorOf(r)
 	err = s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		if err := lockAccount(ctx, tx, sc, "report_schedules"); err != nil {
+			return err
+		}
 		var n int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM report_schedules WHERE tenant_id = $1 AND environment = $2`, sc.TenantID, sc.Environment).Scan(&n); err != nil {
 			return err
@@ -265,6 +275,7 @@ func (s *Service) handleUpdate(w http.ResponseWriter, r *http.Request) error {
 			FOR NO KEY UPDATE`, id, sc.TenantID, sc.Environment)); err != nil {
 			return err
 		}
+		was := x.Status
 		if in.Name != nil {
 			x.Name = *in.Name
 		}
@@ -302,8 +313,12 @@ func (s *Service) handleUpdate(w http.ResponseWriter, r *http.Request) error {
 		if err := s.check(ctx, x, in.Recipients != nil); err != nil {
 			return err
 		}
-		at := x.next(s.now(), location(t))
-		x.NextRunAt = &at
+		// Only a change of when it runs moves the schedule on: a report that is due but not started
+		// yet is not skipped because the name or the recipients changed.
+		if in.Frequency != nil || in.Weekday != nil || in.MonthDay != nil || in.Hour != nil || x.Status != was || x.NextRunAt == nil {
+			at := x.next(s.now(), location(t))
+			x.NextRunAt = &at
+		}
 		if x, err = scanSchedule(tx.QueryRow(ctx, `UPDATE report_schedules SET name=$4, frequency=$5, weekday=$6, month_day=$7, hour=$8,
 			currency=NULLIF($9,''), objects=$10, format=NULLIF($11,''), recipients=$12, status=$13, next_run_at=$14
 			WHERE id=$1 AND tenant_id=$2 AND environment=$3 RETURNING `+scheduleCols, id, sc.TenantID, sc.Environment, x.Name, x.Frequency,
@@ -367,6 +382,11 @@ func (s *Service) handleSend(w http.ResponseWriter, r *http.Request) error {
 		x, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+` FROM report_schedules WHERE id = $1 AND tenant_id = $2 AND environment = $3
 			FOR NO KEY UPDATE`, id, sc.TenantID, sc.Environment))
 		if err != nil {
+			return err
+		}
+		// The limit is the account's, over all its schedules: the lock of one schedule does not keep
+		// two sends of different schedules from both counting nine.
+		if err := lockAccount(ctx, tx, sc, "report_send"); err != nil {
 			return err
 		}
 		var recent int

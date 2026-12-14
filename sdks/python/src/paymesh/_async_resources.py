@@ -826,7 +826,7 @@ class AsyncAdminCustomerMessages(AsyncResource):
 
 class AsyncAdminReportSchedules(AsyncResource):
     """A summary of the business, or an export of the records, e-mailed to members of the
-    account every day, week or month. At most 20 schedules of each kind."""
+    account every day, week or month. At most 20 schedules in each mode (test and live), whatever their kind."""
 
     async def create(self, **params: Unpack[ReportScheduleCreateParams]) -> ReportSchedule:
         return await self._request("POST", "/v1/admin/report_schedules", params, ReportSchedule)

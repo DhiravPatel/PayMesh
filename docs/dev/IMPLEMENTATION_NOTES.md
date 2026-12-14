@@ -2154,9 +2154,13 @@ Migration 0046. Guides: `docs/guides/payment-pages.md`, `docs/guides/bulk-operat
   batch's step inside the transaction that creates the object; the step sets the row to `created` only while it is
   `pending`. No idempotency key or lock has to survive a crash. The batch lock only saves work: `TestBatchOfRefundsOnce`
   deletes it while four workers run (without the step, 12 payments got 23 refunds).
-- **Permission is looked up while it runs** from `api_keys` or `memberships`, per 45-second slice.
-- **At most four batches run at once** over all replicas, so they cannot take every worker. A job runs 45 seconds and
-  then lets others in. A sweep restarts batches whose job gave up.
+- **Permission is looked up while it runs** from `api_keys` or `memberships`, before every row: a key revoked,
+  a member removed or an account suspended stops the batch at the next row (`TestReview43BatchStopsAtTheNextRow`).
+- **At most four batches run at once** over all replicas, so they cannot take every worker, and at most two of one
+  account and mode, so one account's queue does not keep the others waiting. A job runs 45 seconds and then lets
+  others in. A sweep restarts batches whose job gave up.
+- **A refund row records what was refunded** (amount, currency, payment) in the refund's transaction: a row may name
+  only an order, or no currency, and the dashboard showed such amounts in the account's currency.
 - **1,000 rows and 256 KiB**, the API's normal body limit, so that existing proxies need no change.
 - **Not done:** partial submission (valid rows of a request with mistakes), CSV on the server (the dashboard reads
   it), scheduled batches.
@@ -2194,6 +2198,32 @@ Migration 0048, package `internal/reports`, guide `docs/guides/reports.md`, thre
 - **Local calendar.** Periods are the account's day, Monday-to-Sunday week or calendar month; times are computed with
   the account's location. A skipped hour (spring clock change) runs at the hour after it; Go's `time.Date` would put
   it before (found by `TestScheduleTimes`). After an outage only the latest period is sent.
-- **The summary reuses business analytics** (revenue with its comparison, method and failure breakdowns, customers)
+- **The summary reuses business analytics** (revenue compared with the calendar period before, `BusinessParams.Before`,
+  not with as many days; method and failure breakdowns, customers)
   and the amount formatting of hosted pages (`checkout.FormatAmount`). It holds no customer names.
 - **Not done:** HTML e-mail, other languages, Slack or webhook delivery, attaching files, custom periods.
+
+### 10.52 Review of payment pages, batches, discount codes and scheduled reports
+
+Three independent reviews (server: pages and codes; server: batches and reports; dashboard and SDKs) of phases 40 to
+42, each finding fixed with a test that fails without the fix (`review43_test.go` in `cmd/paymesh`,
+`internal/checkout`, `internal/subscriptions`; dashboard tests next to the components). No migration.
+
+- **A coupon's last use held by a page payment went to a subscription** (`max_redemptions` exceeded): subscriptions
+  now count the uses held by running page payments (`checkout.HeldCoupon`), under the coupon row lock.
+- **A percentage that took nothing off** a small order still used up a redemption: refused like a code that would
+  make the order free.
+- **A batch ran on for up to 45 seconds** after its creator lost the permission: checked before every row.
+- **Reports:** after an outage the first missed period was sent instead of the latest; the account-wide limits (10
+  sends an hour, 20 schedules) could be exceeded by requests at the same moment (now under an advisory lock per
+  account and mode); a month was compared with as many days before it, not the month before; a report whose schedule
+  changed while it waited was named after the new frequency; renaming a schedule skipped a report that was due; one
+  member with an unusable address failed everyone's report.
+- **Batches:** a refund row records what was refunded; two of the four places at most for one account.
+- **Dashboard:** refund amounts of rows without a currency were shown in the account's currency (now looked up, or
+  shown in minor units); the CSV reader split a quoted field after spaces (`499, "Invoice, 7"`). SDK docs gave the
+  schedule limit per kind instead of per account.
+- **Left as they are:** a page or link hold can be given back while another request's payment is about to start only
+  if the session lock (renewed every 9 seconds) lapses for 45 seconds; a deleted and re-created schedule starts its
+  "send now" count again; a schedule's name is mailed as written (only members with `exports:write` set it); codes
+  that expired or are used up say so, which shows they exist (page posts are rate-limited).

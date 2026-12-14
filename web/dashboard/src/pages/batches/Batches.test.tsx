@@ -345,10 +345,44 @@ describe('a batch', () => {
     await user.click(within(region).getByRole('button', { name: 'Download results CSV' }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]!.text).toBe(
-      'row,status,id,url,reference,payment_id,order_id,amount,currency,error\r\n' +
-        '1,created,plink_1,https://pay.example/pay/abc,INV-1,,,499.00,INR,\r\n' +
-        "2,failed,,,'=cmd,,,1000,JPY,reference is taken\r\n",
+      'row,status,id,url,reference,payment_id,order_id,amount,currency,error,amount_minor\r\n' +
+        '1,created,plink_1,https://pay.example/pay/abc,INV-1,,,499.00,INR,,49900\r\n' +
+        "2,failed,,,'=cmd,,,1000,JPY,reference is taken,1000\r\n",
     );
     expect(calls[calls.length - 1]!.url.searchParams.get('status')).toBeNull(); // every row
+  });
+
+  it('shows a refund in the currency of its payment when the request did not say it, never in the account’s', async () => {
+    const user = userEvent.setup();
+    const refundRows = [
+      // Made through the API without `currency`: 500 is ¥500 of a payment in yen, not ₹5.00.
+      { id: 'batr_1', object: 'batch_row', row_number: 1, status: 'created', object_id: 're_1', amount: 500, payment_id: 'pay_1', reference: 'R1' },
+      { id: 'batr_2', object: 'batch_row', row_number: 2, status: 'failed', amount: 2500, order_id: 'ORD-404', error: { code: 'resource_missing', message: 'no paid payment' } },
+      { id: 'batr_3', object: 'batch_row', row_number: 3, status: 'created', object_id: 're_3', amount: 25000, currency: 'INR', payment_id: 'pay_3' },
+    ];
+    mockFetch({
+      ...base,
+      'GET /v1/batches/bat_1': { body: { ...BATCH, type: 'refunds', status: 'completed', total: 3, pending: 0, created: 2, failed: 1 } },
+      'GET /v1/batches/bat_1/rows': list(...refundRows),
+      'GET /v1/payments/pay_1': { body: { id: 'pay_1', object: 'payment', currency: 'JPY' } },
+      'GET /v1/payments': list(),
+    });
+    renderApp('/batches/bat_1');
+    const region = await screen.findByRole('region', { name: 'Rows' });
+    const row = (n: string) => within(region).getByRole('cell', { name: n }).closest('tr')!;
+    await waitFor(() => expect(row('1')).toHaveTextContent('¥500'));
+    expect(row('1')).not.toHaveTextContent('₹');
+    // The payment of the order is not known: the amount is not put in any currency.
+    await waitFor(() => expect(row('2')).toHaveTextContent('2,500 in minor units'));
+    expect(row('2')).not.toHaveTextContent('₹');
+    expect(row('3')).toHaveTextContent('₹250.00');
+    await user.click(within(region).getByRole('button', { name: 'Download results CSV' }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]!.text).toBe(
+      'row,status,id,url,reference,payment_id,order_id,amount,currency,error,amount_minor\r\n' +
+        '1,created,re_1,,R1,pay_1,,500,JPY,,500\r\n' +
+        '2,failed,,,,,ORD-404,,,no paid payment,2500\r\n' +
+        '3,created,re_3,,,pay_3,,250.00,INR,,25000\r\n',
+    );
   });
 });

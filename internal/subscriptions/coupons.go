@@ -19,6 +19,7 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/checkout"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -160,6 +161,15 @@ func (s *Service) redeem(ctx context.Context, tx db.Tx, x *sub, m *payments.Mand
 	}
 	if m != nil && m.AmountRule == "fixed" {
 		return apierr.Invalid("coupon", "the mandate debits a fixed amount: it cannot take a discount")
+	}
+	if c.MaxRedemptions != nil { // payments on payment pages hold uses of it, like stock
+		held, err := checkout.HeldCoupon(ctx, tx, x.scope(), c.ID)
+		if err != nil {
+			return err
+		}
+		if c.TimesRedeemed+held >= *c.MaxRedemptions {
+			return apierr.Invalid("coupon", "the coupon has been used up: payments on payment pages hold its last uses")
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE coupons SET times_redeemed = times_redeemed + 1 WHERE id=$1 AND tenant_id=$2`, c.ID, x.TenantID); err != nil {
 		return err

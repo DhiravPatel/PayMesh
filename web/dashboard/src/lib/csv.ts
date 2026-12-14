@@ -30,7 +30,7 @@ export function parseCsv(input: string): string[][] {
   let record: string[] = [];
   let field = '';
   let quoted = false;
-  let start = true; // of a field: only here does a quote begin a quoted one
+  let start = true; // of a field, or after spaces only: only here does a quote begin a quoted one
   const endField = () => {
     record.push(field);
     field = '';
@@ -50,6 +50,8 @@ export function parseCsv(input: string): string[][] {
         i++;
       } else quoted = false;
     } else if (c === '"' && start) {
+      // Spaces typed after a separator, as in `499, "Invoice, 7"`, are not part of the text.
+      field = '';
       quoted = true;
       start = false;
     } else if (c === sep) endField();
@@ -58,7 +60,7 @@ export function parseCsv(input: string): string[][] {
       endRecord();
     } else {
       field += c;
-      start = false;
+      if (c !== ' ' && c !== '\t') start = false;
     }
   }
   if (quoted) throw new CsvError('A quoted text is not closed. Check the quotes ( " ) in the file.');

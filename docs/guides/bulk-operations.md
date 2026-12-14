@@ -48,7 +48,8 @@ The request may be at most 256 KiB. Split longer lists into several batches.
 | `completed` | Every row was tried; the event `batch.completed` was sent. |
 | `cancelled` | You cancelled it, or PayMesh stopped it (`error` says why). Rows not made yet were skipped; what was made stays. |
 
-A `created` refund exists but may still fail at the provider: follow it like any refund.
+A `created` refund exists but may still fail at the provider: follow it like any refund. Its row shows the
+amount, currency and payment refunded, also when you gave only an `order_id` or no currency.
 
 Each row is made exactly once, also when a server stops in the middle or two of them work on the same batch.
 
@@ -67,3 +68,5 @@ with the permission of the API key or member who created it, checked again while
 - Links e-mailed to customers count towards the 500 an hour of your account. A batch that reaches it waits and goes
   on by itself, so 1,000 e-mailed links take about two hours.
 - Rows are made one at a time. A refund takes as long as your provider does, usually under a second.
+- Two batches of an account (and mode) run at once; further ones wait their turn, and do not keep other accounts'
+  batches waiting.

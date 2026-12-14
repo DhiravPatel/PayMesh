@@ -1403,7 +1403,7 @@ export interface BatchRow {
   url?: string;
   error?: { code: string; param?: string; message: string };
   amount?: number;
-  /** Payment links only: a refund's row does not say the currency of its payment. */
+  /** Always for payment links. For a refund: the payment's once the refund is made; before, only when the request gave it. */
   currency?: string;
   /** The link's reference or the refund's refund_reference. */
   reference?: string;

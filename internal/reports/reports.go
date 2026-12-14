@@ -170,6 +170,41 @@ func (x *schedule) next(after time.Time, loc *time.Location) time.Time {
 	return after.Add(24 * time.Hour) // not reached: every schedule runs within 31 days
 }
 
+// latest is the last time x was due at or before now, counting from its next_run_at: after an
+// outage of the cron, only the report of the latest period is sent, not that of the first one missed.
+func (x *schedule) latest(now time.Time, loc *time.Location) time.Time {
+	at := *x.NextRunAt
+	for n := x.next(at, loc); !n.After(now); n = x.next(n, loc) {
+		at = n
+	}
+	return at
+}
+
+// frequencyOf is the frequency whose period [from, until) is, local midnights in its location; def
+// when it is none of them.
+func frequencyOf(from, until time.Time, def string) string {
+	switch {
+	case from.AddDate(0, 0, 1).Equal(until):
+		return Daily
+	case from.AddDate(0, 0, 7).Equal(until):
+		return Weekly
+	case from.AddDate(0, 1, 0).Equal(until):
+		return Monthly
+	}
+	return def
+}
+
+// previous starts the period of a frequency before the one starting at from (a local midnight).
+func previous(frequency string, from time.Time) time.Time {
+	switch frequency {
+	case Weekly:
+		return from.AddDate(0, 0, -7)
+	case Monthly:
+		return from.AddDate(0, -1, 0)
+	}
+	return from.AddDate(0, 0, -1)
+}
+
 func (x *schedule) runsOn(d time.Time) bool {
 	switch x.Frequency {
 	case Weekly:

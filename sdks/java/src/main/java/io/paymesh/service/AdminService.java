@@ -664,7 +664,7 @@ public final class AdminService {
 
   /**
    * Report schedules: a summary of the business, or an export of the records, e-mailed to members
-   * of the account every day, week or month. At most 20 schedules of each kind.
+   * of the account every day, week or month. At most 20 schedules in each mode (test and live), whatever their kind.
    */
   public static final class ReportSchedules extends BaseService {
     ReportSchedules(ApiRequestor requestor) {

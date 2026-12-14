@@ -138,7 +138,7 @@ type ReportRecipientListParams struct {
 	Kind ReportScheduleKind `query:"kind"` // required
 }
 
-// ReportSchedulesService accesses /v1/admin/report_schedules. At most 20 schedules of each kind.
+// ReportSchedulesService accesses /v1/admin/report_schedules. At most 20 schedules in each mode (test and live), whatever their kind.
 type ReportSchedulesService struct{ c *Client }
 
 // Create creates a schedule.

@@ -109,6 +109,13 @@ type errCode string
 
 func (e errCode) Error() string { return string(e) }
 
+// HeldCoupon counts the uses of coupon id that payments of payment pages hold while they run. A
+// subscription given the coupon must leave them room under max_redemptions; the caller has locked
+// the coupon row, as reserveCoupon does.
+func HeldCoupon(ctx context.Context, tx db.Tx, sc db.Scope, id string) (int, error) {
+	return heldCoupon(ctx, tx, sc, id, "")
+}
+
 // heldCoupon counts the orders whose payment runs with coupon id, except those of session notOf.
 func heldCoupon(ctx context.Context, tx db.Tx, sc db.Scope, id, notOf string) (int, error) {
 	var n int

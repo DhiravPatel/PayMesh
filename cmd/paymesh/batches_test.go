@@ -251,6 +251,12 @@ func TestBatchOfRefundsOnce(t *testing.T) {
 			t.Errorf("failed row %v", r)
 		}
 	}
+	// A row made says what was refunded, also when it named only an order and an amount.
+	for _, r := range b.rows(id, "&status=created") {
+		if r["currency"] != "INR" || r["amount"] != float64(4000) || !strings.HasPrefix(fmt.Sprint(r["payment_id"]), "pay_") {
+			t.Errorf("created row %v", r)
+		}
+	}
 }
 
 // What a batch may do is checked again while it runs: a key's daily refund limit applies to each
