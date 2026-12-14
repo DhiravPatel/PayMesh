@@ -11,7 +11,8 @@ use PayMesh\PayMeshObject;
  * Payment pages (/v1/payment_pages): public pages with one or more things to pay for. Besides title, currency and
  * items, create takes description, slug (the end of the page's address), customer_fields (name, email and phone, each
  * required, optional or off), fields (up to 10 of your own questions: key, label, type, required, options), button_text,
- * success_message, theme_color (#RRGGBB), allowed_methods, return_url, metadata and expires_at. An item has name,
+ * success_message, theme_color (#RRGGBB), allow_coupons (ask for a discount code: one of the account's coupons whose
+ * applies_to lists 'payment_pages'), allowed_methods, return_url, metadata and expires_at. An item has name,
  * amount, description, amount_type ('fixed', the default, or 'customer_choice': the customer types the amount and
  * amount is the suggestion), min_amount and max_amount (customer_choice bounds), required, max_quantity and stock (how
  * many can be sold in all; null for no limit).
@@ -38,8 +39,8 @@ final class PaymentPageService extends AbstractService
     /**
      * Takes what create takes, except currency. Absent keys are kept, '' clears an optional text and null clears
      * expires_at. items and fields replace the whole list ('fields' => [] removes every question): an item sent with
-     * its id keeps its sales, one without is new, and one left out is no longer offered. Customers who already
-     * continued to the payment keep what they chose.
+     * its id keeps its sales, one without is new, and one left out is no longer offered. ['allow_coupons' => false]
+     * stops asking for a discount code. Customers who already continued to the payment keep what they chose.
      */
     public function update(string $id, array $params, array $opts = []): PayMeshObject
     {

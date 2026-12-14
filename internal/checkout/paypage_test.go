@@ -244,6 +244,8 @@ func TestPaymentPageStock(t *testing.T) {
 	for range 5 {
 		sessions = append(sessions, buy("2"))
 	}
+	// The payments must queue behind the item, which another transaction holds, and then go one at a time.
+	release := h.holdRow(`SELECT 1 FROM payment_page_items WHERE id = $1 FOR UPDATE`, p.Items[0].ID)
 	started := make([]string, len(sessions))
 	var wg sync.WaitGroup
 	for i, cs := range sessions {
@@ -259,6 +261,8 @@ func TestPaymentPageStock(t *testing.T) {
 			}
 		}()
 	}
+	h.waitLockWaiters(len(sessions))
+	release()
 	wg.Wait()
 	var running []string
 	for _, id := range started {

@@ -170,6 +170,16 @@ export default function PaymentPageDetail() {
             ['Asks for', asksFor(p)],
             ['Your questions', p.fields.length ? p.fields.map((f) => f.label).join(', ') : 'None'],
             ['Methods', p.allowed_methods?.length ? p.allowed_methods.map(humanize).join(', ') : 'All'],
+            [
+              'Discount codes',
+              p.allow_coupons ? (
+                <>
+                  Accepted. <Link to="/subscriptions/coupons">Coupons</Link> that can be used on payment pages work here.
+                </>
+              ) : (
+                'Not accepted'
+              ),
+            ],
             p.return_url ? ['Return address', p.return_url] : null,
             p.success_message ? ['Thank-you message', p.success_message] : null,
             ['Created', formatDateTime(p.created_at)],

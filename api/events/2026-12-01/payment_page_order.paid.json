@@ -155,6 +155,9 @@
             "$ref": "#/$defs/PaymentPageOrderLine"
           }
         },
+        "discount": {
+          "$ref": "#/$defs/PaymentPageOrderDiscount"
+        },
         "customer": {
           "$ref": "#/$defs/PaymentPageOrderCustomer"
         },
@@ -195,6 +198,27 @@
         },
         "phone": {
           "type": "string"
+        }
+      }
+    },
+    "PaymentPageOrderDiscount": {
+      "type": "object",
+      "description": "What a discount code took off the order. The order's `amount` is after it.",
+      "required": [
+        "coupon_id",
+        "code",
+        "amount"
+      ],
+      "properties": {
+        "coupon_id": {
+          "type": "string",
+          "pattern": "^cpn_[0-9A-Za-z]+$"
+        },
+        "code": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
         }
       }
     },

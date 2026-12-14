@@ -65,6 +65,7 @@ type PaymentPage struct {
 	ButtonText     string                    `json:"button_text,omitempty"`
 	SuccessMessage string                    `json:"success_message,omitempty"`
 	ThemeColor     string                    `json:"theme_color,omitempty"` // #RRGGBB
+	AllowCoupons   bool                      `json:"allow_coupons"`         // asks for a coupon code (Coupon.AppliesTo payment_pages)
 	AllowedMethods []PaymentMethodType       `json:"allowed_methods,omitempty"`
 	ReturnURL      string                    `json:"return_url,omitempty"`
 	Metadata       map[string]string         `json:"metadata,omitempty"`
@@ -149,7 +150,8 @@ type PaymentPageCreateParams struct {
 	Fields         []PaymentPageField         `json:"fields,omitempty"`      // at most 10
 	ButtonText     string                     `json:"button_text,omitempty"` // default "Continue to payment"
 	SuccessMessage string                     `json:"success_message,omitempty"`
-	ThemeColor     string                     `json:"theme_color,omitempty"` // #RRGGBB
+	ThemeColor     string                     `json:"theme_color,omitempty"`   // #RRGGBB
+	AllowCoupons   bool                       `json:"allow_coupons,omitempty"` // ask for a coupon code (Coupon.AppliesTo payment_pages)
 	AllowedMethods []PaymentMethodType        `json:"allowed_methods,omitempty"`
 	ReturnURL      string                     `json:"return_url,omitempty"`
 	Metadata       map[string]string          `json:"metadata,omitempty"`
@@ -173,6 +175,7 @@ type PaymentPageUpdateParams struct {
 	ButtonText     *string                    `json:"button_text,omitempty"`
 	SuccessMessage *string                    `json:"success_message,omitempty"`
 	ThemeColor     *string                    `json:"theme_color,omitempty"`
+	AllowCoupons   *bool                      `json:"allow_coupons,omitempty"`   // Bool(false) stops asking for a discount code
 	AllowedMethods []PaymentMethodType        `json:"allowed_methods,omitempty"` // empty: every method
 	ReturnURL      *string                    `json:"return_url,omitempty"`
 	Metadata       map[string]string          `json:"metadata,omitempty"` // replaces all metadata
@@ -287,9 +290,11 @@ type PaymentPageOrder struct {
 	CheckoutSessionID string                 `json:"checkout_session_id"`
 	PaymentID         string                 `json:"payment_id,omitempty"` // the payment that paid it
 	Status            PaymentPageOrderStatus `json:"status"`
-	Amount            int64                  `json:"amount"`
+	Amount            int64                  `json:"amount"` // after Discount
 	Currency          string                 `json:"currency"`
 	Lines             []PaymentPageOrderLine `json:"lines"`
+	// Discount is there when the customer used a discount code.
+	Discount *PaymentPageOrderDiscount `json:"discount,omitempty"`
 	// Customer is masked unless expanded with customer_pii, and absent from events.
 	Customer *PaymentPageOrderCustomer `json:"customer,omitempty"`
 	// Answers are only there with customer_pii.
@@ -306,6 +311,13 @@ type PaymentPageOrderLine struct {
 	UnitAmount int64  `json:"unit_amount"`
 	Quantity   int    `json:"quantity"`
 	Amount     int64  `json:"amount"`
+}
+
+// PaymentPageOrderDiscount is what a discount code took off an order. The order's Amount is after it.
+type PaymentPageOrderDiscount struct {
+	CouponID string `json:"coupon_id"`
+	Code     string `json:"code"`
+	Amount   int64  `json:"amount"`
 }
 
 // PaymentPageOrderCustomer is who ordered.

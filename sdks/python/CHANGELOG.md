@@ -12,6 +12,10 @@ independently of the PayMesh API version.
 - `client.batches`: create many payment links or refunds in one request.
 - Events `payment_page_order.paid` and `batch.completed`; `CheckoutSession.payment_page_id` and
   `payment_link_id`.
+- Discount codes on payment pages: `Coupon.applies_to` (`CouponAppliesTo`; on `coupons.create` and
+  `coupons.update`), `PaymentPage.allow_coupons` (on `payment_pages.create` and `update`) and
+  `PaymentPageOrder.discount` (`PaymentPageOrderDiscount`: `coupon_id`, `code`, `amount`), also in
+  `payment_page_order.paid` events.
 
 ## 0.1.0 — 2026-12-04
 

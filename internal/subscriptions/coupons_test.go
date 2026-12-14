@@ -84,3 +84,30 @@ func TestCoupons(t *testing.T) {
 		t.Fatalf("%v", l)
 	}
 }
+
+// A coupon says where it can be used: one for payment pages only is refused on a subscription, and
+// a page coupon needs a code.
+func TestCouponAppliesTo(t *testing.T) {
+	h := newHarness(t)
+	pages := h.call(201, "POST", "/v1/coupons", `{"code":"page10","name":"Pages","percent_off":1000,"duration":"once","applies_to":["payment_pages"]}`)
+	if fmt.Sprint(pages["applies_to"]) != "[payment_pages]" {
+		t.Fatalf("%v", pages)
+	}
+	if e := h.call(400, "POST", "/v1/subscriptions", fmt.Sprintf(`{"customer_id":%q,"plan_id":%q,"method":{"type":"upi"},"coupon":"PAGE10"}`, h.customer, h.plan)); e["error"] == nil {
+		t.Fatal("a coupon for payment pages was given to a subscription")
+	}
+	for _, body := range []string{`{"name":"x","percent_off":100,"duration":"once","applies_to":["payment_pages"]}`,
+		`{"code":"OK1","name":"x","percent_off":100,"duration":"once","applies_to":[]}`, `{"code":"OK2","name":"x","percent_off":100,"duration":"once","applies_to":["links"]}`} {
+		h.call(400, "POST", "/v1/coupons", body)
+	}
+	plain := h.call(201, "POST", "/v1/coupons", `{"name":"No code","percent_off":100,"duration":"once"}`)
+	if fmt.Sprint(plain["applies_to"]) != "[subscriptions]" {
+		t.Fatalf("default applies_to: %v", plain)
+	}
+	h.call(400, "PATCH", "/v1/coupons/"+plain["id"].(string), `{"applies_to":["payment_pages"]}`)
+	both := h.call(200, "PATCH", "/v1/coupons/"+pages["id"].(string), `{"applies_to":["subscriptions","payment_pages","subscriptions"]}`)
+	if fmt.Sprint(both["applies_to"]) != "[subscriptions payment_pages]" {
+		t.Fatalf("%v", both)
+	}
+	h.subscribe(`,"coupon":"page10"`)
+}

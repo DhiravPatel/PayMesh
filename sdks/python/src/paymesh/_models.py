@@ -40,6 +40,7 @@ __all__ = [
     "PaymentPageField",
     "PaymentPageOrder",
     "PaymentPageOrderLine",
+    "PaymentPageOrderDiscount",
     "PaymentPageOrderCustomer",
     "PaymentPageAnswer",
     "Batch",
@@ -119,6 +120,7 @@ __all__ = [
     "PaymentPageItemAmountType",
     "PaymentPageFieldType",
     "PaymentPageOrderStatus",
+    "CouponAppliesTo",
     "BatchType",
     "BatchStatus",
     "BatchRowStatus",
@@ -642,6 +644,8 @@ class PaymentPage(PayMeshObject):
     Models are dicts, so read the items as ``page["items"]`` (a list of ``PaymentPageItem``):
     ``page.items`` is the ``dict`` method. ``amount_paid`` adds up the paid orders, refunds not
     deducted. ``qr_code`` (an SVG image) is only there with ``retrieve(id, expand=["qr_code"])``.
+    With ``allow_coupons`` the page asks for a discount code: one of the account's coupons whose
+    ``applies_to`` lists ``payment_pages``.
     """
 
     OBJECT_NAME = "payment_page"
@@ -658,6 +662,7 @@ class PaymentPage(PayMeshObject):
     button_text: Optional[str]
     success_message: Optional[str]
     theme_color: Optional[str]
+    allow_coupons: Optional[bool]
     allowed_methods: Optional[List[str]]
     return_url: Optional[str]
     metadata: Dict[str, str]
@@ -686,6 +691,14 @@ class PaymentPageOrderLine(PayMeshObject):
     amount: int
 
 
+class PaymentPageOrderDiscount(PayMeshObject):
+    """What a discount code took off an order. The order's ``amount`` is after it."""
+
+    coupon_id: str
+    code: str
+    amount: int
+
+
 class PaymentPageOrderCustomer(PayMeshObject):
     name: Optional[str]
     email: Optional[str]
@@ -705,6 +718,7 @@ class PaymentPageOrder(PayMeshObject):
 
     ``customer`` is masked and ``answers`` is ``None`` without ``expand=["customer_pii"]``; events
     carry neither. The customer of an ``open`` order may still be paying, or may have left.
+    ``discount`` is there when the customer used a discount code; ``amount`` is after it.
     """
 
     OBJECT_NAME = "payment_page_order"
@@ -717,6 +731,7 @@ class PaymentPageOrder(PayMeshObject):
     amount: int
     currency: str
     lines: List[PaymentPageOrderLine]
+    discount: Optional[PaymentPageOrderDiscount]
     customer: Optional[PaymentPageOrderCustomer]
     answers: Optional[List[PaymentPageAnswer]]
     paid_at: Optional[str]
@@ -725,6 +740,7 @@ class PaymentPageOrder(PayMeshObject):
 
     _nested = {
         "lines": PaymentPageOrderLine,
+        "discount": PaymentPageOrderDiscount,
         "customer": PaymentPageOrderCustomer,
         "answers": PaymentPageAnswer,
     }
@@ -834,7 +850,8 @@ class Coupon(PayMeshObject):
     """A discount on the plan's price of subscriptions. Its terms never change.
 
     ``percent_off`` is in basis points (1000 is 10%); or ``amount_off`` in ``currency``. ``duration``
-    is ``once``, ``repeating`` (``duration_periods`` payments) or ``forever``.
+    is ``once``, ``repeating`` (``duration_periods`` payments) or ``forever``. ``applies_to`` lists
+    where it can be used (``CouponAppliesTo``); ``payment_pages`` needs a ``code``.
     """
 
     OBJECT_NAME = "coupon"
@@ -851,6 +868,7 @@ class Coupon(PayMeshObject):
     redeem_by: Optional[str]
     times_redeemed: int
     active: bool
+    applies_to: Optional[List[str]]
     metadata: PayMeshObject
     livemode: bool
     created_at: str
@@ -1934,6 +1952,14 @@ class PaymentPageFieldType:
 class PaymentPageOrderStatus:
     OPEN = "open"
     PAID = "paid"
+
+
+class CouponAppliesTo:
+    """Where a coupon can be used (``Coupon.applies_to``)."""
+
+    SUBSCRIPTIONS = "subscriptions"
+    PAYMENT_PAGES = "payment_pages"
+    """Customers type its ``code`` on payment pages with ``allow_coupons``."""
 
 
 class BatchType:

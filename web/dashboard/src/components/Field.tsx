@@ -108,18 +108,34 @@ export function TextAreaField({ label, hint, error, hideLabel, className, id, ..
 export type CheckboxFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'className'> & {
   label: ReactNode;
   hint?: ReactNode;
+  error?: string | null;
+  /** An on/off setting that takes effect as a whole, shown as a switch. */
+  variant?: 'checkbox' | 'switch';
 };
 
-export function CheckboxField({ label, hint, id, ...input }: CheckboxFieldProps) {
+export function CheckboxField({ label, hint, error, id, variant = 'checkbox', ...input }: CheckboxFieldProps) {
   const auto = useId();
   const fid = id ?? auto;
+  const describedBy = [hint && `${fid}-hint`, error && `${fid}-error`].filter(Boolean).join(' ') || undefined;
   return (
-    <div className="field field--checkbox">
-      <input id={fid} type="checkbox" aria-describedby={hint ? `${fid}-hint` : undefined} {...input} />
+    <div className={`field field--checkbox${variant === 'switch' ? ' field--switch' : ''}`}>
+      <input
+        id={fid}
+        type="checkbox"
+        role={variant === 'switch' ? 'switch' : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
+        {...input}
+      />
       <label htmlFor={fid}>{label}</label>
       {hint && (
         <p id={`${fid}-hint`} className="field__hint">
           {hint}
+        </p>
+      )}
+      {error && (
+        <p id={`${fid}-error`} className="field__error" role="alert">
+          {error}
         </p>
       )}
     </div>

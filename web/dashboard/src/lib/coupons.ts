@@ -1,5 +1,5 @@
 /** Coupon helpers: the discount as the server works it out (internal/subscriptions/coupons.go), and plain labels. */
-import type { Coupon } from '../api/types';
+import type { Coupon, CouponUse } from '../api/types';
 import { bpsToPercent } from './invoices';
 import { formatMoney } from './money';
 
@@ -28,3 +28,20 @@ export function periodsLeft(n?: number): string {
 
 /** A coupon code as the API takes it (stored in capitals). */
 export const COUPON_CODE = /^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$/;
+
+/** Where a coupon can be used, as the form offers it. */
+export const COUPON_USES: { value: CouponUse; label: string }[] = [
+  { value: 'subscriptions', label: 'Subscriptions' },
+  { value: 'payment_pages', label: 'Payment pages' },
+];
+
+/** Where it can be used; a coupon from before payment pages took codes is for subscriptions. */
+export function couponUses(c: Coupon): string[] {
+  return c.applies_to?.length ? c.applies_to : ['subscriptions'];
+}
+
+/** "Subscriptions, payment pages". */
+export function couponUsesLabel(c: Coupon): string {
+  const labels = couponUses(c).map((u) => COUPON_USES.find((x) => x.value === u)?.label ?? u);
+  return labels.map((l, i) => (i === 0 ? l : l.toLowerCase())).join(', ');
+}

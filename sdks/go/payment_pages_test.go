@@ -171,3 +171,59 @@ func TestPaymentPageOrders(t *testing.T) {
 		t.Fatalf("%+v %v", cs, err)
 	}
 }
+
+func TestDiscountCodes(t *testing.T) {
+	coupon := `{"id":"cpn_1","object":"coupon","code":"FAIR10","name":"Fair","percent_off":1000,"duration":"once","times_redeemed":0,"active":true,"applies_to":["subscriptions","payment_pages"],"metadata":{},"livemode":false,"created_at":"2026-12-01T00:00:00Z"}`
+	order := `{"id":"ppo_1","object":"payment_page_order","payment_page_id":"ppg_1","checkout_session_id":"cs_1","status":"paid","amount":90000,"currency":"INR","lines":[{"item_id":"ppi_1","name":"Ticket","unit_amount":50000,"quantity":2,"amount":100000}],"discount":{"coupon_id":"cpn_1","code":"FAIR10","amount":10000},"livemode":false,"created_at":"2026-12-10T00:00:00.000Z"}`
+	withCoupons := pageJSON[:len(pageJSON)-1] + `,"allow_coupons":true}`
+	f := newFake(t, fakeResponse{status: 201, body: coupon}, fakeResponse{status: 200, body: coupon},
+		fakeResponse{status: 201, body: withCoupons}, fakeResponse{status: 200, body: withCoupons},
+		fakeResponse{status: 200, body: pageJSON}, fakeResponse{status: 200, body: pageJSON},
+		fakeResponse{status: 200, body: order})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	cp, err := c.Coupons.Create(ctx, &CouponCreateParams{Code: "fair10", Name: "Fair", PercentOff: 1000, Duration: CouponOnce,
+		AppliesTo: []string{CouponAppliesToSubscriptions, CouponAppliesToPaymentPages}})
+	if err != nil || len(cp.AppliesTo) != 2 || cp.AppliesTo[1] != CouponAppliesToPaymentPages {
+		t.Fatalf("%+v %v", cp, err)
+	}
+	if _, err := c.Coupons.Update(ctx, "cpn_1", &CouponUpdateParams{AppliesTo: []string{CouponAppliesToPaymentPages}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.PaymentPages.Create(ctx, &PaymentPageCreateParams{Title: "Fair", Currency: "INR",
+		Items: []PaymentPageItemInput{{Name: "Ticket", Amount: 50000}}, AllowCoupons: true})
+	if err != nil || !p.AllowCoupons {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, u := range []*PaymentPageUpdateParams{{AllowCoupons: Bool(true)}, {AllowCoupons: Bool(false)}, {Title: String("Fair")}} {
+		if _, err := c.PaymentPages.Update(ctx, "ppg_1", u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, err := c.PaymentPageOrders.Retrieve(ctx, "ppo_1", nil)
+	if err != nil || o.Discount == nil || *o.Discount != (PaymentPageOrderDiscount{CouponID: "cpn_1", Code: "FAIR10", Amount: 10000}) ||
+		o.Amount+o.Discount.Amount != o.Lines[0].Amount {
+		t.Fatalf("%+v %v", o, err)
+	}
+	checkRequests(t, f, []wantRequest{
+		{"POST", "/v1/coupons", "", `{"code":"fair10","name":"Fair","percent_off":1000,"duration":"once","applies_to":["subscriptions","payment_pages"]}`},
+		{"PATCH", "/v1/coupons/cpn_1", "", `{"applies_to":["payment_pages"]}`},
+		{"POST", "/v1/payment_pages", "", `{"title":"Fair","currency":"INR","items":[{"name":"Ticket","amount":50000}],"allow_coupons":true}`},
+		{"PATCH", "/v1/payment_pages/ppg_1", "", `{"allow_coupons":true}`},
+		{"PATCH", "/v1/payment_pages/ppg_1", "", `{"allow_coupons":false}`},
+		{"PATCH", "/v1/payment_pages/ppg_1", "", `{"title":"Fair"}`},
+		{"GET", "/v1/payment_page_orders/ppo_1", "", ""},
+	})
+
+	var ev Event
+	if err := json.Unmarshal([]byte(`{"id":"evt_1","object":"event","type":"payment_page_order.paid","data":{"object":`+order+`}}`), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := ev.Data.PaymentPageOrder(); err != nil || o.Discount == nil || o.Discount.Code != "FAIR10" || o.Discount.Amount != 10000 {
+		t.Fatalf("%+v %v", o, err)
+	}
+	var plain PaymentPageOrder
+	if err := json.Unmarshal([]byte(`{"id":"ppo_2","amount":100}`), &plain); err != nil || plain.Discount != nil {
+		t.Fatalf("%+v %v", plain, err)
+	}
+}

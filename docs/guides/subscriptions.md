@@ -213,6 +213,10 @@ open **Subscriptions**, then **Coupons**.
 - Refused when the mandate debits a fixed amount, for an `amount_off` in another currency, and when the
   subscription has that coupon already.
 - A subscription that ends before it is first billed (never approved, or cancelled in its trial) gives its coupon's use back.
+- **Where it can be used:** `applies_to` lists `subscriptions` (the default) and `payment_pages`, where customers type
+  the code on [payment pages](payment-pages.md#discount-codes) that accept codes. A coupon for payment pages needs a
+  `code`. `PATCH /v1/coupons/{id}` can change `applies_to`; a coupon without `subscriptions` is refused on
+  subscriptions.
 
 ## Revenue metrics
 

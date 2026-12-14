@@ -138,6 +138,61 @@ final class PaymentPageAndBatchTest extends TestCase
         ], $this->lines());
     }
 
+    public function testDiscountCodes(): void
+    {
+        $client = $this->client();
+        $coupon = ['id' => 'cpn_1', 'object' => 'coupon', 'code' => 'FAIR10', 'name' => 'Fair', 'percent_off' => 1000, 'duration' => 'once',
+            'times_redeemed' => 0, 'active' => true, 'applies_to' => ['subscriptions', 'payment_pages']];
+        $this->http->queueJson(201, $coupon);
+        $this->http->queueJson(200, $coupon);
+        $this->http->queueJson(201, ['allow_coupons' => true] + self::page());
+        $this->http->queueJson(200, ['allow_coupons' => false] + self::page());
+        $this->http->queueJson(200, self::page());
+        $this->http->queueJson(200, self::discounted());
+
+        $c = $client->coupons->create(['code' => 'fair10', 'name' => 'Fair', 'percent_off' => 1000, 'duration' => 'once',
+            'applies_to' => ['subscriptions', 'payment_pages']]);
+        self::assertSame(['subscriptions', 'payment_pages'], $c->applies_to);
+        $client->coupons->update('cpn_1', ['applies_to' => ['payment_pages']]);
+        self::assertTrue($client->paymentPages->create(['title' => 'Fair', 'currency' => 'INR', 'items' => [['name' => 'Ticket', 'amount' => 50000]],
+            'allow_coupons' => true])->allow_coupons);
+        self::assertFalse($client->paymentPages->update('ppg_1', ['allow_coupons' => false])->allow_coupons);
+        $client->paymentPages->update('ppg_1', ['title' => 'Fair']);
+        $o = $client->paymentPageOrders->retrieve('ppo_1');
+        self::assertSame('cpn_1', $o->discount->coupon_id);
+        self::assertSame('FAIR10', $o->discount->code);
+        self::assertSame(10000, $o->discount->amount);
+        self::assertSame($o->lines[0]->amount, $o->amount + $o->discount->amount);
+
+        self::assertSame([
+            'POST /v1/coupons',
+            'PATCH /v1/coupons/cpn_1',
+            'POST /v1/payment_pages',
+            'PATCH /v1/payment_pages/ppg_1',
+            'PATCH /v1/payment_pages/ppg_1',
+            'GET /v1/payment_page_orders/ppo_1',
+        ], $this->lines());
+        self::assertSame('{"code":"fair10","name":"Fair","percent_off":1000,"duration":"once","applies_to":["subscriptions","payment_pages"]}', $this->body(0));
+        self::assertSame('{"applies_to":["payment_pages"]}', $this->body(1));
+        self::assertSame('{"title":"Fair","currency":"INR","items":[{"name":"Ticket","amount":50000}],"allow_coupons":true}', $this->body(2));
+        self::assertSame('{"allow_coupons":false}', $this->body(3));
+        self::assertSame('{"title":"Fair"}', $this->body(4));
+
+        $payload = json_encode(['id' => 'evt_1', 'object' => 'event', 'type' => 'payment_page_order.paid', 'data' => ['object' => self::discounted()]], JSON_THROW_ON_ERROR);
+        $headers = Webhook::generateTestHeaders($payload, 'whsec_x', 1764399600);
+        $paid = Webhook::constructEvent($payload, $headers['PayMesh-Signature'], $headers['PayMesh-Timestamp'], 'whsec_x', 300, 1764399600)->getDataObject();
+        self::assertSame('FAIR10', $paid->discount->code);
+        self::assertSame(90000, $paid->amount);
+    }
+
+    private static function discounted(): array
+    {
+        return ['id' => 'ppo_1', 'object' => 'payment_page_order', 'payment_page_id' => 'ppg_1', 'checkout_session_id' => 'cs_1', 'status' => 'paid',
+            'amount' => 90000, 'currency' => 'INR',
+            'lines' => [['item_id' => 'ppi_1', 'name' => 'Ticket', 'unit_amount' => 50000, 'quantity' => 2, 'amount' => 100000]],
+            'discount' => ['coupon_id' => 'cpn_1', 'code' => 'FAIR10', 'amount' => 10000]];
+    }
+
     public function testBatches(): void
     {
         $client = $this->client();

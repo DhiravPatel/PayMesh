@@ -18779,6 +18779,7 @@ components:
       - items
       - customer_fields
       - fields
+      - allow_coupons
       - orders_paid
       - amount_paid
       - livemode
@@ -18833,6 +18834,9 @@ components:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
           description: The colour of buttons, as `#RRGGBB`.
+        allow_coupons:
+          type: boolean
+          description: The page asks for a discount code. It accepts the account's coupons whose `applies_to` lists `payment_pages`.
         allowed_methods:
           type: array
           items:
@@ -19075,6 +19079,9 @@ components:
           type: string
           pattern: '^#[0-9A-Fa-f]{6}$'
           description: The colour of buttons, as `#RRGGBB`.
+        allow_coupons:
+          type: boolean
+          description: The page asks for a discount code. It accepts the account's coupons whose `applies_to` lists `payment_pages`.
         allowed_methods:
           type: array
           items:
@@ -19129,6 +19136,9 @@ components:
           type: string
           pattern: '^(#[0-9A-Fa-f]{6})?$'
           description: The colour of buttons, as `#RRGGBB`.
+        allow_coupons:
+          type: boolean
+          description: The page asks for a discount code. It accepts the account's coupons whose `applies_to` lists `payment_pages`.
         allowed_methods:
           type: array
           items:
@@ -19188,6 +19198,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PaymentPageOrderLine'
+        discount:
+          $ref: '#/components/schemas/PaymentPageOrderDiscount'
         customer:
           $ref: '#/components/schemas/PaymentPageOrderCustomer'
         answers:
@@ -19227,6 +19239,21 @@ components:
         quantity:
           type: integer
           minimum: 1
+        amount:
+          $ref: '#/components/schemas/Amount'
+    PaymentPageOrderDiscount:
+      type: object
+      description: What a discount code took off the order. The order's `amount` is after it.
+      required:
+      - coupon_id
+      - code
+      - amount
+      properties:
+        coupon_id:
+          type: string
+          pattern: ^cpn_[0-9A-Za-z]+$
+        code:
+          type: string
         amount:
           $ref: '#/components/schemas/Amount'
     PaymentPageOrderCustomer:
@@ -19911,6 +19938,7 @@ components:
       - times_redeemed
       - active
       - metadata
+      - applies_to
       - livemode
       - created_at
       properties:
@@ -19969,6 +19997,15 @@ components:
         active:
           type: boolean
           description: 'Subscriptions can take the coupon.'
+        applies_to:
+          type: array
+          items:
+            type: string
+            enum:
+            - subscriptions
+            - payment_pages
+          minItems: 1
+          description: Where the coupon can be used. `payment_pages` needs a `code`, which customers type on pages that accept discount codes.
         metadata:
           $ref: '#/components/schemas/Metadata'
         livemode:
@@ -20024,6 +20061,15 @@ components:
           type: string
           format: date-time
           description: 'Subscriptions can take the coupon until then. In the future.'
+        applies_to:
+          type: array
+          items:
+            type: string
+            enum:
+            - subscriptions
+            - payment_pages
+          minItems: 1
+          description: Default `[subscriptions]`. Where the coupon can be used. `payment_pages` needs a `code`, which customers type on pages that accept discount codes.
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
@@ -20038,6 +20084,15 @@ components:
         active:
           type: boolean
           description: 'Subscriptions can take the coupon.'
+        applies_to:
+          type: array
+          items:
+            type: string
+            enum:
+            - subscriptions
+            - payment_pages
+          minItems: 1
+          description: Where the coupon can be used. `payment_pages` needs a `code`, which customers type on pages that accept discount codes.
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false

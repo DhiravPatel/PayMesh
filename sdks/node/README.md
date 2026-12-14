@@ -232,6 +232,16 @@ for await (const order of paymesh.paymentPageOrders.list({ payment_page_id: page
 }
 ```
 
+With `allow_coupons: true` a page asks for a discount code: one of the account's coupons whose `applies_to`
+lists `payment_pages` (such a coupon needs a `code`). The order's `discount` says what it took off; `amount` is after it:
+
+```ts
+await paymesh.coupons.create({ code: "FAIR10", name: "Fair", percent_off: 1000, duration: "once", applies_to: ["payment_pages"] });
+await paymesh.paymentPages.update(page.id, { allow_coupons: true }); // `false` stops asking
+const order = await paymesh.paymentPageOrders.retrieve("ppo_...");
+if (order.discount) console.log(order.discount.code, order.discount.amount, order.amount);
+```
+
 A batch makes up to 1,000 payment links or refunds (256 KiB a request). If any row has a mistake nothing is made and the
 error's `details.rows` lists the mistakes; otherwise wait for the `batch.completed` webhook:
 

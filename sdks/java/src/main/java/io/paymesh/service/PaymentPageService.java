@@ -16,7 +16,9 @@ public final class PaymentPageService extends BaseService {
 
   /**
    * {@code {title, currency, items, description, slug, customer_fields, fields, button_text, success_message, theme_color,
-   * allowed_methods, return_url, metadata, expires_at}}; the first three are required. Each of {@code items} is
+   * allow_coupons, allowed_methods, return_url, metadata, expires_at}}; the first three are required. {@code allow_coupons}
+   * {@code true} asks for a discount code: one of the account's coupons whose {@code applies_to} lists
+   * {@code payment_pages}. Each of {@code items} is
    * {@code {name, amount, description, amount_type, min_amount, max_amount, required, max_quantity, stock}} (no
    * {@code stock} means no limit), {@code customer_fields} sets {@code name}, {@code email} and {@code phone} to
    * {@code required}, {@code optional} or {@code off}, and each of {@code fields}, your own questions, is
@@ -52,7 +54,8 @@ public final class PaymentPageService extends BaseService {
    * Takes what {@link #create} takes, except {@code currency}. Absent keys are kept, an empty text clears an optional one
    * and {@code expires_at} mapped to {@code null} removes the expiry. {@code items} and {@code fields} replace the whole
    * list (an empty {@code fields} removes every question): an item sent with its {@code id} keeps its sales, one without
-   * is new, and one left out is no longer offered. Customers who already continued to the payment keep what they chose.
+   * is new, and one left out is no longer offered. {@code allow_coupons} {@code false} stops asking for a discount code.
+   * Customers who already continued to the payment keep what they chose.
    */
   public PaymentPage update(String id, Map<String, Object> params) {
     return update(id, params, RequestOptions.NONE);

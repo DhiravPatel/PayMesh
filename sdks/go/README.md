@@ -215,6 +215,24 @@ orders := client.PaymentPageOrders.Iter(ctx, &paymesh.PaymentPageOrderListParams
 })
 ```
 
+With `AllowCoupons` a page asks for a discount code: one of the account's coupons whose
+`AppliesTo` lists `payment_pages` (such a coupon needs a `Code`). An order's `Discount` says what
+it took off; `Amount` is after it:
+
+```go
+_, err = client.Coupons.Create(ctx, &paymesh.CouponCreateParams{Code: "FAIR10", Name: "Fair",
+	PercentOff: 1000, Duration: paymesh.CouponOnce,
+	AppliesTo: []string{paymesh.CouponAppliesToPaymentPages}, // nil: subscriptions only
+})
+page, err = client.PaymentPages.Update(ctx, page.ID, &paymesh.PaymentPageUpdateParams{
+	AllowCoupons: paymesh.Bool(true), // Bool(false) stops asking
+})
+order, err := client.PaymentPageOrders.Retrieve(ctx, "ppo_...", nil)
+if err == nil && order.Discount != nil {
+	fmt.Println(order.Discount.Code, order.Discount.Amount, order.Amount)
+}
+```
+
 ### Batches
 
 ```go

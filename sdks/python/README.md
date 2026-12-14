@@ -266,6 +266,19 @@ for order in orders.auto_paging_iter():
     print(order.customer.email, [(line.name, line.quantity) for line in order.lines], order.answers)
 ```
 
+With `allow_coupons=True` a page asks for a discount code: one of the account's coupons whose
+`applies_to` lists `payment_pages` (such a coupon needs a `code`). The order's `discount` says what it
+took off; `amount` is after it:
+
+```python
+client.coupons.create(code="FAIR10", name="Fair", percent_off=1000, duration="once",
+                      applies_to=[paymesh.CouponAppliesTo.PAYMENT_PAGES])  # default ["subscriptions"]
+client.payment_pages.update(page.id, allow_coupons=True)  # False stops asking
+order = client.payment_page_orders.retrieve("ppo_...")
+if order.discount:
+    print(order.discount.code, order.discount.amount, order.amount)
+```
+
 ### Batches
 
 ```python

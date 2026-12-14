@@ -246,6 +246,19 @@ function PageForm({ page: current, currency }: { page?: PaymentPage; currency: s
           onChange={text('expires')}
           error={err('expires_at')}
         />
+        <CheckboxField
+          variant="switch"
+          label="Accept discount codes"
+          hint={
+            <>
+              The page shows a “Discount code” field. Customers can type the code of a coupon that can be used on payment pages, and it comes off the order once.{' '}
+              <Link to="/subscriptions/coupons">Manage coupons</Link>
+            </>
+          }
+          checked={d.coupons}
+          onChange={(e) => update({ coupons: e.target.checked })}
+          error={err('allow_coupons')}
+        />
       </Section>
 
       {save.isError && !refused && (

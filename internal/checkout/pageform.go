@@ -328,7 +328,15 @@ func (s *Service) handlePageOrder(w http.ResponseWriter, r *http.Request) error 
 	if err := s.readCoupon(ctx, p, f); err != nil {
 		return err
 	}
-	// "Apply" shows the discount; the customer continues with the button.
+	// "Apply" shows the discount; the customer continues with the button. It speaks only of the items
+	// and the code: the details are not filled in yet.
+	if f.values.Get("apply") != "" {
+		for input := range f.errs {
+			if input != "" && input != "coupon" && !strings.HasPrefix(input, "qty_") && !strings.HasPrefix(input, "amount_") {
+				delete(f.errs, input)
+			}
+		}
+	}
 	if len(f.errs) > 0 || f.values.Get("apply") != "" {
 		return s.showPage(w, r, p, held, f)
 	}

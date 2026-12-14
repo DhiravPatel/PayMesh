@@ -375,6 +375,13 @@ No migration.
 - **New events** `payment_page_order.paid` and `batch.completed`. Endpoints subscribed to `*` receive them.
 - The analytics breakdown by `source` has a new value, `payment_page`.
 
+## Changes with migration 0047
+
+- **[Discount codes on payment pages](payment-pages.md#discount-codes):** coupons get `applies_to`; the coupons you
+  have keep `["subscriptions"]`, so they are not usable on pages until you add `payment_pages`. Pages get
+  `allow_coupons`, off for the pages you have. Upgrade every replica before you turn it on: an older replica does
+  not count a code's use when it records the payment.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

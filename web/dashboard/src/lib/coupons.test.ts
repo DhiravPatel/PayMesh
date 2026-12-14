@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Coupon } from '../api/types';
-import { couponDuration, couponOff, couponValue, periodsLeft } from './coupons';
+import { couponDuration, couponOff, couponUsesLabel, couponValue, periodsLeft } from './coupons';
 
 const base: Coupon = { id: 'cpn_1', object: 'coupon', name: 'Welcome', duration: 'once', times_redeemed: 0, active: true, created_at: '2026-12-01T00:00:00Z' };
 
@@ -20,4 +20,10 @@ it('describes a coupon in plain words', () => {
   expect(couponDuration({ ...base, duration: 'repeating', duration_periods: 3 })).toBe('3 payments');
   expect(couponDuration({ ...base, duration: 'forever' })).toBe('every payment');
   expect([periodsLeft(undefined), periodsLeft(1), periodsLeft(2)]).toEqual(['Every payment', 'The next payment', 'The next 2 payments']);
+});
+
+it('says where a coupon can be used; one from before payment pages is for subscriptions', () => {
+  expect(couponUsesLabel(base)).toBe('Subscriptions');
+  expect(couponUsesLabel({ ...base, applies_to: ['payment_pages'] })).toBe('Payment pages');
+  expect(couponUsesLabel({ ...base, applies_to: ['subscriptions', 'payment_pages'] })).toBe('Subscriptions, payment pages');
 });

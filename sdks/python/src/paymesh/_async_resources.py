@@ -484,7 +484,10 @@ class AsyncCoupons(AsyncResource):
         return await self._request("GET", "/v1/coupons/%s" % _p(id), params, Coupon)
 
     async def update(self, id: str, **params: Unpack[CouponUpdateParams]) -> Coupon:
-        """Only the name, ``active`` and metadata; ``active=False`` stops new redemptions."""
+        """Only the name, ``active``, ``applies_to`` and metadata.
+
+        ``active=False`` stops new redemptions; ``applies_to`` replaces the list.
+        """
         return await self._request("PATCH", "/v1/coupons/%s" % _p(id), params, Coupon)
 
     async def list(self, **params: Unpack[CouponListParams]) -> AsyncPage[Coupon]:

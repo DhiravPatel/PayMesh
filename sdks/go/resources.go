@@ -649,6 +649,7 @@ type CouponCreateParams struct {
 	DurationPeriods int               `json:"duration_periods,omitempty"`
 	MaxRedemptions  int               `json:"max_redemptions,omitempty"`
 	RedeemBy        *time.Time        `json:"redeem_by,omitempty"`
+	AppliesTo       []string          `json:"applies_to,omitempty"` // nil: subscriptions only; payment_pages needs a Code
 	Metadata        map[string]string `json:"metadata,omitempty"`
 }
 
@@ -659,11 +660,19 @@ const (
 	CouponForever   = "forever"
 )
 
+// Where a coupon can be used (Coupon.AppliesTo). Customers type the code of a payment_pages coupon
+// on payment pages with AllowCoupons.
+const (
+	CouponAppliesToSubscriptions = "subscriptions"
+	CouponAppliesToPaymentPages  = "payment_pages"
+)
+
 // CouponUpdateParams is the body of PATCH /v1/coupons/{id}. Active false stops new redemptions.
 type CouponUpdateParams struct {
-	Name     *string           `json:"name,omitempty"`
-	Active   *bool             `json:"active,omitempty"`
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Name      *string           `json:"name,omitempty"`
+	Active    *bool             `json:"active,omitempty"`
+	AppliesTo []string          `json:"applies_to,omitempty"` // replaces the list; payment_pages needs a code
+	Metadata  map[string]string `json:"metadata,omitempty"`
 }
 
 // CouponListParams filters GET /v1/coupons.

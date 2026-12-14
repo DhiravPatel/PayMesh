@@ -708,7 +708,10 @@ export interface Plan {
   created_at: Timestamp;
 }
 
-/** A discount on the plan's price of subscriptions. Its terms never change. */
+/** Where a coupon can be used. */
+export type CouponUse = 'subscriptions' | 'payment_pages';
+
+/** A discount for subscriptions, payment pages or both. Its terms never change. */
 export interface Coupon {
   id: Id;
   object: 'coupon';
@@ -725,6 +728,8 @@ export interface Coupon {
   redeem_by?: Timestamp;
   times_redeemed: number;
   active: boolean;
+  /** Absent before discount codes on payment pages: subscriptions only. `payment_pages` needs a code. */
+  applies_to?: Open<CouponUse>[];
   created_at: Timestamp;
 }
 
@@ -1317,6 +1322,8 @@ export interface PaymentPage {
   button_text?: string;
   success_message?: string;
   theme_color?: string;
+  /** The page asks for a discount code: coupons whose applies_to lists payment_pages. */
+  allow_coupons?: boolean;
   allowed_methods?: string[];
   return_url?: string;
   metadata?: Metadata;
@@ -1331,6 +1338,13 @@ export interface PaymentPage {
   updated_at: Timestamp;
 }
 
+/** What a discount code took off an order. */
+export interface PaymentPageOrderDiscount {
+  coupon_id: Id;
+  code: string;
+  amount: number;
+}
+
 export interface PaymentPageOrder {
   id: Id;
   object: 'payment_page_order';
@@ -1339,8 +1353,10 @@ export interface PaymentPageOrder {
   payment_id?: Id;
   /** An open order has not been paid: its customer may still be paying, or may have left. */
   status: Open<'open' | 'paid'>;
+  /** What the customer pays: after the discount. */
   amount: number;
   currency: string;
+  discount?: PaymentPageOrderDiscount;
   lines: { item_id: Id; name: string; unit_amount: number; quantity: number; amount: number }[];
   /** Masked without expand[]=customer_pii. */
   customer?: { name?: string; email?: string; phone?: string };

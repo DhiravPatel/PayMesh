@@ -2160,3 +2160,21 @@ Migration 0046. Guides: `docs/guides/payment-pages.md`, `docs/guides/bulk-operat
 - **1,000 rows and 256 KiB**, the API's normal body limit, so that existing proxies need no change.
 - **Not done:** partial submission (valid rows of a request with mistakes), CSV on the server (the dashboard reads
   it), scheduled batches.
+
+### 10.50 Discount codes on payment pages
+
+Migration 0047 (committed before this phase's tests, so a schema fix would need a new migration), code
+`internal/checkout/pagecoupon.go`, guide section "Discount codes" in `docs/guides/payment-pages.md`.
+
+- **The account's coupons, not a second kind.** Coupons get `applies_to` (`subscriptions` default, `payment_pages`);
+  subscriptions now refuse a coupon without `subscriptions`. A page coupon needs a code, since customers type it.
+- **Once per order, off the total.** The discount is computed like a subscription's (half up, never more than the
+  total) and stored on the order (`coupon_id`, `discount`); the session is for the total after it. A discount that
+  would make the order free is refused: an order without a payment would need its own completion path.
+- **`max_redemptions` is held like stock.** At payment start the coupon row is locked after the items and the orders
+  whose payment runs with it are counted; the hook counts the use after the items when the order is paid, and never
+  beyond the limit (a late success is logged). `TestPaymentPageCouponOnce` holds the coupon in another transaction
+  and checks that both payments wait for it, which removing the lock makes fail.
+- **Honoured once given.** A code deactivated or expired after the customer continued still applies to that order;
+  only one used up meanwhile is refused at the payment.
+- **Not done:** discounts on single items, a minimum order, one use per customer (buyers are guests).

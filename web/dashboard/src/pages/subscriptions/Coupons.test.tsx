@@ -35,10 +35,10 @@ it('creates a percentage coupon for a number of payments', async () => {
   const create = within(dialog).getByRole('button', { name: 'Create coupon' });
   expect(create).toBeDisabled(); // the number of payments is missing
   await user.type(within(dialog).getByLabelText(/Number of payments/), '3');
-  await user.type(within(dialog).getByLabelText(/Most subscriptions/), '100');
+  await user.type(within(dialog).getByLabelText(/Most uses/), '100');
   await user.click(create);
   await waitFor(() =>
-    expect(posted(calls)).toEqual({ name: 'Welcome', code: 'welcome10', percent_off: 1250, duration: 'repeating', duration_periods: 3, max_redemptions: 100 }),
+    expect(posted(calls)).toEqual({ name: 'Welcome', code: 'welcome10', percent_off: 1250, duration: 'repeating', duration_periods: 3, max_redemptions: 100, applies_to: ['subscriptions'] }),
   );
 });
 
@@ -56,7 +56,102 @@ it('creates a fixed amount coupon and checks the code', async () => {
   await user.type(within(dialog).getByLabelText(/Amount off/), '50');
   await user.selectOptions(within(dialog).getByLabelText('Applies to'), 'forever');
   await user.click(within(dialog).getByRole('button', { name: 'Create coupon' }));
-  await waitFor(() => expect(posted(calls)).toEqual({ name: 'Fifty off', amount_off: 5000, currency: 'INR', duration: 'forever' }));
+  await waitFor(() => expect(posted(calls)).toEqual({ name: 'Fifty off', amount_off: 5000, currency: 'INR', duration: 'forever', applies_to: ['subscriptions'] }));
+});
+
+it('creates a discount code for payment pages, which needs a code', async () => {
+  const user = userEvent.setup();
+  const { calls } = mockFetch({ ...base, 'GET /v1/coupons': { body: EMPTY_LIST }, 'POST /v1/coupons': { status: 201, body: COUPON } });
+  renderApp('/subscriptions/coupons');
+  await user.click(await screen.findByRole('button', { name: 'Create coupon' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  const uses = within(dialog.getByRole('group', { name: 'Where it can be used' }));
+  expect(uses.getByLabelText('Subscriptions')).toBeChecked();
+  expect(uses.getByLabelText('Payment pages')).not.toBeChecked();
+  expect(dialog.getByLabelText(/Code/)).not.toBeRequired();
+  await user.type(dialog.getByLabelText(/Name/), 'Summer');
+  await user.type(dialog.getByLabelText(/Percent off/), '10');
+  const create = dialog.getByRole('button', { name: 'Create coupon' });
+  expect(create).toBeEnabled();
+
+  await user.click(uses.getByLabelText('Payment pages'));
+  await user.click(uses.getByLabelText('Subscriptions'));
+  expect(dialog.getByLabelText(/Code/)).toBeRequired();
+  expect(dialog.getByLabelText(/Code/)).toHaveAccessibleDescription(/Needed for payment pages/);
+  expect(dialog.getByLabelText('Applies to')).toHaveAccessibleDescription(/Subscriptions only/);
+  expect(create).toBeDisabled(); // no code yet
+
+  await user.click(uses.getByLabelText('Payment pages'));
+  expect(dialog.getByRole('group', { name: 'Where it can be used' })).toHaveAccessibleDescription(/Choose at least one/);
+  expect(create).toBeDisabled();
+  await user.click(uses.getByLabelText('Payment pages'));
+
+  await user.type(dialog.getByLabelText(/Code/), 'summer10');
+  await user.click(create);
+  await waitFor(() => expect(posted(calls)).toEqual({ name: 'Summer', code: 'summer10', percent_off: 1000, duration: 'once', applies_to: ['payment_pages'] }));
+});
+
+it('shows what the server refused at the field it is about', async () => {
+  const user = userEvent.setup();
+  const refuse = (param: string, message: string) => ({ status: 400, body: { error: { type: 'invalid_request_error', code: 'invalid_request', param, message } } });
+  let answer = refuse('code', 'the code SUMMER10 is already in use');
+  mockFetch({ ...base, 'GET /v1/coupons': { body: EMPTY_LIST }, 'POST /v1/coupons': () => answer });
+  renderApp('/subscriptions/coupons');
+  await user.click(await screen.findByRole('button', { name: 'Create coupon' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await user.type(dialog.getByLabelText(/Name/), 'Summer');
+  await user.type(dialog.getByLabelText(/Code/), 'SUMMER10');
+  await user.type(dialog.getByLabelText(/Percent off/), '10');
+  await user.click(dialog.getByRole('button', { name: 'Create coupon' }));
+  await waitFor(() => expect(dialog.getByLabelText(/Code/)).toHaveAccessibleDescription(/The code SUMMER10 is already in use/));
+  expect(dialog.getAllByText(/already in use/)).toHaveLength(1);
+  expect(dialog.getByRole('button', { name: 'Create coupon' })).toBeDisabled();
+
+  answer = refuse('applies_to', 'applies_to may list subscriptions and payment_pages');
+  await user.type(dialog.getByLabelText(/Code/), 'X');
+  expect(dialog.getByLabelText(/Code/)).not.toHaveAttribute('aria-invalid');
+  await user.click(dialog.getByRole('button', { name: 'Create coupon' }));
+  await waitFor(() => expect(dialog.getByRole('group', { name: 'Where it can be used' })).toHaveAccessibleDescription(/Applies_to may list subscriptions/));
+});
+
+it('changes where a coupon can be used', async () => {
+  const user = userEvent.setup();
+  const { calls } = mockFetch({
+    ...base,
+    'GET /v1/coupons': page(COUPON, { ...COUPON, id: 'cpn_2', code: undefined, name: 'Staff', applies_to: ['subscriptions'] }),
+    'PATCH /v1/coupons/cpn_1': { body: { ...COUPON, applies_to: ['subscriptions', 'payment_pages'] } },
+  });
+  renderApp('/subscriptions/coupons');
+  expect((await screen.findByText('WELCOME10')).closest('tr')).toHaveTextContent('Subscriptions');
+
+  // Without a code it cannot be used on payment pages.
+  await user.click(screen.getByRole('button', { name: 'Edit Staff' }));
+  let dialog = within(await screen.findByRole('dialog'));
+  await user.click(dialog.getByLabelText('Payment pages'));
+  expect(dialog.getByRole('group', { name: 'Where it can be used' })).toHaveAccessibleDescription(/this coupon has none/);
+  expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+  await user.click(screen.getByRole('button', { name: 'Edit Welcome' }));
+  dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByLabelText(/Name/)).toHaveValue('Welcome');
+  expect(dialog.getByLabelText('Payment pages')).not.toBeChecked();
+  expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled(); // nothing changed
+  await user.click(dialog.getByLabelText('Payment pages'));
+  await user.click(dialog.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(posted(calls, 'PATCH')).toEqual({ applies_to: ['subscriptions', 'payment_pages'] }));
+});
+
+it('shows where coupons can be used', async () => {
+  mockFetch({ ...base, 'GET /v1/coupons': page({ ...COUPON, applies_to: ['payment_pages'] }, { ...COUPON, id: 'cpn_2', code: 'BOTH', name: 'Both', applies_to: ['subscriptions', 'payment_pages'] }) });
+  renderApp('/subscriptions/coupons');
+  const pagesOnly = (await screen.findByText('WELCOME10')).closest('tr')!;
+  expect(pagesOnly).toHaveTextContent('10% off each order');
+  expect(pagesOnly).toHaveTextContent('Payment pages');
+  expect(pagesOnly).not.toHaveTextContent('Subscriptions');
+  const both = screen.getByText('BOTH').closest('tr')!;
+  expect(both).toHaveTextContent('10% off 3 payments');
+  expect(both).toHaveTextContent('Subscriptions, payment pages');
 });
 
 it('lists coupons by status and deactivates one', async () => {

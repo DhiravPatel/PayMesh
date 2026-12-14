@@ -7,8 +7,9 @@ import io.paymesh.net.ApiRequestor;
 import java.util.Map;
 
 /**
- * Coupons: discounts on subscriptions. Give {@code percent_off} (basis points: 1000 is 10%), or {@code amount_off} with
- * {@code currency}. The terms never change.
+ * Coupons: discounts on subscriptions and, with a code, on payment pages. Give {@code percent_off} (basis points: 1000 is
+ * 10%), or {@code amount_off} with {@code currency}. {@code applies_to} lists where it can be used, {@code subscriptions}
+ * (the default) and/or {@code payment_pages}, which needs a {@code code}. The terms never change.
  */
 public final class CouponService extends BaseService {
   public CouponService(ApiRequestor requestor) {
@@ -31,7 +32,10 @@ public final class CouponService extends BaseService {
     return request("GET", path("/v1/coupons/%s", id), null, opts, Coupon.class);
   }
 
-  /** Only the name, {@code active} and metadata; {@code "active": false} stops new redemptions. */
+  /**
+   * Only the name, {@code active}, {@code applies_to} (replaces the list) and metadata; {@code "active": false} stops new
+   * redemptions.
+   */
   public Coupon update(String id, Map<String, Object> params) {
     return update(id, params, RequestOptions.NONE);
   }

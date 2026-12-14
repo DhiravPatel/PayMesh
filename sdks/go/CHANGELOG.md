@@ -10,6 +10,11 @@ semantic versioning independently of the PayMesh API version.
 - `Batches`: create many payment links or refunds in one request.
 - `Event.Data.PaymentPageOrder()` and `.Batch()` for the `payment_page_order.paid` and
   `batch.completed` events; `CheckoutSession.PaymentPageID` and `.PaymentLinkID`.
+- Discount codes on payment pages: `Coupon.AppliesTo` (`CouponAppliesToSubscriptions`,
+  `CouponAppliesToPaymentPages`; also on `CouponCreateParams` and `CouponUpdateParams`),
+  `PaymentPage.AllowCoupons` (on `PaymentPageCreateParams`, and `*bool` on
+  `PaymentPageUpdateParams` so `Bool(false)` is sent) and `PaymentPageOrder.Discount`
+  (`PaymentPageOrderDiscount`: `CouponID`, `Code`, `Amount`), also in `payment_page_order.paid` events.
 
 ## 0.1.0 — 2026-12-04
 

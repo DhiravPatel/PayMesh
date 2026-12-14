@@ -71,6 +71,8 @@ export interface PageDraft {
   successMessage: string;
   themeColor: string;
   methods: string[];
+  /** The page asks for a discount code. */
+  coupons: boolean;
   returnUrl: string;
   expires: string;
 }
@@ -93,6 +95,7 @@ export const emptyPage = (currency: string): PageDraft => ({
   successMessage: '',
   themeColor: '',
   methods: [],
+  coupons: false,
   returnUrl: '',
   expires: '',
 });
@@ -125,6 +128,7 @@ export function draftOf(p: PaymentPage): PageDraft {
     successMessage: p.success_message ?? '',
     themeColor: p.theme_color ?? '',
     methods: p.allowed_methods ?? [],
+    coupons: Boolean(p.allow_coupons),
     returnUrl: p.return_url ?? '',
     expires: isoToLocalInput(p.expires_at),
   };
@@ -244,6 +248,7 @@ export function readDraft(d: PageDraft, saved?: PaymentPage): { page: Required<P
       success_message: d.successMessage.trim(),
       theme_color: color,
       allowed_methods: d.methods,
+      allow_coupons: d.coupons,
       return_url: returnUrl,
       expires_at: expires,
     },
@@ -251,10 +256,10 @@ export function readDraft(d: PageDraft, saved?: PaymentPage): { page: Required<P
   };
 }
 
-/** A new page: without what was left empty. */
+/** A new page: without what was left empty or off. */
 export function createBody(d: PageDraft): PaymentPageInput {
   const { page } = readDraft(d);
-  const set = Object.fromEntries(Object.entries(page).filter(([, v]) => v !== '' && v !== null && !(Array.isArray(v) && v.length === 0)));
+  const set = Object.fromEntries(Object.entries(page).filter(([, v]) => v !== '' && v !== null && v !== false && !(Array.isArray(v) && v.length === 0)));
   return { ...set, title: page.title, currency: d.currency, items: page.items };
 }
 
@@ -265,7 +270,7 @@ export function updateBody(d: PageDraft, saved: PaymentPage): PaymentPageUpdate 
   return Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k as keyof typeof before])));
 }
 
-const SIMPLE = /^(title|description|slug|currency|button_text|success_message|theme_color|return_url|expires_at|allowed_methods|items|fields|customer_fields\.(name|email|phone))$/;
+const SIMPLE = /^(title|description|slug|currency|button_text|success_message|theme_color|return_url|expires_at|allowed_methods|allow_coupons|items|fields|customer_fields\.(name|email|phone))$/;
 const ITEM = /^items\[(\d+)\](?:\.(name|description|amount|min_amount|max_amount|max_quantity|stock))?/;
 const FIELD = /^fields\[(\d+)\](?:\.(label|type|options))?/;
 

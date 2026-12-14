@@ -201,6 +201,9 @@ describe("resource routes", () => {
     ["paymentPages.retrieve", (p) => p.paymentPages.retrieve("ppg_1"), "GET", "/v1/payment_pages/ppg_1"],
     ["paymentPages.update keeps absent fields", (p) => p.paymentPages.update("ppg_1", { title: "Winter fair" }), "PATCH", "/v1/payment_pages/ppg_1", { title: "Winter fair" }],
     ["paymentPages.update sends null, empty lists and empty texts", (p) => p.paymentPages.update("ppg_1", { items: [{ id: "ppi_1", name: "Ticket", amount: 50000, max_quantity: 5, stock: null }, { name: "Poster", amount: 100 }], expires_at: null, fields: [], allowed_methods: [], description: "", button_text: "", success_message: "", theme_color: "", return_url: "" }), "PATCH", "/v1/payment_pages/ppg_1", { items: [{ id: "ppi_1", name: "Ticket", amount: 50000, max_quantity: 5, stock: null }, { name: "Poster", amount: 100 }], expires_at: null, fields: [], allowed_methods: [], description: "", button_text: "", success_message: "", theme_color: "", return_url: "" }],
+    ["paymentPages.create with discount codes", (p) => p.paymentPages.create({ title: "Fair", currency: "INR", items: [{ name: "Ticket", amount: 50000 }], allow_coupons: true }), "POST", "/v1/payment_pages", { title: "Fair", currency: "INR", items: [{ name: "Ticket", amount: 50000 }], allow_coupons: true }],
+    ["paymentPages.update turns discount codes on", (p) => p.paymentPages.update("ppg_1", { allow_coupons: true }), "PATCH", "/v1/payment_pages/ppg_1", { allow_coupons: true }],
+    ["paymentPages.update turns discount codes off", (p) => p.paymentPages.update("ppg_1", { allow_coupons: false }), "PATCH", "/v1/payment_pages/ppg_1", { allow_coupons: false }],
     ["paymentPages.activate", (p) => p.paymentPages.activate("ppg_1"), "POST", "/v1/payment_pages/ppg_1/activate", {}],
     ["paymentPages.deactivate", (p) => p.paymentPages.deactivate("ppg_1"), "POST", "/v1/payment_pages/ppg_1/deactivate", {}],
     ["paymentPageOrders.retrieve", (p) => p.paymentPageOrders.retrieve("ppo_1"), "GET", "/v1/payment_page_orders/ppo_1"],
@@ -216,6 +219,8 @@ describe("resource routes", () => {
     ["coupons.create", (p) => p.coupons.create({ code: "welcome10", name: "Welcome", percent_off: 1000, duration: "once" }), "POST", "/v1/coupons", { code: "welcome10", name: "Welcome", percent_off: 1000, duration: "once" }],
     ["coupons.retrieve", (p) => p.coupons.retrieve("cpn_1"), "GET", "/v1/coupons/cpn_1"],
     ["coupons.update", (p) => p.coupons.update("cpn_1", { active: false }), "PATCH", "/v1/coupons/cpn_1", { active: false }],
+    ["coupons.create for payment pages", (p) => p.coupons.create({ code: "FAIR10", name: "Fair", amount_off: 5000, currency: "INR", duration: "once", applies_to: ["subscriptions", "payment_pages"] }), "POST", "/v1/coupons", { code: "FAIR10", name: "Fair", amount_off: 5000, currency: "INR", duration: "once", applies_to: ["subscriptions", "payment_pages"] }],
+    ["coupons.update applies_to", (p) => p.coupons.update("cpn_1", { applies_to: ["payment_pages"] }), "PATCH", "/v1/coupons/cpn_1", { applies_to: ["payment_pages"] }],
     ["subscriptions.create with a coupon", (p) => p.subscriptions.create({ customer_id: "cus_1", plan_id: "plan_1", mandate_id: "mdt_1", coupon: "WELCOME10" }), "POST", "/v1/subscriptions", { customer_id: "cus_1", plan_id: "plan_1", mandate_id: "mdt_1", coupon: "WELCOME10" }],
     ["subscriptions.update gives a coupon", (p) => p.subscriptions.update("sub_1", { coupon: "cpn_1" }), "PATCH", "/v1/subscriptions/sub_1", { coupon: "cpn_1" }],
     ["subscriptions.update removes the coupon", (p) => p.subscriptions.update("sub_1", { coupon: null }), "PATCH", "/v1/subscriptions/sub_1", { coupon: null }],
@@ -386,6 +391,21 @@ describe("resource routes", () => {
     const one = await paymesh.paymentPageOrders.retrieve("ppo_1", { expand: ["customer_pii"] });
     expect(one.customer?.email).toBe("asha@example.com");
     expect(calls[2]!.url.searchParams.getAll("expand[]")).toEqual(["customer_pii"]);
+  });
+
+  it("parses a payment page order with a discount, a page with allow_coupons and a coupon with applies_to", async () => {
+    const { paymesh } = client([
+      { status: 200, body: { id: "ppo_1", object: "payment_page_order", payment_page_id: "ppg_1", checkout_session_id: "cs_1", status: "paid", amount: 90000, currency: "INR", lines: [{ item_id: "ppi_1", name: "Ticket", unit_amount: 50000, quantity: 2, amount: 100000 }], discount: { coupon_id: "cpn_1", code: "FAIR10", amount: 10000 }, livemode: false, created_at: "2026-12-10T00:00:00.000Z" } },
+      { status: 200, body: { id: "ppg_1", object: "payment_page", url: "https://pay.example/page/fair", slug: "fair", status: "active", title: "Fair", currency: "INR", items: [], customer_fields: {}, fields: [], allow_coupons: true, orders_paid: 0, amount_paid: 0, livemode: false, created_at: "2026-12-10T00:00:00.000Z", updated_at: "2026-12-10T00:00:00.000Z" } },
+      { status: 200, body: { id: "cpn_1", object: "coupon", code: "FAIR10", name: "Fair", percent_off: 1000, duration: "once", times_redeemed: 0, active: true, applies_to: ["subscriptions", "payment_pages"], metadata: {}, livemode: false, created_at: "2026-12-10T00:00:00.000Z" } },
+    ]);
+    const order = await paymesh.paymentPageOrders.retrieve("ppo_1");
+    expect(order.discount).toEqual({ coupon_id: "cpn_1", code: "FAIR10", amount: 10000 });
+    expect(order.amount + order.discount!.amount).toBe(order.lines[0]!.amount);
+    const page = await paymesh.paymentPages.retrieve("ppg_1");
+    expect(page.allow_coupons).toBe(true);
+    const coupon = await paymesh.coupons.retrieve("cpn_1");
+    expect(coupon.applies_to).toEqual(["subscriptions", "payment_pages"]);
   });
 
   it("batches.list filters; batches.listRows auto-pages", async () => {

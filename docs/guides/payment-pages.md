@@ -63,6 +63,32 @@ stock. PayMesh logs a warning; refund it if you cannot deliver.
 
 A refund does not put items back into stock: raise `stock` if you can sell them again.
 
+## Discount codes
+
+With `"allow_coupons": true` the page has a **Discount code** field. Customers can use your
+[coupons](subscriptions.md#coupons) whose `applies_to` lists `payment_pages`:
+
+```http
+POST /v1/coupons
+{ "code": "DIWALI10", "name": "Diwali", "percent_off": 1000, "duration": "once",
+  "applies_to": ["payment_pages"], "max_redemptions": 200, "redeem_by": "2027-11-15T18:29:59Z" }
+```
+
+- The code takes its percentage, or its amount, off the order's total, once. `duration` only matters for
+  subscriptions. A coupon with `amount_off` works only on pages in its currency.
+- **Apply** shows the discount and the new total before the customer continues; any case is accepted.
+- A code that would make an order free is refused: every order is paid.
+- `max_redemptions` holds like stock: a payment holds its use of the code from its start until it fails, so
+  customers paying at the same moment cannot use it more often than allowed. Its use is counted
+  (`times_redeemed`) when the order is paid.
+- A code that was valid when the customer continued stays valid for that order if you deactivate it or it expires
+  meanwhile; one used up by others meanwhile is refused at the payment.
+- The order shows `discount` (`coupon_id`, `code`, `amount`); its `amount` is what the customer paid. On an
+  [invoice](invoices.md) the discount is shared out over the item lines.
+
+Only a payment that PayMesh had already given up on, and that the provider completes later, can use a code beyond
+`max_redemptions`. It is logged and not counted.
+
 ## Put a button on your website
 
 The page's address works anywhere. This makes a button on any website, without JavaScript:
@@ -124,4 +150,5 @@ developers only in test mode.
 
 ## Not included
 
-Pictures, discount codes, shipping costs and tax added at checkout. Prices are what the customer pays.
+Pictures, shipping costs, tax added at checkout, and discounts on single items. Prices are what the customer
+pays, less a discount code.

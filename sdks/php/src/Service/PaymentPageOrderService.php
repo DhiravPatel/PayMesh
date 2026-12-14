@@ -10,6 +10,7 @@ use PayMesh\PayMeshObject;
 /**
  * Payment page orders (/v1/payment_page_orders): what customers ordered on payment pages. The customer is masked and
  * answers are left out unless $opts['expand'] = ['customer_pii'] (scope customers:read_pii; the read is audited).
+ * When the customer used a discount code, discount has its coupon_id, code and amount; the order's amount is after it.
  */
 final class PaymentPageOrderService extends AbstractService
 {

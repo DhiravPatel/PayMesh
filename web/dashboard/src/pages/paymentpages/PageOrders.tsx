@@ -14,7 +14,7 @@ import { useToast } from '../../components/Toasts';
 import { downloadCsv } from '../../lib/csv';
 import type { Cell } from '../../lib/csv';
 import { formatCount, formatDateTime } from '../../lib/format';
-import { minorToDecimalString } from '../../lib/money';
+import { formatMoney, minorToDecimalString } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 
 /** The most orders that one file can have. */
@@ -25,13 +25,13 @@ const STATUS_LABELS: Record<string, string> = { paid: 'Paid', open: 'Not paid' }
 /** "2 × Place, 1 × Apron". */
 export const itemsOf = (o: PaymentPageOrder) => o.lines.map((l) => `${formatCount(l.quantity)} × ${l.name}`).join(', ');
 
-/** The orders as a file, with a column for each question that was answered. */
+/** The orders as a file, with a column for each question that was answered. `amount` is what was paid, after a discount. */
 export function ordersTable(orders: PaymentPageOrder[]): Cell[][] {
   const questions = new Map<string, string>();
   for (const o of orders) for (const a of o.answers ?? []) if (!questions.has(a.key)) questions.set(a.key, a.label);
   const keys = [...questions.keys()];
   return [
-    ['order', 'created_at', 'status', 'paid_at', 'amount', 'currency', 'items', 'name', 'email', 'phone', 'payment_id', ...questions.values()],
+    ['order', 'created_at', 'status', 'paid_at', 'amount', 'currency', 'discount_code', 'discount_amount', 'items', 'name', 'email', 'phone', 'payment_id', ...questions.values()],
     ...orders.map((o) => [
       o.id,
       o.created_at,
@@ -39,6 +39,8 @@ export function ordersTable(orders: PaymentPageOrder[]): Cell[][] {
       o.paid_at,
       minorToDecimalString(o.amount, o.currency),
       o.currency,
+      o.discount?.code,
+      o.discount ? minorToDecimalString(o.discount.amount, o.currency) : undefined,
       itemsOf(o),
       o.customer?.name,
       o.customer?.email,
@@ -152,7 +154,20 @@ export function PageOrders({ page: p }: { page: PaymentPage }) {
                   },
                 ]
               : []),
-            { header: 'Amount', align: 'right', cell: (o) => <Money amount={o.amount} currency={o.currency} /> },
+            {
+              header: 'Amount',
+              align: 'right',
+              cell: (o) => (
+                <>
+                  <Money amount={o.amount} currency={o.currency} />
+                  {o.discount && (
+                    <div className="muted small">
+                      {formatMoney(o.discount.amount, o.currency)} off with <span className="mono">{o.discount.code}</span>
+                    </div>
+                  )}
+                </>
+              ),
+            },
             { header: 'Status', cell: (o) => (o.status === 'open' ? <Badge>{STATUS_LABELS.open}</Badge> : <StatusBadge status={o.status} />) },
             {
               header: 'Payment',

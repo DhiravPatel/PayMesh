@@ -907,7 +907,8 @@ type Plan struct {
 }
 
 // Coupon: a discount on the plan's price of subscriptions. PercentOff (basis points) or AmountOff
-// in Currency, for Duration once, repeating (DurationPeriods payments) or forever.
+// in Currency, for Duration once, repeating (DurationPeriods payments) or forever. AppliesTo lists
+// where it can be used: CouponAppliesToSubscriptions and/or CouponAppliesToPaymentPages.
 type Coupon struct {
 	ID              string            `json:"id"`
 	Object          string            `json:"object"`
@@ -922,6 +923,7 @@ type Coupon struct {
 	RedeemBy        *time.Time        `json:"redeem_by,omitempty"`
 	TimesRedeemed   int               `json:"times_redeemed"`
 	Active          bool              `json:"active"`
+	AppliesTo       []string          `json:"applies_to,omitempty"`
 	Metadata        map[string]string `json:"metadata"`
 	Livemode        bool              `json:"livemode"`
 	CreatedAt       time.Time         `json:"created_at"`

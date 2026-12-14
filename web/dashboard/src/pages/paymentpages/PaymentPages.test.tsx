@@ -183,6 +183,51 @@ describe('the form', () => {
     );
   });
 
+  it('accepts discount codes on a new page when switched on', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({ ...base, 'POST /v1/payment_pages': { status: 201, body: { ...PAGE, allow_coupons: true } } });
+    renderApp('/payment-pages/new');
+    const f = within(await screen.findByRole('form', { name: 'Create payment page' }));
+    const codes = f.getByRole('switch', { name: 'Accept discount codes' });
+    expect(codes).not.toBeChecked();
+    expect(codes).toHaveAccessibleDescription(/Discount code/);
+    expect(f.getByRole('link', { name: 'Manage coupons' })).toHaveAttribute('href', '/subscriptions/coupons');
+    expect(createBody({ ...emptyPage('INR'), title: 'Fees' })).not.toHaveProperty('allow_coupons');
+    await user.type(f.getByLabelText(/^Title/), 'Fees');
+    await user.type(f.getByLabelText(/^Name \*/), 'Term fee');
+    await user.type(f.getByLabelText(/^Amount/), '500');
+    await user.click(codes);
+    await user.click(f.getByRole('button', { name: 'Create payment page' }));
+    await waitFor(() => expect(sent(calls, 'POST', '/v1/payment_pages')).toMatchObject({ title: 'Fees', allow_coupons: true }));
+  });
+
+  it('sends allow_coupons on an edit only when it changed', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({ ...base, 'GET /v1/payment_pages/ppg_1': { body: { ...PAGE, allow_coupons: true } }, 'PATCH /v1/payment_pages/ppg_1': { body: PAGE } });
+    expect(updateBody({ ...draftOf(PAGE), coupons: true }, PAGE)).toEqual({ allow_coupons: true });
+    renderApp('/payment-pages/ppg_1/edit');
+    const f = within(await screen.findByRole('form', { name: 'Edit payment page' }));
+    const codes = f.getByRole('switch', { name: 'Accept discount codes' });
+    expect(codes).toBeChecked();
+    // Off and on again is no change.
+    await user.click(codes);
+    await user.click(codes);
+    await user.type(f.getByLabelText(/^Title/), '!');
+    await user.click(f.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(sent(calls, 'PATCH', '/v1/payment_pages/ppg_1')).toEqual({ title: 'Pottery workshop!' }));
+  });
+
+  it('turns discount codes off', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({ ...base, 'GET /v1/payment_pages/ppg_1': { body: { ...PAGE, allow_coupons: true } }, 'PATCH /v1/payment_pages/ppg_1': { body: PAGE } });
+    renderApp('/payment-pages/ppg_1/edit');
+    const f = within(await screen.findByRole('form', { name: 'Edit payment page' }));
+    await user.click(f.getByRole('switch', { name: 'Accept discount codes' }));
+    await user.click(f.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(sent(calls, 'PATCH', '/v1/payment_pages/ppg_1')).toEqual({ allow_coupons: false }));
+    expect(errorPlace('allow_coupons', draftOf(PAGE))).toBe('allow_coupons');
+  });
+
   it('shows what the server found at the field it is about', async () => {
     const user = userEvent.setup();
     let refusal: Record<string, unknown> = { param: 'items[1].amount', message: 'the suggested amount must lie within min_amount and max_amount' };
@@ -251,6 +296,8 @@ describe('a page', () => {
     const items = screen.getByRole('table', { name: 'Items of this page' });
     expect(within(items).getByText('Place').closest('tr')).toHaveTextContent('8 of 20 left');
     expect(within(items).getByText('Donation').closest('tr')).toHaveTextContent(/Customer chooses.*From .*50\.00.*No limit/);
+    const details = screen.getByRole('region', { name: 'Details' });
+    expect(within(details).getByText('Discount codes').parentElement).toHaveTextContent('Not accepted');
     await user.click(screen.getByRole('button', { name: 'Deactivate' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Deactivate page' }));
     await waitFor(() => expect(sent(calls, 'POST', '/v1/payment_pages/ppg_1/deactivate')).toEqual({}));
@@ -278,6 +325,21 @@ describe('a page', () => {
 });
 
 describe('orders', () => {
+  it('show the discount, and the amount paid after it', async () => {
+    mockFetch({
+      ...base,
+      'GET /v1/payment_pages/ppg_1': { body: { ...PAGE, allow_coupons: true } },
+      'GET /v1/payment_page_orders': list({ ...ORDER, amount: 300000, discount: { coupon_id: 'cpn_1', code: 'SUMMER10', amount: 10000 } }),
+    });
+    renderApp('/payment-pages/ppg_1');
+    const details = await screen.findByRole('region', { name: 'Details' });
+    expect(within(details).getByText('Discount codes').parentElement).toHaveTextContent('Accepted');
+    const orders = screen.getByRole('region', { name: 'Orders' });
+    const row = (await within(orders).findByText('A***')).closest('tr')!;
+    expect(row).toHaveTextContent(/3,000\.00.*100\.00 off with SUMMER10/);
+    expect(row).not.toHaveTextContent('3,100.00');
+  });
+
   it('shows customer details and answers only to those who may read them, after they ask', async () => {
     const user = userEvent.setup();
     const { calls } = mockFetch(base);
@@ -311,7 +373,9 @@ describe('orders', () => {
     const { calls } = mockFetch({
       ...base,
       'GET /v1/payment_page_orders': (r) =>
-        r.url.searchParams.get('starting_after') ? list({ ...ORDER, id: 'ppo_2', status: 'open', payment_id: undefined, paid_at: null }) : { body: { ...EMPTY_LIST, data: [FULL], has_more: true, next_cursor: 'ppo_1' } },
+        r.url.searchParams.get('starting_after')
+          ? list({ ...ORDER, id: 'ppo_2', status: 'open', payment_id: undefined, paid_at: null })
+          : { body: { ...EMPTY_LIST, data: [{ ...FULL, amount: 300000, discount: { coupon_id: 'cpn_1', code: 'SUMMER10', amount: 10000 } }], has_more: true, next_cursor: 'ppo_1' } },
     });
     renderApp('/payment-pages/ppg_1');
     const orders = await screen.findByRole('region', { name: 'Orders' });
@@ -321,9 +385,9 @@ describe('orders', () => {
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]!.name).toBe('orders-pottery.csv');
     expect(saved[0]!.text.split('\r\n')).toEqual([
-      'order,created_at,status,paid_at,amount,currency,items,name,email,phone,payment_id,Your level',
-      `ppo_1,${at},paid,${at},3100.00,INR,"2 × Place, 1 × Donation",Ann,ann@x.example,,pay_1,'=Beginner`,
-      `ppo_2,${at},open,,3100.00,INR,"2 × Place, 1 × Donation",A***,a***@x.example,,,`,
+      'order,created_at,status,paid_at,amount,currency,discount_code,discount_amount,items,name,email,phone,payment_id,Your level',
+      `ppo_1,${at},paid,${at},3000.00,INR,SUMMER10,100.00,"2 × Place, 1 × Donation",Ann,ann@x.example,,pay_1,'=Beginner`,
+      `ppo_2,${at},open,,3100.00,INR,,,"2 × Place, 1 × Donation",A***,a***@x.example,,,`,
       '',
     ]);
     expect(calls[calls.length - 1]!.url.searchParams.get('status')).toBe('paid');

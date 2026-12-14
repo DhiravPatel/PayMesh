@@ -313,6 +313,8 @@ class PaymentPageCreateParams(_PaymentPageCreateRequired, RequestOptions, total=
     success_message: str
     #: ``#RRGGBB``.
     theme_color: str
+    #: Ask for a discount code: the account's coupons whose ``applies_to`` lists ``payment_pages``.
+    allow_coupons: bool
     allowed_methods: Sequence[str]
     return_url: str
     metadata: Mapping[str, str]
@@ -336,6 +338,8 @@ class PaymentPageUpdateParams(RequestOptions, total=False):
     button_text: str
     success_message: str
     theme_color: str
+    #: ``False`` stops asking for a discount code.
+    allow_coupons: bool
     #: ``[]`` allows every method.
     allowed_methods: Sequence[str]
     return_url: str
@@ -464,12 +468,17 @@ class CouponCreateParams(_CouponCreateRequired, RequestOptions, total=False):
     duration_periods: int
     max_redemptions: int
     redeem_by: Timestamp
+    #: ``"subscriptions"`` and/or ``"payment_pages"``; default ``["subscriptions"]``.
+    #: ``payment_pages`` needs a ``code``.
+    applies_to: Sequence[str]
     metadata: Mapping[str, str]
 
 
 class CouponUpdateParams(RequestOptions, total=False):
     name: str
     active: bool
+    #: Replaces the list. ``payment_pages`` needs the coupon to have a ``code``.
+    applies_to: Sequence[str]
     metadata: Mapping[str, str]
 
 

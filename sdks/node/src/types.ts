@@ -862,6 +862,8 @@ export interface PaymentPage {
   success_message?: string;
   /** `#RRGGBB`. */
   theme_color?: string;
+  /** The page asks for a discount code: one of the account's coupons whose `applies_to` lists `payment_pages`. */
+  allow_coupons?: boolean;
   allowed_methods?: PaymentMethodType[];
   return_url?: string;
   metadata?: Metadata;
@@ -895,6 +897,8 @@ export interface PaymentPageCreateParams {
   success_message?: string;
   /** `#RRGGBB`. */
   theme_color?: string;
+  /** Ask for a discount code: the account's coupons whose `applies_to` lists `payment_pages`. */
+  allow_coupons?: boolean;
   allowed_methods?: PaymentMethodType[];
   /** Must be on one of the account's `return_url_domains` when that list is set. */
   return_url?: string;
@@ -923,6 +927,8 @@ export interface PaymentPageUpdateParams {
   button_text?: string;
   success_message?: string;
   theme_color?: string;
+  /** `false` stops asking for a discount code. */
+  allow_coupons?: boolean;
   /** `[]` allows every method. */
   allowed_methods?: PaymentMethodType[];
   return_url?: string;
@@ -948,6 +954,14 @@ export interface PaymentPageOrderLine {
   amount: number;
 }
 
+/** What a discount code took off an order. The order's `amount` is after it. */
+export interface PaymentPageOrderDiscount {
+  coupon_id: string;
+  /** The code the customer typed, in capitals. */
+  code: string;
+  amount: number;
+}
+
 export interface PaymentPageOrderCustomer {
   name?: string;
   email?: string;
@@ -970,9 +984,12 @@ export interface PaymentPageOrder {
   /** The payment that paid it. */
   payment_id?: string;
   status: PaymentPageOrderStatus;
+  /** After `discount`. */
   amount: number;
   currency: string;
   lines: PaymentPageOrderLine[];
+  /** Only when the customer used a discount code. */
+  discount?: PaymentPageOrderDiscount;
   /** Masked without `expand: ["customer_pii"]`; absent in events. */
   customer?: PaymentPageOrderCustomer;
   /** Only with `expand: ["customer_pii"]`. */
@@ -1164,6 +1181,8 @@ export type SubscriptionStatus = Loose<"incomplete" | "active" | "past_due" | "u
 export type SubscriptionChargeStatus = Loose<"processing" | "retrying" | "paid" | "unpaid" | "void">;
 export type SubscriptionProration = "none" | "next_payment";
 export type CouponDuration = Loose<"once" | "repeating" | "forever">;
+/** Where a coupon can be used. */
+export type CouponAppliesTo = Loose<"subscriptions" | "payment_pages">;
 
 /** What a subscription costs and how often it is billed. */
 export interface Plan {
@@ -1200,6 +1219,8 @@ export interface Coupon {
   redeem_by?: Timestamp;
   times_redeemed: number;
   active: boolean;
+  /** Where it can be used; `payment_pages` needs a `code`, which customers type on pages with `allow_coupons`. */
+  applies_to?: CouponAppliesTo[];
   metadata: Metadata;
   livemode: boolean;
   created_at: Timestamp;
@@ -1331,6 +1352,8 @@ export interface CouponCreateParams {
   duration_periods?: number;
   max_redemptions?: number;
   redeem_by?: Timestamp;
+  /** Default `["subscriptions"]`. `payment_pages` needs a `code`. */
+  applies_to?: Array<"subscriptions" | "payment_pages">;
   metadata?: Metadata;
 }
 
@@ -1338,6 +1361,8 @@ export interface CouponCreateParams {
 export interface CouponUpdateParams {
   name?: string;
   active?: boolean;
+  /** Replaces the list. `payment_pages` needs the coupon to have a `code`. */
+  applies_to?: Array<"subscriptions" | "payment_pages">;
   metadata?: Metadata;
 }
 

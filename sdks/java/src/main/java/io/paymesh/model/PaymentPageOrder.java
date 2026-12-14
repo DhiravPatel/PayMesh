@@ -13,6 +13,7 @@ public class PaymentPageOrder extends ApiResource {
   private long amount;
   private String currency;
   private List<Line> lines;
+  private Discount discount;
   private Customer customer;
   private List<Answer> answers;
   private String paidAt;
@@ -45,6 +46,7 @@ public class PaymentPageOrder extends ApiResource {
     return status;
   }
 
+  /** After {@link #getDiscount()}. */
   public long getAmount() {
     return amount;
   }
@@ -55,6 +57,11 @@ public class PaymentPageOrder extends ApiResource {
 
   public List<Line> getLines() {
     return lines;
+  }
+
+  /** What a discount code took off; null when the customer used none. */
+  public Discount getDiscount() {
+    return discount;
   }
 
   /** Masked without {@code expand("customer_pii")}; null in events. */
@@ -101,6 +108,26 @@ public class PaymentPageOrder extends ApiResource {
 
     public int getQuantity() {
       return quantity;
+    }
+
+    public long getAmount() {
+      return amount;
+    }
+  }
+
+  /** What a discount code took off an order. The order's amount is after it. */
+  public static final class Discount {
+    private String couponId;
+    private String code;
+    private long amount;
+
+    public String getCouponId() {
+      return couponId;
+    }
+
+    /** The code the customer typed, in capitals. */
+    public String getCode() {
+      return code;
     }
 
     public long getAmount() {

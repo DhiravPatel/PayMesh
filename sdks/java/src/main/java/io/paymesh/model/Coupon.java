@@ -1,5 +1,6 @@
 package io.paymesh.model;
 
+import java.util.List;
 import java.util.Map;
 
 /** A discount on the plan's price of subscriptions. Its terms never change. */
@@ -17,6 +18,7 @@ public class Coupon extends ApiResource {
   private String redeemBy;
   private Integer timesRedeemed;
   private boolean active;
+  private List<String> appliesTo;
   private Map<String, String> metadata;
   private boolean livemode;
   private String createdAt;
@@ -75,6 +77,14 @@ public class Coupon extends ApiResource {
 
   public boolean isActive() {
     return active;
+  }
+
+  /**
+   * Where it can be used: {@code subscriptions} and/or {@code payment_pages}, whose customers type its code on pages that
+   * accept discount codes ({@link PaymentPage#isAllowCoupons()}).
+   */
+  public List<String> getAppliesTo() {
+    return appliesTo;
   }
 
   public Map<String, String> getMetadata() {

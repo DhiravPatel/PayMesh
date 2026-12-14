@@ -1,6 +1,7 @@
 package io.paymesh;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,6 +10,7 @@ import io.paymesh.exception.InvalidRequestException;
 import io.paymesh.model.Batch;
 import io.paymesh.model.BatchRow;
 import io.paymesh.model.CheckoutSession;
+import io.paymesh.model.Coupon;
 import io.paymesh.model.Event;
 import io.paymesh.model.PaymentLinkAmountType;
 import io.paymesh.model.PaymentPage;
@@ -192,6 +194,54 @@ class PaymentPageAndBatchTest {
     assertEquals("GET /v1/payment_page_orders?" + filters + "&starting_after=ppo_2&expand%5B%5D=customer_pii", line(1));
     assertEquals("GET /v1/payment_page_orders/ppo_1?expand%5B%5D=customer_pii", line(2));
     assertEquals("GET /v1/payment_page_orders/ppo_3", line(3));
+  }
+
+  @Test
+  void discountCodes() {
+    String coupon = "{\"id\":\"cpn_1\",\"object\":\"coupon\",\"code\":\"FAIR10\",\"name\":\"Fair\",\"percent_off\":1000,\"duration\":\"once\","
+        + "\"times_redeemed\":0,\"active\":true,\"applies_to\":[\"subscriptions\",\"payment_pages\"],\"metadata\":{},\"livemode\":false,"
+        + "\"created_at\":\"2026-12-01T00:00:00.000Z\"}";
+    String withCoupons = PAGE.substring(0, PAGE.length() - 1) + ",\"allow_coupons\":true}";
+    server.json(201, coupon).json(200, coupon).json(201, withCoupons).json(200, PAGE).json(200, PAGE).json(200, discounted());
+    Coupon c = client.coupons().create(map("code", "fair10", "name", "Fair", "percent_off", 1000, "duration", "once",
+        "applies_to", Arrays.asList("subscriptions", "payment_pages")));
+    assertEquals(Arrays.asList("subscriptions", "payment_pages"), c.getAppliesTo());
+    client.coupons().update("cpn_1", map("applies_to", Arrays.asList("payment_pages")));
+    PaymentPage p = client.paymentPages().create(map("title", "Fair", "currency", "INR",
+        "items", Arrays.asList(map("name", "Ticket", "amount", 50000)), "allow_coupons", true));
+    assertTrue(p.isAllowCoupons());
+    assertFalse(client.paymentPages().update("ppg_1", map("allow_coupons", false)).isAllowCoupons());
+    client.paymentPages().update("ppg_1", map("title", "Fair"));
+    PaymentPageOrder o = client.paymentPageOrders().retrieve("ppo_1");
+    assertEquals("cpn_1", o.getDiscount().getCouponId());
+    assertEquals("FAIR10", o.getDiscount().getCode());
+    assertEquals(10000L, o.getDiscount().getAmount());
+    assertEquals(o.getLines().get(0).getAmount(), o.getAmount() + o.getDiscount().getAmount());
+
+    assertEquals("POST /v1/coupons", line(0));
+    assertEquals("{\"code\":\"fair10\",\"name\":\"Fair\",\"percent_off\":1000,\"duration\":\"once\","
+        + "\"applies_to\":[\"subscriptions\",\"payment_pages\"]}", server.request(0).body);
+    assertEquals("PATCH /v1/coupons/cpn_1", line(1));
+    assertEquals("{\"applies_to\":[\"payment_pages\"]}", server.request(1).body);
+    assertEquals("POST /v1/payment_pages", line(2));
+    assertEquals("{\"title\":\"Fair\",\"currency\":\"INR\",\"items\":[{\"name\":\"Ticket\",\"amount\":50000}],\"allow_coupons\":true}",
+        server.request(2).body);
+    assertEquals("PATCH /v1/payment_pages/ppg_1", line(3));
+    assertEquals("{\"allow_coupons\":false}", server.request(3).body);
+    assertEquals("{\"title\":\"Fair\"}", server.request(4).body);
+    assertEquals("GET /v1/payment_page_orders/ppo_1", line(5));
+
+    PaymentPageOrder paid = event("payment_page_order.paid", discounted()).getDataObjectAsPaymentPageOrder();
+    assertEquals("FAIR10", paid.getDiscount().getCode());
+    assertEquals(90000L, paid.getAmount());
+    assertNull(event("payment_page_order.paid", order("ppo_2")).getDataObjectAsPaymentPageOrder().getDiscount());
+  }
+
+  private static String discounted() {
+    return "{\"id\":\"ppo_1\",\"object\":\"payment_page_order\",\"payment_page_id\":\"ppg_1\",\"checkout_session_id\":\"cs_1\",\"status\":\"paid\","
+        + "\"amount\":90000,\"currency\":\"INR\",\"lines\":[{\"item_id\":\"ppi_1\",\"name\":\"Ticket\",\"unit_amount\":50000,\"quantity\":2,"
+        + "\"amount\":100000}],\"discount\":{\"coupon_id\":\"cpn_1\",\"code\":\"FAIR10\",\"amount\":10000},\"livemode\":false,"
+        + "\"created_at\":\"2026-12-10T00:00:00.000Z\"}";
   }
 
   @Test

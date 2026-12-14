@@ -22,6 +22,7 @@ public class PaymentPage extends ApiResource {
   private String buttonText;
   private String successMessage;
   private String themeColor;
+  private boolean allowCoupons;
   private List<String> allowedMethods;
   private String returnUrl;
   private Map<String, String> metadata;
@@ -94,6 +95,14 @@ public class PaymentPage extends ApiResource {
   /** {@code #RRGGBB}; null for the default colour. */
   public String getThemeColor() {
     return themeColor;
+  }
+
+  /**
+   * The page asks for a discount code: one of the account's coupons whose {@link Coupon#getAppliesTo()} lists
+   * {@code payment_pages}.
+   */
+  public boolean isAllowCoupons() {
+    return allowCoupons;
   }
 
   /** Null when every method is allowed. */

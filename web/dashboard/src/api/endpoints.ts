@@ -164,6 +164,8 @@ export interface PaymentPageUpdate {
   button_text?: string;
   success_message?: string;
   theme_color?: string;
+  /** The page asks for a discount code. */
+  allow_coupons?: boolean;
   allowed_methods?: string[];
   return_url?: string;
   expires_at?: string | null;
@@ -306,6 +308,14 @@ export interface CouponInput {
   duration_periods?: number;
   max_redemptions?: number;
   redeem_by?: string;
+  /** Default: subscriptions. payment_pages needs a code. */
+  applies_to?: T.CouponUse[];
+}
+
+/** PATCH /v1/coupons/{id}: the discount itself never changes. */
+export interface CouponUpdate {
+  name?: string;
+  applies_to?: T.CouponUse[];
 }
 
 export const coupons = {
@@ -313,6 +323,7 @@ export const coupons = {
   get: (id: string) => api.get<T.Coupon>(`/v1/coupons/${enc(id)}`),
   create: (body: CouponInput, key?: string) => api.post<T.Coupon>('/v1/coupons', body, k(key)),
   setActive: (id: string, active: boolean, key?: string) => api.patch<T.Coupon>(`/v1/coupons/${enc(id)}`, { active }, k(key)),
+  update: (id: string, body: CouponUpdate, key?: string) => api.patch<T.Coupon>(`/v1/coupons/${enc(id)}`, body, k(key)),
 };
 
 export interface SubscriptionInput {

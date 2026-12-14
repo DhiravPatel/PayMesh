@@ -264,3 +264,49 @@ def test_events_and_checkout_session() -> None:
     assert isinstance(deliver("batch.completed", BATCH), paymesh.Batch)
     session = paymesh.CheckoutSession({"id": "cs_1", "payment_page_id": "ppg_1"})
     assert session.payment_page_id == "ppg_1" and session.payment_link_id is None
+
+
+def test_discount_codes() -> None:
+    coupon = {"id": "cpn_1", "object": "coupon", "code": "FAIR10", "name": "Fair", "percent_off": 1000, "duration": "once",
+              "times_redeemed": 0, "active": True, "applies_to": ["subscriptions", "payment_pages"]}
+    discounted = dict(order_body("ppo_1"), amount=90000, discount={"coupon_id": "cpn_1", "code": "FAIR10", "amount": 10000})
+    client, server, _ = make_client(
+        [json_response(201, coupon), json_response(200, coupon), json_response(201, dict(page_body(), allow_coupons=True))]
+        + [json_response(200, dict(page_body(), allow_coupons=False))] * 2
+        + [json_response(200, discounted), json_response(200, order_body("ppo_2"))]
+    )
+    c = client.coupons.create(
+        code="fair10", name="Fair", percent_off=1000, duration="once",
+        applies_to=[paymesh.CouponAppliesTo.SUBSCRIPTIONS, paymesh.CouponAppliesTo.PAYMENT_PAGES],
+    )
+    assert c.applies_to == ["subscriptions", "payment_pages"]
+    client.coupons.update("cpn_1", applies_to=["payment_pages"])
+    page = client.payment_pages.create(title="Fair", currency="INR", items=[{"name": "Ticket", "amount": 50000}], allow_coupons=True)
+    assert page.allow_coupons is True
+    assert client.payment_pages.update("ppg_1", allow_coupons=False).allow_coupons is False
+    client.payment_pages.update("ppg_1", title="Fair")
+    order = client.payment_page_orders.retrieve("ppo_1")
+    assert isinstance(order.discount, paymesh.PaymentPageOrderDiscount)
+    assert (order.discount.coupon_id, order.discount.code, order.discount.amount) == ("cpn_1", "FAIR10", 10000)
+    assert order.amount + order.discount.amount == order.lines[0].amount
+    assert client.payment_page_orders.retrieve("ppo_2").discount is None
+    assert server.body(0) == {"code": "fair10", "name": "Fair", "percent_off": 1000, "duration": "once",
+                              "applies_to": ["subscriptions", "payment_pages"]}
+    assert (server.requests[1].method, server.body(1)) == ("PATCH", {"applies_to": ["payment_pages"]})
+    assert server.body(2) == {"title": "Fair", "currency": "INR", "items": [{"name": "Ticket", "amount": 50000}], "allow_coupons": True}
+    assert (server.requests[3].method, server.body(3)) == ("PATCH", {"allow_coupons": False})
+    assert server.body(4) == {"title": "Fair"}
+
+    raw = json.dumps({"id": "evt_1", "object": "event", "type": "payment_page_order.paid", "data": {"object": discounted}})
+    h = paymesh.Webhook.generate_test_headers(raw, "whsec_x", int(time.time()))
+    paid = paymesh.Webhook.construct_event(raw, h["PayMesh-Signature"], h["PayMesh-Timestamp"], "whsec_x").data.object
+    assert isinstance(paid.discount, paymesh.PaymentPageOrderDiscount) and paid.discount.code == "FAIR10"
+
+
+async def test_async_discount_codes() -> None:
+    client, server, _ = make_async_client([json_response(200, page_body()), json_response(200, {"id": "cpn_1", "object": "coupon"})])
+    async with client:
+        await client.payment_pages.update("ppg_1", allow_coupons=False)
+        await client.coupons.update("cpn_1", applies_to=["subscriptions"])
+    assert server.body(0) == {"allow_coupons": False}
+    assert server.body(1) == {"applies_to": ["subscriptions"]}
