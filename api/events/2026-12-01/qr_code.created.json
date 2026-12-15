@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/qr_code.created.json",
+  "title": "qr_code.created",
+  "description": "A UPI QR code was made at the provider and can take payments. Envelope per spec 07 §7.2.1; `data.object` is a QRCode rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "qr_code.created"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/QRCode"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "Metadata": {
+      "type": "object",
+      "description": "Merchant key/value data. ≤ 50 keys, string values ≤ 500 characters, ≤ 8 KiB total. Values that look like card numbers (Luhn-valid 13–19 digits) are rejected (REQ-PCI-001).",
+      "maxProperties": 50,
+      "propertyNames": {
+        "maxLength": 40
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "QRCode": {
+      "type": "object",
+      "description": "A UPI QR code that customers scan to pay. Its payments are payments with `qr_code_id`.",
+      "required": [
+        "id",
+        "object",
+        "status",
+        "usage",
+        "amount",
+        "currency",
+        "connection_id",
+        "expires_at",
+        "payments_count",
+        "amount_received",
+        "metadata",
+        "livemode",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^qrc_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "qr_code"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "creating",
+            "active",
+            "closed",
+            "failed"
+          ],
+          "description": "`creating` until the provider confirms the code, `failed` when it refused it."
+        },
+        "usage": {
+          "type": "string",
+          "enum": [
+            "single_use",
+            "multiple_use"
+          ]
+        },
+        "amount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "minimum": 1,
+          "description": "The fixed amount in minor units; null when the customer types the amount."
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Shown on the code or in the customer's app where the provider supports it."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "reference": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Your reference, unique in the account and mode. Payments of the code start their `order_id` with it."
+        },
+        "customer_id": {
+          "type": "string",
+          "pattern": "^cus_[0-9A-Za-z]+$"
+        },
+        "connection_id": {
+          "type": "string",
+          "pattern": "^conn_[0-9A-Za-z]+$"
+        },
+        "provider": {
+          "type": "string",
+          "description": "The adapter of the connection, e.g. `razorpay`."
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "The provider's image of the code, when it hosts one."
+        },
+        "upi_uri": {
+          "type": "string",
+          "description": "The text the code encodes (`upi://pay?...`), when the provider gives it."
+        },
+        "svg": {
+          "type": "string",
+          "description": "An SVG image of the code drawn by PayMesh from `upi_uri`. Not in lists."
+        },
+        "expires_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision. PayMesh closes the code then."
+        },
+        "close_reason": {
+          "type": "string",
+          "enum": [
+            "paid",
+            "closed",
+            "expired"
+          ],
+          "description": "Why a closed code closed."
+        },
+        "closed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "failure_message": {
+          "type": "string",
+          "description": "Why a failed code was not made."
+        },
+        "payments_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Payments received with the code."
+        },
+        "amount_received": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "description": "Their sum in minor units, before refunds."
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "livemode": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

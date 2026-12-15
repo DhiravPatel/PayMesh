@@ -153,6 +153,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.payment_pages` | `create`, `retrieve(id, expand=["qr_code"])`, `list`, `update`, `activate`, `deactivate` |
 | `client.payment_page_orders` | `retrieve(id, expand=["customer_pii"])`, `list` |
 | `client.batches` (many payment links or refunds at once) | `create`, `retrieve`, `list`, `list_rows`, `cancel` |
+| `client.qr_codes` (UPI QR codes customers scan to pay) | `create`, `retrieve`, `list`, `close`, `test_payment` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
 | `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |
 | `client.disputes` | `list`, `retrieve`, `submit_evidence`, `list_defense_reasons`, `accept` |
@@ -296,6 +297,21 @@ the mistakes; otherwise wait for the `batch.completed` webhook, then read what f
 ```python
 for row in client.batches.list_rows(batch.id, status="failed").auto_paging_iter():
     print(row.row_number, row.error.message)
+```
+
+### UPI QR codes
+
+A code takes payments from any UPI app; each payment is a payment with `qr_code_id`. A `multiple_use` code
+without `amount` lets the customer type the amount (`amount` is then `None`); a `single_use` code needs one.
+Lists leave out `svg`, so retrieve a code for its image:
+
+```python
+qr = client.qr_codes.create(usage="multiple_use", currency="INR", name="Counter 1", reference="COUNTER-1")
+print(qr.status, qr.svg or qr.image_url)  # "active", the image to print
+client.qr_codes.test_payment(qr.id, amount=25000)  # test mode: pay a sandbox code
+for p in client.payments.list(qr_code_id=qr.id).auto_paging_iter():
+    print(p.amount, p.status)
+client.qr_codes.close(qr.id)  # `qr_code.closed` follows
 ```
 
 ### Models

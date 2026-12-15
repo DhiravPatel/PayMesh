@@ -284,6 +284,18 @@
       "schema": "batch.completed.json"
     },
     {
+      "type": "qr_code.created",
+      "object": "QRCode",
+      "when": "A UPI QR code was made at the provider and can take payments",
+      "schema": "qr_code.created.json"
+    },
+    {
+      "type": "qr_code.closed",
+      "object": "QRCode",
+      "when": "A UPI QR code closed: it was paid (single use), closed by you, or expired",
+      "schema": "qr_code.closed.json"
+    },
+    {
       "type": "payment_method.attached",
       "object": "PaymentMethodToken",
       "when": "A payment method was saved for a customer",

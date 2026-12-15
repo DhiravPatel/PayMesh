@@ -22,6 +22,7 @@ export const EVENT_CATALOGUE: Record<string, string[]> = {
   checkout_session: ['checkout_session.completed', 'checkout_session.expired'],
   payment_link: ['payment_link.paid', 'payment_link.completed', 'payment_link.expired'],
   payment_page_order: ['payment_page_order.paid'],
+  qr_code: ['qr_code.created', 'qr_code.closed'],
   batch: ['batch.completed'],
   payment_method: ['payment_method.attached', 'payment_method.detached'],
   connection: ['connection.health_changed', 'connection.credentials_invalid'],

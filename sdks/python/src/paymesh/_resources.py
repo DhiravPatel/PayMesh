@@ -55,6 +55,7 @@ from ._models import (
     PaymentPage,
     PaymentPageOrder,
     PayMeshObject,
+    QRCode,
     ReconciliationItem,
     ReconciliationRun,
     Refund,
@@ -145,6 +146,9 @@ if TYPE_CHECKING:
         PaymentPageOrderListParams,
         PaymentPageUpdateParams,
         PaymentReviewParams,
+        QRCodeCreateParams,
+        QRCodeListParams,
+        QRCodeTestPaymentParams,
         ReconciliationItemListParams,
         ReconciliationItemResolveParams,
         ReconciliationRunCreateParams,
@@ -441,6 +445,43 @@ class Batches(SyncResource):
     def cancel(self, id: str, **params: Unpack[RequestOptions]) -> Batch:
         """Skip the rows not made yet. What was made stays."""
         return self._request("POST", "/v1/batches/%s/cancel" % _p(id), params, Batch)
+
+
+class QRCodes(SyncResource):
+    """UPI QR codes customers scan to pay. Each payment is a payment with ``qr_code_id``."""
+
+    def create(self, **params: Unpack[QRCodeCreateParams]) -> QRCode:
+        """Make a code at a connection that makes them (Razorpay, or the sandbox in test mode).
+
+        Usually ``active`` in the answer, with ``svg`` and/or ``image_url``; ``creating`` for a
+        minute or two when the provider did not answer, ``failed`` when it refused the code.
+        """
+        return self._request("POST", "/v1/qr_codes", params, QRCode)
+
+    def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> QRCode:
+        """With the image of the code: ``svg`` when PayMesh can draw it, ``image_url`` when the
+        provider hosts it."""
+        return self._request("GET", "/v1/qr_codes/%s" % _p(id), params, QRCode)
+
+    def list(self, **params: Unpack[QRCodeListParams]) -> Page[QRCode]:
+        """Newest first. Codes in a list have no ``svg``; retrieve a code for its image."""
+        return self._list("/v1/qr_codes", params, QRCode)
+
+    def close(self, id: str, **params: Unpack[RequestOptions]) -> QRCode:
+        """The code takes no more payments; a printed copy stops working.
+
+        Closing a closed or failed code changes nothing; a code still ``creating`` cannot be closed
+        yet (409).
+        """
+        return self._request("POST", "/v1/qr_codes/%s/close" % _p(id), params, QRCode)
+
+    def test_payment(self, id: str, **params: Unpack[QRCodeTestPaymentParams]) -> QRCode:
+        """Test mode only: pay a sandbox code as a customer scanning it would.
+
+        ``amount`` is needed for a code without a fixed amount. Returns the code; the payment
+        arrives through the sandbox's webhook.
+        """
+        return self._request("POST", "/v1/qr_codes/%s/test_payment" % _p(id), params, QRCode)
 
 
 class Mandates(SyncResource):

@@ -440,6 +440,11 @@
           "type": "string",
           "pattern": "^cs_[0-9A-Za-z]+$"
         },
+        "qr_code_id": {
+          "type": "string",
+          "pattern": "^qrc_[0-9A-Za-z]+$",
+          "description": "The UPI QR code the customer paid with; the customer started the payment."
+        },
         "description": {
           "type": "string",
           "maxLength": 255

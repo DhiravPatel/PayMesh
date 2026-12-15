@@ -23,6 +23,12 @@ semantic versioning independently of the PayMesh API version.
   `ReportScheduleFrequency`, `ReportScheduleStatus` and `ReportRunStatus` constants. `Hour` is an
   `*int` on the params so `Int(0)` (midnight) is sent, and `ReportScheduleUpdateParams.Currency` a
   `*string` so `String("")` (back to the account's currency) is sent.
+- `QRCodes`: UPI QR codes customers scan to pay (`Create`, `Retrieve`, `List`/`Iter` with `Status`,
+  `Usage` and `Reference` filters, `Close`, `TestPayment` to pay a sandbox code in test mode); types
+  `QRCode` (`Amount` is `*int64`, nil when the customer types the amount), `QRCodeCreateParams`,
+  `QRCodeListParams`, `QRCodeTestPaymentParams` and the `QRCodeStatus`, `QRCodeUsage` and
+  `QRCodeCloseReason` constants. `Payment.QRCodeID`, `PaymentListParams.QRCodeID`, and
+  `Event.Data.QRCode()` for the `qr_code.created` and `qr_code.closed` events.
 
 ## 0.1.0 — 2026-12-04
 

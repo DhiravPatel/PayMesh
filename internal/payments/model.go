@@ -100,6 +100,7 @@ type Payment struct {
 	MandateRole          string // setup | execution
 	TokenID              string
 	CheckoutSessionID    string
+	QRCodeID             string // a payment a customer made with a UPI QR code (RecordQRPayment)
 	CurrentAttemptID     string
 	SelectedConnectionID string
 	RoutingPolicyID      string
@@ -156,7 +157,7 @@ const paymentCols = `p.id, p.tenant_id, p.environment, p.order_id, p.amount, p.c
 	coalesce(p.failure_message,''), coalesce(p.cancellation_reason,''), p.risk, coalesce(p.description,''),
 	coalesce(p.statement_descriptor,''), coalesce(p.return_url,''), coalesce(p.cancel_url,''), coalesce(p.setup_future_usage,''),
 	coalesce(p.channel,''), p.details_enc, p.expires_at, p.metadata, p.version, p.created_at, p.updated_at,
-	coalesce(a.adapter_code,''), a.method_details, p.capture_failed_at`
+	coalesce(a.adapter_code,''), a.method_details, p.capture_failed_at, coalesce(p.qr_code_id,'')`
 
 const paymentFrom = ` FROM payments p LEFT JOIN payment_attempts a ON a.id = p.current_attempt_id `
 
@@ -170,7 +171,7 @@ func scanPayment(row interface{ Scan(...any) error }) (*Payment, error) {
 		&p.SelectedConnectionID, &p.RoutingPolicyID, &override, &p.AttemptCount, &nextAction, &p.FailureCode,
 		&p.FailureMessage, &p.CancellationReason, &p.Risk, &p.Description, &p.StatementDescriptor, &p.ReturnURL,
 		&p.CancelURL, &p.SetupFutureUsage, &p.Channel, &p.DetailsEnc, &p.ExpiresAt, &meta, &p.Version, &p.CreatedAt,
-		&p.UpdatedAt, &p.Provider, &details, &p.CaptureFailedAt)
+		&p.UpdatedAt, &p.Provider, &details, &p.CaptureFailedAt, &p.QRCodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -594,6 +595,7 @@ type Object struct {
 	CustomerID          string            `json:"customer_id,omitempty"`
 	MandateID           string            `json:"mandate_id,omitempty"`
 	CheckoutSessionID   string            `json:"checkout_session_id,omitempty"`
+	QRCodeID            string            `json:"qr_code_id,omitempty"`
 	Description         string            `json:"description,omitempty"`
 	ReturnURL           string            `json:"return_url,omitempty"`
 	DuplicateDetected   bool              `json:"duplicate_detected,omitempty"`

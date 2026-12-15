@@ -159,6 +159,8 @@ export type EventType = Loose<
   | "payment_link.expired"
   | "payment_page_order.paid"
   | "batch.completed"
+  | "qr_code.created"
+  | "qr_code.closed"
   | "payment_method.attached"
   | "payment_method.detached"
   | "connection.health_changed"
@@ -314,6 +316,8 @@ export interface Payment {
   customer_id?: string;
   mandate_id?: string;
   checkout_session_id?: string;
+  /** The UPI QR code the customer paid with; the customer started the payment. */
+  qr_code_id?: string;
   description?: string;
   return_url?: string;
   expires_at?: Timestamp;
@@ -367,6 +371,8 @@ export interface PaymentListParams {
   connection_id?: string;
   payment_method_type?: PaymentMethodType;
   payment_link_id?: string;
+  /** Payments made with this UPI QR code. */
+  qr_code_id?: string;
   currency?: string;
   created?: RangeFilter<string>;
   amount?: RangeFilter<number>;
@@ -1109,6 +1115,91 @@ export interface BatchRowListParams {
   limit?: number;
   starting_after?: string;
   status?: BatchRowStatus;
+}
+
+// ---------------------------------------------------------------------------------------------
+// UPI QR codes
+// ---------------------------------------------------------------------------------------------
+
+/** `creating` until the provider confirms the code, `failed` when it refused it. */
+export type QRCodeStatus = Loose<"creating" | "active" | "closed" | "failed">;
+
+export type QRCodeUsage = Loose<"single_use" | "multiple_use">;
+
+/** Why a closed code closed. */
+export type QRCodeCloseReason = Loose<"paid" | "closed" | "expired">;
+
+/** A UPI QR code that customers scan to pay. Its payments are payments with `qr_code_id`. */
+export interface QRCode {
+  id: string;
+  object: "qr_code";
+  status: QRCodeStatus;
+  usage: QRCodeUsage;
+  /** The fixed amount in minor units; `null` when the customer types the amount. */
+  amount: number | null;
+  currency: string;
+  /** Shown on the code or in the customer's app where the provider supports it. */
+  name?: string;
+  description?: string;
+  /** Your reference, unique in the account and mode. Payments of the code start their `order_id` with it. */
+  reference?: string;
+  customer_id?: string;
+  connection_id: string;
+  /** The adapter of the connection, e.g. `razorpay`. */
+  provider?: string;
+  /** The provider's image of the code, when it hosts one. */
+  image_url?: string;
+  /** The text the code encodes (`upi://pay?...`), when the provider gives it. */
+  upi_uri?: string;
+  /** An SVG image of the code drawn by PayMesh from `upi_uri`. Not in lists: retrieve the code for it. */
+  svg?: string;
+  /** PayMesh closes the code then. */
+  expires_at: Timestamp | null;
+  close_reason?: QRCodeCloseReason;
+  closed_at?: Timestamp;
+  /** Why a failed code was not made. */
+  failure_message?: string;
+  /** Payments received with the code. */
+  payments_count: number;
+  /** Their sum in minor units, before refunds. */
+  amount_received: number;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface QRCodeCreateParams {
+  /** Default `multiple_use`. */
+  usage?: QRCodeUsage;
+  /** A fixed amount in minor units. Needed for `single_use`; without it a `multiple_use` code lets the customer type the amount. */
+  amount?: number;
+  currency: string;
+  /** Up to 40 characters. */
+  name?: string;
+  description?: string;
+  /** Unique in the account and mode; up to 64 characters. */
+  reference?: string;
+  customer_id?: string;
+  /** By default the first active connection, in routing order, whose provider makes codes. */
+  connection_id?: string;
+  /** When the code closes, at most five years ahead. A `single_use` code closes after 24 hours by default. */
+  expires_at?: Timestamp;
+  metadata?: Metadata;
+}
+
+export interface QRCodeListParams {
+  limit?: number;
+  starting_after?: string;
+  status?: QRCodeStatus;
+  usage?: QRCodeUsage;
+  /** The code with this reference. */
+  reference?: string;
+}
+
+export interface QRCodeTestPaymentParams {
+  /** Minor units; needed only for a code without a fixed amount. */
+  amount?: number;
 }
 
 // ---------------------------------------------------------------------------------------------

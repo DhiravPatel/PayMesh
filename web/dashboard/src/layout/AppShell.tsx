@@ -15,6 +15,7 @@ export const NAV: { to: string; label: string; end?: boolean; icon: GlyphName; g
   { to: '/payments', label: 'Payments', icon: 'payments', group: 'Money movement' },
   { to: '/payment-links', label: 'Payment links', icon: 'links', group: 'Money movement' },
   { to: '/payment-pages', label: 'Payment pages', icon: 'pages', group: 'Money movement' },
+  { to: '/qr-codes', label: 'QR codes', icon: 'qr', group: 'Money movement' },
   { to: '/refunds', label: 'Refunds', icon: 'refunds', group: 'Money movement' },
   { to: '/batches', label: 'Batches', icon: 'batches', group: 'Money movement' },
   { to: '/invoices', label: 'Invoices', icon: 'invoices', group: 'Money movement' },

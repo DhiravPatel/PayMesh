@@ -121,6 +121,7 @@ export default function PaymentDetail() {
             p.customer_id ? ['Customer', <Link key="cu" to={`/customers/${p.customer_id}`}>{p.customer_id}</Link>] : null,
             p.mandate_id ? ['Mandate', <Link key="m" to={`/mandates/${p.mandate_id}`}>{p.mandate_id}</Link>] : null,
             p.checkout_session_id ? ['Checkout session', <Mono key="cs">{p.checkout_session_id}</Mono>] : null,
+            p.qr_code_id ? ['UPI QR code', <Link key="qr" to={`/qr-codes/${p.qr_code_id}`} className="mono">{p.qr_code_id}</Link>] : null,
             p.description ? ['Description', p.description] : null,
             ['Created', formatDateTime(p.created_at)],
             ['Updated', formatDateTime(p.updated_at)],

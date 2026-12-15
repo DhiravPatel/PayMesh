@@ -2227,3 +2227,34 @@ Three independent reviews (server: pages and codes; server: batches and reports;
   if the session lock (renewed every 9 seconds) lapses for 45 seconds; a deleted and re-created schedule starts its
   "send now" count again; a schedule's name is mailed as written (only members with `exports:write` set it); codes
   that expired or are used up say so, which shows they exist (page posts are rate-limited).
+
+### 10.53 UPI QR codes
+
+Migration 0049, package `internal/qrcodes`, adapter contract 2.11 (`QRCoder`, `ObsQRCode`), guide
+`docs/guides/qr-codes.md`, threat model T42. Razorpay and the sandbox make codes.
+
+- **Payments PayMesh did not start.** `payments.RecordQRPayment` records a provider payment made with a code in one
+  transaction: a row of `qr_code_payments` (primary key: connection and provider payment id), the payment
+  (`processing`, `qr_code_id`), a routing record (`strategy: qr_code`), an attempt already `request_sent` whose
+  reference is the provider's payment id, then the provider's success through the usual `apply`. Events, the
+  journal, counters, refunds, reconciliation and analytics therefore treat it like any payment. A provider payment
+  seen again takes the usual observation path. `TestQRCodePaymentRecordedOnceUnderRace` holds the code row so that a
+  webhook and a listing record the same payment at once; without the ledger the unique attempt reference refuses the
+  second (two safeguards). Only succeeded or authorized payments are recorded.
+- **Creating without idempotency.** Razorpay has no idempotency key for codes. The code is stored `creating` before
+  the call; after a lost answer the job looks it up by PayMesh's id in the provider's notes (`FindQR`) before asking
+  again, at most three times, then fails it. The sandbox keys codes by PayMesh's id.
+- **Expiry is PayMesh's.** Razorpay sends no event when a code closes by itself and refuses `close_by` on
+  multiple-use codes, so the minute job (`qr_codes.check`) closes codes at `expires_at`. Razorpay's docs disagree on
+  `close_by` limits; the adapter declares the narrowest reading (15 minutes to 2 hours), checked before the call.
+- **Missed webhooks.** The job lists each active code's payments (every 15 minutes when new or paid in the last day,
+  else every 6 hours, from the last listing minus 10 minutes) and a closed code's once more after 30 minutes. Codes
+  are claimed by moving `check_at` forward (`SKIP LOCKED`), so replicas share the work.
+- **Scopes.** Codes ask for payments like payment links and payment pages: `payments:write` or
+  `payment_links:write`. No new scope.
+- **Capabilities follow the interface.** Razorpay always declares `QRCodes` (REQ-ADP-002 matches interface and
+  declaration per connection); an account without the feature gets `failed` codes with Razorpay's error code. Plugins
+  cannot offer codes yet: the plugin client does not implement `QRCoder`, so a plugin declaring them is refused.
+- **Not done:** codes at Cashfree (its static QR is part of Auto Collect, a separate product with its own keys),
+  Bharat QR (cards), GST invoice fields on Razorpay codes, codes per customer listed in the customer portal, a
+  printable poster.

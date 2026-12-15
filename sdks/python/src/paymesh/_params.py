@@ -105,6 +105,8 @@ class PaymentListParams(ListParams, total=False):
     connection_id: str
     payment_method_type: str
     payment_link_id: str
+    #: Payments made with this UPI QR code.
+    qr_code_id: str
     currency: str
     amount: RangeFilter
     outcome_uncertain: bool
@@ -388,6 +390,47 @@ class BatchListParams(ListParams, total=False):
 class BatchRowListParams(ListParams, total=False):
     #: ``pending``, ``created``, ``failed`` or ``skipped``.
     status: str
+
+
+# ---------------------------------------------------------------------------- QR codes
+
+
+class _QRCodeCreateRequired(TypedDict):
+    currency: str
+
+
+class QRCodeCreateParams(_QRCodeCreateRequired, RequestOptions, total=False):
+    #: ``multiple_use`` (the default) or ``single_use``.
+    usage: str
+    #: A fixed amount in minor units. Needed for ``single_use``; without it a ``multiple_use`` code
+    #: lets the customer type the amount.
+    amount: int
+    #: Up to 40 characters.
+    name: str
+    description: str
+    #: Unique in the account and mode; up to 64 characters.
+    reference: str
+    customer_id: str
+    #: By default the first active connection, in routing order, whose provider makes codes.
+    connection_id: str
+    #: When the code closes, at most five years ahead. A ``single_use`` code closes after 24 hours
+    #: by default.
+    expires_at: Timestamp
+    metadata: Mapping[str, str]
+
+
+class QRCodeListParams(ListParams, total=False):
+    #: ``creating``, ``active``, ``closed`` or ``failed``.
+    status: str
+    #: ``single_use`` or ``multiple_use``.
+    usage: str
+    #: The code with this reference.
+    reference: str
+
+
+class QRCodeTestPaymentParams(RequestOptions, total=False):
+    #: Minor units; needed only for a code without a fixed amount.
+    amount: int
 
 
 # ---------------------------------------------------------------------------- mandates

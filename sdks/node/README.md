@@ -172,6 +172,7 @@ const refund = await paymesh.refunds.create({
 | `paymentPages` | `create`, `retrieve(id, { expand })`, `list`, `update`, `activate`, `deactivate` |
 | `paymentPageOrders` | `retrieve(id, { expand })`, `list` |
 | `batches` (many payment links or refunds at once) | `create`, `retrieve`, `list`, `listRows`, `cancel` |
+| `qrCodes` (UPI QR codes customers scan to pay) | `create`, `retrieve`, `list`, `close`, `testPayment` |
 | `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |
 | `invoices` | `create(paymentId, ...)`, `retrieve`, `list`, `createCreditNote` |
 | `disputes` | `list`, `retrieve`, `submitEvidence`, `listDefenseReasons`, `accept`, `recordAccepted` |
@@ -252,6 +253,18 @@ const batch = await paymesh.batches.create({
   rows: [{ order_id: "order_12345", refund_reference: "R-1" }, { payment_id: "pay_...", amount: 5000, refund_reference: "R-2" }],
 });
 for await (const row of paymesh.batches.listRows(batch.id, { status: "failed" })) console.log(row.row_number, row.error?.message);
+```
+
+A UPI QR code takes payments from any UPI app; each payment is a payment with `qr_code_id`. A `multiple_use` code
+without `amount` lets the customer type the amount (`amount` is then `null`); a `single_use` code needs one. Lists leave
+out `svg`, so retrieve a code for its image:
+
+```ts
+const qr = await paymesh.qrCodes.create({ usage: "multiple_use", currency: "INR", name: "Counter 1", reference: "COUNTER-1" });
+console.log(qr.status, qr.svg ?? qr.image_url); // "active", the image to print
+await paymesh.qrCodes.testPayment(qr.id, { amount: 25000 }); // test mode: pay a sandbox code
+for await (const p of paymesh.payments.list({ qr_code_id: qr.id })) console.log(p.amount, p.status);
+await paymesh.qrCodes.close(qr.id); // `qr_code.closed` follows
 ```
 
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown

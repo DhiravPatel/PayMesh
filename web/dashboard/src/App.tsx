@@ -28,6 +28,9 @@ const PaymentLinkDetail = lazy(() => import('./pages/links/PaymentLinkDetail'));
 const PaymentPagesList = lazy(() => import('./pages/paymentpages/PaymentPagesList'));
 const PaymentPageEditor = lazy(() => import('./pages/paymentpages/PaymentPageEditor'));
 const PaymentPageDetail = lazy(() => import('./pages/paymentpages/PaymentPageDetail'));
+const QRCodesList = lazy(() => import('./pages/qrcodes/QRCodesList'));
+const NewQRCode = lazy(() => import('./pages/qrcodes/NewQRCode'));
+const QRCodeDetail = lazy(() => import('./pages/qrcodes/QRCodeDetail'));
 const BatchesList = lazy(() => import('./pages/batches/BatchesList'));
 const NewBatch = lazy(() => import('./pages/batches/NewBatch'));
 const BatchDetail = lazy(() => import('./pages/batches/BatchDetail'));
@@ -158,6 +161,9 @@ export function AppRoutes() {
           <Route path="payment-pages/new" element={<PaymentPageEditor />} />
           <Route path="payment-pages/:id" element={<PaymentPageDetail />} />
           <Route path="payment-pages/:id/edit" element={<PaymentPageEditor />} />
+          <Route path="qr-codes" element={<QRCodesList />} />
+          <Route path="qr-codes/new" element={<NewQRCode />} />
+          <Route path="qr-codes/:id" element={<QRCodeDetail />} />
           <Route path="batches" element={<BatchesList />} />
           <Route path="batches/new" element={<NewBatch />} />
           <Route path="batches/:id" element={<BatchDetail />} />

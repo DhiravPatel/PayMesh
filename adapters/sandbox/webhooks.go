@@ -61,6 +61,7 @@ type eventData struct {
 	Origin           string `json:"origin,omitempty"`
 	Reason           string `json:"reason,omitempty"`
 	EvidenceDueBy    string `json:"evidence_due_by,omitempty"`
+	CloseReason      string `json:"close_reason,omitempty"` // QR codes
 	ObservedAt       string `json:"observed_at"`
 }
 
@@ -302,6 +303,8 @@ func (a *Adapter) ParseWebhook(_ context.Context, _ sdk.Connection, v sdk.Verifi
 			obs.EvidenceDueBy, _ = time.Parse(time.RFC3339, d.EvidenceDueBy)
 		}
 		return []sdk.Observation{{Kind: sdk.ObsDispute, EventType: ev.Type, Dispute: obs}}, nil
+	case "qr_code":
+		return []sdk.Observation{qrObservation(ev, observed)}, nil
 	}
 	return []sdk.Observation{{EventType: ev.Type, Ignored: true}}, nil
 }

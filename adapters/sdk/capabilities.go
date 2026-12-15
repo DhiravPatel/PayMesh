@@ -21,6 +21,7 @@ type Capabilities struct {
 	Mandates    *MandateCaps       `json:"mandates,omitempty"`
 	Settlement  *SettlementCaps    `json:"settlement,omitempty"`
 	Disputes    *DisputeCaps       `json:"disputes,omitempty"`
+	QRCodes     *QRCaps            `json:"qr_codes,omitempty"` // contract 2.11
 	Limits      []Limit            `json:"limits,omitempty"`
 	Sandbox     bool               `json:"sandbox"`
 }
@@ -245,6 +246,7 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 	_, lister := Optional[DisputeLister](p)
 	_, reasoner := Optional[DefenseReasoner](p)
 	_, fetcher := Optional[ReportFetcher](p)
+	_, qr := Optional[QRCoder](p)
 	checks := []pair{
 		{"Capturer/manual_capture", c.Payment.ManualCapture, capturer},
 		{"Voider/void", c.Payment.Void, voider},
@@ -257,6 +259,7 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 		{"DisputeLister/disputes.list", c.Disputes != nil && c.Disputes.List, lister},
 		{"DefenseReasoner/disputes.reasons", c.Disputes != nil && c.Disputes.Reasons, reasoner},
 		{"ReportFetcher/settlement.reports", c.Settlement != nil && c.Settlement.Reports, fetcher},
+		{"QRCoder/qr_codes", c.QRCodes != nil, qr},
 	}
 	for _, ch := range checks {
 		if ch.declared != ch.has {
@@ -266,6 +269,16 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 	}
 	if c.Payment.PartialCapture && !c.Payment.ManualCapture {
 		return fmt.Errorf("adapter %s: partial_capture requires manual_capture", p.Code())
+	}
+	if q := c.QRCodes; q != nil {
+		if len(q.Usages) == 0 || len(q.Currencies) == 0 {
+			return fmt.Errorf("adapter %s: qr_codes needs usages and currencies", p.Code())
+		}
+		for _, u := range q.Usages {
+			if u != QRSingleUse && u != QRMultipleUse {
+				return fmt.Errorf("adapter %s: unknown qr_codes usage %q", p.Code(), u)
+			}
+		}
 	}
 	if c.Refund.Multiple && !c.Refund.Partial {
 		return fmt.Errorf("adapter %s: refund.multiple requires refund.partial", p.Code())

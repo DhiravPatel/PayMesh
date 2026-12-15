@@ -137,6 +137,7 @@ tags:
 - name: Payment links
 - name: Payment pages
 - name: Batches
+- name: QR codes
 - name: Mandates
 - name: Subscriptions
 - name: Invoices
@@ -370,6 +371,13 @@ paths:
         schema:
           type: string
           pattern: '^plink_'
+      - name: qr_code_id
+        in: query
+        required: false
+        description: Payments made with this UPI QR code.
+        schema:
+          type: string
+          pattern: '^qrc_'
       - name: ending_before
         in: query
         required: false
@@ -3223,6 +3231,323 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/qr_codes:
+    post:
+      operationId: createQRCode
+      summary: Create a UPI QR code
+      tags:
+      - QR codes
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Makes a UPI QR code at a provider connection that makes them (Razorpay, or the sandbox in test mode). Customers scan it with any UPI app and pay you; each payment appears as a payment with `qr_code_id`. A `single_use` code takes one payment of its fixed amount and closes; a `multiple_use` code takes payments until you close it or it expires, of a fixed amount or of the amount the customer types. The code is usually `active` in the answer; it stays `creating` for a minute or two when the provider did not answer, and is `failed` when the provider refused it. `payment_links:write` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QRCodeCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QRCode'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listQRCodes
+      summary: List UPI QR codes
+      tags:
+      - QR codes
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        Newest first. `payment_links:read` is accepted as well. The list leaves out `svg`; retrieve a code for its image.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - creating
+          - active
+          - closed
+          - failed
+        description: Codes in this status.
+      - name: usage
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - single_use
+          - multiple_use
+        description: Codes of this usage.
+      - name: reference
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+        description: The code with this reference.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QRCodeList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/qr_codes/{id}:
+    get:
+      operationId: getQRCode
+      summary: Retrieve a UPI QR code
+      tags:
+      - QR codes
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        With the image of the code: `svg` when PayMesh can draw it, `image_url` when the provider hosts it. `payment_links:read` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^qrc_
+        description: QR code ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QRCode'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/qr_codes/{id}/close:
+    post:
+      operationId: closeQRCode
+      summary: Close a UPI QR code
+      tags:
+      - QR codes
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        The code takes no more payments; a printed copy stops working. Closing a closed or failed code changes nothing. A code still `creating` cannot be closed yet (409). Sends `qr_code.closed`. `payment_links:write` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^qrc_
+        description: QR code ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QRCode'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/qr_codes/{id}/test_payment:
+    post:
+      operationId: payQRCodeInTestMode
+      summary: Pay a sandbox QR code (test mode)
+      tags:
+      - QR codes
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Pays a code of the sandbox as a customer scanning it would: the sandbox sends its webhook and PayMesh records the payment. Test mode only. `amount` is needed for a code without a fixed amount. `payment_links:write` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^qrc_
+        description: QR code ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QRCodeTestPaymentRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QRCode'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -16153,6 +16478,90 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  qr_code.created:
+    post:
+      operationId: event_qr_code_created
+      summary: '`qr_code.created` — A UPI QR code was made at the provider and can take payments'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: qr_code.created
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/QRCode'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  qr_code.closed:
+    post:
+      operationId: event_qr_code_closed
+      summary: '`qr_code.closed` — A UPI QR code closed: it was paid (single use), closed by you, or expired'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: qr_code.closed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/QRCode'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   payment_method.attached:
     post:
       operationId: event_payment_method_attached
@@ -17209,6 +17618,8 @@ components:
       - payment_link.expired
       - payment_page_order.paid
       - batch.completed
+      - qr_code.created
+      - qr_code.closed
       - payment_method.attached
       - payment_method.detached
       - connection.health_changed
@@ -18080,6 +18491,10 @@ components:
         checkout_session_id:
           type: string
           pattern: ^cs_[0-9A-Za-z]+$
+        qr_code_id:
+          type: string
+          pattern: ^qrc_[0-9A-Za-z]+$
+          description: The UPI QR code the customer paid with; the customer started the payment.
         description:
           type: string
           maxLength: 255
@@ -22766,6 +23181,35 @@ components:
             rules:
               type: object
               description: The provider's limits for evidence.
+        qr_codes:
+          type: object
+          description: UPI QR codes the connection makes (contract 2.11).
+          properties:
+            usages:
+              type: array
+              items:
+                type: string
+                enum:
+                - single_use
+                - multiple_use
+            currencies:
+              type: array
+              items:
+                type: string
+            fixed_multiple:
+              type: boolean
+              description: A multiple-use code may have a fixed amount.
+            single_use_min_life:
+              type: integer
+              format: int64
+              description: Shortest life of a single-use code, in nanoseconds.
+            single_use_max_life:
+              type: integer
+              format: int64
+              description: Longest life of a single-use code, in nanoseconds.
+            max_amount:
+              type: integer
+              format: int64
         limits:
           type: array
           items:
@@ -26601,6 +27045,193 @@ components:
           - string
           - 'null'
           description: Pass as `starting_after` to fetch the next page.
+    QRCode:
+      type: object
+      description: A UPI QR code that customers scan to pay. Its payments are payments with `qr_code_id`.
+      required:
+      - id
+      - object
+      - status
+      - usage
+      - amount
+      - currency
+      - connection_id
+      - expires_at
+      - payments_count
+      - amount_received
+      - metadata
+      - livemode
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          pattern: ^qrc_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: qr_code
+        status:
+          type: string
+          enum:
+          - creating
+          - active
+          - closed
+          - failed
+          description: '`creating` until the provider confirms the code, `failed` when it refused it.'
+        usage:
+          type: string
+          enum:
+          - single_use
+          - multiple_use
+        amount:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 1
+          description: The fixed amount in minor units; null when the customer types the amount.
+        currency:
+          $ref: '#/components/schemas/Currency'
+        name:
+          type: string
+          maxLength: 40
+          description: Shown on the code or in the customer's app where the provider supports it.
+        description:
+          type: string
+          maxLength: 255
+        reference:
+          type: string
+          maxLength: 64
+          description: Your reference, unique in the account and mode. Payments of the code start their `order_id` with it.
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+        provider:
+          type: string
+          description: The adapter of the connection, e.g. `razorpay`.
+        image_url:
+          type: string
+          format: uri
+          description: The provider's image of the code, when it hosts one.
+        upi_uri:
+          type: string
+          description: The text the code encodes (`upi://pay?...`), when the provider gives it.
+        svg:
+          type: string
+          description: An SVG image of the code drawn by PayMesh from `upi_uri`. Not in lists.
+        expires_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision. PayMesh closes the code then.'
+        close_reason:
+          type: string
+          enum:
+          - paid
+          - closed
+          - expired
+          description: Why a closed code closed.
+        closed_at:
+          type: string
+          format: date-time
+        failure_message:
+          type: string
+          description: Why a failed code was not made.
+        payments_count:
+          type: integer
+          minimum: 0
+          description: Payments received with the code.
+        amount_received:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Their sum in minor units, before refunds.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    QRCodeCreateRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - currency
+      properties:
+        usage:
+          type: string
+          enum:
+          - single_use
+          - multiple_use
+          default: multiple_use
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: A fixed amount in minor units. Needed for `single_use`; without it a `multiple_use` code lets the customer type the amount.
+        currency:
+          $ref: '#/components/schemas/Currency'
+        name:
+          type: string
+          maxLength: 40
+        description:
+          type: string
+          maxLength: 255
+        reference:
+          type: string
+          maxLength: 64
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+          description: The connection that makes the code; by default the first active one, in routing order, whose provider makes codes.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the code closes, at most five years ahead. A `single_use` code closes after 24 hours by default, or earlier where the provider allows less (Razorpay 2 hours).
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+    QRCodeTestPaymentRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Minor units; for a code without a fixed amount.
+    QRCodeList:
+      type: object
+      description: Cursor-paginated list of QRCode objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/QRCode'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
     BatchList:
       type: object
       description: Cursor-paginated list of Batch objects.

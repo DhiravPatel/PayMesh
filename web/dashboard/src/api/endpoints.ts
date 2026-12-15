@@ -127,6 +127,22 @@ export const paymentLinks = {
   activate: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/activate`, {}, k(key)),
 };
 
+export interface QRCodeFilters {
+  status?: string;
+  usage?: string;
+  reference?: string;
+}
+
+export const qrCodes = {
+  /** Lists leave out svg. */
+  list: (q: QRCodeFilters & ListQuery = {}) => list<T.QRCode>('/v1/qr_codes', q),
+  get: (id: string) => api.get<T.QRCode>(`/v1/qr_codes/${enc(id)}`),
+  create: (body: T.QRCodeCreateRequest, key?: string) => api.post<T.QRCode>('/v1/qr_codes', body, k(key)),
+  close: (id: string, key?: string) => api.post<T.QRCode>(`/v1/qr_codes/${enc(id)}/close`, {}, k(key)),
+  /** Test mode, sandbox codes only. */
+  testPayment: (id: string, body: T.QRCodeTestPaymentRequest, key?: string) => api.post<T.QRCode>(`/v1/qr_codes/${enc(id)}/test_payment`, body, k(key)),
+};
+
 export const refunds = {
   list: (q: ListQuery & { payment_id?: string; status?: string }) => list<T.Refund>('/v1/refunds', q),
   get: (id: string) => api.get<T.Refund>(`/v1/refunds/${enc(id)}`),

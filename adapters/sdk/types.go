@@ -987,6 +987,9 @@ const (
 	ObsMandate ObservationKind = "mandate"
 	// ObsReport announces a report file the adapter can download (ReportFetcher). Contract 2.10.
 	ObsReport ObservationKind = "report"
+	// ObsQRCode reports a UPI QR code: a payment made with it (QRCode.Payment) or that it closed.
+	// Contract 2.11.
+	ObsQRCode ObservationKind = "qr_code"
 )
 
 // ReportNotice names a report file that is ready at the provider.
@@ -1014,6 +1017,8 @@ type Observation struct {
 	MandateRef *MandateRef
 
 	Report *ReportNotice
+
+	QRCode *QRCodeObservation
 }
 
 // CredentialAccessor lazily decrypts connection secrets.

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import type { CouponInput, CouponUpdate } from '../api/endpoints';
-import type { PaymentPageOrderDiscount, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest } from '../api/types';
+import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest } from '../api/types';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
 import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
 import { BATCH_STATUSES } from '../pages/batches/BatchesList';
@@ -11,6 +11,7 @@ import { MESSAGE_KINDS } from '../pages/messages/CustomerMessagesPage';
 import { ordersTable } from '../pages/paymentpages/PageOrders';
 import { ASK_OPTIONS, FIELD_TYPES, PAGE_STATUSES, createBody, emptyPage, readDraft } from '../pages/paymentpages/pageDraft';
 import { MRR_KINDS } from '../pages/subscriptions/Revenue';
+import { CLOSE_REASONS, FORM_FIELDS, QR_STATUSES, QR_USAGES, emptyQR, readQR } from '../pages/qrcodes/qrCode';
 import { EXPORT_OBJECTS, FORMATS, FREQUENCIES, KINDS, RUN_STATUSES, SCHEDULE_STATUSES, createBody as reportCreateBody, draftOf as reportDraftOf, emptyDraft as emptyReport, updateBody as reportUpdateBody } from '../pages/reports/schedule';
 import { COUPON_USES } from './coupons';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
@@ -229,4 +230,45 @@ it('calls report routes that exist', () => {
     '/v1/admin/report_recipients', '/v1/admin/report_schedules', '/v1/admin/report_schedules/{id}', '/v1/admin/report_schedules/{id}/runs', '/v1/admin/report_schedules/{id}/send',
   ]);
   for (const path of used) expect(openapi).toContain(`\n  ${path}:\n`);
+});
+
+it('reads UPI QR codes as the API gives them, and sends what it takes', () => {
+  // Every property of the types, listed by the compiler; `?` marks the optional ones.
+  const code = {
+    id: 1, object: 1, status: 1, usage: 1, amount: 1, currency: 1, name: '?', description: '?', reference: '?', customer_id: '?', connection_id: 1, provider: '?',
+    image_url: '?', upi_uri: '?', svg: '?', expires_at: 1, close_reason: '?', closed_at: '?', failure_message: '?', payments_count: 1, amount_received: 1,
+    metadata: 1, livemode: 1, created_at: 1, updated_at: 1,
+  } satisfies Record<keyof QRCode, 1 | '?'>;
+  expect(Object.keys(code).sort()).toEqual(propertiesOf('QRCode'));
+  expect(Object.entries(code).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('QRCode'));
+  expect([...QR_STATUSES].sort()).toEqual(enumOfProperty('QRCode', 'status'));
+  for (const schema of ['QRCode', 'QRCodeCreateRequest']) expect([schema, [...QR_USAGES].sort()]).toEqual([schema, enumOfProperty(schema, 'usage')]);
+  expect(Object.keys(CLOSE_REASONS).sort()).toEqual(enumOfProperty('QRCode', 'close_reason'));
+
+  const create = Object.keys({
+    usage: 1, amount: 1, currency: 1, name: 1, description: 1, reference: 1, customer_id: 1, connection_id: 1, expires_at: 1, metadata: 1,
+  } satisfies Record<keyof QRCodeCreateRequest, 1>).sort();
+  expect(create).toEqual(propertiesOf('QRCodeCreateRequest'));
+  expect(Object.keys({ amount: 1 } satisfies Record<keyof QRCodeTestPaymentRequest, 1>)).toEqual(propertiesOf('QRCodeTestPaymentRequest'));
+  // The form sends only what the API takes, and everything it needs.
+  const full = readQR({ ...emptyQR(), usage: 'single_use', amount: '250', name: 'Counter 1', description: 'Tea', reference: 'C-1', expires: '2999-01-01T10:00' }, Date.parse('2998-12-31T00:00:00Z'));
+  expect(full.errors).toEqual({});
+  expect(Object.keys(full.body).sort()).toEqual(['amount', 'currency', 'description', 'expires_at', 'name', 'reference', 'usage']);
+  expect(Object.keys(full.body).filter((p) => !create.includes(p))).toEqual([]);
+  expect(requiredOf('QRCodeCreateRequest').filter((p) => !(p in readQR(emptyQR()).body))).toEqual([]);
+  // The form's fields are properties of the request, so the server's errors land on them.
+  expect(FORM_FIELDS.filter((f) => !create.includes(f))).toEqual([]);
+  // The payments of a code, and a payment's code.
+  expect(propertiesOf('Payment')).toContain('qr_code_id');
+  expect(Object.keys({ qr_code_id: 1 } satisfies Pick<Record<keyof PaymentListFilters, 1>, 'qr_code_id'>)).toEqual(['qr_code_id']);
+  expect(openapi.split('\n  /v1/payments:\n')[1]?.split(/\n {2}\/v1\//)[0]).toContain('- name: qr_code_id\n');
+});
+
+it('calls QR code routes that exist', () => {
+  const endpoints = readFileSync('src/api/endpoints.ts', 'utf8');
+  const used = new Set(Array.from(endpoints.matchAll(/['`](\/v1\/qr_codes[^'`]*)['`]/g), (m) => m[1]!.replace(/\$\{enc\(id\)\}/, '{id}')));
+  expect([...used].sort()).toEqual(['/v1/qr_codes', '/v1/qr_codes/{id}', '/v1/qr_codes/{id}/close', '/v1/qr_codes/{id}/test_payment']);
+  for (const path of used) expect(openapi).toContain(`\n  ${path}:\n`);
+  // A connection says whether it makes codes.
+  expect(schemaBlock('AdapterCapabilities')).toMatch(/\n {8}qr_codes:\n/);
 });

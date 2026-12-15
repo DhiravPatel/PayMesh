@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
-import type { Batch, Event, PaymentMethodToken, PaymentPageOrder } from "../src/index.js";
+import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode } from "../src/index.js";
 
 const secret = "whsec_test_secret";
 const now = 1764399600;
@@ -54,6 +54,19 @@ describe("webhooks.constructEvent", () => {
     const done: Event<Batch> = deliver("batch.completed", { id: "bat_1", object: "batch", type: "refunds", status: "completed", total: 2, created: 1, failed: 1 });
     expect(done.type).toBe("batch.completed");
     expect(done.data.object.failed).toBe(1);
+  });
+
+  it("returns qr_code.created and qr_code.closed events with the code", () => {
+    const deliver = (type: EventType, object: unknown) => {
+      const raw = JSON.stringify({ ...event, type, data: { object } });
+      return paymesh.webhooks.constructEvent(raw, `v1=${sign(raw, secret, now)}`, String(now), secret, 300, now);
+    };
+    const created: Event<QRCode> = deliver("qr_code.created", { id: "qrc_1", object: "qr_code", status: "active", usage: "multiple_use", amount: null, currency: "INR", connection_id: "conn_1", expires_at: null, payments_count: 0, amount_received: 0, metadata: {}, livemode: false });
+    expect(created.type).toBe("qr_code.created");
+    expect(created.data.object.amount).toBeNull();
+    const closed: Event<QRCode> = deliver("qr_code.closed", { id: "qrc_1", object: "qr_code", status: "closed", usage: "single_use", amount: 25000, close_reason: "paid", payments_count: 1, amount_received: 25000 });
+    expect(closed.type).toBe("qr_code.closed");
+    expect(closed.data.object.close_reason).toBe("paid");
   });
 
   it("verifies a valid signature (string body) and returns the parsed event", () => {

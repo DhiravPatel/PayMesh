@@ -58,6 +58,10 @@ import type {
   PaymentPageOrder,
   PaymentPageOrderListParams,
   PaymentPageUpdateParams,
+  QRCode,
+  QRCodeCreateParams,
+  QRCodeListParams,
+  QRCodeTestPaymentParams,
   Refund,
   RefundCreateParams,
   RefundListParams,
@@ -296,6 +300,44 @@ export class Batches extends APIResource {
   /** Skip the rows not made yet. What was made stays. */
   cancel(id: string, options?: RequestOptions): Promise<WithResponse<Batch>> {
     return this._post<Batch>(`/v1/batches/${seg(id)}/cancel`, undefined, options);
+  }
+}
+
+/** `/v1/qr_codes`: UPI QR codes customers scan to pay. */
+export class QRCodes extends APIResource {
+  /**
+   * Make a UPI QR code at a connection that makes them (Razorpay, or the sandbox in test mode). Usually
+   * `active` in the answer, with `svg` and/or `image_url`; `creating` for a minute or two when the
+   * provider did not answer, `failed` when it refused the code.
+   */
+  create(params: QRCodeCreateParams, options?: RequestOptions): Promise<WithResponse<QRCode>> {
+    return this._post<QRCode>("/v1/qr_codes", params, options);
+  }
+
+  /** With the image of the code: `svg` when PayMesh can draw it, `image_url` when the provider hosts it. */
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<QRCode>> {
+    return this._get<QRCode>(`/v1/qr_codes/${seg(id)}`, undefined, options);
+  }
+
+  /** Newest first. Codes in a list have no `svg`; retrieve a code for its image. */
+  list(params?: QRCodeListParams, options?: RequestOptions): PagePromise<QRCode> {
+    return this._list<QRCode>("/v1/qr_codes", params, options);
+  }
+
+  /**
+   * The code takes no more payments; a printed copy stops working. Closing a closed or failed code
+   * changes nothing; a code still `creating` cannot be closed yet (`409`).
+   */
+  close(id: string, options?: RequestOptions): Promise<WithResponse<QRCode>> {
+    return this._post<QRCode>(`/v1/qr_codes/${seg(id)}/close`, undefined, options);
+  }
+
+  /**
+   * Test mode only: pay a sandbox code as a customer scanning it would. `amount` is needed for a code
+   * without a fixed amount. Returns the code; the payment arrives through the sandbox's webhook.
+   */
+  testPayment(id: string, params?: QRCodeTestPaymentParams, options?: RequestOptions): Promise<WithResponse<QRCode>> {
+    return this._post<QRCode>(`/v1/qr_codes/${seg(id)}/test_payment`, params, options);
   }
 }
 

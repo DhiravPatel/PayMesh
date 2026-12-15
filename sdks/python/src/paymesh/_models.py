@@ -46,6 +46,7 @@ __all__ = [
     "Batch",
     "BatchRow",
     "BatchRowError",
+    "QRCode",
     "Mandate",
     "Plan",
     "Coupon",
@@ -128,6 +129,9 @@ __all__ = [
     "BatchType",
     "BatchStatus",
     "BatchRowStatus",
+    "QRCodeStatus",
+    "QRCodeUsage",
+    "QRCodeCloseReason",
     "ReportScheduleKind",
     "ReportScheduleFrequency",
     "ReportScheduleStatus",
@@ -416,6 +420,8 @@ class Payment(PayMeshObject):
     customer_id: Optional[str]
     mandate_id: Optional[str]
     checkout_session_id: Optional[str]
+    qr_code_id: Optional[str]
+    """The UPI QR code the customer paid with; the customer started the payment."""
     description: Optional[str]
     return_url: Optional[str]
     expires_at: Optional[str]
@@ -806,6 +812,44 @@ class BatchRow(PayMeshObject):
     order_id: Optional[str]
 
     _nested = {"error": BatchRowError}
+
+
+class QRCode(PayMeshObject):
+    """A UPI QR code that customers scan to pay. Its payments are payments with ``qr_code_id``.
+
+    ``amount`` is the fixed amount in minor units, ``None`` when the customer types the amount.
+    ``svg`` is an SVG image drawn by PayMesh from ``upi_uri`` (not in lists: retrieve the code for
+    it); ``image_url`` is the provider's image when it hosts one. ``payments_count`` and
+    ``amount_received`` add up the code's payments, before refunds. A closed code has
+    ``close_reason`` and ``closed_at``; a failed one ``failure_message``.
+    """
+
+    OBJECT_NAME = "qr_code"
+    id: str
+    object: str
+    status: str
+    usage: str
+    amount: Optional[int]
+    currency: str
+    name: Optional[str]
+    description: Optional[str]
+    reference: Optional[str]
+    customer_id: Optional[str]
+    connection_id: str
+    provider: Optional[str]
+    image_url: Optional[str]
+    upi_uri: Optional[str]
+    svg: Optional[str]
+    expires_at: Optional[str]
+    close_reason: Optional[str]
+    closed_at: Optional[str]
+    failure_message: Optional[str]
+    payments_count: int
+    amount_received: int
+    metadata: Dict[str, str]
+    livemode: bool
+    created_at: str
+    updated_at: str
 
 
 class Mandate(PayMeshObject):
@@ -2058,6 +2102,27 @@ class BatchRowStatus:
     """The batch was cancelled first."""
 
 
+class QRCodeStatus:
+    CREATING = "creating"
+    """The provider has not confirmed the code yet."""
+    ACTIVE = "active"
+    CLOSED = "closed"
+    FAILED = "failed"
+    """The provider refused the code (``failure_message``)."""
+
+
+class QRCodeUsage:
+    SINGLE_USE = "single_use"
+    """One payment of a fixed amount, then the code closes."""
+    MULTIPLE_USE = "multiple_use"
+
+
+class QRCodeCloseReason:
+    PAID = "paid"
+    CLOSED = "closed"
+    EXPIRED = "expired"
+
+
 class ReportScheduleKind:
     SUMMARY = "summary"
     """Sales, refunds, disputes, customers, payment methods and failures."""
@@ -2223,6 +2288,8 @@ class EventType:
     PAYMENT_LINK_EXPIRED = "payment_link.expired"
     PAYMENT_PAGE_ORDER_PAID = "payment_page_order.paid"
     BATCH_COMPLETED = "batch.completed"
+    QR_CODE_CREATED = "qr_code.created"
+    QR_CODE_CLOSED = "qr_code.closed"
     PAYMENT_METHOD_ATTACHED = "payment_method.attached"
     PAYMENT_METHOD_DETACHED = "payment_method.detached"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"

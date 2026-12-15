@@ -26,6 +26,7 @@ from ._async_resources import (
     AsyncPaymentPageOrders,
     AsyncPaymentPages,
     AsyncPayments,
+    AsyncQRCodes,
     AsyncRefunds,
 )
 from ._base_client import (
@@ -55,6 +56,7 @@ from ._resources import (
     PaymentPageOrders,
     PaymentPages,
     Payments,
+    QRCodes,
     Refunds,
 )
 from ._webhook import Webhook
@@ -107,6 +109,7 @@ class Client(BaseClient):
         self.payment_pages = PaymentPages(self)
         self.payment_page_orders = PaymentPageOrders(self)
         self.batches = Batches(self)
+        self.qr_codes = QRCodes(self)
         self.mandates = Mandates(self)
         self.plans = Plans(self)
         self.coupons = Coupons(self)
@@ -228,6 +231,7 @@ class AsyncClient(BaseClient):
         self.payment_pages = AsyncPaymentPages(self)
         self.payment_page_orders = AsyncPaymentPageOrders(self)
         self.batches = AsyncBatches(self)
+        self.qr_codes = AsyncQRCodes(self)
         self.mandates = AsyncMandates(self)
         self.plans = AsyncPlans(self)
         self.coupons = AsyncCoupons(self)

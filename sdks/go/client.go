@@ -39,6 +39,7 @@ type Client struct {
 	PaymentPages      *PaymentPagesService
 	PaymentPageOrders *PaymentPageOrdersService
 	Batches           *BatchesService
+	QRCodes           *QRCodesService
 	Mandates          *MandatesService
 	Plans             *PlansService
 	Coupons           *CouponsService
@@ -88,6 +89,7 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 	c.PaymentPages = &PaymentPagesService{c}
 	c.PaymentPageOrders = &PaymentPageOrdersService{c}
 	c.Batches = &BatchesService{c}
+	c.QRCodes = &QRCodesService{c}
 	c.Mandates = &MandatesService{c}
 	c.Plans = &PlansService{c}
 	c.Coupons = &CouponsService{c}

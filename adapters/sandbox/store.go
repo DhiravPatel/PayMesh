@@ -77,6 +77,11 @@ type objData struct {
 	EvidenceDue       *time.Time      `json:"evidence_due,omitempty"`
 	Evidence          bool            `json:"evidence,omitempty"`
 	Attempts          int             `json:"attempts,omitempty"` // create calls seen for this reference
+	// UPI QR codes (qr.go).
+	QRUsage     string     `json:"qr_usage,omitempty"`
+	QRPayload   string     `json:"qr_payload,omitempty"`
+	QRExpires   *time.Time `json:"qr_expires,omitempty"`
+	CloseReason string     `json:"close_reason,omitempty"`
 }
 
 const objCols = `id, tenant_id, environment, connection_id, kind, reference, coalesce(parent_id,''), amount, currency, state, scenario,

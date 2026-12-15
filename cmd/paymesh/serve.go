@@ -48,6 +48,7 @@ import (
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/plugins"
+	"github.com/paymesh/paymesh/internal/qrcodes"
 	"github.com/paymesh/paymesh/internal/ratelimit"
 	"github.com/paymesh/paymesh/internal/recon"
 	"github.com/paymesh/paymesh/internal/registry"
@@ -181,6 +182,7 @@ type stack struct {
 	messages *messages.Service
 	batches  *batches.Service
 	reports  *reports.Service
+	qr       *qrcodes.Service
 }
 
 func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, error) {
@@ -264,11 +266,14 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 				return s.disputes.Apply(ctx, conn, o)
 			case sdk.ObsReport:
 				return s.recon.ApplyReport(ctx, conn, o)
+			case sdk.ObsQRCode:
+				return s.qr.Apply(ctx, conn, o)
 			}
 			return s.eng.ApplyObservation(ctx, conn, o)
 		},
 		IsUnmatched: func(err error) bool {
-			return errors.Is(err, payments.ErrUnmatched) || errors.Is(err, disputes.ErrUnmatched) || errors.Is(err, disputes.ErrAmbiguous)
+			return errors.Is(err, payments.ErrUnmatched) || errors.Is(err, disputes.ErrUnmatched) || errors.Is(err, disputes.ErrAmbiguous) ||
+				errors.Is(err, qrcodes.ErrUnmatched)
 		},
 		AllowPrivate:      c.WebhookAllowPrivateNetworks,
 		MaxAttempts:       c.WebhookMaxAttempts,
@@ -325,6 +330,10 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.exports = exports.New(d, s.v, s.files, log)
 	s.retain = retention.New(d, log)
 	s.reports = &reports.Service{DB: d, Tenants: s.tenants, Analytics: s.analytic, Exports: s.exports, Mail: s.mail, Log: log.With("component", "reports")}
+	s.qr = &qrcodes.Service{DB: d, Registry: s.reg, Payments: s.eng, Log: log.With("component", "qr_codes")}
+	if s.sbx != nil {
+		s.qr.Simulator = s.sbx
+	}
 
 	if s.sbx != nil {
 		reg := s.reg
@@ -468,7 +477,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},
 		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.subs, s.invoices, s.files, s.recon,
-			s.analytic, s.exports, s.alerts, s.messages, s.batches, s.reports, licenseModule{s.ed}},
+			s.analytic, s.exports, s.alerts, s.messages, s.batches, s.reports, s.qr, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
 		PageKey: deriveKey(peps.Current, "api-page-key"),
@@ -544,6 +553,8 @@ func (s *stack) worker() *jobs.Runner {
 	s.messages.Register(r)
 	s.batches.Register(r)
 	s.reports.Register(r)
+	// UPI QR codes: lost answers, expiry, payments missed by webhooks, every minute.
+	s.qr.Register(r)
 	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
 	// hashes plus a mask, hourly until none is left.
 	risk.Register(r, s.d, peppers(s.c, s.kek), s.log)

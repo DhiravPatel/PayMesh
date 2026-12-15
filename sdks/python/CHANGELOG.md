@@ -23,6 +23,10 @@ independently of the PayMesh API version.
   the members who may receive a kind of report); models `ReportSchedule`, `ReportRun` and
   `ReportRecipient`, constants `ReportScheduleKind`,
   `ReportScheduleFrequency`, `ReportScheduleStatus` and `ReportRunStatus`.
+- `client.qr_codes`: UPI QR codes customers scan to pay (`create`, `retrieve`, `list` with `status`,
+  `usage` and `reference` filters, `close`, `test_payment` to pay a sandbox code in test mode); model
+  `QRCode`, constants `QRCodeStatus`, `QRCodeUsage` and `QRCodeCloseReason`. `Payment.qr_code_id`,
+  the `qr_code_id` filter of `payments.list`, and events `qr_code.created` and `qr_code.closed`.
 
 ## 0.1.0 — 2026-12-04
 

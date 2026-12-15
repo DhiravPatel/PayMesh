@@ -60,6 +60,8 @@ const (
 	// ReportSchedule sends a report on a day, week or month; ReportRun is one report sent.
 	ReportSchedule = "rps_"
 	ReportRun      = "rpr_"
+	// QRCode is a UPI QR code customers scan to pay.
+	QRCode         = "qrc_"
 	Invoice        = "inv_"
 	Alert          = "alr_"
 	AlertChannel   = "alc_"

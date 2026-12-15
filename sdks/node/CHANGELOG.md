@@ -18,6 +18,10 @@ the PayMesh API version.
   pause and `currency: ""` to go back to the account's currency, `delete`, `send` to send one now,
   `listRuns`, `listRecipients({ kind })` for the members who may receive a kind of report); types
   `ReportSchedule`, `ReportRun` and `ReportRecipient`.
+- `qrCodes`: UPI QR codes customers scan to pay (`create`, `retrieve`, `list` with `status`, `usage` and
+  `reference` filters, `close`, `testPayment` to pay a sandbox code in test mode); types `QRCode`,
+  `QRCodeCreateParams`, `QRCodeListParams` and `QRCodeTestPaymentParams`. `Payment.qr_code_id`, the
+  `qr_code_id` filter of `payments.list`, and event types `qr_code.created` and `qr_code.closed`.
 
 ## 0.1.0 (2026-12-04)
 

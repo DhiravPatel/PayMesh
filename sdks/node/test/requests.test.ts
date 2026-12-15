@@ -211,6 +211,12 @@ describe("resource routes", () => {
     ["batches.create refunds", (p) => p.batches.create({ type: "refunds", rows: [{ payment_id: "pay_1" }, { order_id: "order_2", amount: 500, reason: "duplicate", refund_reference: "R-2" }] }), "POST", "/v1/batches", { type: "refunds", rows: [{ payment_id: "pay_1" }, { order_id: "order_2", amount: 500, reason: "duplicate", refund_reference: "R-2" }] }],
     ["batches.retrieve", (p) => p.batches.retrieve("bat_1"), "GET", "/v1/batches/bat_1"],
     ["batches.cancel", (p) => p.batches.cancel("bat_1"), "POST", "/v1/batches/bat_1/cancel", {}],
+    ["qrCodes.create", (p) => p.qrCodes.create({ usage: "single_use", amount: 25000, currency: "INR", name: "Counter 1", description: "Invoice 7", reference: "COUNTER-1", customer_id: "cus_1", connection_id: "conn_1", expires_at: "2027-01-31T00:00:00.000Z", metadata: { till: "1" } }), "POST", "/v1/qr_codes", { usage: "single_use", amount: 25000, currency: "INR", name: "Counter 1", description: "Invoice 7", reference: "COUNTER-1", customer_id: "cus_1", connection_id: "conn_1", expires_at: "2027-01-31T00:00:00.000Z", metadata: { till: "1" } }],
+    ["qrCodes.create with only the currency", (p) => p.qrCodes.create({ currency: "INR" }), "POST", "/v1/qr_codes", { currency: "INR" }],
+    ["qrCodes.retrieve", (p) => p.qrCodes.retrieve("qrc_1"), "GET", "/v1/qr_codes/qrc_1"],
+    ["qrCodes.close", (p) => p.qrCodes.close("qrc_1"), "POST", "/v1/qr_codes/qrc_1/close", {}],
+    ["qrCodes.testPayment with an amount", (p) => p.qrCodes.testPayment("qrc_1", { amount: 25000 }), "POST", "/v1/qr_codes/qrc_1/test_payment", { amount: 25000 }],
+    ["qrCodes.testPayment without params", (p) => p.qrCodes.testPayment("qrc_1"), "POST", "/v1/qr_codes/qrc_1/test_payment", {}],
     ["mandates.createExecution", (p) => p.mandates.createExecution("mdt_1", { amount: 49900, order_id: "o" }), "POST", "/v1/mandates/mdt_1/executions"],
     ["mandates.pause", (p) => p.mandates.pause("mdt_1"), "POST", "/v1/mandates/mdt_1/pause"],
     ["mandates.resume", (p) => p.mandates.resume("mdt_1"), "POST", "/v1/mandates/mdt_1/resume"],
@@ -517,6 +523,54 @@ describe("resource routes", () => {
     expect(calls[2]!.url.searchParams.get("starting_after")).toBe("batr_1");
     await paymesh.batches.listRows("bat_1", { status: "failed", limit: 100 });
     expect(calls[3]!.url.search).toBe("?status=failed&limit=100");
+  });
+
+  it("qrCodes.list filters and auto-pages; retrieve decodes every field", async () => {
+    const code = (id: string, extra: Record<string, unknown> = {}) => ({ id, object: "qr_code", status: "active", usage: "multiple_use", amount: null, currency: "INR", name: "Counter 1", reference: "COUNTER-1", connection_id: "conn_1", provider: "sandbox", upi_uri: "upi://pay?pa=x", expires_at: null, payments_count: 2, amount_received: 50000, metadata: {}, livemode: false, created_at: "2026-12-14T00:00:00.000Z", updated_at: "2026-12-14T00:00:00.000Z", ...extra });
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [code("qrc_2")], has_more: true, next_cursor: "qrc_2" } },
+      { status: 200, body: { object: "list", data: [code("qrc_1")], has_more: false, next_cursor: "qrc_1" } },
+      { status: 200, body: code("qrc_1", { status: "closed", usage: "single_use", amount: 25000, description: "Invoice 7", customer_id: "cus_1", image_url: "https://rzp.example/qr.png", svg: "<svg/>", expires_at: "2026-12-15T00:00:00.000Z", close_reason: "paid", closed_at: "2026-12-14T00:05:00.000Z", payments_count: 1, amount_received: 25000, metadata: { till: "1" } }) },
+      { status: 200, body: code("qrc_3", { status: "failed", failure_message: "QR codes are not enabled" }) },
+    ]);
+    const all = await paymesh.qrCodes.list({ status: "active", usage: "multiple_use", reference: "COUNTER-1", limit: 1 }).toArray();
+    expect(all.map((c) => c.id)).toEqual(["qrc_2", "qrc_1"]);
+    expect(all[0]!.amount).toBeNull();
+    expect(all[0]!.expires_at).toBeNull();
+    expect(all[0]!.svg).toBeUndefined();
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/qr_codes");
+    expect(calls[0]!.url.search).toBe("?status=active&usage=multiple_use&reference=COUNTER-1&limit=1");
+    expect(calls[1]!.url.search).toBe("?status=active&usage=multiple_use&reference=COUNTER-1&limit=1&starting_after=qrc_2");
+    expect(calls[0]!.headers["idempotency-key"]).toBeUndefined();
+    const one = await paymesh.qrCodes.retrieve("qrc_1");
+    expect(one.object).toBe("qr_code");
+    expect([one.status, one.usage, one.amount, one.close_reason]).toEqual(["closed", "single_use", 25000, "paid"]);
+    expect([one.svg, one.image_url, one.upi_uri]).toEqual(["<svg/>", "https://rzp.example/qr.png", "upi://pay?pa=x"]);
+    expect([one.payments_count, one.amount_received, one.closed_at]).toEqual([1, 25000, "2026-12-14T00:05:00.000Z"]);
+    expect(one.metadata).toEqual({ till: "1" });
+    const failed = await paymesh.qrCodes.retrieve("qrc_3");
+    expect(failed.failure_message).toBe("QR codes are not enabled");
+  });
+
+  it("qrCodes send an Idempotency-Key on every write", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: { id: "qrc_1" } }]);
+    await paymesh.qrCodes.create({ currency: "INR" });
+    await paymesh.qrCodes.create({ currency: "INR" }, { idempotencyKey: "qr-1" });
+    await paymesh.qrCodes.close("qrc_1");
+    await paymesh.qrCodes.testPayment("qrc_1", { amount: 100 }, { idempotencyKey: "pay-qr-1" });
+    const keys = calls.map((c) => c.headers["idempotency-key"]);
+    expect(keys[1]).toBe("qr-1");
+    expect(keys[3]).toBe("pay-qr-1");
+    for (const i of [0, 2]) expect(keys[i]).toMatch(UUID_V4);
+  });
+
+  it("filters payments by qr_code_id and decodes Payment.qr_code_id", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: { object: "list", data: [{ ...payment, qr_code_id: "qrc_1" }], has_more: false, next_cursor: null } }]);
+    const page = await paymesh.payments.list({ qr_code_id: "qrc_1" });
+    expect(calls[0]!.url.pathname).toBe("/v1/payments");
+    expect(calls[0]!.url.search).toBe("?qr_code_id=qrc_1");
+    expect(page.data[0]!.qr_code_id).toBe("qrc_1");
   });
 
   it("customers.exportData creates a customer data export", async () => {

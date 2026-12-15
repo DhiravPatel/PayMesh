@@ -387,6 +387,14 @@ No migration.
 - **[Scheduled reports](reports.md):** summaries and exports e-mailed to members of the account. Nothing is sent
   until you schedule one.
 
+## Changes with migration 0049
+
+- **[UPI QR codes](qr-codes.md):** codes customers scan to pay, made at Razorpay or the sandbox. Payments get
+  `qr_code_id`. The migration adds that column (instant) and an index on it: building the index reads `payments` once,
+  and writes to `payments` wait until it is done (seconds for millions of payments). Run it at a quiet time if
+  `payments` is very large.
+- Adapters: contract 2.11 adds the optional `QRCoder` interface; adapters built against 2.10 load unchanged.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

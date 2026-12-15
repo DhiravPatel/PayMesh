@@ -167,6 +167,7 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `PaymentPages` | `Create`, `Retrieve`, `Update`, `List`, `Iter`, `Activate`, `Deactivate` |
 | `PaymentPageOrders` | `Retrieve`, `List`, `Iter` |
 | `Batches` (many payment links or refunds at once) | `Create`, `Retrieve`, `List`, `Iter`, `ListRows`, `IterRows`, `Cancel` |
+| `QRCodes` (UPI QR codes customers scan to pay) | `Create`, `Retrieve`, `List`, `Iter`, `Close`, `TestPayment` |
 | `Mandates` | `Create`, `Retrieve`, `List`, `Iter`, `CreateExecution`, `Pause`, `Resume`, `Revoke` |
 | `Invoices` | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `CreateCreditNote` |
 | `Disputes` | `List`, `Iter`, `Retrieve`, `SubmitEvidence`, `ListDefenseReasons`, `Accept`, `RecordAccepted` |
@@ -247,6 +248,23 @@ batch, err := client.Batches.Create(ctx, &paymesh.BatchCreateParams{
 // A mistake in any row creates nothing: see (*paymesh.Error).Details["rows"]. Otherwise wait for
 // the batch.completed webhook, then read what failed:
 rows := client.Batches.IterRows(ctx, batch.ID, &paymesh.BatchRowListParams{Status: paymesh.BatchRowFailed})
+```
+
+### UPI QR codes
+
+A code takes payments from any UPI app; each payment is a payment with `QRCodeID`. A multiple-use code
+without `Amount` lets the customer type the amount (`QRCode.Amount` is then nil); a single-use code needs
+one. Lists leave out `SVG`, so retrieve a code for its image:
+
+```go
+qr, err := client.QRCodes.Create(ctx, &paymesh.QRCodeCreateParams{
+	Usage: paymesh.QRCodeMultipleUse, Currency: "INR", Name: "Counter 1", Reference: "COUNTER-1",
+})
+fmt.Println(qr.Status, qr.SVG, qr.ImageURL) // active, the image to print
+// Test mode: pay a sandbox code as a customer would.
+_, err = client.QRCodes.TestPayment(ctx, qr.ID, &paymesh.QRCodeTestPaymentParams{Amount: 25000})
+payments := client.Payments.Iter(ctx, &paymesh.PaymentListParams{QRCodeID: qr.ID})
+_, err = client.QRCodes.Close(ctx, qr.ID) // qr_code.closed follows; ev.Data.QRCode() decodes it
 ```
 
 ## Pagination

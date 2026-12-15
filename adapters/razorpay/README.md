@@ -32,6 +32,7 @@ for that. An intent payment without them uses Checkout instead; a collect paymen
 | Reports | Settlements and transactions |
 | [Mandates](../../docs/guides/recurring-payments.md) | UPI AutoPay and card, see below |
 | Saved cards | No, see below |
+| [UPI QR codes](../../docs/guides/qr-codes.md) | Single and multiple use, INR, once Razorpay turns them on for the account, see below |
 | Request 3-D Secure | No: Checkout always runs it by itself |
 | Idempotency | Payment: strong (`unique_receipt`), weak with `upi_s2s`. Refund and capture: weak |
 
@@ -97,6 +98,25 @@ Good to know:
 there is no replay window; a repeated body is processed once. `x-razorpay-event-id` is not signed and
 only recorded. A refund of a payment that was never captured is not recorded as a refund.
 
+## UPI QR codes
+
+The QR Codes API (`/v1/payments/qr_codes`, `type: upi_qr`). Razorpay turns it on for an account on request; until
+then creating a code fails with Razorpay's `BAD_REQUEST_ERROR`, and the code is `failed`.
+
+| PayMesh | Razorpay |
+|---|---|
+| `usage`, `amount` | `usage`, `fixed_amount`, `payment_amount` (paise) |
+| `name` | `name`, cut to 40 characters |
+| `description` | `description` |
+| PayMesh's code id | `notes.paymesh_qr_code_id`: after a lost answer the code is found in the codes made from 5 minutes before to 10 minutes after the request (`GET /v1/payments/qr_codes?from=&to=`) |
+| `expires_at` of a single-use code | `close_by`. PayMesh allows 15 minutes to 2 hours (see below) |
+| `expires_at` of a multiple-use code | not sent (Razorpay refuses `close_by` for them): PayMesh closes the code |
+| Payments | webhook `qr_code.credited` (payment and code), and `GET /v1/payments/qr_codes/{id}/payments` |
+| Closed | `qr_code.closed` (only sent when closed on request), `close_reason` `on_demand` or `paid`; a code past its `close_by` counts as expired |
+
+Subscribe the connection's webhook to `qr_code.credited` and `qr_code.closed`. Payments are refunded like any other
+(`POST /v1/payments/{id}/refund`).
+
 ## Why saved cards are not offered
 
 - Cards saved in Standard Checkout belong to the customer's Razorpay login and open with an OTP.
@@ -124,6 +144,11 @@ Razorpay hides UPI tokens: a paid approval then counts as active after 30 minute
 
 ## Still [Unverified]
 
+- QR codes: the limits of `close_by` (the docs say both "2 minutes" and "15 minutes" ahead, and both "2 hours" and
+  "45 days" at most; PayMesh uses 15 minutes to 2 hours); whether a multiple-use code may have a fixed amount (not
+  ruled out, so allowed); what closing a closed code answers (PayMesh then reads the code); that QR payments are
+  captured at once (the samples show `captured: true`). No QR code has been made against a Razorpay account.
+
 - The time zone of `day` in the settlement recon API (India time assumed).
 - Rate limits per endpoint (not published), and how soon a new order is visible to an inquiry (60
   seconds assumed).
@@ -140,4 +165,5 @@ and `.../configure-payment-methods`, `payments/payments/capture-settings/api`,
 `payments/payment-gateway/s2s-integration`, `api/orders`, `api/refunds/create-normal`,
 `payments/refunds/auto-refunds`, `webhooks/payments`, `webhooks/orders`, `webhooks/refunds`,
 `webhooks/disputes`, `api/disputes`, `api/documents`, `webhooks/validate-test`, `webhooks/best-practices`, `api/settlements`,
-`errors/payments/list`, `announcements/upi-collect-migration/s2s-integration`.
+`errors/payments/list`, `announcements/upi-collect-migration/s2s-integration`, `api/qr-codes` (create, fetch-with-id,
+fetch-all, close, fetch-payments), `webhooks/qr-codes`, `payments/qr-codes/how-it-works` (read 2026-12-14).

@@ -1781,6 +1781,41 @@ select.input {
   border-radius: 10px;
 }
 
+/* ---------- UPI QR code: the image, and printing only it ---------- */
+.qr-print {
+  margin: 0 0 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+.qr-print .qr {
+  background: #fff;
+  padding: 8px;
+}
+@media print {
+  html.print-qr body * {
+    visibility: hidden;
+  }
+  html.print-qr .qr-print,
+  html.print-qr .qr-print * {
+    visibility: visible;
+  }
+  html.print-qr .qr-print {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    flex-direction: column;
+    text-align: center;
+    margin: 2cm 0 0;
+  }
+  html.print-qr .qr-print .qr {
+    width: 8cm;
+    height: 8cm;
+    border: 0;
+  }
+}
+
 /* ---------- First payment ---------- */
 .first-payment__code {
   margin: 0.75rem 0;

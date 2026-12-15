@@ -237,6 +237,7 @@ types of the same names in [`adapters/sdk`](../../adapters/sdk) document what ea
 | `mandates` | [MandateCaps](#mandatecaps) (optional) |
 | `settlement` | [SettlementCaps](#settlementcaps) (optional) |
 | `disputes` | [DisputeCaps](#disputecaps) (optional) |
+| `qr_codes` | [QRCaps](#qrcaps) (optional) |
 | `limits` | array of [Limit](#limit) |
 | `sandbox` | boolean |
 
@@ -670,6 +671,7 @@ An empty object: `{}`.
 | `mandate` | [MandateObservation](#mandateobservation) (optional) |
 | `mandate_ref` | [MandateRef](#mandateref) (optional) |
 | `report` | [ReportNotice](#reportnotice) (optional) |
+| `qr_code` | [QRCodeObservation](#qrcodeobservation) (optional) |
 
 ## Observations
 
@@ -742,6 +744,36 @@ An empty object: `{}`.
 | `provider_order_id` | string |
 | `amount` | [Money](#money) |
 | `mandate` | [MandateRef](#mandateref) (optional) |
+
+## QRCaps
+
+| Field | Type |
+|---|---|
+| `usages` | array of string |
+| `currencies` | array of string |
+| `fixed_multiple` | boolean |
+| `single_use_min_life_ms` | integer (milliseconds) |
+| `single_use_max_life_ms` | integer (milliseconds) |
+| `max_amount` | integer |
+
+## QRCodeObservation
+
+| Field | Type |
+|---|---|
+| `provider_qrid` | string |
+| `qr_code_id` | string |
+| `state` | string |
+| `close_reason` | string |
+| `image_url` | string |
+| `payload` | string |
+| `payment` | [QRPayment](#qrpayment) (optional) |
+
+## QRPayment
+
+| Field | Type |
+|---|---|
+| `amount` | [Money](#money) |
+| `payment` | [PaymentObservation](#paymentobservation) |
 
 ## RedirectAction
 

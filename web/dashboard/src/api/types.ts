@@ -409,6 +409,8 @@ export interface Payment {
   customer_id?: Id;
   mandate_id?: Id;
   checkout_session_id?: Id;
+  /** The UPI QR code the customer paid with; the customer started the payment. */
+  qr_code_id?: Id;
   description?: string;
   return_url?: string;
   expires_at?: Timestamp;
@@ -428,6 +430,8 @@ export interface PaymentListFilters {
   /** Not in 04 §4.3.4 — requested from backend (mandate executions list). */
   mandate_id?: string;
   payment_link_id?: string;
+  /** Payments made with this UPI QR code. */
+  qr_code_id?: string;
   provider?: string;
   connection_id?: string;
   payment_method_type?: string;
@@ -1267,6 +1271,75 @@ export interface PaymentLink {
   max_amount?: number;
   /** customer_choice only: up to four amounts offered as buttons, smallest first. */
   presets?: number[];
+}
+
+// ---------------------------------------------------------------------------
+// UPI QR codes
+// ---------------------------------------------------------------------------
+
+export type QRCodeStatus = 'creating' | 'active' | 'closed' | 'failed';
+export type QRCodeUsage = 'single_use' | 'multiple_use';
+
+/** A UPI QR code that customers scan to pay. Its payments are payments with qr_code_id. */
+export interface QRCode {
+  id: Id;
+  object: 'qr_code';
+  /** creating until the provider confirms the code, failed when it refused it. */
+  status: Open<QRCodeStatus>;
+  usage: Open<QRCodeUsage>;
+  /** The fixed amount in minor units; null when the customer types the amount. */
+  amount: number | null;
+  currency: string;
+  name?: string;
+  description?: string;
+  /** Unique in the account and mode. */
+  reference?: string;
+  customer_id?: Id;
+  connection_id: Id;
+  /** The adapter of the connection, e.g. razorpay. */
+  provider?: string;
+  /** The provider's image of the code, when it hosts one. */
+  image_url?: string;
+  /** The text the code encodes (upi://pay?...), when the provider gives it. */
+  upi_uri?: string;
+  /** An SVG image of the code drawn by PayMesh from upi_uri. Not in lists. */
+  svg?: string;
+  /** PayMesh closes the code then. */
+  expires_at: Timestamp | null;
+  close_reason?: Open<'paid' | 'closed' | 'expired'>;
+  closed_at?: Timestamp;
+  /** Why a failed code was not made. */
+  failure_message?: string;
+  payments_count: number;
+  /** Their sum in minor units, before refunds. */
+  amount_received: number;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/** POST /v1/qr_codes. */
+export interface QRCodeCreateRequest {
+  /** Default multiple_use. */
+  usage?: QRCodeUsage;
+  /** Needed for single_use; without it a multiple_use code lets the customer type the amount. */
+  amount?: number;
+  currency: string;
+  name?: string;
+  description?: string;
+  reference?: string;
+  customer_id?: Id;
+  connection_id?: Id;
+  /** A single_use code closes after 24 hours by default, or earlier where the provider allows less. */
+  expires_at?: Timestamp;
+  metadata?: Metadata;
+}
+
+/** POST /v1/qr_codes/{id}/test_payment (test mode, sandbox codes). */
+export interface QRCodeTestPaymentRequest {
+  /** For a code without a fixed amount. */
+  amount?: number;
 }
 
 // ---------------------------------------------------------------------------

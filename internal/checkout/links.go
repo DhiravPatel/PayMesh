@@ -228,6 +228,10 @@ func (s *Service) renderLink(l *link) LinkObject {
 	return o
 }
 
+// QRSVG draws a QR code of data as an SVG image (UPI QR codes of the sandbox and of providers that
+// give the code's text).
+func QRSVG(data string) (string, error) { return qrSVG(data) }
+
 // qrSVG draws a QR code of data as an SVG image.
 func qrSVG(data string) (string, error) {
 	q, err := encodeQR([]byte(data))
