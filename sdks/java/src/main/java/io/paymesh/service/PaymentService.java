@@ -33,7 +33,7 @@ public final class PaymentService extends BaseService {
     return request("GET", path("/v1/payments/%s", id), null, opts, Payment.class);
   }
 
-  /** Filters: status, order_id, customer_id, created ({@code Map.of("gte", ...)}), limit, … */
+  /** Filters: status, order_id, customer_id, payment_link_id, qr_code_id, created ({@code Map.of("gte", ...)}), limit, … */
   public PagedList<Payment> list(Map<String, Object> params) {
     return list(params, RequestOptions.NONE);
   }

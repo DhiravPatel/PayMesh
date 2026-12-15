@@ -86,6 +86,11 @@ func (s *Service) check(ctx context.Context, c *code) error {
 		call, cancel := context.WithTimeout(ctx, createTimeout)
 		defer cancel()
 		if err := s.ask(call, conn, qc, c, true); err != nil {
+			if now.Sub(c.CreatedAt) >= giveUpAfter {
+				// The lookup keeps failing: the code was never shown (it has no image yet), so it fails
+				// rather than stay creating, polled for ever.
+				return errors.Join(err, s.fail(ctx, c, "the provider did not confirm the code"))
+			}
 			return errors.Join(err, s.later(ctx, c, recoverAfter))
 		}
 		return nil
@@ -312,7 +317,9 @@ func (s *Service) sync(ctx context.Context, conn *registry.Conn, qc sdk.QRCoder,
 	}
 	more := len(list) >= listLimit
 	if more {
-		upTo = list[len(list)-1].Payment.ObservedAt
+		// The next page starts at the last payment listed, not listOverlap before it: with listLimit
+		// payments in that overlap it would list the same ones again and again.
+		upTo = list[len(list)-1].Payment.ObservedAt.Add(listOverlap)
 	}
 	return more, s.DB.Tenant(ctx, c.scope(), func(tx db.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE qr_codes SET synced_at = greatest(coalesce(synced_at, $3), $3) WHERE id = $1 AND tenant_id = $2`,

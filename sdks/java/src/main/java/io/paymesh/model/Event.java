@@ -92,6 +92,11 @@ public final class Event extends ApiResource {
     return getDataObject(Batch.class);
   }
 
+  /** {@code qr_code.created} and {@code qr_code.closed}. */
+  public QRCode getDataObjectAsQRCode() {
+    return getDataObject(QRCode.class);
+  }
+
   /** {@code payment_method.attached} and {@code payment_method.detached}. */
   public PaymentMethodToken getDataObjectAsPaymentMethodToken() {
     return getDataObject(PaymentMethodToken.class);

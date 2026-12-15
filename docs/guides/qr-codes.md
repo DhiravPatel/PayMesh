@@ -54,7 +54,8 @@ The answer is the code with its image:
 - `svg`: an SVG image PayMesh draws from `upi_uri`, when the provider gives the code's text (the sandbox does);
 - `image_url`: the provider's image of the code (Razorpay hosts one).
 
-Print the image at least 3 cm wide. `status` is `active` once the provider made the code. When the provider did not
+Print the image at least 3 cm wide. The dashboard shows and prints codes it can draw (`svg`); a Razorpay code's
+image opens at Razorpay, where you print or save it. `status` is `active` once the provider made the code. When the provider did not
 answer in time it is `creating` for a minute or two: PayMesh then looks the code up at the provider before asking
 again, so it is never made twice. `failed` means the provider refused it; `failure_message` says what the provider
 answered.

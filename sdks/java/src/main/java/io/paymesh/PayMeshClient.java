@@ -21,6 +21,7 @@ import io.paymesh.service.PaymentMethodService;
 import io.paymesh.service.PaymentPageOrderService;
 import io.paymesh.service.PaymentPageService;
 import io.paymesh.service.PaymentService;
+import io.paymesh.service.QRCodeService;
 import io.paymesh.service.RefundService;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -71,6 +72,7 @@ public final class PayMeshClient {
   private final PaymentPageService paymentPages;
   private final PaymentPageOrderService paymentPageOrders;
   private final BatchService batches;
+  private final QRCodeService qrCodes;
   private final PaymentMethodService paymentMethods;
   private final AdminService admin;
 
@@ -113,6 +115,7 @@ public final class PayMeshClient {
     this.paymentPages = new PaymentPageService(requestor);
     this.paymentPageOrders = new PaymentPageOrderService(requestor);
     this.batches = new BatchService(requestor);
+    this.qrCodes = new QRCodeService(requestor);
     this.paymentMethods = new PaymentMethodService(requestor);
     this.admin = new AdminService(requestor);
   }
@@ -185,6 +188,11 @@ public final class PayMeshClient {
   /** Many payment links or refunds at once ({@code /v1/batches}). */
   public BatchService batches() {
     return batches;
+  }
+
+  /** UPI QR codes customers scan to pay ({@code /v1/qr_codes}). */
+  public QRCodeService qrCodes() {
+    return qrCodes;
   }
 
   public PaymentMethodService paymentMethods() {

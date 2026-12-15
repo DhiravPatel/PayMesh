@@ -189,8 +189,9 @@ func (a *Adapter) ListQRPayments(ctx context.Context, conn sdk.Connection, ref s
 			if len(out) == limit {
 				break
 			}
-			out = append(out, sdk.QRPayment{Amount: sdk.Money{Amount: p.Amount, Currency: p.Currency},
-				Payment: p.paymentObs(sdk.SourceStatusInquiry, nil)})
+			obs := p.paymentObs(sdk.SourceStatusInquiry, nil)
+			obs.ObservedAt = p.CreatedAt // the time of the payment, as since filters: the core pages by it
+			out = append(out, sdk.QRPayment{Amount: sdk.Money{Amount: p.Amount, Currency: p.Currency}, Payment: obs})
 		}
 		return nil
 	})

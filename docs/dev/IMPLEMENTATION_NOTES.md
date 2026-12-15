@@ -2243,18 +2243,29 @@ Migration 0049, package `internal/qrcodes`, adapter contract 2.11 (`QRCoder`, `O
   second (two safeguards). Only succeeded or authorized payments are recorded.
 - **Creating without idempotency.** Razorpay has no idempotency key for codes. The code is stored `creating` before
   the call; after a lost answer the job looks it up by PayMesh's id in the provider's notes (`FindQR`) before asking
-  again, at most three times, then fails it. The sandbox keys codes by PayMesh's id.
+  again, at most three times, then fails it; a code whose lookup keeps failing fails after a day (it was never shown, having
+  no image yet; `TestReview44QRCodeStuckCreatingFails`). The sandbox keys codes by PayMesh's id.
 - **Expiry is PayMesh's.** Razorpay sends no event when a code closes by itself and refuses `close_by` on
   multiple-use codes, so the minute job (`qr_codes.check`) closes codes at `expires_at`. Razorpay's docs disagree on
   `close_by` limits; the adapter declares the narrowest reading (15 minutes to 2 hours), checked before the call.
 - **Missed webhooks.** The job lists each active code's payments (every 15 minutes when new or paid in the last day,
   else every 6 hours, from the last listing minus 10 minutes) and a closed code's once more after 30 minutes. Codes
-  are claimed by moving `check_at` forward (`SKIP LOCKED`), so replicas share the work.
+  are claimed by moving `check_at` forward (`SKIP LOCKED`), so replicas share the work. A full page (100) is followed
+  from its last payment's time without the overlap, else 100 payments within 10 minutes were listed again and again
+  (`TestReview44QRListingPagesPastBursts`); adapters report a listed payment at its time at the provider.
 - **Scopes.** Codes ask for payments like payment links and payment pages: `payments:write` or
   `payment_links:write`. No new scope.
 - **Capabilities follow the interface.** Razorpay always declares `QRCodes` (REQ-ADP-002 matches interface and
   declaration per connection); an account without the feature gets `failed` codes with Razorpay's error code. Plugins
   cannot offer codes yet: the plugin client does not implement `QRCoder`, so a plugin declaring them is refused.
+- **Review (phase 44)** fixed four defects with `review44_test.go`: the listing paging (above), the sandbox's payment
+  time, codes stuck `creating` (above), and test payments on an expired code (409); a sandbox clock ahead of PayMesh's
+  is a 409 too.
+- **Known limits:** Razorpay lists a code's payments newest first and the adapter reads at most 1,000 since the last
+  listing, so after a long outage on a very busy code the oldest of them are left to their webhooks; a payment that was
+  not yet successful when listed is not listed again (Razorpay's QR payments arrive captured); `amount_received` counts
+  authorized payments too; a code asked for again hours after a lost answer may exist twice at Razorpay (the copy was
+  never shown); the dashboard shows Razorpay's image as a link, because its CSP allows images only from itself.
 - **Not done:** codes at Cashfree (its static QR is part of Auto Collect, a separate product with its own keys),
   Bharat QR (cards), GST invoice fields on Razorpay codes, codes per customer listed in the customer portal, a
   printable poster.

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/audit"
@@ -323,6 +324,9 @@ func (s *Service) handleTestPayment(w http.ResponseWriter, r *http.Request) erro
 	if c.Status != StatusActive {
 		return apierr.Transition("the code is %s", c.Status)
 	}
+	if c.ExpiresAt != nil && !s.now().Before(*c.ExpiresAt) {
+		return apierr.Transition("the code expired; it closes within a minute")
+	}
 	var amount int64
 	switch {
 	case c.Amount != nil:
@@ -335,6 +339,10 @@ func (s *Service) handleTestPayment(w http.ResponseWriter, r *http.Request) erro
 		amount = *in.Amount
 	}
 	if err := s.Simulator.PayQR(ctx, c.ConnectionID, c.ProviderQRID, amount); err != nil {
+		if errors.Is(err, all.ErrSandboxQRClosed) {
+			// The sandbox's clock may be ahead of PayMesh's: the code closed there first.
+			return apierr.Transition("the code is closed at the sandbox")
+		}
 		return fmt.Errorf("qrcodes: test payment: %w", err)
 	}
 	o, err := s.Get(ctx, sc, id)

@@ -63,6 +63,8 @@ final class Client
     public readonly Service\PaymentPageService $paymentPages;
     public readonly Service\PaymentPageOrderService $paymentPageOrders;
     public readonly Service\BatchService $batches;
+    /** UPI QR codes customers scan to pay. */
+    public readonly Service\QRCodeService $qrCodes;
     public readonly Service\PaymentMethodService $paymentMethods;
     public readonly Service\AdminService $admin;
 
@@ -129,6 +131,7 @@ final class Client
         $this->paymentPages = new Service\PaymentPageService($this->requestor);
         $this->paymentPageOrders = new Service\PaymentPageOrderService($this->requestor);
         $this->batches = new Service\BatchService($this->requestor);
+        $this->qrCodes = new Service\QRCodeService($this->requestor);
         $this->paymentMethods = new Service\PaymentMethodService($this->requestor);
         $this->admin = new Service\AdminService($this->requestor);
     }

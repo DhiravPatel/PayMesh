@@ -32,6 +32,7 @@ public class Payment extends ApiResource {
   private String customerId;
   private String mandateId;
   private String checkoutSessionId;
+  private String qrCodeId;
   private String description;
   private String returnUrl;
   private String expiresAt;
@@ -154,6 +155,11 @@ public class Payment extends ApiResource {
 
   public String getCheckoutSessionId() {
     return checkoutSessionId;
+  }
+
+  /** The UPI QR code the customer paid with; the customer started the payment. */
+  public String getQrCodeId() {
+    return qrCodeId;
   }
 
   public String getDescription() {

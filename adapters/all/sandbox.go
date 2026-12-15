@@ -27,6 +27,8 @@ type (
 var (
 	ErrSandboxNotFound = sandbox.ErrNotFound
 	ErrSandboxAction   = sandbox.ErrAction
+	// ErrSandboxQRClosed: a sandbox UPI QR code that closed (paid or expired on the sandbox clock).
+	ErrSandboxQRClosed = sandbox.ErrQRClosed
 )
 
 // Sandbox header names.

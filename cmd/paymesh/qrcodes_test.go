@@ -175,6 +175,12 @@ func TestQRCodeSingleUse(t *testing.T) {
 	if n := b.count(`SELECT count(*) FROM outbox_events WHERE type = 'qr_code.closed' AND object_id = $1`, e); n != 1 {
 		t.Fatalf("%d closed events", n)
 	}
+	// The sandbox's clock ahead of PayMesh's: the code closed there first, a test payment is refused (not a 500).
+	ahead := b.call(201, "POST", "/v1/qr_codes", fmt.Sprintf(`{"usage":"single_use","amount":500,"currency":"INR","expires_at":%q}`, at))["id"].(string)
+	if _, err := b.s.sbx.AdvanceClock(b.ctx, b.sc.TenantID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	b.call(409, "POST", "/v1/qr_codes/"+ahead+"/test_payment", `{}`)
 }
 
 // A code whose create answer was lost is found at the provider, not made twice; one the provider

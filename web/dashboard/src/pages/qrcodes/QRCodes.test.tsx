@@ -97,7 +97,7 @@ describe('create', () => {
     const post = sent(calls, 'POST', '/v1/qr_codes')[0]!;
     expect(post.body).toEqual({ usage: 'single_use', currency: 'INR', amount: 49900, reference: 'INV-9' });
     expect(post.headers.get('Idempotency-Key')).toBeTruthy();
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/499\.00/);
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/499\.00/));
   });
 
   it('makes a multiple-use code whose customer types the amount, with a name and expiry', async () => {
@@ -273,7 +273,12 @@ describe('detail', () => {
   });
 
   it('links a payment to the code it was made with', async () => {
-    mockFetch({ ...base, 'GET /v1/payments/pay_9': { body: { ...PAYMENT, order_id: 'COUNTER-1/sbx_pay_1', amount_captured: 25000, metadata: {}, capture_method: 'automatic' } } });
+    mockFetch({ ...base, 'GET /v1/payments/pay_9': {
+        body: {
+          ...PAYMENT, order_id: 'COUNTER-1/sbx_pay_1', amount_captured: 25000, amount_capturable: 0, amount_refunded: 0, amount_refund_pending: 0,
+          refund_status: 'none', outcome_uncertain: false, late_success: false, metadata: {}, capture_method: 'automatic', updated_at: at, livemode: false,
+        },
+      } });
     renderApp('/payments/pay_9');
     expect(await screen.findByRole('link', { name: 'qrc_1' })).toHaveAttribute('href', '/qr-codes/qrc_1');
   });

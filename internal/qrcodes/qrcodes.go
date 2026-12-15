@@ -54,6 +54,7 @@ const (
 	createTimeout     = 20 * time.Second // one call to the provider
 	maxCreateTries    = 3                // asks at the provider after lost answers
 	recoverAfter      = 2 * time.Minute  // a code still creating is looked up then
+	giveUpAfter       = 24 * time.Hour   // a code the provider has not confirmed by then fails
 	lateWindow        = 30 * time.Minute // a closed code is listed once more after this
 	listOverlap       = 10 * time.Minute // listings start before the last payment seen
 	busyEvery         = 15 * time.Minute // listing of a code paid lately or new
