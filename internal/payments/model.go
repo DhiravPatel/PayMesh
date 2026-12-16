@@ -101,6 +101,7 @@ type Payment struct {
 	TokenID              string
 	CheckoutSessionID    string
 	QRCodeID             string // a payment a customer made with a UPI QR code (RecordQRPayment)
+	VirtualAccountID     string // a credit to a virtual account (RecordVAPayment)
 	CurrentAttemptID     string
 	SelectedConnectionID string
 	RoutingPolicyID      string
@@ -157,7 +158,8 @@ const paymentCols = `p.id, p.tenant_id, p.environment, p.order_id, p.amount, p.c
 	coalesce(p.failure_message,''), coalesce(p.cancellation_reason,''), p.risk, coalesce(p.description,''),
 	coalesce(p.statement_descriptor,''), coalesce(p.return_url,''), coalesce(p.cancel_url,''), coalesce(p.setup_future_usage,''),
 	coalesce(p.channel,''), p.details_enc, p.expires_at, p.metadata, p.version, p.created_at, p.updated_at,
-	coalesce(a.adapter_code,''), a.method_details, p.capture_failed_at, coalesce(p.qr_code_id,'')`
+	coalesce(a.adapter_code,''), a.method_details, p.capture_failed_at, coalesce(p.qr_code_id,''),
+	coalesce(p.virtual_account_id,'')`
 
 const paymentFrom = ` FROM payments p LEFT JOIN payment_attempts a ON a.id = p.current_attempt_id `
 
@@ -171,7 +173,7 @@ func scanPayment(row interface{ Scan(...any) error }) (*Payment, error) {
 		&p.SelectedConnectionID, &p.RoutingPolicyID, &override, &p.AttemptCount, &nextAction, &p.FailureCode,
 		&p.FailureMessage, &p.CancellationReason, &p.Risk, &p.Description, &p.StatementDescriptor, &p.ReturnURL,
 		&p.CancelURL, &p.SetupFutureUsage, &p.Channel, &p.DetailsEnc, &p.ExpiresAt, &meta, &p.Version, &p.CreatedAt,
-		&p.UpdatedAt, &p.Provider, &details, &p.CaptureFailedAt, &p.QRCodeID)
+		&p.UpdatedAt, &p.Provider, &details, &p.CaptureFailedAt, &p.QRCodeID, &p.VirtualAccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -505,6 +507,16 @@ type DetailsObject struct {
 	Card       *CardDetails       `json:"card,omitempty"`
 	UPI        *UPIDetails        `json:"upi,omitempty"`
 	Netbanking *NetbankingDetails `json:"netbanking,omitempty"`
+	// BankTransfer: a credit to a virtual account (contract 2.12).
+	BankTransfer *BankTransferDetails `json:"bank_transfer,omitempty"`
+}
+
+// BankTransferDetails is payment_method.details.bank_transfer: how the money came, never the payer's
+// name or full account number.
+type BankTransferDetails struct {
+	Mode              string `json:"mode,omitempty"`
+	PayerAccountLast4 string `json:"payer_account_last4,omitempty"`
+	PayerIFSC         string `json:"payer_ifsc,omitempty"`
 }
 
 // CardDetails is payment_method.details.card.
@@ -559,6 +571,9 @@ func methodObject(m sdk.PaymentMethod, vpaMasked string, d *sdk.MethodDetails) *
 		if d.BankCode != "" {
 			do.Netbanking = &NetbankingDetails{BankCode: d.BankCode}
 		}
+		if b := (BankTransferDetails{Mode: d.TransferMode, PayerAccountLast4: d.PayerAccountLast4, PayerIFSC: d.PayerIFSC}); b != (BankTransferDetails{}) {
+			do.BankTransfer = &b
+		}
 		o.Details = do
 	}
 	if m.UPI != nil {
@@ -596,6 +611,7 @@ type Object struct {
 	MandateID           string            `json:"mandate_id,omitempty"`
 	CheckoutSessionID   string            `json:"checkout_session_id,omitempty"`
 	QRCodeID            string            `json:"qr_code_id,omitempty"`
+	VirtualAccountID    string            `json:"virtual_account_id,omitempty"`
 	Description         string            `json:"description,omitempty"`
 	ReturnURL           string            `json:"return_url,omitempty"`
 	DuplicateDetected   bool              `json:"duplicate_detected,omitempty"`

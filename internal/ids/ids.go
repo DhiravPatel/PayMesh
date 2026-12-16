@@ -61,7 +61,9 @@ const (
 	ReportSchedule = "rps_"
 	ReportRun      = "rpr_"
 	// QRCode is a UPI QR code customers scan to pay.
-	QRCode         = "qrc_"
+	QRCode = "qrc_"
+	// VirtualAccount is a bank account number (or UPI ID) customers pay into.
+	VirtualAccount = "vacc_"
 	Invoice        = "inv_"
 	Alert          = "alr_"
 	AlertChannel   = "alc_"

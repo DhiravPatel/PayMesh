@@ -50,7 +50,8 @@ type PaymentListParams struct {
 	ConnectionID      string            `query:"connection_id"`
 	PaymentMethodType PaymentMethodType `query:"payment_method_type"`
 	PaymentLinkID     string            `query:"payment_link_id"`
-	QRCodeID          string            `query:"qr_code_id"` // payments made with this UPI QR code
+	QRCodeID          string            `query:"qr_code_id"`         // payments made with this UPI QR code
+	VirtualAccountID  string            `query:"virtual_account_id"` // credits to this virtual account
 	Currency          string            `query:"currency"`
 	Created           *TimeRange        `query:"created"`
 	Amount            *AmountRange      `query:"amount"`

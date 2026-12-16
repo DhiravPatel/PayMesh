@@ -346,7 +346,8 @@ type Payment struct {
 	CustomerID        string            `json:"customer_id,omitempty"`
 	MandateID         string            `json:"mandate_id,omitempty"`
 	CheckoutSessionID string            `json:"checkout_session_id,omitempty"`
-	QRCodeID          string            `json:"qr_code_id,omitempty"` // the UPI QR code the customer paid with
+	QRCodeID          string            `json:"qr_code_id,omitempty"`         // the UPI QR code the customer paid with
+	VirtualAccountID  string            `json:"virtual_account_id,omitempty"` // the virtual account the customer paid into
 	Description       string            `json:"description,omitempty"`
 	ReturnURL         string            `json:"return_url,omitempty"`
 	Simulated         bool              `json:"simulated,omitempty"`

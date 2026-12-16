@@ -1,6 +1,6 @@
 import { ApiClient, type PayMeshOptions } from "./core.js";
 import { Admin } from "./resources/admin.js";
-import { Batches, Checkout, Coupons, CustomerPortal, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, PaymentPageOrders, PaymentPages, Plans, QRCodes, Refunds, Subscriptions } from "./resources/merchant.js";
+import { Batches, Checkout, Coupons, CustomerPortal, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, PaymentPageOrders, PaymentPages, Plans, QRCodes, Refunds, Subscriptions, VirtualAccounts } from "./resources/merchant.js";
 import { Payments } from "./resources/payments.js";
 import { Webhooks } from "./webhooks.js";
 
@@ -26,6 +26,8 @@ export class PayMesh extends ApiClient {
   readonly batches: Batches;
   /** UPI QR codes customers scan to pay. */
   readonly qrCodes: QRCodes;
+  /** Bank account numbers (with IFSC) and UPI IDs customers pay into. */
+  readonly virtualAccounts: VirtualAccounts;
   readonly mandates: Mandates;
   readonly plans: Plans;
   readonly coupons: Coupons;
@@ -52,6 +54,7 @@ export class PayMesh extends ApiClient {
     this.paymentPageOrders = new PaymentPageOrders(this);
     this.batches = new Batches(this);
     this.qrCodes = new QRCodes(this);
+    this.virtualAccounts = new VirtualAccounts(this);
     this.mandates = new Mandates(this);
     this.plans = new Plans(this);
     this.coupons = new Coupons(this);

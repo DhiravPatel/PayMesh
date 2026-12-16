@@ -22,6 +22,13 @@ the PayMesh API version.
   `reference` filters, `close`, `testPayment` to pay a sandbox code in test mode); types `QRCode`,
   `QRCodeCreateParams`, `QRCodeListParams` and `QRCodeTestPaymentParams`. `Payment.qr_code_id`, the
   `qr_code_id` filter of `payments.list`, and event types `qr_code.created` and `qr_code.closed`.
+- `virtualAccounts`: bank account numbers (with IFSC) and UPI IDs customers pay into (`create`, `retrieve`,
+  `list` with `status`, `customer_id` and `reference` filters, `close`, `testTransfer` to credit a sandbox account
+  in test mode); types `VirtualAccount`, `VirtualBankAccount`, `VirtualAccountCreateParams`,
+  `VirtualAccountListParams` and `VirtualAccountTestTransferParams`. `Payment.virtual_account_id`, the
+  `virtual_account_id` filter of `payments.list`, event types `virtual_account.created` and
+  `virtual_account.closed`, and `PaymentMethod.details` typed as `PaymentMethodReportedDetails` with the
+  `bank_transfer` details of a credit (`mode`, `payer_account_last4`, `payer_ifsc`) and their flat copies.
 
 ## 0.1.0 (2026-12-04)
 

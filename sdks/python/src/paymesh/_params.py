@@ -107,6 +107,8 @@ class PaymentListParams(ListParams, total=False):
     payment_link_id: str
     #: Payments made with this UPI QR code.
     qr_code_id: str
+    #: Credits to this virtual account.
+    virtual_account_id: str
     currency: str
     amount: RangeFilter
     outcome_uncertain: bool
@@ -431,6 +433,48 @@ class QRCodeListParams(ListParams, total=False):
 class QRCodeTestPaymentParams(RequestOptions, total=False):
     #: Minor units; needed only for a code without a fixed amount.
     amount: int
+
+
+# ---------------------------------------------------------------------------- virtual accounts
+
+
+class VirtualAccountCreateParams(RequestOptions, total=False):
+    #: ``bank_account`` (the default), ``vpa``, or both.
+    receivers: Sequence[str]
+    currency: str
+    #: Up to 40 characters.
+    name: str
+    #: Up to 255 characters; copied to each credit.
+    description: str
+    #: Unique in the account and mode; up to 64 characters.
+    reference: str
+    customer_id: str
+    #: By default the first active connection, in routing order, whose provider opens accounts.
+    connection_id: str
+    #: When the account closes, at most five years ahead (Razorpay at least 15 minutes ahead).
+    expires_at: Timestamp
+    metadata: Mapping[str, str]
+
+
+class VirtualAccountListParams(ListParams, total=False):
+    #: ``creating``, ``active``, ``closed`` or ``failed``.
+    status: str
+    #: Accounts of this customer.
+    customer_id: str
+    #: The account with this reference.
+    reference: str
+
+
+class _VirtualAccountTestTransferRequired(TypedDict):
+    #: Minor units.
+    amount: int
+
+
+class VirtualAccountTestTransferParams(
+    _VirtualAccountTestTransferRequired, RequestOptions, total=False
+):
+    #: ``NEFT`` (the default), ``RTGS``, ``IMPS``, or ``UPI`` for an account with a UPI ID.
+    mode: str
 
 
 # ---------------------------------------------------------------------------- mandates

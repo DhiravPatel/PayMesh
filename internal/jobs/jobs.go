@@ -455,7 +455,7 @@ var OwnerTables = map[string]string{
 	"connection_id": "provider_connections", "payment_id": "payments", "attempt_id": "payment_attempts",
 	"refund_id": "refunds", "operation_id": "operations", "mandate_id": "mandates", "dispute_id": "disputes",
 	"subscription_id": "subscriptions", "export_id": "exports", "run_id": "reconciliation_runs", "alert_channel_id": "alert_channels",
-	"batch_id": "batches", "report_run_id": "report_runs", "qr_code_id": "qr_codes",
+	"batch_id": "batches", "report_run_id": "report_runs", "qr_code_id": "qr_codes", "virtual_account_id": "virtual_accounts",
 }
 
 var tenantMismatchTotal = metrics.Default.NewCounterVec(metrics.JobsTenantMismatchTotal,

@@ -395,6 +395,14 @@ No migration.
   `payments` is very large.
 - Adapters: contract 2.11 adds the optional `QRCoder` interface; adapters built against 2.10 load unchanged.
 
+## Changes with migration 0050
+
+- **[Virtual accounts](virtual-accounts.md):** account numbers (and UPI IDs) customers pay into by bank transfer,
+  opened at Razorpay or the sandbox. Payments get `virtual_account_id`, and bank transfers
+  `payment_method.details.bank_transfer`. As with 0049, the index on the new column reads `payments` once while writes
+  to it wait.
+- Adapters: contract 2.12 adds the optional `VirtualAccounter` interface; adapters built against 2.11 load unchanged.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

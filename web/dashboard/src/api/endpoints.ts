@@ -143,6 +143,22 @@ export const qrCodes = {
   testPayment: (id: string, body: T.QRCodeTestPaymentRequest, key?: string) => api.post<T.QRCode>(`/v1/qr_codes/${enc(id)}/test_payment`, body, k(key)),
 };
 
+export interface VirtualAccountFilters {
+  status?: string;
+  customer_id?: string;
+  reference?: string;
+}
+
+export const virtualAccounts = {
+  list: (q: VirtualAccountFilters & ListQuery = {}) => list<T.VirtualAccount>('/v1/virtual_accounts', q),
+  get: (id: string) => api.get<T.VirtualAccount>(`/v1/virtual_accounts/${enc(id)}`),
+  create: (body: T.VirtualAccountCreateRequest, key?: string) => api.post<T.VirtualAccount>('/v1/virtual_accounts', body, k(key)),
+  close: (id: string, key?: string) => api.post<T.VirtualAccount>(`/v1/virtual_accounts/${enc(id)}/close`, {}, k(key)),
+  /** Test mode, sandbox accounts only. */
+  testTransfer: (id: string, body: T.VirtualAccountTestTransferRequest, key?: string) =>
+    api.post<T.VirtualAccount>(`/v1/virtual_accounts/${enc(id)}/test_transfer`, body, k(key)),
+};
+
 export const refunds = {
   list: (q: ListQuery & { payment_id?: string; status?: string }) => list<T.Refund>('/v1/refunds', q),
   get: (id: string) => api.get<T.Refund>(`/v1/refunds/${enc(id)}`),

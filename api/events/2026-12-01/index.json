@@ -296,6 +296,18 @@
       "schema": "qr_code.closed.json"
     },
     {
+      "type": "virtual_account.created",
+      "object": "VirtualAccount",
+      "when": "A virtual account was opened at the provider and takes money",
+      "schema": "virtual_account.created.json"
+    },
+    {
+      "type": "virtual_account.closed",
+      "object": "VirtualAccount",
+      "when": "A virtual account closed: by you, at its expiry, or by the provider after long without credits",
+      "schema": "virtual_account.closed.json"
+    },
+    {
       "type": "payment_method.attached",
       "object": "PaymentMethodToken",
       "when": "A payment method was saved for a customer",

@@ -29,6 +29,8 @@ var (
 	ErrSandboxAction   = sandbox.ErrAction
 	// ErrSandboxQRClosed: a sandbox UPI QR code that closed (paid or expired on the sandbox clock).
 	ErrSandboxQRClosed = sandbox.ErrQRClosed
+	// ErrSandboxVAClosed: a sandbox virtual account that closed (expired on the sandbox clock).
+	ErrSandboxVAClosed = sandbox.ErrVAClosed
 )
 
 // Sandbox header names.

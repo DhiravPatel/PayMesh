@@ -138,6 +138,7 @@ tags:
 - name: Payment pages
 - name: Batches
 - name: QR codes
+- name: Virtual accounts
 - name: Mandates
 - name: Subscriptions
 - name: Invoices
@@ -378,6 +379,13 @@ paths:
         schema:
           type: string
           pattern: '^qrc_'
+      - name: virtual_account_id
+        in: query
+        required: false
+        description: Credits to this virtual account.
+        schema:
+          type: string
+          pattern: '^vacc_'
       - name: ending_before
         in: query
         required: false
@@ -3538,6 +3546,321 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/QRCode'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/virtual_accounts:
+    post:
+      operationId: createVirtualAccount
+      summary: Open a virtual account
+      tags:
+      - Virtual accounts
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Opens a bank account number with IFSC (`bank_account`), a UPI ID (`vpa`), or both, at a provider connection that opens them (Razorpay Smart Collect, or the sandbox in test mode). Customers pay into it by NEFT, RTGS, IMPS or UPI from their own bank; each credit appears as a payment with `virtual_account_id`. The account is usually `active` in the answer; it stays `creating` for a minute or two when the provider did not answer, and is `failed` when the provider refused it. `payment_links:write` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VirtualAccountCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listVirtualAccounts
+      summary: List virtual accounts
+      tags:
+      - Virtual accounts
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        Newest first. `payment_links:read` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - creating
+          - active
+          - closed
+          - failed
+        description: Accounts in this status.
+      - name: customer_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^cus_
+        description: Accounts of this customer.
+      - name: reference
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+        description: The account with this reference.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualAccountList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/virtual_accounts/{id}:
+    get:
+      operationId: getVirtualAccount
+      summary: Retrieve a virtual account
+      tags:
+      - Virtual accounts
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        `payment_links:read` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^vacc_
+        description: Virtual account ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/virtual_accounts/{id}/close:
+    post:
+      operationId: closeVirtualAccount
+      summary: Close a virtual account
+      tags:
+      - Virtual accounts
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        The account takes no more money; transfers sent to it later go back to the payer (the provider returns them). Closing a closed or failed account changes nothing. An account still `creating` cannot be closed yet (409). Sends `virtual_account.closed`. `payment_links:write` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^vacc_
+        description: Virtual account ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/virtual_accounts/{id}/test_transfer:
+    post:
+      operationId: creditVirtualAccountInTestMode
+      summary: Credit a sandbox virtual account (test mode)
+      tags:
+      - Virtual accounts
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Sends money to a sandbox account as a customer's bank would: the sandbox sends its webhook and PayMesh records the payment. Test mode only. `payment_links:write` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^vacc_
+        description: Virtual account ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VirtualAccountTestTransferRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualAccount'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -16562,6 +16885,90 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  virtual_account.created:
+    post:
+      operationId: event_virtual_account_created
+      summary: '`virtual_account.created` — A virtual account was opened at the provider and takes money'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: virtual_account.created
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/VirtualAccount'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  virtual_account.closed:
+    post:
+      operationId: event_virtual_account_closed
+      summary: '`virtual_account.closed` — A virtual account closed: by you, at its expiry, or by the provider after long without credits'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: virtual_account.closed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/VirtualAccount'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   payment_method.attached:
     post:
       operationId: event_payment_method_attached
@@ -17620,6 +18027,8 @@ components:
       - batch.completed
       - qr_code.created
       - qr_code.closed
+      - virtual_account.created
+      - virtual_account.closed
       - payment_method.attached
       - payment_method.detached
       - connection.health_changed
@@ -18146,6 +18555,21 @@ components:
               properties:
                 bank_code:
                   type: string
+            bank_transfer:
+              type: object
+              description: A credit to a virtual account. The payer's name and full account number are not kept.
+              properties:
+                mode:
+                  type: string
+                  enum:
+                  - NEFT
+                  - RTGS
+                  - IMPS
+                  - UPI
+                payer_account_last4:
+                  type: string
+                payer_ifsc:
+                  type: string
             wallet:
               type: string
               description: Wallet the customer paid with.
@@ -18176,6 +18600,15 @@ components:
             card_fingerprint:
               type: string
               description: Provider-supplied fingerprint of the card, where the provider has one.
+            transfer_mode:
+              type: string
+              description: Same as `bank_transfer.mode`.
+            payer_account_last4:
+              type: string
+              description: Same as `bank_transfer.payer_account_last4`.
+            payer_ifsc:
+              type: string
+              description: Same as `bank_transfer.payer_ifsc`.
             bank_code:
               type: string
               description: Same as `netbanking.bank_code`.
@@ -18495,6 +18928,10 @@ components:
           type: string
           pattern: ^qrc_[0-9A-Za-z]+$
           description: The UPI QR code the customer paid with; the customer started the payment.
+        virtual_account_id:
+          type: string
+          pattern: ^vacc_[0-9A-Za-z]+$
+          description: The virtual account the customer paid into (bank transfer or UPI); the customer started the payment.
         description:
           type: string
           maxLength: 255
@@ -23210,6 +23647,29 @@ components:
             max_amount:
               type: integer
               format: int64
+        virtual_accounts:
+          type: object
+          description: Virtual accounts the connection opens (contract 2.12).
+          properties:
+            receivers:
+              type: array
+              items:
+                type: string
+                enum:
+                - bank_account
+                - vpa
+            currencies:
+              type: array
+              items:
+                type: string
+            min_life:
+              type: integer
+              format: int64
+              description: Shortest time to an expiry, in nanoseconds.
+            idle_close:
+              type: integer
+              format: int64
+              description: The provider closes an account without credits after this, in nanoseconds.
         limits:
           type: array
           items:
@@ -27226,6 +27686,199 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/QRCode'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    VirtualAccount:
+      type: object
+      description: A bank account number (and IFSC), or a UPI ID, that customers pay into. Its credits are payments with `virtual_account_id`.
+      required:
+      - id
+      - object
+      - status
+      - receivers
+      - currency
+      - connection_id
+      - expires_at
+      - payments_count
+      - amount_received
+      - metadata
+      - livemode
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          pattern: ^vacc_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: virtual_account
+        status:
+          type: string
+          enum:
+          - creating
+          - active
+          - closed
+          - failed
+          description: '`creating` until the provider confirms the account, `failed` when it refused it.'
+        receivers:
+          type: array
+          items:
+            type: string
+            enum:
+            - bank_account
+            - vpa
+        bank_account:
+          type: object
+          description: Where customers send a bank transfer. Give it to your customer; it is not secret.
+          required:
+          - account_number
+          - ifsc
+          properties:
+            account_number:
+              type: string
+            ifsc:
+              type: string
+            bank_name:
+              type: string
+            beneficiary_name:
+              type: string
+        vpa:
+          type: string
+          description: The UPI ID customers can pay, for a `vpa` receiver.
+        currency:
+          $ref: '#/components/schemas/Currency'
+        name:
+          type: string
+          maxLength: 40
+        description:
+          type: string
+          maxLength: 255
+        reference:
+          type: string
+          maxLength: 64
+          description: Your reference, unique in the account and mode. Credits start their `order_id` with it.
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+        provider:
+          type: string
+        expires_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: 'RFC 3339 UTC timestamp with millisecond precision. The account closes then.'
+        close_reason:
+          type: string
+          enum:
+          - closed
+          - expired
+          - idle
+          description: Why a closed account closed; `idle` when the provider closed it after long without credits.
+        closed_at:
+          type: string
+          format: date-time
+        failure_message:
+          type: string
+        payments_count:
+          type: integer
+          minimum: 0
+          description: Credits received.
+        amount_received:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Their sum in minor units, before refunds.
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    VirtualAccountCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        receivers:
+          type: array
+          description: '`bank_account` (the default), `vpa`, or both.'
+          minItems: 1
+          maxItems: 2
+          items:
+            type: string
+            enum:
+            - bank_account
+            - vpa
+        currency:
+          $ref: '#/components/schemas/Currency'
+        name:
+          type: string
+          maxLength: 40
+        description:
+          type: string
+          maxLength: 255
+        reference:
+          type: string
+          maxLength: 64
+        customer_id:
+          type: string
+          pattern: ^cus_[0-9A-Za-z]+$
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+          description: The connection that opens the account; by default the first active one, in routing order, whose provider opens them.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the account closes, at most five years ahead (Razorpay at least 15 minutes ahead). Without it the account stays open until you close it, or the provider closes it unused (Razorpay after 90 days).
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+    VirtualAccountTestTransferRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - amount
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Minor units.
+        mode:
+          type: string
+          enum:
+          - NEFT
+          - RTGS
+          - IMPS
+          - UPI
+          default: NEFT
+    VirtualAccountList:
+      type: object
+      description: Cursor-paginated list of VirtualAccount objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/VirtualAccount'
         has_more:
           type: boolean
         next_cursor:

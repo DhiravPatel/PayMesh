@@ -238,6 +238,7 @@ types of the same names in [`adapters/sdk`](../../adapters/sdk) document what ea
 | `settlement` | [SettlementCaps](#settlementcaps) (optional) |
 | `disputes` | [DisputeCaps](#disputecaps) (optional) |
 | `qr_codes` | [QRCaps](#qrcaps) (optional) |
+| `virtual_accounts` | [VACaps](#vacaps) (optional) |
 | `limits` | array of [Limit](#limit) |
 | `sandbox` | boolean |
 
@@ -629,6 +630,9 @@ An empty object: `{}`.
 | `card_fingerprint` | string |
 | `bank_code` | string |
 | `wallet` | string |
+| `transfer_mode` | string |
+| `payer_account_last4` | string |
+| `payer_ifsc` | string |
 
 ## Money
 
@@ -672,6 +676,7 @@ An empty object: `{}`.
 | `mandate_ref` | [MandateRef](#mandateref) (optional) |
 | `report` | [ReportNotice](#reportnotice) (optional) |
 | `qr_code` | [QRCodeObservation](#qrcodeobservation) (optional) |
+| `virtual_account` | [VAObservation](#vaobservation) (optional) |
 
 ## Observations
 
@@ -1094,6 +1099,47 @@ An empty object: `{}`.
 | `qr_payload` | string |
 | `qr_image_url` | string |
 | `expires_at` | string (RFC 3339 time) |
+
+## VABankAccount
+
+| Field | Type |
+|---|---|
+| `account_number` | string |
+| `ifsc` | string |
+| `bank_name` | string |
+| `name` | string |
+
+## VACaps
+
+| Field | Type |
+|---|---|
+| `receivers` | array of string |
+| `currencies` | array of string |
+| `min_life_ms` | integer (milliseconds) |
+| `idle_close_ms` | integer (milliseconds) |
+
+## VAObservation
+
+| Field | Type |
+|---|---|
+| `provider_vaid` | string |
+| `virtual_account_id` | string |
+| `state` | string |
+| `close_reason` | string |
+| `bank_account` | [VABankAccount](#vabankaccount) (optional) |
+| `vpa` | string |
+| `payment` | [VAPayment](#vapayment) (optional) |
+
+## VAPayment
+
+| Field | Type |
+|---|---|
+| `amount` | [Money](#money) |
+| `mode` | string |
+| `payer_account_last4` | string |
+| `payer_ifsc` | string |
+| `payer_vpa_masked` | string |
+| `payment` | [PaymentObservation](#paymentobservation) |
 
 ## VerifiedWebhook
 

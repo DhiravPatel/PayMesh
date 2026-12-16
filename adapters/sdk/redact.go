@@ -17,13 +17,15 @@ var sensitiveKeys = map[string]bool{
 	"phone": true, "contact": true, "mobile": true, "salt": true, "hash": true, "signature": true,
 	"webhook_secret": true, "x-client-secret": true, "x-api-key": true, "expiry": true,
 	"exp_month": true, "exp_year": true, "customer_email": true, "customer_phone": true,
+	// The payer's bank account of a transfer (name and number) is personal data.
+	"payer_bank_account": true, "payer_account": true,
 }
 
 // sensitiveFragments match normalised keys (lowercase, separators removed) anywhere in the key:
 // payerVpa, mobileNumber, X-Client-Secret, customerEmail, cardNumber, ...
 var sensitiveFragments = []string{"secret", "password", "passwd", "token", "apikey", "authorization",
 	"cardnumber", "cvv", "cvc", "vpa", "upiid", "email", "phone", "mobile", "signature", "checksum",
-	"xverify", "salt", "otp"}
+	"xverify", "salt", "otp", "accountnumber", "payeraccount"}
 
 // SensitiveKey reports whether a JSON/header key holds sensitive data.
 func SensitiveKey(k string) bool {

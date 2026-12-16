@@ -173,6 +173,7 @@ const refund = await paymesh.refunds.create({
 | `paymentPageOrders` | `retrieve(id, { expand })`, `list` |
 | `batches` (many payment links or refunds at once) | `create`, `retrieve`, `list`, `listRows`, `cancel` |
 | `qrCodes` (UPI QR codes customers scan to pay) | `create`, `retrieve`, `list`, `close`, `testPayment` |
+| `virtualAccounts` (bank account numbers and UPI IDs customers pay into) | `create`, `retrieve`, `list`, `close`, `testTransfer` |
 | `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |
 | `invoices` | `create(paymentId, ...)`, `retrieve`, `list`, `createCreditNote` |
 | `disputes` | `list`, `retrieve`, `submitEvidence`, `listDefenseReasons`, `accept`, `recordAccepted` |
@@ -265,6 +266,18 @@ console.log(qr.status, qr.svg ?? qr.image_url); // "active", the image to print
 await paymesh.qrCodes.testPayment(qr.id, { amount: 25000 }); // test mode: pay a sandbox code
 for await (const p of paymesh.payments.list({ qr_code_id: qr.id })) console.log(p.amount, p.status);
 await paymesh.qrCodes.close(qr.id); // `qr_code.closed` follows
+```
+
+A virtual account is a bank account number with IFSC, or a UPI ID, that customers pay into from their own bank
+(NEFT, RTGS, IMPS or UPI). Each credit is a payment with `virtual_account_id`; a bank transfer has
+`payment_method.details.bank_transfer` (`mode`, `payer_account_last4`, `payer_ifsc`):
+
+```ts
+const va = await paymesh.virtualAccounts.create({ receivers: ["bank_account", "vpa"], customer_id: "cus_01J...", name: "Acme Traders", reference: "ACME-2026" });
+console.log(va.status, va.bank_account?.account_number, va.bank_account?.ifsc, va.vpa); // give these to your customer
+await paymesh.virtualAccounts.testTransfer(va.id, { amount: 2500000, mode: "RTGS" }); // test mode: credit a sandbox account
+for await (const p of paymesh.payments.list({ virtual_account_id: va.id })) console.log(p.amount, p.payment_method?.details?.bank_transfer?.mode);
+await paymesh.virtualAccounts.close(va.id); // `virtual_account.closed` follows
 ```
 
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown

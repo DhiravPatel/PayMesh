@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { customers, mandates, payments, subscriptions } from '../../api/endpoints';
+import { customers, mandates, payments, subscriptions, virtualAccounts } from '../../api/endpoints';
 import type { PaymentMethodToken } from '../../api/types';
 import { Badge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
@@ -19,6 +19,7 @@ import { formatAddress } from '../../lib/invoices';
 import { CustomerDataExportDialog } from './CustomerDataExportDialog';
 import { CustomerPortalDialog } from './CustomerPortalDialog';
 import { CustomerTaxDialog } from './CustomerTaxDialog';
+import { VAStatusBadge, maskAccount, titleOf, useCanWriteVA } from '../vaccounts/virtualAccount';
 
 export function maskedMethod(m: PaymentMethodToken): string {
   if (m.card) {
@@ -38,6 +39,7 @@ export default function CustomerDetail() {
   const canMandate = useCan('mandates:manage');
   const canPii = useCan('customers:read_pii');
   const canExportData = useCan('customers:export_data');
+  const canOpenVA = useCanWriteVA();
   const [showPii, setShowPii] = useState(false);
   const [editing, setEditing] = useState({ key: 0, open: false }); // a new key each time: the dialog starts from the saved values
   const [portal, setPortal] = useState({ key: 0, open: false }); // a new key each time: a link is shown only once
@@ -48,6 +50,11 @@ export default function CustomerDetail() {
   const subs = useQuery({ queryKey: ['subscriptions', 'by-customer', id], queryFn: () => subscriptions.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
   const mds = useQuery({ queryKey: ['mandates', 'by-customer', id], queryFn: () => mandates.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
   const pays = useQuery({ queryKey: ['payments', 'by-customer', id], queryFn: () => payments.list({ customer_id: id, limit: 10 }), enabled: q.isSuccess });
+  const vas = useQuery({
+    queryKey: ['virtual_accounts', 'by-customer', id],
+    queryFn: () => virtualAccounts.list({ customer_id: id, limit: 10 }),
+    enabled: q.isSuccess,
+  });
   const remove = useApiMutation({
     fn: (pmt: string, key) => customers.deletePaymentMethod(id, pmt, key),
     invalidate: [['customers', 'methods', id]],
@@ -188,6 +195,43 @@ export default function CustomerDetail() {
               { header: 'Status', cell: (m) => <StatusBadge status={m.status} /> },
               { header: 'Max amount', align: 'right', cell: (m) => <Money amount={m.max_amount} currency={m.currency} /> },
               { header: 'Frequency', cell: (m) => humanize(m.frequency) },
+            ]}
+          />
+        </QueryState>
+      </Section>
+
+      <Section
+        title="Virtual accounts"
+        id="customer-virtual-accounts"
+        actions={
+          <>
+            {vas.data?.has_more && <Link to={`/virtual-accounts?customer_id=${encodeURIComponent(id)}`}>All virtual accounts</Link>}
+            {canOpenVA && !c.anonymised && (
+              <Link to={`/virtual-accounts/new?customer_id=${encodeURIComponent(id)}`} className="btn btn--secondary btn--sm">
+                Open a virtual account
+              </Link>
+            )}
+          </>
+        }
+      >
+        <QueryState
+          query={vas}
+          isEmpty={(vas.data?.data.length ?? 0) === 0}
+          empty={<EmptyState title="No virtual accounts">An account number for this customer’s bank transfers, matched to them automatically.</EmptyState>}
+        >
+          <Table
+            caption="Virtual accounts"
+            captionHidden
+            rows={vas.data?.data ?? []}
+            rowKey={(a) => a.id}
+            columns={[
+              { header: 'Account', cell: (a) => <Link to={`/virtual-accounts/${a.id}`}>{titleOf(a)}</Link> },
+              { header: 'Status', cell: (a) => <VAStatusBadge status={a.status} /> },
+              {
+                header: 'Pay to',
+                cell: (a) => <Mono>{[a.bank_account ? maskAccount(a.bank_account.account_number) : null, a.vpa ?? null].filter(Boolean).join(' · ') || '—'}</Mono>,
+              },
+              { header: 'Received', align: 'right', cell: (a) => <Money amount={a.amount_received} currency={a.currency} /> },
             ]}
           />
         </QueryState>

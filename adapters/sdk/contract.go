@@ -26,6 +26,8 @@ import (
 // knowing them (see CanRequestThreeDS).
 //
 // Changelog:
+//   - 2.12: virtual accounts: VirtualAccounter (Capabilities.VirtualAccounts), the ObsVirtualAccount
+//     observation and MethodDetails.TransferMode, .PayerAccountLast4 and .PayerIFSC.
 //   - 2.11: UPI QR codes: QRCoder (Capabilities.QRCodes) and the ObsQRCode observation. Payments made
 //     with a code are started by the customer; the core records them from the observation.
 //   - 2.10: DefenseReasoner (Disputes.Reasons), EvidenceRequest.Reason, EvidenceFile.ProviderType,
@@ -52,7 +54,7 @@ import (
 //   - 2.1: CreatePaymentRequest.RequestThreeDS; PaymentCaps.ThreeDS now means "honours
 //     RequestThreeDS" (an adapter that cannot map it must not declare ThreeDS).
 //   - 2.0: initial contract of this major.
-const ContractVersion = "2.11"
+const ContractVersion = "2.12"
 
 // CanRequestThreeDS reports whether the core may set CreatePaymentRequest.RequestThreeDS on a
 // connection of this adapter: the adapter declares Payment.ThreeDS and was built against

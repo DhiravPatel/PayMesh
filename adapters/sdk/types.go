@@ -502,6 +502,10 @@ type MethodDetails struct {
 	CardFingerprint   string `json:"card_fingerprint,omitempty"` // provider-supplied only
 	BankCode          string `json:"bank_code,omitempty"`
 	Wallet            string `json:"wallet,omitempty"`
+	// Bank transfers to a virtual account (contract 2.12).
+	TransferMode      string `json:"transfer_mode,omitempty"`
+	PayerAccountLast4 string `json:"payer_account_last4,omitempty"`
+	PayerIFSC         string `json:"payer_ifsc,omitempty"`
 }
 
 // Address is a postal address. Any field may be empty.
@@ -990,6 +994,9 @@ const (
 	// ObsQRCode reports a UPI QR code: a payment made with it (QRCode.Payment) or that it closed.
 	// Contract 2.11.
 	ObsQRCode ObservationKind = "qr_code"
+	// ObsVirtualAccount reports a virtual account: a credit to it (VirtualAccount.Payment) or that it
+	// closed. Contract 2.12.
+	ObsVirtualAccount ObservationKind = "virtual_account"
 )
 
 // ReportNotice names a report file that is ready at the provider.
@@ -1019,6 +1026,8 @@ type Observation struct {
 	Report *ReportNotice
 
 	QRCode *QRCodeObservation
+
+	VirtualAccount *VAObservation
 }
 
 // CredentialAccessor lazily decrypts connection secrets.

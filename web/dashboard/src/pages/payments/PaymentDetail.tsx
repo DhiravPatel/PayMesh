@@ -14,6 +14,7 @@ import { DecisionView } from '../routing/DecisionView';
 import { PaymentInvoice } from '../invoices/PaymentInvoice';
 import { PaymentActions } from './PaymentActions';
 import { AttemptTimeline, explainFailoverReason } from './Timeline';
+import { bankTransferOf } from '../vaccounts/virtualAccount';
 
 function methodSummary(p: Payment): string {
   const m = p.payment_method;
@@ -26,6 +27,8 @@ function methodSummary(p: Payment): string {
   if (card?.last4) parts.push(`•••• ${card.last4}`);
   if (m.netbanking?.bank_code) parts.push(m.netbanking.bank_code);
   if (m.wallet?.provider) parts.push(m.wallet.provider);
+  const transfer = bankTransferOf(p);
+  if (transfer?.mode) parts.push(transfer.mode);
   return parts.join(' · ');
 }
 
@@ -57,6 +60,7 @@ export default function PaymentDetail() {
   if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} title="Could not load payment" />;
   const p = q.data;
   const attempts = [...(p.attempts ?? [])].sort((a, b) => a.sequence - b.sequence);
+  const transfer = bankTransferOf(p);
   const eventEntries: TimelineEntry[] = (timeline.data?.entries ?? []).filter(
     (e) => e.kind === 'event' || e.kind === 'webhook_delivery' || e.kind === 'inbound_webhook',
   );
@@ -114,6 +118,9 @@ export default function PaymentDetail() {
             ['Refunded', <Money key="r" amount={p.amount_refunded} currency={p.currency} />],
             ['Refund pending', <Money key="rp" amount={p.amount_refund_pending} currency={p.currency} />],
             ['Method', methodSummary(p)],
+            transfer ? ['Transfer mode', transfer.mode ?? '—'] : null,
+            transfer ? ['Payer’s account', transfer.payer_account_last4 ? <Mono key="pa">•••• {transfer.payer_account_last4}</Mono> : 'Not sent by the bank'] : null,
+            transfer ? ['Payer’s IFSC', transfer.payer_ifsc ? <Mono key="pi">{transfer.payer_ifsc}</Mono> : 'Not sent by the bank'] : null,
             ['Capture method', humanize(p.capture_method)],
             ['Connection', p.connection_id ? <Link to={`/providers/${p.connection_id}`}>{conns.name(p.connection_id)}</Link> : '—'],
             ['Provider', p.provider ?? '—'],
@@ -122,6 +129,9 @@ export default function PaymentDetail() {
             p.mandate_id ? ['Mandate', <Link key="m" to={`/mandates/${p.mandate_id}`}>{p.mandate_id}</Link>] : null,
             p.checkout_session_id ? ['Checkout session', <Mono key="cs">{p.checkout_session_id}</Mono>] : null,
             p.qr_code_id ? ['UPI QR code', <Link key="qr" to={`/qr-codes/${p.qr_code_id}`} className="mono">{p.qr_code_id}</Link>] : null,
+            p.virtual_account_id
+              ? ['Virtual account', <Link key="va" to={`/virtual-accounts/${p.virtual_account_id}`} className="mono">{p.virtual_account_id}</Link>]
+              : null,
             p.description ? ['Description', p.description] : null,
             ['Created', formatDateTime(p.created_at)],
             ['Updated', formatDateTime(p.updated_at)],

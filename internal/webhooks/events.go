@@ -35,6 +35,7 @@ var EventTypes = []string{
 	"checkout_session.completed", "checkout_session.expired",
 	"payment_link.paid", "payment_link.completed", "payment_link.expired",
 	"payment_page_order.paid", "batch.completed", "qr_code.created", "qr_code.closed",
+	"virtual_account.created", "virtual_account.closed",
 	"payment_method.attached", "payment_method.detached",
 	"connection.health_changed", "connection.credentials_invalid",
 	"reconciliation.completed", "reconciliation.discrepancy_detected",

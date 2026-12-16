@@ -521,13 +521,13 @@ func insertPayment(ctx context.Context, tx db.Tx, p *Payment) error {
 	_, err := tx.Exec(ctx, `INSERT INTO payments (id, tenant_id, environment, order_id, amount, currency, status, capture_method,
 		method_type, method_options, customer_id, mandate_id, mandate_role, token_id, checkout_session_id, routing_policy_id,
 		routing_override, description, statement_descriptor, return_url, cancel_url, setup_future_usage, channel, details_enc,
-		expires_at, metadata, created_at, updated_at, next_expiry_check_at, qr_code_id)
+		expires_at, metadata, created_at, updated_at, next_expiry_check_at, qr_code_id, virtual_account_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10,NULLIF($11,''),NULLIF($12,''),NULLIF($13,''),NULLIF($14,''),NULLIF($15,''),
-		NULLIF($16,''),$17,NULLIF($18,''),NULLIF($19,''),NULLIF($20,''),NULLIF($21,''),NULLIF($22,''),NULLIF($23,''),$24,$25,$26,$27,$27,$28,NULLIF($29,''))`,
+		NULLIF($16,''),$17,NULLIF($18,''),NULLIF($19,''),NULLIF($20,''),NULLIF($21,''),NULLIF($22,''),NULLIF($23,''),$24,$25,$26,$27,$27,$28,NULLIF($29,''),NULLIF($30,''))`,
 		p.ID, p.TenantID, p.Environment, p.OrderID, p.Amount, p.Currency, string(p.Status), string(p.CaptureMethod),
 		string(p.MethodType()), method, p.CustomerID, p.MandateID, p.MandateRole, p.TokenID, p.CheckoutSessionID, p.RoutingPolicyID,
 		ro, p.Description, p.StatementDescriptor, p.ReturnURL, p.CancelURL, p.SetupFutureUsage, p.Channel, p.DetailsEnc,
-		p.ExpiresAt, jsonb(p.Metadata), p.CreatedAt, firstCheck, p.QRCodeID)
+		p.ExpiresAt, jsonb(p.Metadata), p.CreatedAt, firstCheck, p.QRCodeID, p.VirtualAccountID)
 	if err == nil {
 		countPaymentCreated(tx, p)
 	}

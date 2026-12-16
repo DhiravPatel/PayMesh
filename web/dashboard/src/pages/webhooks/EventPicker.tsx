@@ -23,6 +23,7 @@ export const EVENT_CATALOGUE: Record<string, string[]> = {
   payment_link: ['payment_link.paid', 'payment_link.completed', 'payment_link.expired'],
   payment_page_order: ['payment_page_order.paid'],
   qr_code: ['qr_code.created', 'qr_code.closed'],
+  virtual_account: ['virtual_account.created', 'virtual_account.closed'],
   batch: ['batch.completed'],
   payment_method: ['payment_method.attached', 'payment_method.detached'],
   connection: ['connection.health_changed', 'connection.credentials_invalid'],

@@ -154,6 +154,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.payment_page_orders` | `retrieve(id, expand=["customer_pii"])`, `list` |
 | `client.batches` (many payment links or refunds at once) | `create`, `retrieve`, `list`, `list_rows`, `cancel` |
 | `client.qr_codes` (UPI QR codes customers scan to pay) | `create`, `retrieve`, `list`, `close`, `test_payment` |
+| `client.virtual_accounts` (bank account numbers and UPI IDs customers pay into) | `create`, `retrieve`, `list`, `close`, `test_transfer` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
 | `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |
 | `client.disputes` | `list`, `retrieve`, `submit_evidence`, `list_defense_reasons`, `accept` |
@@ -312,6 +313,23 @@ client.qr_codes.test_payment(qr.id, amount=25000)  # test mode: pay a sandbox co
 for p in client.payments.list(qr_code_id=qr.id).auto_paging_iter():
     print(p.amount, p.status)
 client.qr_codes.close(qr.id)  # `qr_code.closed` follows
+```
+
+### Virtual accounts
+
+A virtual account is a bank account number with IFSC, or a UPI ID, that customers pay into from their own
+bank (NEFT, RTGS, IMPS or UPI). Each credit is a payment with `virtual_account_id`; a bank transfer has
+`payment_method.details.bank_transfer` (`mode`, `payer_account_last4`, `payer_ifsc`):
+
+```python
+va = client.virtual_accounts.create(
+    receivers=["bank_account", "vpa"], customer_id="cus_01J...", name="Acme Traders", reference="ACME-2026"
+)
+print(va.status, va.bank_account.account_number, va.bank_account.ifsc, va.vpa)  # give these to your customer
+client.virtual_accounts.test_transfer(va.id, amount=2500000, mode="RTGS")  # test mode: credit a sandbox account
+for p in client.payments.list(virtual_account_id=va.id).auto_paging_iter():
+    print(p.amount, p.payment_method.type)  # bank_transfer, or upi for a payment to the UPI ID
+client.virtual_accounts.close(va.id)  # `virtual_account.closed` follows
 ```
 
 ### Models

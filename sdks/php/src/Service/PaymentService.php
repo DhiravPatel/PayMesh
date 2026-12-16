@@ -22,7 +22,7 @@ final class PaymentService extends AbstractService
         return $this->request('GET', self::path('/v1/payments/%s', $id), null, $opts);
     }
 
-    /** GET /v1/payments with filters (status, order_id, payment_link_id, qr_code_id, created => ['gte' => …], …). */
+    /** GET /v1/payments with filters (status, order_id, payment_link_id, qr_code_id, virtual_account_id, created => ['gte' => …], …). */
     public function list(array $params = [], array $opts = []): Collection
     {
         return $this->requestCollection('/v1/payments', $params, $opts);

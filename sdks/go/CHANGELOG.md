@@ -29,6 +29,15 @@ semantic versioning independently of the PayMesh API version.
   `QRCodeListParams`, `QRCodeTestPaymentParams` and the `QRCodeStatus`, `QRCodeUsage` and
   `QRCodeCloseReason` constants. `Payment.QRCodeID`, `PaymentListParams.QRCodeID`, and
   `Event.Data.QRCode()` for the `qr_code.created` and `qr_code.closed` events.
+- `VirtualAccounts`: bank account numbers (with IFSC) and UPI IDs customers pay into (`Create`,
+  `Retrieve`, `List`/`Iter` with `Status`, `CustomerID` and `Reference` filters, `Close`, `TestTransfer`
+  to credit a sandbox account in test mode); types `VirtualAccount` (with `BankAccount`, a
+  `*VirtualBankAccount`), `VirtualAccountCreateParams`, `VirtualAccountListParams`,
+  `VirtualAccountTestTransferParams` and the `VirtualAccountStatus`, `VirtualAccountReceiver`,
+  `VirtualAccountCloseReason` and `BankTransferMode` constants. `Payment.VirtualAccountID`,
+  `PaymentListParams.VirtualAccountID`, and `Event.Data.VirtualAccount()` for the
+  `virtual_account.created` and `virtual_account.closed` events. A credit's bank transfer details are in
+  `PaymentMethod.Details["bank_transfer"]` (`mode`, `payer_account_last4`, `payer_ifsc`).
 
 ## 0.1.0 — 2026-12-04
 

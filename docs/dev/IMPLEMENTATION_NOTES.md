@@ -2269,3 +2269,32 @@ Migration 0049, package `internal/qrcodes`, adapter contract 2.11 (`QRCoder`, `O
 - **Not done:** codes at Cashfree (its static QR is part of Auto Collect, a separate product with its own keys),
   Bharat QR (cards), GST invoice fields on Razorpay codes, codes per customer listed in the customer portal, a
   printable poster.
+
+### 10.54 Virtual accounts
+
+Migration 0050, package `internal/vaccounts`, adapter contract 2.12 (`VirtualAccounter`, `ObsVirtualAccount`,
+`MethodDetails.TransferMode`/`PayerAccountLast4`/`PayerIFSC`), guide `docs/guides/virtual-accounts.md`, threat model
+T43. Razorpay (Smart Collect) and the sandbox open accounts.
+
+- **One path for payments the customer starts.** `RecordQRPayment` and the new `RecordVAPayment` both go through
+  `recordReceived` (ledger row, payment, routing record, attempt already sent whose reference is the provider's payment
+  id, then the usual apply). Ledger and column names are constants. A UPI credit is a `upi` payment, any other a
+  `bank_transfer` payment (`kind: virtual_account`).
+- **Personal data.** The payer's name and full account number are dropped in the adapter; only the last four digits
+  and the IFSC reach the payment (`payment_method.details.bank_transfer`). The account's own number and IFSC are not
+  secret: the merchant gives them out.
+- **Same lifecycle as QR codes** (§10.53, with its review fixes from the start): `creating` until confirmed, looked up
+  by PayMesh's id in the notes after a lost answer, failed after three tries or a day of failed lookups; expiry closed
+  by PayMesh; listing every 15 minutes or 6 hours, paging past full pages without the overlap.
+- **Closed by the provider without an event.** Razorpay closes accounts unused for 90 days and says nothing, so each
+  check of an active account also reads it (`FindVA` by id); a closed one becomes `closed` with the provider's reason
+  (`idle` from the sandbox; Razorpay's says only closed or expired). `TestVirtualAccountClosedByProviderAndExpiry`
+  fails without that read. A closure PayMesh did not ask for, reported as plain `closed` by a provider that declares
+  `IdleClose`, after that long without a credit, is `idle` (`providerReason`; review 45).
+- **Review 45.** A credit's `order_id` cut the reference by bytes and could split a character, which Postgres refused:
+  no credit to such an account (or QR code) was recorded. A transfer mode outside NEFT/RTGS/IMPS/UPI is left out rather
+  than published outside the API's enum.
+- **Bank transfer details in listings** come from one extra call per bank transfer (`/payments/{id}/bank_transfer`),
+  best effort: a credit without them is still recorded.
+- **Not done:** an expected amount and matching credits to invoices, allowed payer accounts (Razorpay TPV), Cashfree
+  Auto Collect (separate product and keys), plugins, refunds that need the payer's bank details.

@@ -541,6 +541,27 @@
                 }
               }
             },
+            "bank_transfer": {
+              "type": "object",
+              "description": "A credit to a virtual account. The payer's name and full account number are not kept.",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "NEFT",
+                    "RTGS",
+                    "IMPS",
+                    "UPI"
+                  ]
+                },
+                "payer_account_last4": {
+                  "type": "string"
+                },
+                "payer_ifsc": {
+                  "type": "string"
+                }
+              }
+            },
             "wallet": {
               "type": "string",
               "description": "Wallet the customer paid with."
@@ -580,6 +601,18 @@
             "card_fingerprint": {
               "type": "string",
               "description": "Provider-supplied fingerprint of the card, where the provider has one."
+            },
+            "transfer_mode": {
+              "type": "string",
+              "description": "Same as `bank_transfer.mode`."
+            },
+            "payer_account_last4": {
+              "type": "string",
+              "description": "Same as `bank_transfer.payer_account_last4`."
+            },
+            "payer_ifsc": {
+              "type": "string",
+              "description": "Same as `bank_transfer.payer_ifsc`."
             },
             "bank_code": {
               "type": "string",

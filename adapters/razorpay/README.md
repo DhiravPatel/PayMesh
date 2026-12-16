@@ -32,6 +32,7 @@ for that. An intent payment without them uses Checkout instead; a collect paymen
 | Reports | Settlements and transactions |
 | [Mandates](../../docs/guides/recurring-payments.md) | UPI AutoPay and card, see below |
 | Saved cards | No, see below |
+| [Virtual accounts](../../docs/guides/virtual-accounts.md) | Bank account and UPI ID receivers, INR, once Razorpay turns Smart Collect on for the account, see below |
 | [UPI QR codes](../../docs/guides/qr-codes.md) | Single and multiple use, INR, once Razorpay turns them on for the account, see below |
 | Request 3-D Secure | No: Checkout always runs it by itself |
 | Idempotency | Payment: strong (`unique_receipt`), weak with `upi_s2s`. Refund and capture: weak |
@@ -117,6 +118,23 @@ then creating a code fails with Razorpay's `BAD_REQUEST_ERROR`, and the code is 
 Subscribe the connection's webhook to `qr_code.credited` and `qr_code.closed`. Payments are refunded like any other
 (`POST /v1/payments/{id}/refund`).
 
+## Virtual accounts
+
+Smart Collect, which Razorpay now calls Customer Identifiers (`/v1/virtual_accounts`). Razorpay turns it on for an
+account on request; until then opening an account fails with Razorpay's error, and the account is `failed`.
+
+| PayMesh | Razorpay |
+|---|---|
+| `receivers` | `receivers.types` (`bank_account`, `vpa`) |
+| `description` (else `name`) | `description` |
+| PayMesh's account id | `notes.paymesh_virtual_account_id`, searched for after a lost answer like QR codes |
+| `expires_at` | `close_by`, at least 15 minutes ahead |
+| Credits | webhook `virtual_account.credited` (payment with `bank_transfer` or `upi_transfer`), and `GET /v1/virtual_accounts/{id}/payments`, each bank transfer completed by `GET /v1/payments/{id}/bank_transfer` |
+| Mode, UTR, payer | `bank_transfer.mode`, `.bank_reference`, `.payer_bank_account` (last 4 digits and IFSC only); UPI: `upi_transfer.rrn`, `.payer_vpa` (masked) |
+| Closed | `virtual_account.closed`; an account unused for 90 days closes without an event and is seen when PayMesh reads it |
+
+Subscribe the connection's webhook to `virtual_account.credited` and `virtual_account.closed`.
+
 ## Why saved cards are not offered
 
 - Cards saved in Standard Checkout belong to the customer's Razorpay login and open with an OTP.
@@ -144,6 +162,11 @@ Razorpay hides UPI tokens: a paid approval then counts as active after 30 minute
 
 ## Still [Unverified]
 
+- Virtual accounts: what closing a closed account answers; the order of `/payments` (PayMesh sorts them); that
+  `bank_transfer` credits are captured at once (the samples show it); whether refunds of bank transfers need the payer's
+  details (PayMesh uses the normal refund call); that `payment.captured` is not sent too. No account has been opened
+  against a Razorpay account.
+
 - QR codes: the limits of `close_by` (the docs say both "2 minutes" and "15 minutes" ahead, and both "2 hours" and
   "45 days" at most; PayMesh uses 15 minutes to 2 hours); whether a multiple-use code may have a fixed amount (not
   ruled out, so allowed); what closing a closed code answers (PayMesh then reads the code); that QR payments are
@@ -166,4 +189,6 @@ and `.../configure-payment-methods`, `payments/payments/capture-settings/api`,
 `payments/refunds/auto-refunds`, `webhooks/payments`, `webhooks/orders`, `webhooks/refunds`,
 `webhooks/disputes`, `api/disputes`, `api/documents`, `webhooks/validate-test`, `webhooks/best-practices`, `api/settlements`,
 `errors/payments/list`, `announcements/upi-collect-migration/s2s-integration`, `api/qr-codes` (create, fetch-with-id,
-fetch-all, close, fetch-payments), `webhooks/qr-codes`, `payments/qr-codes/how-it-works` (read 2026-12-14).
+fetch-all, close, fetch-payments), `webhooks/qr-codes`, `payments/qr-codes/how-it-works` (read 2026-12-14), `api/payments/smart-collect` (create-cust-id-bank-account,
+fetch-with-id, fetch-all, close, fetch-payments-cust-id, fetch-payments-bank-transfer), `webhooks/smart-collect`,
+`payments/smart-collect` (read 2026-12-16).

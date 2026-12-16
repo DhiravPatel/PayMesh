@@ -181,6 +181,7 @@ bin/paymesh sandbox start                   # sets up the database, prints the k
   [payment links](docs/guides/payment-links.md) ·
   [payment pages](docs/guides/payment-pages.md) ·
   [UPI QR codes](docs/guides/qr-codes.md) ·
+  [virtual accounts](docs/guides/virtual-accounts.md) ·
   [bulk payment links and refunds](docs/guides/bulk-operations.md) ·
   [customer portal](docs/guides/customer-portal.md) ·
   [customer data](docs/guides/customer-data.md) ·

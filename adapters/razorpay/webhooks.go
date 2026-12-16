@@ -24,6 +24,7 @@ var subscribedEvents = []string{
 	"payment.dispute.won", "payment.dispute.lost", "payment.dispute.closed",
 	"token.confirmed", "token.rejected", "token.paused", "token.cancelled",
 	"qr_code.credited", "qr_code.closed",
+	"virtual_account.credited", "virtual_account.closed",
 }
 
 // autoRefundDelay tells the two kinds of auto-refund apart. Razorpay refunds a second payment
@@ -98,6 +99,15 @@ type webhookEvent struct {
 		QRCode *struct {
 			Entity qrCode `json:"entity"`
 		} `json:"qr_code"`
+		VirtualAccount *struct {
+			Entity virtualAccount `json:"entity"`
+		} `json:"virtual_account"`
+		BankTransfer *struct {
+			Entity bankTransfer `json:"entity"`
+		} `json:"bank_transfer"`
+		UPITransfer *struct {
+			Entity upiTransfer `json:"entity"`
+		} `json:"upi_transfer"`
 	} `json:"payload"`
 }
 
@@ -137,6 +147,12 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		return []sdk.Observation{{EventType: ev.Event, Ignored: true}}, nil
 	}
 	switch ev.Event {
+	case "virtual_account.credited", "virtual_account.closed":
+		obs, ok := vaEvent(&ev, at)
+		if !ok {
+			return nil, fmt.Errorf("razorpay webhook: %s without virtual_account or payment entity", ev.Event)
+		}
+		return []sdk.Observation{obs}, nil
 	case "qr_code.credited", "qr_code.closed":
 		obs, ok := qrEvent(&ev, at)
 		if !ok {

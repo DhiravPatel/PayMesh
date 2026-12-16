@@ -217,6 +217,12 @@ describe("resource routes", () => {
     ["qrCodes.close", (p) => p.qrCodes.close("qrc_1"), "POST", "/v1/qr_codes/qrc_1/close", {}],
     ["qrCodes.testPayment with an amount", (p) => p.qrCodes.testPayment("qrc_1", { amount: 25000 }), "POST", "/v1/qr_codes/qrc_1/test_payment", { amount: 25000 }],
     ["qrCodes.testPayment without params", (p) => p.qrCodes.testPayment("qrc_1"), "POST", "/v1/qr_codes/qrc_1/test_payment", {}],
+    ["virtualAccounts.create", (p) => p.virtualAccounts.create({ receivers: ["bank_account", "vpa"], currency: "INR", name: "Acme Traders", description: "Invoices", reference: "ACME-2026", customer_id: "cus_1", connection_id: "conn_1", expires_at: "2027-01-31T00:00:00.000Z", metadata: { region: "west" } }), "POST", "/v1/virtual_accounts", { receivers: ["bank_account", "vpa"], currency: "INR", name: "Acme Traders", description: "Invoices", reference: "ACME-2026", customer_id: "cus_1", connection_id: "conn_1", expires_at: "2027-01-31T00:00:00.000Z", metadata: { region: "west" } }],
+    ["virtualAccounts.create without params", (p) => p.virtualAccounts.create(), "POST", "/v1/virtual_accounts", {}],
+    ["virtualAccounts.retrieve", (p) => p.virtualAccounts.retrieve("vacc_1"), "GET", "/v1/virtual_accounts/vacc_1"],
+    ["virtualAccounts.close", (p) => p.virtualAccounts.close("vacc_1"), "POST", "/v1/virtual_accounts/vacc_1/close", {}],
+    ["virtualAccounts.testTransfer", (p) => p.virtualAccounts.testTransfer("vacc_1", { amount: 2500000, mode: "RTGS" }), "POST", "/v1/virtual_accounts/vacc_1/test_transfer", { amount: 2500000, mode: "RTGS" }],
+    ["virtualAccounts.testTransfer with only the amount", (p) => p.virtualAccounts.testTransfer("vacc_1", { amount: 100 }), "POST", "/v1/virtual_accounts/vacc_1/test_transfer", { amount: 100 }],
     ["mandates.createExecution", (p) => p.mandates.createExecution("mdt_1", { amount: 49900, order_id: "o" }), "POST", "/v1/mandates/mdt_1/executions"],
     ["mandates.pause", (p) => p.mandates.pause("mdt_1"), "POST", "/v1/mandates/mdt_1/pause"],
     ["mandates.resume", (p) => p.mandates.resume("mdt_1"), "POST", "/v1/mandates/mdt_1/resume"],
@@ -571,6 +577,61 @@ describe("resource routes", () => {
     expect(calls[0]!.url.pathname).toBe("/v1/payments");
     expect(calls[0]!.url.search).toBe("?qr_code_id=qrc_1");
     expect(page.data[0]!.qr_code_id).toBe("qrc_1");
+  });
+
+  it("virtualAccounts.list filters and auto-pages; retrieve decodes every field", async () => {
+    const account = (id: string, extra: Record<string, unknown> = {}) => ({ id, object: "virtual_account", status: "active", receivers: ["bank_account"], bank_account: { account_number: "1112220061746877", ifsc: "RATN0VAAPIS" }, currency: "INR", connection_id: "conn_1", provider: "sandbox", expires_at: null, payments_count: 2, amount_received: 50000, metadata: {}, livemode: false, created_at: "2026-12-14T00:00:00.000Z", updated_at: "2026-12-14T00:00:00.000Z", ...extra });
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [account("vacc_2")], has_more: true, next_cursor: "vacc_2" } },
+      { status: 200, body: { object: "list", data: [account("vacc_1")], has_more: false, next_cursor: "vacc_1" } },
+      { status: 200, body: account("vacc_1", { status: "closed", receivers: ["bank_account", "vpa"], bank_account: { account_number: "1112220061746877", ifsc: "RATN0VAAPIS", bank_name: "RBL Bank", beneficiary_name: "Acme Traders" }, vpa: "rpy.payto00000468657501@icici", name: "Acme Traders", description: "Invoices", reference: "ACME-2026", customer_id: "cus_1", expires_at: "2027-01-31T00:00:00.000Z", close_reason: "idle", closed_at: "2026-12-15T00:00:00.000Z", payments_count: 3, amount_received: 2600000, metadata: { region: "west" } }) },
+      { status: 200, body: account("vacc_3", { status: "failed", receivers: ["vpa"], bank_account: undefined, failure_message: "Smart Collect is not enabled" }) },
+    ]);
+    const all = await paymesh.virtualAccounts.list({ status: "active", customer_id: "cus_1", reference: "ACME-2026", limit: 1 }).toArray();
+    expect(all.map((a) => a.id)).toEqual(["vacc_2", "vacc_1"]);
+    expect(all[0]!.expires_at).toBeNull();
+    expect(all[0]!.bank_account?.ifsc).toBe("RATN0VAAPIS");
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/virtual_accounts");
+    expect(calls[0]!.url.search).toBe("?status=active&customer_id=cus_1&reference=ACME-2026&limit=1");
+    expect(calls[1]!.url.search).toBe("?status=active&customer_id=cus_1&reference=ACME-2026&limit=1&starting_after=vacc_2");
+    expect(calls[0]!.headers["idempotency-key"]).toBeUndefined();
+    const one = await paymesh.virtualAccounts.retrieve("vacc_1");
+    expect(one.object).toBe("virtual_account");
+    expect([one.status, one.receivers, one.vpa, one.close_reason]).toEqual(["closed", ["bank_account", "vpa"], "rpy.payto00000468657501@icici", "idle"]);
+    expect(one.bank_account).toEqual({ account_number: "1112220061746877", ifsc: "RATN0VAAPIS", bank_name: "RBL Bank", beneficiary_name: "Acme Traders" });
+    expect([one.name, one.description, one.reference, one.customer_id, one.connection_id, one.provider]).toEqual(["Acme Traders", "Invoices", "ACME-2026", "cus_1", "conn_1", "sandbox"]);
+    expect([one.payments_count, one.amount_received, one.expires_at, one.closed_at]).toEqual([3, 2600000, "2027-01-31T00:00:00.000Z", "2026-12-15T00:00:00.000Z"]);
+    expect([one.metadata, one.livemode, one.currency]).toEqual([{ region: "west" }, false, "INR"]);
+    const failed = await paymesh.virtualAccounts.retrieve("vacc_3");
+    expect(failed.failure_message).toBe("Smart Collect is not enabled");
+    expect(failed.bank_account).toBeUndefined();
+  });
+
+  it("virtualAccounts send an Idempotency-Key on every write", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: { id: "vacc_1" } }]);
+    await paymesh.virtualAccounts.create({ customer_id: "cus_1" });
+    await paymesh.virtualAccounts.create({ customer_id: "cus_1" }, { idempotencyKey: "va-1" });
+    await paymesh.virtualAccounts.close("vacc_1");
+    await paymesh.virtualAccounts.testTransfer("vacc_1", { amount: 100 }, { idempotencyKey: "credit-1" });
+    await paymesh.virtualAccounts.testTransfer("vacc_1", { amount: 100 });
+    const keys = calls.map((c) => c.headers["idempotency-key"]);
+    expect(keys[1]).toBe("va-1");
+    expect(keys[3]).toBe("credit-1");
+    for (const i of [0, 2, 4]) expect(keys[i]).toMatch(UUID_V4);
+  });
+
+  it("filters payments by virtual_account_id and decodes the bank transfer", async () => {
+    const credit = { ...payment, virtual_account_id: "vacc_1", payment_method: { type: "bank_transfer", details: { bank_transfer: { mode: "IMPS", payer_account_last4: "1234", payer_ifsc: "HDFC0000001" }, transfer_mode: "IMPS", payer_account_last4: "1234", payer_ifsc: "HDFC0000001" } } };
+    const { paymesh, calls } = client([{ status: 200, body: { object: "list", data: [credit], has_more: false, next_cursor: null } }]);
+    const page = await paymesh.payments.list({ virtual_account_id: "vacc_1" });
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/payments");
+    expect(calls[0]!.url.search).toBe("?virtual_account_id=vacc_1");
+    const p = page.data[0]!;
+    expect(p.virtual_account_id).toBe("vacc_1");
+    expect(p.payment_method?.details?.bank_transfer).toEqual({ mode: "IMPS", payer_account_last4: "1234", payer_ifsc: "HDFC0000001" });
+    expect([p.payment_method?.details?.transfer_mode, p.payment_method?.details?.payer_account_last4, p.payment_method?.details?.payer_ifsc]).toEqual(["IMPS", "1234", "HDFC0000001"]);
   });
 
   it("customers.exportData creates a customer data export", async () => {

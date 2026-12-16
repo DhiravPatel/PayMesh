@@ -62,6 +62,10 @@ import type {
   QRCodeCreateParams,
   QRCodeListParams,
   QRCodeTestPaymentParams,
+  VirtualAccount,
+  VirtualAccountCreateParams,
+  VirtualAccountListParams,
+  VirtualAccountTestTransferParams,
   Refund,
   RefundCreateParams,
   RefundListParams,
@@ -338,6 +342,43 @@ export class QRCodes extends APIResource {
    */
   testPayment(id: string, params?: QRCodeTestPaymentParams, options?: RequestOptions): Promise<WithResponse<QRCode>> {
     return this._post<QRCode>(`/v1/qr_codes/${seg(id)}/test_payment`, params, options);
+  }
+}
+
+/** `/v1/virtual_accounts`: bank account numbers (with IFSC) and UPI IDs customers pay into. */
+export class VirtualAccounts extends APIResource {
+  /**
+   * Open an account at a connection that opens them (Razorpay Smart Collect, or the sandbox in test mode).
+   * Usually `active` in the answer, with `bank_account` and/or `vpa`; `creating` for a minute or two when
+   * the provider did not answer, `failed` when it refused the account.
+   */
+  create(params?: VirtualAccountCreateParams, options?: RequestOptions): Promise<WithResponse<VirtualAccount>> {
+    return this._post<VirtualAccount>("/v1/virtual_accounts", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<VirtualAccount>> {
+    return this._get<VirtualAccount>(`/v1/virtual_accounts/${seg(id)}`, undefined, options);
+  }
+
+  /** Newest first. */
+  list(params?: VirtualAccountListParams, options?: RequestOptions): PagePromise<VirtualAccount> {
+    return this._list<VirtualAccount>("/v1/virtual_accounts", params, options);
+  }
+
+  /**
+   * The account takes no more money; the provider returns later transfers to the payer. Closing a closed
+   * or failed account changes nothing; an account still `creating` cannot be closed yet (`409`).
+   */
+  close(id: string, options?: RequestOptions): Promise<WithResponse<VirtualAccount>> {
+    return this._post<VirtualAccount>(`/v1/virtual_accounts/${seg(id)}/close`, undefined, options);
+  }
+
+  /**
+   * Test mode only: send money to a sandbox account as a customer's bank would. Returns the account; the
+   * credit arrives as a payment through the sandbox's webhook.
+   */
+  testTransfer(id: string, params: VirtualAccountTestTransferParams, options?: RequestOptions): Promise<WithResponse<VirtualAccount>> {
+    return this._post<VirtualAccount>(`/v1/virtual_accounts/${seg(id)}/test_transfer`, params, options);
   }
 }
 

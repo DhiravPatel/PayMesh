@@ -161,6 +161,8 @@ export type EventType = Loose<
   | "batch.completed"
   | "qr_code.created"
   | "qr_code.closed"
+  | "virtual_account.created"
+  | "virtual_account.closed"
   | "payment_method.attached"
   | "payment_method.detached"
   | "connection.health_changed"
@@ -200,7 +202,28 @@ export interface PaymentMethod {
   bnpl?: { provider?: Loose<"simpl" | "lazypay" | "klarna" | "afterpay">; [k: string]: unknown };
   bank_transfer?: { kind?: Loose<"virtual_account" | "sepa" | "ach">; [k: string]: unknown };
   /** Provider-reported masked method details (responses only). */
-  details?: Record<string, unknown>;
+  details?: PaymentMethodReportedDetails;
+  [k: string]: unknown;
+}
+
+/**
+ * Provider-reported, masked method details on a payment (never a full card number or VPA). Fields the
+ * provider does not report are absent; the flat fields repeat the nested ones.
+ */
+export interface PaymentMethodReportedDetails {
+  /** A credit to a virtual account. The payer's name and full account number are not kept. */
+  bank_transfer?: {
+    mode?: BankTransferMode;
+    payer_account_last4?: string;
+    payer_ifsc?: string;
+    [k: string]: unknown;
+  };
+  /** Same as `bank_transfer.mode`. */
+  transfer_mode?: string;
+  /** Same as `bank_transfer.payer_account_last4`. */
+  payer_account_last4?: string;
+  /** Same as `bank_transfer.payer_ifsc`. */
+  payer_ifsc?: string;
   [k: string]: unknown;
 }
 
@@ -318,6 +341,8 @@ export interface Payment {
   checkout_session_id?: string;
   /** The UPI QR code the customer paid with; the customer started the payment. */
   qr_code_id?: string;
+  /** The virtual account the customer paid into (bank transfer or UPI); the customer started the payment. */
+  virtual_account_id?: string;
   description?: string;
   return_url?: string;
   expires_at?: Timestamp;
@@ -373,6 +398,8 @@ export interface PaymentListParams {
   payment_link_id?: string;
   /** Payments made with this UPI QR code. */
   qr_code_id?: string;
+  /** Credits to this virtual account. */
+  virtual_account_id?: string;
   currency?: string;
   created?: RangeFilter<string>;
   amount?: RangeFilter<number>;
@@ -1200,6 +1227,103 @@ export interface QRCodeListParams {
 export interface QRCodeTestPaymentParams {
   /** Minor units; needed only for a code without a fixed amount. */
   amount?: number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Virtual accounts
+// ---------------------------------------------------------------------------------------------
+
+/** `creating` until the provider confirms the account, `failed` when it refused it. */
+export type VirtualAccountStatus = Loose<"creating" | "active" | "closed" | "failed">;
+
+/** `bank_account`: an account number with IFSC; `vpa`: a UPI ID. */
+export type VirtualAccountReceiver = Loose<"bank_account" | "vpa">;
+
+/** Why a closed account closed; `idle` when the provider closed it after long without credits. */
+export type VirtualAccountCloseReason = Loose<"closed" | "expired" | "idle">;
+
+/** How the payer's bank sent the money. */
+export type BankTransferMode = Loose<"NEFT" | "RTGS" | "IMPS" | "UPI">;
+
+/** Where customers send a bank transfer. Give it to your customer; it is not secret. */
+export interface VirtualBankAccount {
+  account_number: string;
+  ifsc: string;
+  bank_name?: string;
+  beneficiary_name?: string;
+}
+
+/**
+ * A bank account number (and IFSC), or a UPI ID, that customers pay into. Its credits are payments with
+ * `virtual_account_id`.
+ */
+export interface VirtualAccount {
+  id: string;
+  object: "virtual_account";
+  status: VirtualAccountStatus;
+  receivers: VirtualAccountReceiver[];
+  /** For a `bank_account` receiver. */
+  bank_account?: VirtualBankAccount;
+  /** The UPI ID customers can pay, for a `vpa` receiver. */
+  vpa?: string;
+  currency: string;
+  name?: string;
+  description?: string;
+  /** Your reference, unique in the account and mode. Credits start their `order_id` with it. */
+  reference?: string;
+  customer_id?: string;
+  connection_id: string;
+  /** The adapter of the connection, e.g. `razorpay`. */
+  provider?: string;
+  /** The account closes then; `null` when it stays open until closed. */
+  expires_at: Timestamp | null;
+  close_reason?: VirtualAccountCloseReason;
+  closed_at?: Timestamp;
+  /** Why a failed account was not opened. */
+  failure_message?: string;
+  /** Credits received. */
+  payments_count: number;
+  /** Their sum in minor units, before refunds. */
+  amount_received: number;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface VirtualAccountCreateParams {
+  /** `bank_account` (the default), `vpa`, or both. */
+  receivers?: VirtualAccountReceiver[];
+  currency?: string;
+  /** Up to 40 characters. */
+  name?: string;
+  /** Up to 255 characters; copied to each credit. */
+  description?: string;
+  /** Unique in the account and mode; up to 64 characters. */
+  reference?: string;
+  customer_id?: string;
+  /** By default the first active connection, in routing order, whose provider opens accounts. */
+  connection_id?: string;
+  /** When the account closes, at most five years ahead (Razorpay at least 15 minutes ahead). */
+  expires_at?: Timestamp;
+  metadata?: Metadata;
+}
+
+export interface VirtualAccountListParams {
+  limit?: number;
+  starting_after?: string;
+  status?: VirtualAccountStatus;
+  /** Accounts of this customer. */
+  customer_id?: string;
+  /** The account with this reference. */
+  reference?: string;
+}
+
+export interface VirtualAccountTestTransferParams {
+  /** Minor units. */
+  amount: number;
+  /** Default `NEFT`; `UPI` for an account with a UPI ID. */
+  mode?: BankTransferMode;
 }
 
 // ---------------------------------------------------------------------------------------------

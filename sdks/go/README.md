@@ -168,6 +168,7 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `PaymentPageOrders` | `Retrieve`, `List`, `Iter` |
 | `Batches` (many payment links or refunds at once) | `Create`, `Retrieve`, `List`, `Iter`, `ListRows`, `IterRows`, `Cancel` |
 | `QRCodes` (UPI QR codes customers scan to pay) | `Create`, `Retrieve`, `List`, `Iter`, `Close`, `TestPayment` |
+| `VirtualAccounts` (bank account numbers and UPI IDs customers pay into) | `Create`, `Retrieve`, `List`, `Iter`, `Close`, `TestTransfer` |
 | `Mandates` | `Create`, `Retrieve`, `List`, `Iter`, `CreateExecution`, `Pause`, `Resume`, `Revoke` |
 | `Invoices` | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `CreateCreditNote` |
 | `Disputes` | `List`, `Iter`, `Retrieve`, `SubmitEvidence`, `ListDefenseReasons`, `Accept`, `RecordAccepted` |
@@ -265,6 +266,24 @@ fmt.Println(qr.Status, qr.SVG, qr.ImageURL) // active, the image to print
 _, err = client.QRCodes.TestPayment(ctx, qr.ID, &paymesh.QRCodeTestPaymentParams{Amount: 25000})
 payments := client.Payments.Iter(ctx, &paymesh.PaymentListParams{QRCodeID: qr.ID})
 _, err = client.QRCodes.Close(ctx, qr.ID) // qr_code.closed follows; ev.Data.QRCode() decodes it
+```
+
+### Virtual accounts
+
+A virtual account is a bank account number with IFSC, or a UPI ID, that customers pay into from their own
+bank (NEFT, RTGS, IMPS or UPI). Each credit is a payment with `VirtualAccountID`; a bank transfer has
+`PaymentMethod.Details["bank_transfer"]` (`mode`, `payer_account_last4`, `payer_ifsc`):
+
+```go
+va, err := client.VirtualAccounts.Create(ctx, &paymesh.VirtualAccountCreateParams{
+	Receivers:  []paymesh.VirtualAccountReceiver{paymesh.ReceiverBankAccount, paymesh.ReceiverVPA},
+	CustomerID: "cus_01J...", Name: "Acme Traders", Reference: "ACME-2026",
+})
+fmt.Println(va.Status, va.BankAccount.AccountNumber, va.BankAccount.IFSC, va.VPA) // give these to your customer
+// Test mode: credit a sandbox account as the customer's bank would.
+_, err = client.VirtualAccounts.TestTransfer(ctx, va.ID, &paymesh.VirtualAccountTestTransferParams{Amount: 2500000, Mode: paymesh.TransferRTGS})
+credits := client.Payments.Iter(ctx, &paymesh.PaymentListParams{VirtualAccountID: va.ID})
+_, err = client.VirtualAccounts.Close(ctx, va.ID) // virtual_account.closed follows; ev.Data.VirtualAccount() decodes it
 ```
 
 ## Pagination

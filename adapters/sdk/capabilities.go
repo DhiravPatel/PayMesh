@@ -22,8 +22,10 @@ type Capabilities struct {
 	Settlement  *SettlementCaps    `json:"settlement,omitempty"`
 	Disputes    *DisputeCaps       `json:"disputes,omitempty"`
 	QRCodes     *QRCaps            `json:"qr_codes,omitempty"` // contract 2.11
-	Limits      []Limit            `json:"limits,omitempty"`
-	Sandbox     bool               `json:"sandbox"`
+	// VirtualAccounts: contract 2.12.
+	VirtualAccounts *VACaps `json:"virtual_accounts,omitempty"`
+	Limits          []Limit `json:"limits,omitempty"`
+	Sandbox         bool    `json:"sandbox"`
 }
 
 // MethodCapability declares one method and its flows.
@@ -247,6 +249,7 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 	_, reasoner := Optional[DefenseReasoner](p)
 	_, fetcher := Optional[ReportFetcher](p)
 	_, qr := Optional[QRCoder](p)
+	_, va := Optional[VirtualAccounter](p)
 	checks := []pair{
 		{"Capturer/manual_capture", c.Payment.ManualCapture, capturer},
 		{"Voider/void", c.Payment.Void, voider},
@@ -260,6 +263,7 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 		{"DefenseReasoner/disputes.reasons", c.Disputes != nil && c.Disputes.Reasons, reasoner},
 		{"ReportFetcher/settlement.reports", c.Settlement != nil && c.Settlement.Reports, fetcher},
 		{"QRCoder/qr_codes", c.QRCodes != nil, qr},
+		{"VirtualAccounter/virtual_accounts", c.VirtualAccounts != nil, va},
 	}
 	for _, ch := range checks {
 		if ch.declared != ch.has {
@@ -277,6 +281,16 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 		for _, u := range q.Usages {
 			if u != QRSingleUse && u != QRMultipleUse {
 				return fmt.Errorf("adapter %s: unknown qr_codes usage %q", p.Code(), u)
+			}
+		}
+	}
+	if v := c.VirtualAccounts; v != nil {
+		if len(v.Receivers) == 0 || len(v.Currencies) == 0 {
+			return fmt.Errorf("adapter %s: virtual_accounts needs receivers and currencies", p.Code())
+		}
+		for _, r := range v.Receivers {
+			if r != VAReceiverBankAccount && r != VAReceiverVPA {
+				return fmt.Errorf("adapter %s: unknown virtual_accounts receiver %q", p.Code(), r)
 			}
 		}
 	}

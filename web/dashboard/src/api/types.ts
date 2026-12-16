@@ -316,7 +316,18 @@ export interface PaymentMethod {
   bnpl?: { provider?: string };
   bank_transfer?: { kind?: string };
   /** Provider-reported, masked method details. */
-  details?: { card?: { brand?: string; last4?: string }; [key: string]: unknown };
+  details?: {
+    card?: { brand?: string; last4?: string };
+    /** A credit to a virtual account. The payer's name and full account number are not kept. */
+    bank_transfer?: { mode?: Open<BankTransferMode>; payer_account_last4?: string; payer_ifsc?: string };
+    /** Same as bank_transfer.mode. */
+    transfer_mode?: string;
+    /** Same as bank_transfer.payer_account_last4. */
+    payer_account_last4?: string;
+    /** Same as bank_transfer.payer_ifsc. */
+    payer_ifsc?: string;
+    [key: string]: unknown;
+  };
 }
 
 export interface NextAction {
@@ -411,6 +422,8 @@ export interface Payment {
   checkout_session_id?: Id;
   /** The UPI QR code the customer paid with; the customer started the payment. */
   qr_code_id?: Id;
+  /** The virtual account the customer paid into (bank transfer or UPI); the customer started the payment. */
+  virtual_account_id?: Id;
   description?: string;
   return_url?: string;
   expires_at?: Timestamp;
@@ -432,6 +445,8 @@ export interface PaymentListFilters {
   payment_link_id?: string;
   /** Payments made with this UPI QR code. */
   qr_code_id?: string;
+  /** Credits to this virtual account. */
+  virtual_account_id?: string;
   provider?: string;
   connection_id?: string;
   payment_method_type?: string;
@@ -1340,6 +1355,75 @@ export interface QRCodeCreateRequest {
 export interface QRCodeTestPaymentRequest {
   /** For a code without a fixed amount. */
   amount?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Virtual accounts
+// ---------------------------------------------------------------------------
+
+export type VirtualAccountStatus = 'creating' | 'active' | 'closed' | 'failed';
+export type VirtualAccountReceiver = 'bank_account' | 'vpa';
+/** How the money was sent to a virtual account. */
+export type BankTransferMode = 'NEFT' | 'RTGS' | 'IMPS' | 'UPI';
+
+/** A bank account number (and IFSC), or a UPI ID, that customers pay into. Its credits are payments with virtual_account_id. */
+export interface VirtualAccount {
+  id: Id;
+  object: 'virtual_account';
+  /** creating until the provider confirms the account, failed when it refused it. */
+  status: Open<VirtualAccountStatus>;
+  receivers: Open<VirtualAccountReceiver>[];
+  /** Where customers send a bank transfer. Not secret: it goes on the invoice. */
+  bank_account?: { account_number: string; ifsc: string; bank_name?: string; beneficiary_name?: string };
+  /** The UPI ID customers can pay, for a vpa receiver. */
+  vpa?: string;
+  currency: string;
+  name?: string;
+  description?: string;
+  /** Unique in the account and mode; credits start their order_id with it. */
+  reference?: string;
+  customer_id?: Id;
+  connection_id: Id;
+  /** The adapter of the connection, e.g. razorpay. */
+  provider?: string;
+  /** The account closes then. */
+  expires_at: Timestamp | null;
+  /** idle: the provider closed it after long without credits. */
+  close_reason?: Open<'closed' | 'expired' | 'idle'>;
+  closed_at?: Timestamp;
+  /** Why a failed account was not opened. */
+  failure_message?: string;
+  /** Credits received. */
+  payments_count: number;
+  /** Their sum in minor units, before refunds. */
+  amount_received: number;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/** POST /v1/virtual_accounts. */
+export interface VirtualAccountCreateRequest {
+  /** Default ['bank_account']. */
+  receivers?: VirtualAccountReceiver[];
+  /** Default INR. */
+  currency?: string;
+  name?: string;
+  description?: string;
+  reference?: string;
+  customer_id?: Id;
+  connection_id?: Id;
+  /** Razorpay: at least 15 minutes ahead; without it Razorpay closes the account after 90 days unused. */
+  expires_at?: Timestamp;
+  metadata?: Metadata;
+}
+
+/** POST /v1/virtual_accounts/{id}/test_transfer (test mode, sandbox accounts). */
+export interface VirtualAccountTestTransferRequest {
+  amount: number;
+  /** Default NEFT; UPI only for an account with a UPI ID. */
+  mode?: BankTransferMode;
 }
 
 // ---------------------------------------------------------------------------

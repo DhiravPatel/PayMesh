@@ -131,7 +131,7 @@ func (e *Engine) Render(p *Payment, vpaMasked string, attempts []*Attempt, refun
 		AmountCapturable: p.AmountCapturable, AmountCaptured: p.AmountCaptured, AmountRefunded: p.AmountRefunded,
 		AmountRefundPending: p.AmountRefundPending, RefundStatus: sm.RefundStatusOf(p.AmountRefunded, p.AmountCaptured),
 		FailureCode: p.FailureCode, FailureMessage: p.FailureMessage, CancellationReason: p.CancellationReason,
-		CustomerID: p.CustomerID, MandateID: p.MandateID, CheckoutSessionID: p.CheckoutSessionID, QRCodeID: p.QRCodeID, Description: p.Description,
+		CustomerID: p.CustomerID, MandateID: p.MandateID, CheckoutSessionID: p.CheckoutSessionID, QRCodeID: p.QRCodeID, VirtualAccountID: p.VirtualAccountID, Description: p.Description,
 		ReturnURL: p.ReturnURL, DuplicateDetected: p.DuplicateDetected, CaptureFailed: p.CaptureFailedAt != nil, ExpiredUnconfirmed: p.ExpiredWithoutConfirmation,
 		Risk: riskSummary(p.Risk), ExpiresAt: stamp.At(p.ExpiresAt), CreatedAt: stamp.At(p.CreatedAt), UpdatedAt: stamp.At(p.UpdatedAt),
 		Livemode: p.Environment == "live", Metadata: p.Metadata, CurrentAttemptID: p.CurrentAttemptID}
@@ -401,6 +401,7 @@ type Filter struct {
 	MandateID        string
 	PaymentLinkID    string
 	QRCodeID         string
+	VirtualAccountID string
 	Provider         string
 	ConnectionID     string
 	MethodType       string
@@ -440,6 +441,9 @@ func (e *Engine) List(ctx context.Context, s db.Scope, f Filter) ([]Object, bool
 		}
 		if f.QRCodeID != "" {
 			add("p.qr_code_id = ?", f.QRCodeID)
+		}
+		if f.VirtualAccountID != "" {
+			add("p.virtual_account_id = ?", f.VirtualAccountID)
 		}
 		if f.CustomerID != "" {
 			add("p.customer_id = ?", f.CustomerID)

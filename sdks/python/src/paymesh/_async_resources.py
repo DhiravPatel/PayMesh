@@ -66,6 +66,7 @@ from ._models import (
     Timeline,
     Timeseries,
     ValidationResult,
+    VirtualAccount,
     WebhookDelivery,
     WebhookEndpoint,
 )
@@ -166,6 +167,9 @@ if TYPE_CHECKING:
         SettlementBankCheckParams,
         SettlementListParams,
         SettlementSummaryParams,
+        VirtualAccountCreateParams,
+        VirtualAccountListParams,
+        VirtualAccountTestTransferParams,
         WebhookDeliveryListParams,
         WebhookEndpointCreateParams,
         WebhookEndpointRotateSecretParams,
@@ -480,6 +484,50 @@ class AsyncQRCodes(AsyncResource):
         arrives through the sandbox's webhook.
         """
         return await self._request("POST", "/v1/qr_codes/%s/test_payment" % _p(id), params, QRCode)
+
+
+class AsyncVirtualAccounts(AsyncResource):
+    """Bank account numbers (with IFSC) and UPI IDs customers pay into. Each credit is a payment
+    with ``virtual_account_id``."""
+
+    async def create(self, **params: Unpack[VirtualAccountCreateParams]) -> VirtualAccount:
+        """Open an account at a connection that opens them (Razorpay Smart Collect, or the sandbox
+        in test mode).
+
+        Usually ``active`` in the answer, with ``bank_account`` and/or ``vpa``; ``creating`` for a
+        minute or two when the provider did not answer, ``failed`` when it refused the account.
+        """
+        return await self._request("POST", "/v1/virtual_accounts", params, VirtualAccount)
+
+    async def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> VirtualAccount:
+        return await self._request(
+            "GET", "/v1/virtual_accounts/%s" % _p(id), params, VirtualAccount
+        )
+
+    async def list(self, **params: Unpack[VirtualAccountListParams]) -> AsyncPage[VirtualAccount]:
+        """Newest first."""
+        return await self._list("/v1/virtual_accounts", params, VirtualAccount)
+
+    async def close(self, id: str, **params: Unpack[RequestOptions]) -> VirtualAccount:
+        """The account takes no more money; the provider returns later transfers to the payer.
+
+        Closing a closed or failed account changes nothing; an account still ``creating`` cannot
+        be closed yet (409).
+        """
+        return await self._request(
+            "POST", "/v1/virtual_accounts/%s/close" % _p(id), params, VirtualAccount
+        )
+
+    async def test_transfer(
+        self, id: str, **params: Unpack[VirtualAccountTestTransferParams]
+    ) -> VirtualAccount:
+        """Test mode only: send money to a sandbox account as a customer's bank would.
+
+        Returns the account; the credit arrives as a payment through the sandbox's webhook.
+        """
+        return await self._request(
+            "POST", "/v1/virtual_accounts/%s/test_transfer" % _p(id), params, VirtualAccount
+        )
 
 
 class AsyncMandates(AsyncResource):

@@ -233,6 +233,9 @@ func mergeDetails(dst *sdk.MethodDetails, src sdk.MethodDetails) {
 	set(&dst.CardFingerprint, src.CardFingerprint)
 	set(&dst.BankCode, src.BankCode)
 	set(&dst.Wallet, src.Wallet)
+	set(&dst.TransferMode, src.TransferMode)
+	set(&dst.PayerAccountLast4, src.PayerAccountLast4)
+	set(&dst.PayerIFSC, src.PayerIFSC)
 }
 
 // decisionPolicy loads the routing decision and the policy version that created an attempt.

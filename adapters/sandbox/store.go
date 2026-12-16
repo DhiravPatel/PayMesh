@@ -82,6 +82,9 @@ type objData struct {
 	QRPayload   string     `json:"qr_payload,omitempty"`
 	QRExpires   *time.Time `json:"qr_expires,omitempty"`
 	CloseReason string     `json:"close_reason,omitempty"`
+	// Virtual accounts (va.go); their expiry is QRExpires.
+	VAReceivers []string `json:"va_receivers,omitempty"`
+	VAName      string   `json:"va_name,omitempty"`
 }
 
 const objCols = `id, tenant_id, environment, connection_id, kind, reference, coalesce(parent_id,''), amount, currency, state, scenario,

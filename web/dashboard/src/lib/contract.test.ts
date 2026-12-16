@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import type { CouponInput, CouponUpdate } from '../api/endpoints';
-import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest } from '../api/types';
+import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest, VirtualAccount, VirtualAccountCreateRequest, VirtualAccountTestTransferRequest } from '../api/types';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
 import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
 import { BATCH_STATUSES } from '../pages/batches/BatchesList';
@@ -12,6 +12,7 @@ import { ordersTable } from '../pages/paymentpages/PageOrders';
 import { ASK_OPTIONS, FIELD_TYPES, PAGE_STATUSES, createBody, emptyPage, readDraft } from '../pages/paymentpages/pageDraft';
 import { MRR_KINDS } from '../pages/subscriptions/Revenue';
 import { CLOSE_REASONS, FORM_FIELDS, QR_STATUSES, QR_USAGES, emptyQR, readQR } from '../pages/qrcodes/qrCode';
+import { CLOSE_REASONS as VA_CLOSE_REASONS, FORM_FIELDS as VA_FORM_FIELDS, TRANSFER_MODES, VA_RECEIVERS, VA_STATUSES, emptyVA, readVA } from '../pages/vaccounts/virtualAccount';
 import { EXPORT_OBJECTS, FORMATS, FREQUENCIES, KINDS, RUN_STATUSES, SCHEDULE_STATUSES, createBody as reportCreateBody, draftOf as reportDraftOf, emptyDraft as emptyReport, updateBody as reportUpdateBody } from '../pages/reports/schedule';
 import { COUPON_USES } from './coupons';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
@@ -271,4 +272,61 @@ it('calls QR code routes that exist', () => {
   for (const path of used) expect(openapi).toContain(`\n  ${path}:\n`);
   // A connection says whether it makes codes.
   expect(schemaBlock('AdapterCapabilities')).toMatch(/\n {8}qr_codes:\n/);
+});
+
+it('reads virtual accounts as the API gives them, and sends what it takes', () => {
+  // Every property of the types, listed by the compiler; `?` marks the optional ones.
+  const account = {
+    id: 1, object: 1, status: 1, receivers: 1, bank_account: '?', vpa: '?', currency: 1, name: '?', description: '?', reference: '?', customer_id: '?',
+    connection_id: 1, provider: '?', expires_at: 1, close_reason: '?', closed_at: '?', failure_message: '?', payments_count: 1, amount_received: 1,
+    metadata: 1, livemode: 1, created_at: 1, updated_at: 1,
+  } satisfies Record<keyof VirtualAccount, 1 | '?'>;
+  expect(Object.keys(account).sort()).toEqual(propertiesOf('VirtualAccount'));
+  expect(Object.entries(account).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('VirtualAccount'));
+  expect([...VA_STATUSES].sort()).toEqual(enumOfProperty('VirtualAccount', 'status'));
+  expect(Object.keys(VA_CLOSE_REASONS).sort()).toEqual(enumOfProperty('VirtualAccount', 'close_reason'));
+  for (const schema of ['VirtualAccount', 'VirtualAccountCreateRequest']) expect([schema, [...VA_RECEIVERS].sort()]).toEqual([schema, itemEnumOf(schema, 'receivers')]);
+  // The bank account a customer pays to.
+  const bank = schemaBlock('VirtualAccount').split('\n        bank_account:\n')[1]?.split(/\n {8}[a-z]/)[0] ?? '';
+  expect(Array.from(bank.matchAll(/^ {12}([a-z_]+):$/gm), (m) => m[1]).sort()).toEqual(['account_number', 'bank_name', 'beneficiary_name', 'ifsc']);
+
+  const create = Object.keys({
+    receivers: 1, currency: 1, name: 1, description: 1, reference: 1, customer_id: 1, connection_id: 1, expires_at: 1, metadata: 1,
+  } satisfies Record<keyof VirtualAccountCreateRequest, 1>).sort();
+  expect(create).toEqual(propertiesOf('VirtualAccountCreateRequest'));
+  expect(Object.keys({ amount: 1, mode: 1 } satisfies Record<keyof VirtualAccountTestTransferRequest, 1>).sort()).toEqual(propertiesOf('VirtualAccountTestTransferRequest'));
+  expect(requiredOf('VirtualAccountTestTransferRequest')).toEqual(['amount']);
+  const modes = schemaBlock('VirtualAccountTestTransferRequest').split('enum:')[1] ?? '';
+  expect(Array.from(modes.matchAll(/^ {10}- ([A-Z]+)$/gm), (m) => m[1]).sort()).toEqual([...TRANSFER_MODES].sort());
+  // The form sends only what the API takes, and everything it needs.
+  const full = readVA(
+    { ...emptyVA('cus_01J'), upi: true, name: 'Acme Traders', description: 'Invoices', reference: 'ACME-1', expires: '2999-01-01T10:00' },
+    Date.parse('2998-12-31T00:00:00Z'),
+  );
+  expect(full.errors).toEqual({});
+  expect(Object.keys(full.body).sort()).toEqual(['customer_id', 'description', 'expires_at', 'name', 'receivers', 'reference']);
+  expect(Object.keys(full.body).filter((p) => !create.includes(p))).toEqual([]);
+  expect(requiredOf('VirtualAccountCreateRequest').filter((p) => !(p in readVA(emptyVA()).body))).toEqual([]);
+  // The form's fields are properties of the request, so the server's errors land on them.
+  expect(VA_FORM_FIELDS.filter((f) => !create.includes(f))).toEqual([]);
+  // The credits of an account, a credit's account, and how it was sent.
+  expect(propertiesOf('Payment')).toContain('virtual_account_id');
+  expect(Object.keys({ virtual_account_id: 1 } satisfies Pick<Record<keyof PaymentListFilters, 1>, 'virtual_account_id'>)).toEqual(['virtual_account_id']);
+  expect(openapi.split('\n  /v1/payments:\n')[1]?.split(/\n {2}\/v1\//)[0]).toContain('- name: virtual_account_id\n');
+  const details = schemaBlock('PaymentMethod').split('\n        details:\n')[1] ?? '';
+  const transfer = details.split('\n            bank_transfer:\n')[1]?.split(/\n {12}[a-z]/)[0] ?? '';
+  expect(Array.from(transfer.matchAll(/^ {16}([a-z_0-9]+):$/gm), (m) => m[1]).sort()).toEqual(['mode', 'payer_account_last4', 'payer_ifsc']);
+  expect(Array.from(transfer.split('enum:')[1]?.matchAll(/^ {18}- ([A-Z]+)$/gm) ?? [], (m) => m[1]).sort()).toEqual([...TRANSFER_MODES].sort());
+  for (const flat of ['transfer_mode', 'payer_account_last4', 'payer_ifsc']) expect(details).toContain(`\n            ${flat}:\n`);
+});
+
+it('calls virtual account routes that exist', () => {
+  const endpoints = readFileSync('src/api/endpoints.ts', 'utf8');
+  const used = new Set(Array.from(endpoints.matchAll(/['`](\/v1\/virtual_accounts[^'`]*)['`]/g), (m) => m[1]!.replace(/\$\{enc\(id\)\}/, '{id}')));
+  expect([...used].sort()).toEqual(['/v1/virtual_accounts', '/v1/virtual_accounts/{id}', '/v1/virtual_accounts/{id}/close', '/v1/virtual_accounts/{id}/test_transfer']);
+  for (const path of used) expect(openapi).toContain(`\n  ${path}:\n`);
+  // A connection says whether it opens accounts, and the list filters by customer.
+  expect(schemaBlock('AdapterCapabilities')).toMatch(/\n {8}virtual_accounts:\n/);
+  const list = openapi.split('\n  /v1/virtual_accounts:\n')[1]?.split(/\n {2}\/v1\//)[0] ?? '';
+  for (const q of ['status', 'customer_id', 'reference']) expect(list).toContain(`- name: ${q}\n`);
 });

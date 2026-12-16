@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
-import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode } from "../src/index.js";
+import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, VirtualAccount } from "../src/index.js";
 
 const secret = "whsec_test_secret";
 const now = 1764399600;
@@ -67,6 +67,19 @@ describe("webhooks.constructEvent", () => {
     const closed: Event<QRCode> = deliver("qr_code.closed", { id: "qrc_1", object: "qr_code", status: "closed", usage: "single_use", amount: 25000, close_reason: "paid", payments_count: 1, amount_received: 25000 });
     expect(closed.type).toBe("qr_code.closed");
     expect(closed.data.object.close_reason).toBe("paid");
+  });
+
+  it("returns virtual_account.created and virtual_account.closed events with the account", () => {
+    const deliver = (type: EventType, object: unknown) => {
+      const raw = JSON.stringify({ ...event, type, data: { object } });
+      return paymesh.webhooks.constructEvent(raw, `v1=${sign(raw, secret, now)}`, String(now), secret, 300, now);
+    };
+    const created: Event<VirtualAccount> = deliver("virtual_account.created", { id: "vacc_1", object: "virtual_account", status: "active", receivers: ["bank_account"], bank_account: { account_number: "1112220061746877", ifsc: "RATN0VAAPIS" }, currency: "INR", connection_id: "conn_1", expires_at: null, payments_count: 0, amount_received: 0, metadata: {}, livemode: false });
+    expect(created.type).toBe("virtual_account.created");
+    expect(created.data.object.bank_account?.account_number).toBe("1112220061746877");
+    const closed: Event<VirtualAccount> = deliver("virtual_account.closed", { id: "vacc_1", object: "virtual_account", status: "closed", receivers: ["vpa"], vpa: "pm.va@sandbox", close_reason: "expired", payments_count: 1, amount_received: 2500000 });
+    expect(closed.type).toBe("virtual_account.closed");
+    expect(closed.data.object.close_reason).toBe("expired");
   });
 
   it("verifies a valid signature (string body) and returns the parsed event", () => {

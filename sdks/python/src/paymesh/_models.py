@@ -25,6 +25,8 @@ __all__ = [
     "DisplayBankTransferAction",
     "AwaitOtpAction",
     "PaymentMethodDetails",
+    "ReportedMethodDetails",
+    "BankTransferDetails",
     "PaymentAttempt",
     "Payment",
     "Refund",
@@ -47,6 +49,8 @@ __all__ = [
     "BatchRow",
     "BatchRowError",
     "QRCode",
+    "VirtualAccount",
+    "VirtualBankAccount",
     "Mandate",
     "Plan",
     "Coupon",
@@ -132,6 +136,10 @@ __all__ = [
     "QRCodeStatus",
     "QRCodeUsage",
     "QRCodeCloseReason",
+    "VirtualAccountStatus",
+    "VirtualAccountReceiver",
+    "VirtualAccountCloseReason",
+    "BankTransferMode",
     "ReportScheduleKind",
     "ReportScheduleFrequency",
     "ReportScheduleStatus",
@@ -323,6 +331,32 @@ class NextAction(PayMeshObject):
 # Payments
 
 
+class BankTransferDetails(PayMeshObject):
+    """A credit to a virtual account. The payer's name and full account number are not kept."""
+
+    mode: Optional[str]
+    """``NEFT``, ``RTGS``, ``IMPS`` or ``UPI`` (see :class:`BankTransferMode`)."""
+    payer_account_last4: Optional[str]
+    payer_ifsc: Optional[str]
+
+
+class ReportedMethodDetails(PayMeshObject):
+    """Provider-reported, masked method details (never a full card number or VPA).
+
+    Fields the provider does not report are absent; the flat fields repeat the nested ones.
+    """
+
+    bank_transfer: Optional[BankTransferDetails]
+    transfer_mode: Optional[str]
+    """Same as ``bank_transfer.mode``."""
+    payer_account_last4: Optional[str]
+    """Same as ``bank_transfer.payer_account_last4``."""
+    payer_ifsc: Optional[str]
+    """Same as ``bank_transfer.payer_ifsc``."""
+
+    _nested = {"bank_transfer": BankTransferDetails}
+
+
 class PaymentMethodDetails(PayMeshObject):
     """Payment method as echoed on a payment (VPA masked as ``upi.payer_vpa_masked``)."""
 
@@ -334,7 +368,9 @@ class PaymentMethodDetails(PayMeshObject):
     emi: Optional[PayMeshObject]
     bnpl: Optional[PayMeshObject]
     bank_transfer: Optional[PayMeshObject]
-    details: Optional[PayMeshObject]
+    details: Optional[ReportedMethodDetails]
+
+    _nested = {"details": ReportedMethodDetails}
 
 
 class PaymentAttempt(PayMeshObject):
@@ -422,6 +458,9 @@ class Payment(PayMeshObject):
     checkout_session_id: Optional[str]
     qr_code_id: Optional[str]
     """The UPI QR code the customer paid with; the customer started the payment."""
+    virtual_account_id: Optional[str]
+    """The virtual account the customer paid into (bank transfer or UPI); the customer started the
+    payment."""
     description: Optional[str]
     return_url: Optional[str]
     expires_at: Optional[str]
@@ -850,6 +889,53 @@ class QRCode(PayMeshObject):
     livemode: bool
     created_at: str
     updated_at: str
+
+
+class VirtualBankAccount(PayMeshObject):
+    """Where customers send a bank transfer. Give it to your customer; it is not secret."""
+
+    account_number: str
+    ifsc: str
+    bank_name: Optional[str]
+    beneficiary_name: Optional[str]
+
+
+class VirtualAccount(PayMeshObject):
+    """A bank account number (and IFSC), or a UPI ID, that customers pay into. Its credits are
+    payments with ``virtual_account_id``.
+
+    ``bank_account`` is set for a ``bank_account`` receiver, ``vpa`` (the UPI ID) for a ``vpa``
+    one. ``expires_at`` is ``None`` when the account stays open until closed. ``payments_count``
+    and ``amount_received`` add up the credits, before refunds. A closed account has
+    ``close_reason`` and ``closed_at``; a failed one ``failure_message``.
+    """
+
+    OBJECT_NAME = "virtual_account"
+    id: str
+    object: str
+    status: str
+    receivers: List[str]
+    bank_account: Optional[VirtualBankAccount]
+    vpa: Optional[str]
+    currency: str
+    name: Optional[str]
+    description: Optional[str]
+    reference: Optional[str]
+    customer_id: Optional[str]
+    connection_id: str
+    provider: Optional[str]
+    expires_at: Optional[str]
+    close_reason: Optional[str]
+    closed_at: Optional[str]
+    failure_message: Optional[str]
+    payments_count: int
+    amount_received: int
+    metadata: Dict[str, str]
+    livemode: bool
+    created_at: str
+    updated_at: str
+
+    _nested = {"bank_account": VirtualBankAccount}
 
 
 class Mandate(PayMeshObject):
@@ -2123,6 +2209,36 @@ class QRCodeCloseReason:
     EXPIRED = "expired"
 
 
+class VirtualAccountStatus:
+    CREATING = "creating"
+    """The provider has not confirmed the account yet."""
+    ACTIVE = "active"
+    CLOSED = "closed"
+    FAILED = "failed"
+    """The provider refused the account (``failure_message``)."""
+
+
+class VirtualAccountReceiver:
+    BANK_ACCOUNT = "bank_account"
+    """An account number with IFSC."""
+    VPA = "vpa"
+    """A UPI ID."""
+
+
+class VirtualAccountCloseReason:
+    CLOSED = "closed"
+    EXPIRED = "expired"
+    IDLE = "idle"
+    """The provider closed it after long without credits."""
+
+
+class BankTransferMode:
+    NEFT = "NEFT"
+    RTGS = "RTGS"
+    IMPS = "IMPS"
+    UPI = "UPI"
+
+
 class ReportScheduleKind:
     SUMMARY = "summary"
     """Sales, refunds, disputes, customers, payment methods and failures."""
@@ -2290,6 +2406,8 @@ class EventType:
     BATCH_COMPLETED = "batch.completed"
     QR_CODE_CREATED = "qr_code.created"
     QR_CODE_CLOSED = "qr_code.closed"
+    VIRTUAL_ACCOUNT_CREATED = "virtual_account.created"
+    VIRTUAL_ACCOUNT_CLOSED = "virtual_account.closed"
     PAYMENT_METHOD_ATTACHED = "payment_method.attached"
     PAYMENT_METHOD_DETACHED = "payment_method.detached"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"

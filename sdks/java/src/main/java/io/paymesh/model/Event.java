@@ -97,6 +97,11 @@ public final class Event extends ApiResource {
     return getDataObject(QRCode.class);
   }
 
+  /** {@code virtual_account.created} and {@code virtual_account.closed}. */
+  public VirtualAccount getDataObjectAsVirtualAccount() {
+    return getDataObject(VirtualAccount.class);
+  }
+
   /** {@code payment_method.attached} and {@code payment_method.detached}. */
   public PaymentMethodToken getDataObjectAsPaymentMethodToken() {
     return getDataObject(PaymentMethodToken.class);

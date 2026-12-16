@@ -137,9 +137,10 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			ConsistentRead:      false,
 			RefundStatus:        true,
 		},
-		Mandates:   mandateCaps(conn),
-		QRCodes:    qrCaps(),
-		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
+		Mandates:        mandateCaps(conn),
+		QRCodes:         qrCaps(),
+		VirtualAccounts: vaCaps(),
+		Settlement:      &sdk.SettlementCaps{Settlements: true, Transactions: true},
 		Disputes: &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true, List: true, Rules: &sdk.EvidenceRules{
 			FileTypes: evidenceFileTypes, FileRequired: true, MaxText: 1000}},
 		Sandbox: true,

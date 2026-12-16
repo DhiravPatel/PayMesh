@@ -126,7 +126,11 @@ public final class PaymentMethod {
     return bankTransfer;
   }
 
-  /** Provider-reported masked method details (responses only). */
+  /**
+   * Provider-reported masked method details (responses only). A credit to a virtual account has {@code bank_transfer} ({@code
+   * mode}, {@code payer_account_last4}, {@code payer_ifsc}), e.g. {@code getDetails().path("bank_transfer").path("mode").asText()},
+   * and the flat {@code transfer_mode}, {@code payer_account_last4} and {@code payer_ifsc}.
+   */
   public JsonNode getDetails() {
     return details;
   }

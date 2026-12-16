@@ -242,7 +242,7 @@ func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) error {
 	}
 	q := r.URL.Query()
 	f := payments.Filter{Status: queryList(r, "status"), OrderID: q.Get("order_id"), CustomerID: q.Get("customer_id"),
-		MandateID: q.Get("mandate_id"), PaymentLinkID: q.Get("payment_link_id"), QRCodeID: q.Get("qr_code_id"), Provider: q.Get("provider"), ConnectionID: q.Get("connection_id"),
+		MandateID: q.Get("mandate_id"), PaymentLinkID: q.Get("payment_link_id"), QRCodeID: q.Get("qr_code_id"), VirtualAccountID: q.Get("virtual_account_id"), Provider: q.Get("provider"), ConnectionID: q.Get("connection_id"),
 		MethodType: q.Get("payment_method_type"), Currency: q.Get("currency"), Query: q.Get("q"),
 		Limit: pg.Limit, StartingAfter: pg.StartingAfter, EndingBefore: q.Get("ending_before")}
 	if f.CreatedGTE, f.CreatedLT, err = createdRange(r); err != nil {
