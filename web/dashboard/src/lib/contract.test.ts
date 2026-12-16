@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import type { CouponInput, CouponUpdate } from '../api/endpoints';
-import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest, VirtualAccount, VirtualAccountCreateRequest, VirtualAccountTestTransferRequest } from '../api/types';
+import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, Transfer, TransferCreateRequest, TransferHoldRequest, TransferInput, TransferRecipient, TransferRecipientCreateRequest, TransferRecipientUpdateRequest, TransferReversal, TransferReversalCreateRequest, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest, VirtualAccount, VirtualAccountCreateRequest, VirtualAccountTestTransferRequest } from '../api/types';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
 import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
 import { BATCH_STATUSES } from '../pages/batches/BatchesList';
@@ -14,6 +14,7 @@ import { MRR_KINDS } from '../pages/subscriptions/Revenue';
 import { CLOSE_REASONS, FORM_FIELDS, QR_STATUSES, QR_USAGES, emptyQR, readQR } from '../pages/qrcodes/qrCode';
 import { CLOSE_REASONS as VA_CLOSE_REASONS, FORM_FIELDS as VA_FORM_FIELDS, TRANSFER_MODES, VA_RECEIVERS, VA_STATUSES, emptyVA, readVA } from '../pages/vaccounts/virtualAccount';
 import { EXPORT_OBJECTS, FORMATS, FREQUENCIES, KINDS, RUN_STATUSES, SCHEDULE_STATUSES, createBody as reportCreateBody, draftOf as reportDraftOf, emptyDraft as emptyReport, updateBody as reportUpdateBody } from '../pages/reports/schedule';
+import { RECIPIENT_FIELDS, RECIPIENT_STATUSES, REVERSAL_STATUSES, ROW_FIELDS, TRANSFER_STATUSES, emptyRecipient, emptyRow, readRecipient, readRows } from '../pages/transfers/transfer';
 import { COUPON_USES } from './coupons';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
 import { currencyExponent } from './money';
@@ -329,4 +330,73 @@ it('calls virtual account routes that exist', () => {
   expect(schemaBlock('AdapterCapabilities')).toMatch(/\n {8}virtual_accounts:\n/);
   const list = openapi.split('\n  /v1/virtual_accounts:\n')[1]?.split(/\n {2}\/v1\//)[0] ?? '';
   for (const q of ['status', 'customer_id', 'reference']) expect(list).toContain(`- name: ${q}\n`);
+});
+
+it('reads transfers and recipients as the API gives them, and sends what it takes', () => {
+  // Every property of the types, listed by the compiler; `?` marks the optional ones.
+  const recipient = {
+    id: 1, object: 1, connection_id: 1, provider_account_id: 1, name: 1, reference: '?', status: 1, metadata: 1, livemode: 1, created_at: 1, updated_at: 1,
+  } satisfies Record<keyof TransferRecipient, 1 | '?'>;
+  expect(Object.keys(recipient).sort()).toEqual(propertiesOf('TransferRecipient'));
+  expect(Object.entries(recipient).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('TransferRecipient'));
+  expect([...RECIPIENT_STATUSES].sort()).toEqual(enumOfProperty('TransferRecipient', 'status'));
+  expect([...RECIPIENT_STATUSES].sort()).toEqual(enumOfProperty('TransferRecipientUpdateRequest', 'status'));
+  const transfer = {
+    id: 1, object: 1, payment_id: 1, recipient_id: 1, amount: 1, currency: 1, status: 1, amount_reversed: 1, on_hold: 1, hold_until: 1,
+    settlement_status: '?', failure_code: '?', failure_message: '?', description: '?', metadata: 1, livemode: 1, created_at: 1, processed_at: '?',
+  } satisfies Record<keyof Transfer, 1 | '?'>;
+  expect(Object.keys(transfer).sort()).toEqual(propertiesOf('Transfer'));
+  expect(Object.entries(transfer).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('Transfer'));
+  expect([...TRANSFER_STATUSES].sort()).toEqual(enumOfProperty('Transfer', 'status'));
+  const reversal = { id: 1, object: 1, transfer_id: 1, amount: 1, status: 1, failure_message: '?', livemode: 1, created_at: 1 } satisfies Record<keyof TransferReversal, 1 | '?'>;
+  expect(Object.keys(reversal).sort()).toEqual(propertiesOf('TransferReversal'));
+  expect(Object.entries(reversal).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('TransferReversal'));
+  expect([...REVERSAL_STATUSES].sort()).toEqual(enumOfProperty('TransferReversal', 'status'));
+
+  // Requests.
+  const create = Object.keys({ connection_id: 1, provider_account_id: 1, name: 1, reference: 1, metadata: 1 } satisfies Record<keyof TransferRecipientCreateRequest, 1>).sort();
+  expect(create).toEqual(propertiesOf('TransferRecipientCreateRequest'));
+  expect(requiredOf('TransferRecipientCreateRequest')).toEqual(['name', 'provider_account_id']);
+  expect(Object.keys({ name: 1, status: 1, metadata: 1 } satisfies Record<keyof TransferRecipientUpdateRequest, 1>).sort()).toEqual(propertiesOf('TransferRecipientUpdateRequest'));
+  expect(Object.keys({ transfers: 1 } satisfies Record<keyof TransferCreateRequest, 1>)).toEqual(propertiesOf('TransferCreateRequest'));
+  const items = schemaBlock('TransferCreateRequest').split('\n          items:\n')[1] ?? '';
+  const input = Object.keys({ recipient_id: 1, amount: 1, on_hold: 1, hold_until: 1, description: 1, metadata: 1 } satisfies Record<keyof TransferInput, 1>).sort();
+  expect(Array.from(items.matchAll(/^ {14}([a-z_]+):$/gm), (m) => m[1]).sort()).toEqual(input);
+  expect(schemaBlock('TransferCreateRequest')).toContain('maxItems: 10');
+  expect(Object.keys({ amount: 1 } satisfies Record<keyof TransferReversalCreateRequest, 1>)).toEqual(propertiesOf('TransferReversalCreateRequest'));
+  expect(Object.keys({ hold_until: 1 } satisfies Record<keyof TransferHoldRequest, 1>)).toEqual(propertiesOf('TransferHoldRequest'));
+
+  // The forms send only what the API takes, and everything it needs; their fields are properties, so the server's errors land on them.
+  const full = readRecipient({ ...emptyRecipient(), providerAccountId: 'acc_1', name: 'Seller A', reference: 'S-A', connection: 'conn_1' });
+  expect(full.errors).toEqual({});
+  expect(Object.keys(full.body).filter((p) => !create.includes(p))).toEqual([]);
+  expect(requiredOf('TransferRecipientCreateRequest').filter((p) => !(p in full.body))).toEqual([]);
+  expect(RECIPIENT_FIELDS.filter((f) => !create.includes(f))).toEqual([]);
+  const rows = readRows([{ ...emptyRow(), recipient: 'trcp_1', amount: '10', onHold: true, holdUntil: '2999-01-01T10:00', description: 'Order 1' }], 'INR', 1000, Date.parse('2998-12-31T00:00:00Z'));
+  expect(rows.errors).toEqual([{}]);
+  expect(Object.keys(rows.body[0]!).sort()).toEqual(['amount', 'description', 'hold_until', 'on_hold', 'recipient_id']);
+  expect(ROW_FIELDS.filter((f) => !input.includes(f))).toEqual([]);
+});
+
+it('calls transfer routes that exist', () => {
+  const endpoints = readFileSync('src/api/endpoints.ts', 'utf8');
+  const used = new Set(
+    Array.from(endpoints.matchAll(/['`](\/v1\/(?:transfer_recipients|transfers|payments\/\$\{enc\(paymentId\)\}\/transfers)[^'`]*)['`]/g), (m) =>
+      m[1]!.replace(/\$\{enc\((?:id|paymentId)\)\}/, '{id}'),
+    ),
+  );
+  expect([...used].sort()).toEqual([
+    '/v1/payments/{id}/transfers', '/v1/transfer_recipients', '/v1/transfer_recipients/{id}', '/v1/transfers', '/v1/transfers/{id}',
+    '/v1/transfers/{id}/hold', '/v1/transfers/{id}/release', '/v1/transfers/{id}/reversals',
+  ]);
+  for (const path of used) expect(openapi).toContain(`\n  ${path}:\n`);
+  // A connection says whether it makes transfers; the lists filter as the pages do.
+  expect(schemaBlock('AdapterCapabilities')).toMatch(/\n {8}transfers:\n/);
+  const list = openapi.split('\n  /v1/transfers:\n')[1]?.split(/\n {2}\/v1\//)[0] ?? '';
+  for (const q of ['status', 'payment_id', 'recipient_id']) expect(list).toContain(`- name: ${q}\n`);
+  const recipients = openapi.split('\n  /v1/transfer_recipients:\n')[1]?.split(/\n {2}\/v1\//)[0] ?? '';
+  for (const q of ['status', 'reference']) expect(recipients).toContain(`- name: ${q}\n`);
+  // The reversals and the hold of a transfer, and the scopes the pages check.
+  expect(openapi.split('\n  /v1/transfer_recipients:\n')[1]?.split('\n    get:\n')[0]).toContain('- connections:write');
+  expect(openapi.split('\n  /v1/payments/{id}/transfers:\n')[1]?.split(/\n {2}\/v1\//)[0]).toContain('- payments:write');
 });

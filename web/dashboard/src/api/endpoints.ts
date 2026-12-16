@@ -159,6 +159,38 @@ export const virtualAccounts = {
     api.post<T.VirtualAccount>(`/v1/virtual_accounts/${enc(id)}/test_transfer`, body, k(key)),
 };
 
+export interface TransferRecipientFilters {
+  status?: string;
+  reference?: string;
+}
+
+export const transferRecipients = {
+  list: (q: TransferRecipientFilters & ListQuery = {}) => list<T.TransferRecipient>('/v1/transfer_recipients', q),
+  get: (id: string) => api.get<T.TransferRecipient>(`/v1/transfer_recipients/${enc(id)}`),
+  create: (body: T.TransferRecipientCreateRequest, key?: string) => api.post<T.TransferRecipient>('/v1/transfer_recipients', body, k(key)),
+  update: (id: string, body: T.TransferRecipientUpdateRequest, key?: string) =>
+    api.patch<T.TransferRecipient>(`/v1/transfer_recipients/${enc(id)}`, body, k(key)),
+};
+
+export interface TransferFilters {
+  status?: string;
+  payment_id?: string;
+  recipient_id?: string;
+}
+
+export const transfers = {
+  list: (q: TransferFilters & ListQuery = {}) => list<T.Transfer>('/v1/transfers', q),
+  get: (id: string) => api.get<T.Transfer>(`/v1/transfers/${enc(id)}`),
+  /** Up to 10 transfers of one captured payment; answers with the transfers made. */
+  create: (paymentId: string, body: T.TransferCreateRequest, key?: string) =>
+    api.post<T.ListResponse<T.Transfer>>(`/v1/payments/${enc(paymentId)}/transfers`, body, k(key)),
+  reversals: (id: string) => api.get<T.ListResponse<T.TransferReversal>>(`/v1/transfers/${enc(id)}/reversals`),
+  reverse: (id: string, body: T.TransferReversalCreateRequest, key?: string) =>
+    api.post<T.TransferReversal>(`/v1/transfers/${enc(id)}/reversals`, body, k(key)),
+  hold: (id: string, body: T.TransferHoldRequest, key?: string) => api.post<T.Transfer>(`/v1/transfers/${enc(id)}/hold`, body, k(key)),
+  release: (id: string, key?: string) => api.post<T.Transfer>(`/v1/transfers/${enc(id)}/release`, {}, k(key)),
+};
+
 export const refunds = {
   list: (q: ListQuery & { payment_id?: string; status?: string }) => list<T.Refund>('/v1/refunds', q),
   get: (id: string) => api.get<T.Refund>(`/v1/refunds/${enc(id)}`),

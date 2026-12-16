@@ -477,6 +477,85 @@ class VirtualAccountTestTransferParams(
     mode: str
 
 
+# ---------------------------------------------------------------------------- transfers
+
+
+class _TransferRecipientCreateRequired(TypedDict):
+    #: The provider's id of the account, e.g. a Razorpay Route linked account ``acc_...``.
+    provider_account_id: str
+    #: Up to 100 characters.
+    name: str
+
+
+class TransferRecipientCreateParams(_TransferRecipientCreateRequired, RequestOptions, total=False):
+    #: By default the first active connection, in routing order, whose provider makes transfers.
+    connection_id: str
+    #: Up to 64 characters.
+    reference: str
+    metadata: Mapping[str, str]
+
+
+class TransferRecipientUpdateParams(RequestOptions, total=False):
+    #: Up to 100 characters.
+    name: str
+    #: ``active`` or ``disabled`` (no new transfers).
+    status: str
+    metadata: Mapping[str, str]
+
+
+class TransferRecipientListParams(ListParams, total=False):
+    #: ``active`` or ``disabled``.
+    status: str
+    #: The recipient with this reference.
+    reference: str
+
+
+class _TransferParamRequired(TypedDict):
+    recipient_id: str
+    #: Minor units.
+    amount: int
+
+
+class TransferParam(_TransferParamRequired, total=False):
+    """One transfer of :class:`TransferCreateParams`."""
+
+    #: The provider holds the money until it is released.
+    on_hold: bool
+    #: Needs ``on_hold``; at most a year ahead.
+    hold_until: Timestamp
+    #: Up to 255 characters.
+    description: str
+    metadata: Mapping[str, str]
+
+
+class _TransferCreateRequired(TypedDict):
+    #: 1 to 10 transfers.
+    transfers: Sequence[TransferParam]
+
+
+class TransferCreateParams(_TransferCreateRequired, RequestOptions, total=False):
+    pass
+
+
+class TransferListParams(ListParams, total=False):
+    #: Transfers of this payment.
+    payment_id: str
+    #: Transfers to this recipient.
+    recipient_id: str
+    #: ``creating``, ``pending``, ``processed``, ``failed``, ``reversed`` or ``partially_reversed``.
+    status: str
+
+
+class TransferReversalCreateParams(RequestOptions, total=False):
+    #: Minor units; by default all that is left of the transfer.
+    amount: int
+
+
+class TransferHoldParams(RequestOptions, total=False):
+    #: By default until released; at most a year ahead.
+    hold_until: Timestamp
+
+
 # ---------------------------------------------------------------------------- mandates
 
 

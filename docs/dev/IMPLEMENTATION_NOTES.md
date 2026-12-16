@@ -2298,3 +2298,41 @@ T43. Razorpay (Smart Collect) and the sandbox open accounts.
   best effort: a credit without them is still recorded.
 - **Not done:** an expected amount and matching credits to invoices, allowed payer accounts (Razorpay TPV), Cashfree
   Auto Collect (separate product and keys), plugins, refunds that need the payer's bank details.
+
+### 10.55 Transfers (split payments)
+
+Migration 0051, package `internal/transfers`, adapter contract 2.13 (`Transferrer`, `ObsTransfer`), guide
+`docs/guides/transfers.md`, threat model T44. Razorpay Route and the sandbox make transfers.
+
+- **Money out is never sent twice.** Unlike QR codes and virtual accounts, a transfer or reversal whose answer was
+  lost is never asked for again: the job looks for it by PayMesh's id in the provider's notes, and after a day fails
+  it (`provider_unconfirmed`) with a message to check the provider. A second transfer would pay the seller twice; a
+  transfer the merchant makes again after checking costs nothing. A definitive refusal (nothing processed) fails at
+  once, so the merchant can retry.
+- **Never more than captured.** `POST /v1/payments/{id}/transfers` locks the payment row while it adds up the
+  payment's transfers (less reversals, failed ones left out) against `amount_captured`.
+  `TestTransfersNeverExceedTheCapturedAmountUnderRace` holds the row so that two requests count at once.
+- **Separate charges and transfers.** Transfers are made after the capture, at the connection that captured the
+  payment, to recipients of that connection; not at order creation (Razorpay order transfers would tie them to one
+  provider, while PayMesh may capture elsewhere after failover). A payment with refunds is refused, as Razorpay does.
+- **Recipients** are the provider's account ids with a label; the seller's KYC stays at the provider. Adding or
+  enabling one needs `connections:write` and, in live mode, a recent password for dashboard users; transferring
+  needs `payments:write`, so a key that may move money cannot add its own destination.
+- **States only go forward** (creating, pending, processed, partially reversed, reversed; failed only from creating
+  or pending). Reversals done at the provider (e.g. a refund with `reverse_all` in Razorpay's dashboard) arrive as a
+  larger `amount_reversed` in events or reads and are taken over. A reversal PayMesh records sets `amount_reversed`
+  to at least the sum of its succeeded reversals, never to `amount_reversed` plus its amount: a read made while its
+  answer was lost (a hold's answer) may have counted it already, and counting it twice would free captured money that
+  was never taken back (`TestReview46ReversalCountedOnceAfterAProviderRead`). The cost is an amount shown too low
+  after a provider-side reversal, until the next read. Holds can be changed on pending, processed and partly reversed
+  transfers.
+- **A late sighting wins.** A transfer failed as `provider_unconfirmed` that the provider shows later (an event or a
+  read) takes the provider's state and counts against the payment again: the money moved
+  (`TestTransferSeenAfterGivingUp`). Matching a provider's answer by position (no notes) also requires the amounts to
+  agree.
+- **Idempotent retries after a crash** answer with what the request made: the transfers of one create request share
+  their creation time and are attached as `xfrl_<first id>`; recipients, reversals, and (since this phase) QR codes
+  and virtual accounts have resume resolvers too, which were missing.
+- **Not done:** transfers planned at payment creation and made at capture, opening linked accounts by API (KYC data
+  would pass through PayMesh), Cashfree Easy Split, direct transfers from the balance, settlement reports per
+  recipient, reversing transfers as part of a refund.

@@ -169,6 +169,8 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `Batches` (many payment links or refunds at once) | `Create`, `Retrieve`, `List`, `Iter`, `ListRows`, `IterRows`, `Cancel` |
 | `QRCodes` (UPI QR codes customers scan to pay) | `Create`, `Retrieve`, `List`, `Iter`, `Close`, `TestPayment` |
 | `VirtualAccounts` (bank account numbers and UPI IDs customers pay into) | `Create`, `Retrieve`, `List`, `Iter`, `Close`, `TestTransfer` |
+| `TransferRecipients` (accounts payments are transferred to) | `Create`, `Retrieve`, `Update`, `List`, `Iter` |
+| `Transfers` (split payments) | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `Reverse`, `ListReversals`, `Hold`, `Release` |
 | `Mandates` | `Create`, `Retrieve`, `List`, `Iter`, `CreateExecution`, `Pause`, `Resume`, `Revoke` |
 | `Invoices` | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `CreateCreditNote` |
 | `Disputes` | `List`, `Iter`, `Retrieve`, `SubmitEvidence`, `ListDefenseReasons`, `Accept`, `RecordAccepted` |
@@ -284,6 +286,31 @@ fmt.Println(va.Status, va.BankAccount.AccountNumber, va.BankAccount.IFSC, va.VPA
 _, err = client.VirtualAccounts.TestTransfer(ctx, va.ID, &paymesh.VirtualAccountTestTransferParams{Amount: 2500000, Mode: paymesh.TransferRTGS})
 credits := client.Payments.Iter(ctx, &paymesh.PaymentListParams{VirtualAccountID: va.ID})
 _, err = client.VirtualAccounts.Close(ctx, va.ID) // virtual_account.closed follows; ev.Data.VirtualAccount() decodes it
+```
+
+### Transfers (split payments)
+
+A transfer sends part of a captured payment on to a recipient account at the same provider (Razorpay Route
+linked accounts), for a marketplace's sellers; what is not transferred stays with you. Add each recipient once,
+then split a payment that has `succeeded`, up to 10 transfers at once:
+
+```go
+seller, err := client.TransferRecipients.Create(ctx, &paymesh.TransferRecipientCreateParams{
+	ProviderAccountID: "acc_GRWKk7qQsLnDjX", Name: "Seller A", Reference: "seller-a",
+})
+until := time.Now().Add(7 * 24 * time.Hour)
+transfers, err := client.Transfers.Create(ctx, "pay_01J...", &paymesh.TransferCreateParams{
+	Transfers: []paymesh.TransferCreateItem{
+		{RecipientID: seller.ID, Amount: 60000, Description: "Order 1042"},
+		{RecipientID: "trcp_01K...", Amount: 30000, OnHold: true, HoldUntil: &until}, // held until delivery
+	},
+})
+for _, t := range transfers.Data {
+	fmt.Println(t.ID, t.Status) // pending or processed; failed (FailureCode); creating when the provider did not answer
+}
+_, err = client.Transfers.Release(ctx, transfers.Data[1].ID)
+rev, err := client.Transfers.Reverse(ctx, transfers.Data[0].ID, &paymesh.TransferReversalParams{Amount: 20000}) // nil: all that is left
+// transfer.processed, transfer.failed and transfer.reversed follow; ev.Data.Transfer() decodes them
 ```
 
 ## Pagination

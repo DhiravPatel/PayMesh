@@ -238,6 +238,8 @@ var rbacIDPrefixes = []struct{ path, param, prefix string }{
 	{"/v1/admin/report_schedules/", "id", "rps_"},
 	{"/v1/qr_codes/", "id", "qrc_"},
 	{"/v1/virtual_accounts/", "id", "vacc_"},
+	{"/v1/transfer_recipients/", "id", "trcp_"},
+	{"/v1/transfers/", "id", "xfr_"},
 	{"/v1/customers/", "id", "cus_"},
 	{"/v1/payments/", "id", "pay_"},
 	{"/v1/refunds/", "id", "rfd_"},

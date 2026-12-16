@@ -33,7 +33,7 @@ export { encodeQuery } from "./query.js";
 export { VERSION, DEFAULT_API_VERSION } from "./version.js";
 export * from "./types.js";
 export { Payments } from "./resources/payments.js";
-export { Batches, Checkout, CheckoutSessions, Coupons, CustomerPortal, CustomerPortalSessions, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, PaymentPageOrders, PaymentPages, Plans, QRCodes, Refunds, Subscriptions, VirtualAccounts } from "./resources/merchant.js";
+export { Batches, Checkout, CheckoutSessions, Coupons, CustomerPortal, CustomerPortalSessions, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, PaymentPageOrders, PaymentPages, Plans, QRCodes, Refunds, Subscriptions, TransferRecipients, Transfers, VirtualAccounts } from "./resources/merchant.js";
 export {
   Admin,
   Adapters,

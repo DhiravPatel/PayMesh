@@ -15,6 +15,7 @@ import { PaymentInvoice } from '../invoices/PaymentInvoice';
 import { PaymentActions } from './PaymentActions';
 import { AttemptTimeline, explainFailoverReason } from './Timeline';
 import { bankTransferOf } from '../vaccounts/virtualAccount';
+import { PaymentTransfers } from '../transfers/PaymentTransfers';
 
 function methodSummary(p: Payment): string {
   const m = p.payment_method;
@@ -142,6 +143,7 @@ export default function PaymentDetail() {
       </Section>
 
       {p.status === 'succeeded' && p.amount_captured > 0 && <PaymentInvoice payment={p} />}
+      {p.status === 'succeeded' && p.amount_captured > 0 && <PaymentTransfers payment={p} />}
 
       <Tabs
         label="Payment details"

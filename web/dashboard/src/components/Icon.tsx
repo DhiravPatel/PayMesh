@@ -59,6 +59,7 @@ export type GlyphName =
   | 'pages'
   | 'qr'
   | 'bank'
+  | 'split'
   | 'batches'
   | 'alerts'
   | 'customers'
@@ -147,6 +148,13 @@ const GLYPHS: Record<GlyphName, ReactElement> = {
     <>
       <path d="M3 9.5 12 4l9 5.5" />
       <path d="M3 9.5h18M5 20h14M6 12.5v5M10 12.5v5M14 12.5v5M18 12.5v5" />
+    </>
+  ),
+  split: (
+    <>
+      <circle cx="5" cy="12" r="2" />
+      <path d="M7 12h4c2 0 3-1.5 4-3.5S17 5 19 5h2M11 12c2 0 3 1.5 4 3.5s2 3.5 4 3.5h2" />
+      <path d="m18.5 2.5 2.5 2.5-2.5 2.5M18.5 16.5l2.5 2.5-2.5 2.5" />
     </>
   ),
   batches: <path d="M9 6h12M9 12h12M9 18h12M3.5 6h1M3.5 12h1M3.5 18h1" />,

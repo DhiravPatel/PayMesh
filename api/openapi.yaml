@@ -139,6 +139,7 @@ tags:
 - name: Batches
 - name: QR codes
 - name: Virtual accounts
+- name: Transfers
 - name: Mandates
 - name: Subscriptions
 - name: Invoices
@@ -3861,6 +3862,696 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VirtualAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/transfer_recipients:
+    post:
+      operationId: createTransferRecipient
+      summary: Add a transfer recipient
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - connections:write
+      description: |-
+        Registers an account at the provider that payments can be transferred to: a Razorpay Route linked account (`acc_...`) you opened and verified at Razorpay, or any id on the sandbox. PayMesh keeps only the provider's id and your label. A destination for money: needs `connections:write`, and a dashboard user in live mode confirms the password.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRecipientCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferRecipient'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listTransferRecipients
+      summary: List transfer recipients
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        Newest first.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - active
+          - disabled
+      - name: reference
+        in: query
+        required: false
+        schema:
+          type: string
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferRecipientList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/transfer_recipients/{id}:
+    get:
+      operationId: getTransferRecipient
+      summary: Retrieve a transfer recipient
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^trcp_
+        description: Recipient ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferRecipient'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updateTransferRecipient
+      summary: Update a transfer recipient
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - connections:write
+      description: |-
+        Renames it, changes its metadata, or disables it (no new transfers) and enables it again; enabling in live mode asks a dashboard user for the password.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^trcp_
+        description: Recipient ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRecipientUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferRecipient'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payments/{id}/transfers:
+    post:
+      operationId: createTransfers
+      summary: Transfer a payment to recipients
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Sends parts of a captured payment to recipient accounts of the connection that captured it (up to 10 at once). The transfers, less what was reversed, never exceed the captured amount; a payment with refunds cannot be transferred. Each transfer is `pending` or `processed` in the answer, `failed` if the provider refused it, or `creating` when the provider did not answer: PayMesh then looks for it at the provider and never sends it again (it fails after a day if the provider never shows it).
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^pay_
+        description: Payment ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/transfers:
+    get:
+      operationId: listTransfers
+      summary: List transfers
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        Newest first.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: payment_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^pay_
+      - name: recipient_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^trcp_
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - creating
+          - pending
+          - processed
+          - failed
+          - reversed
+          - partially_reversed
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/transfers/{id}:
+    get:
+      operationId: getTransfer
+      summary: Retrieve a transfer
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^xfr_
+        description: Transfer ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/transfers/{id}/reversals:
+    post:
+      operationId: reverseTransfer
+      summary: Reverse a transfer
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Takes money back from the recipient: all that is left by default, or `amount`. Only a `processed` (or `partially_reversed`) transfer. The reversal is `succeeded`, `failed` (the provider refused it, e.g. the recipient's balance is too low) or `creating` when the provider did not answer (PayMesh then looks for it and never asks again).
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^xfr_
+        description: Transfer ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferReversalCreateRequest'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferReversal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listTransferReversals
+      summary: List the reversals of a transfer
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        Oldest first.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^xfr_
+        description: Transfer ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferReversalList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/transfers/{id}/hold:
+    post:
+      operationId: holdTransfer
+      summary: Hold a transfer from settlement
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        The recipient's provider holds the money until you release it, or until `hold_until`. The provider's own settlement schedule still applies after the release.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^xfr_
+        description: Transfer ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferHoldRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/transfers/{id}/release:
+    post:
+      operationId: releaseTransfer
+      summary: Release a held transfer
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^xfr_
+        description: Transfer ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -16969,6 +17660,132 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  transfer.processed:
+    post:
+      operationId: event_transfer_processed
+      summary: '`transfer.processed` — A transfer reached its recipient account'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: transfer.processed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Transfer'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  transfer.failed:
+    post:
+      operationId: event_transfer_failed
+      summary: '`transfer.failed` — A transfer failed at the provider, or the provider never confirmed it'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: transfer.failed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Transfer'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  transfer.reversed:
+    post:
+      operationId: event_transfer_reversed
+      summary: '`transfer.reversed` — Money was taken back from a transfer (all or part)'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: transfer.reversed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Transfer'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   payment_method.attached:
     post:
       operationId: event_payment_method_attached
@@ -18029,6 +18846,9 @@ components:
       - qr_code.closed
       - virtual_account.created
       - virtual_account.closed
+      - transfer.processed
+      - transfer.failed
+      - transfer.reversed
       - payment_method.attached
       - payment_method.detached
       - connection.health_changed
@@ -23670,6 +24490,18 @@ components:
               type: integer
               format: int64
               description: The provider closes an account without credits after this, in nanoseconds.
+        transfers:
+          type: object
+          description: Transfers of payments to recipient accounts (contract 2.13).
+          properties:
+            currencies:
+              type: array
+              items:
+                type: string
+            hold:
+              type: boolean
+            max_per_request:
+              type: integer
         limits:
           type: array
           items:
@@ -27885,6 +28717,325 @@ components:
           type:
           - string
           - 'null'
+    TransferRecipient:
+      type: object
+      description: An account at the provider that payments can be transferred to.
+      required:
+      - id
+      - object
+      - connection_id
+      - provider_account_id
+      - name
+      - status
+      - metadata
+      - livemode
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          pattern: ^trcp_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: transfer_recipient
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+        provider_account_id:
+          type: string
+          description: The provider's id of the account, e.g. Razorpay's `acc_...`.
+        name:
+          type: string
+          maxLength: 100
+        reference:
+          type: string
+          maxLength: 64
+        status:
+          type: string
+          enum:
+          - active
+          - disabled
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    TransferRecipientCreateRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - provider_account_id
+      - name
+      properties:
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+          description: By default the first active connection, in routing order, whose provider makes transfers.
+        provider_account_id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{3,64}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        reference:
+          type: string
+          maxLength: 64
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+    TransferRecipientUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        status:
+          type: string
+          enum:
+          - active
+          - disabled
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+    TransferRecipientList:
+      type: object
+      description: Cursor-paginated list of TransferRecipient objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferRecipient'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    Transfer:
+      type: object
+      description: Part of a payment sent on to a recipient account.
+      required:
+      - id
+      - object
+      - payment_id
+      - recipient_id
+      - amount
+      - currency
+      - status
+      - amount_reversed
+      - on_hold
+      - hold_until
+      - metadata
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^xfr_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: transfer
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+        recipient_id:
+          type: string
+          pattern: ^trcp_[0-9A-Za-z]+$
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/Currency'
+        status:
+          type: string
+          enum:
+          - creating
+          - pending
+          - processed
+          - failed
+          - reversed
+          - partially_reversed
+          description: '`creating` until the provider confirms it.'
+        amount_reversed:
+          type: integer
+          format: int64
+          minimum: 0
+        on_hold:
+          type: boolean
+        hold_until:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        settlement_status:
+          type: string
+          description: "The provider's settlement status of the recipient's money (e.g. `pending`, `on_hold`, `settled`)."
+        failure_code:
+          type: string
+        failure_message:
+          type: string
+        description:
+          type: string
+          maxLength: 255
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        processed_at:
+          type: string
+          format: date-time
+    TransferCreateRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - transfers
+      properties:
+        transfers:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - recipient_id
+            - amount
+            properties:
+              recipient_id:
+                type: string
+                pattern: ^trcp_[0-9A-Za-z]+$
+              amount:
+                type: integer
+                format: int64
+                minimum: 1
+              on_hold:
+                type: boolean
+              hold_until:
+                type: string
+                format: date-time
+                description: Needs `on_hold`; at most a year ahead.
+              description:
+                type: string
+                maxLength: 255
+              metadata:
+                $ref: '#/components/schemas/Metadata'
+    TransferList:
+      type: object
+      description: Cursor-paginated list of Transfer objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transfer'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    TransferReversal:
+      type: object
+      description: Money taken back from a transfer's recipient.
+      required:
+      - id
+      - object
+      - transfer_id
+      - amount
+      - status
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^xfrv_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: transfer_reversal
+        transfer_id:
+          type: string
+          pattern: ^xfr_[0-9A-Za-z]+$
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        status:
+          type: string
+          enum:
+          - creating
+          - succeeded
+          - failed
+        failure_message:
+          type: string
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    TransferReversalCreateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: By default all that is left of the transfer.
+    TransferReversalList:
+      type: object
+      description: List of TransferReversal objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferReversal'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    TransferHoldRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        hold_until:
+          type: string
+          format: date-time
+          description: By default until released; at most a year ahead.
     BatchList:
       type: object
       description: Cursor-paginated list of Batch objects.

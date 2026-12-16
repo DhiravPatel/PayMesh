@@ -1427,6 +1427,116 @@ export interface VirtualAccountTestTransferRequest {
 }
 
 // ---------------------------------------------------------------------------
+// Transfers (split payments)
+// ---------------------------------------------------------------------------
+
+export type TransferRecipientStatus = 'active' | 'disabled';
+export type TransferStatus = 'creating' | 'pending' | 'processed' | 'failed' | 'reversed' | 'partially_reversed';
+export type TransferReversalStatus = 'creating' | 'succeeded' | 'failed';
+
+/** An account at the provider (e.g. a Razorpay Route linked account) that payments can be transferred to. */
+export interface TransferRecipient {
+  id: Id;
+  object: 'transfer_recipient';
+  connection_id: Id;
+  /** The provider's id of the account, e.g. Razorpay's acc_.... */
+  provider_account_id: string;
+  name: string;
+  /** Unique in the account and mode. */
+  reference?: string;
+  /** A disabled recipient takes no new transfers. */
+  status: Open<TransferRecipientStatus>;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/** POST /v1/transfer_recipients (connections:write; live mode asks a dashboard user for the password). */
+export interface TransferRecipientCreateRequest {
+  /** Default: the first active connection, in routing order, whose provider makes transfers. */
+  connection_id?: Id;
+  provider_account_id: string;
+  name: string;
+  reference?: string;
+  metadata?: Metadata;
+}
+
+/** PATCH /v1/transfer_recipients/{id}; enabling in live mode asks for the password. */
+export interface TransferRecipientUpdateRequest {
+  name?: string;
+  status?: TransferRecipientStatus;
+  metadata?: Metadata;
+}
+
+/** Part of a payment sent on to a recipient account. */
+export interface Transfer {
+  id: Id;
+  object: 'transfer';
+  payment_id: Id;
+  recipient_id: Id;
+  /** Minor units. */
+  amount: number;
+  currency: string;
+  /** creating until the provider confirms it. */
+  status: Open<TransferStatus>;
+  amount_reversed: number;
+  on_hold: boolean;
+  /** Null: held until released (or not held). */
+  hold_until: Timestamp | null;
+  /** The provider's settlement status of the recipient's money (pending, on_hold, settled). */
+  settlement_status?: string;
+  /** provider_unconfirmed: the provider never showed the transfer within a day. */
+  failure_code?: string;
+  failure_message?: string;
+  description?: string;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  processed_at?: Timestamp;
+}
+
+/** One transfer of POST /v1/payments/{id}/transfers. */
+export interface TransferInput {
+  recipient_id: Id;
+  amount: number;
+  on_hold?: boolean;
+  /** Needs on_hold; at most a year ahead. */
+  hold_until?: Timestamp;
+  description?: string;
+  metadata?: Metadata;
+}
+
+/** POST /v1/payments/{id}/transfers: 1 to 10 transfers. */
+export interface TransferCreateRequest {
+  transfers: TransferInput[];
+}
+
+/** Money taken back from a transfer's recipient. */
+export interface TransferReversal {
+  id: Id;
+  object: 'transfer_reversal';
+  transfer_id: Id;
+  amount: number;
+  status: Open<TransferReversalStatus>;
+  failure_message?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+/** POST /v1/transfers/{id}/reversals. */
+export interface TransferReversalCreateRequest {
+  /** Default: all that is left of the transfer. */
+  amount?: number;
+}
+
+/** POST /v1/transfers/{id}/hold. */
+export interface TransferHoldRequest {
+  /** Default: until released; at most a year ahead. */
+  hold_until?: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
 // Payment pages and batches
 // ---------------------------------------------------------------------------
 

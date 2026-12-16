@@ -58,6 +58,7 @@ import (
 	"github.com/paymesh/paymesh/internal/stamp"
 	"github.com/paymesh/paymesh/internal/subscriptions"
 	"github.com/paymesh/paymesh/internal/tenant"
+	"github.com/paymesh/paymesh/internal/transfers"
 	"github.com/paymesh/paymesh/internal/vaccounts"
 	"github.com/paymesh/paymesh/internal/vault"
 	"github.com/paymesh/paymesh/internal/webhooks"
@@ -185,6 +186,7 @@ type stack struct {
 	reports  *reports.Service
 	qr       *qrcodes.Service
 	va       *vaccounts.Service
+	xfr      *transfers.Service
 }
 
 func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, error) {
@@ -272,12 +274,15 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 				return s.qr.Apply(ctx, conn, o)
 			case sdk.ObsVirtualAccount:
 				return s.va.Apply(ctx, conn, o)
+			case sdk.ObsTransfer:
+				return s.xfr.Apply(ctx, conn, o)
 			}
 			return s.eng.ApplyObservation(ctx, conn, o)
 		},
 		IsUnmatched: func(err error) bool {
 			return errors.Is(err, payments.ErrUnmatched) || errors.Is(err, disputes.ErrUnmatched) || errors.Is(err, disputes.ErrAmbiguous) ||
-				errors.Is(err, qrcodes.ErrUnmatched) || errors.Is(err, vaccounts.ErrUnmatched)
+				errors.Is(err, qrcodes.ErrUnmatched) || errors.Is(err, vaccounts.ErrUnmatched) ||
+				errors.Is(err, transfers.ErrUnmatched)
 		},
 		AllowPrivate:      c.WebhookAllowPrivateNetworks,
 		MaxAttempts:       c.WebhookMaxAttempts,
@@ -336,6 +341,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.reports = &reports.Service{DB: d, Tenants: s.tenants, Analytics: s.analytic, Exports: s.exports, Mail: s.mail, Log: log.With("component", "reports")}
 	s.qr = &qrcodes.Service{DB: d, Registry: s.reg, Payments: s.eng, Log: log.With("component", "qr_codes")}
 	s.va = &vaccounts.Service{DB: d, Registry: s.reg, Payments: s.eng, Log: log.With("component", "virtual_accounts")}
+	s.xfr = &transfers.Service{DB: d, Registry: s.reg, Log: log.With("component", "transfers")}
 	if s.sbx != nil {
 		s.qr.Simulator = s.sbx
 		s.va.Simulator = s.sbx
@@ -460,6 +466,15 @@ func (s *stack) apiServer() (*api.Server, error) {
 				o, err := s.batches.Get(ctx, sc, id)
 				return o, err == nil, err
 			},
+			// Final once the provider confirmed (or refused) the code or account.
+			"qrc_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+				o, err := s.qr.Get(ctx, sc, id)
+				return o, err == nil && o.Status != qrcodes.StatusCreating, err
+			},
+			"vacc_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
+				o, err := s.va.Get(ctx, sc, id)
+				return o, err == nil && o.Status != vaccounts.StatusCreating, err
+			},
 			// Without its client_secret, which is shown once.
 			"cs_": func(ctx context.Context, sc db.Scope, id string) (any, bool, error) {
 				o, err := s.checkout.GetSession(ctx, sc, id)
@@ -483,7 +498,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},
 		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.subs, s.invoices, s.files, s.recon,
-			s.analytic, s.exports, s.alerts, s.messages, s.batches, s.reports, s.qr, s.va, licenseModule{s.ed}},
+			s.analytic, s.exports, s.alerts, s.messages, s.batches, s.reports, s.qr, s.va, s.xfr, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
 		PageKey: deriveKey(peps.Current, "api-page-key"),
@@ -519,6 +534,9 @@ func (s *stack) apiServer() (*api.Server, error) {
 	}
 	cfg.ApplyConfig(s.c)
 	cfg.MetricsToken = s.c.MetricsToken
+	for prefix, fn := range s.xfr.Resolvers() { // recipients, reversals, the transfers of one request
+		cfg.ResumeResolvers[prefix] = fn
+	}
 	return api.New(cfg)
 }
 
@@ -563,6 +581,8 @@ func (s *stack) worker() *jobs.Runner {
 	s.qr.Register(r)
 	// Virtual accounts: the same, and accounts the provider closed without an event.
 	s.va.Register(r)
+	// Transfers and reversals whose answer was lost, and pending transfers.
+	s.xfr.Register(r)
 	// Blocklist identifiers stored before hashing (e-mail, phone, VPA) are converted to keyed
 	// hashes plus a mask, hourly until none is left.
 	risk.Register(r, s.d, peppers(s.c, s.kek), s.log)

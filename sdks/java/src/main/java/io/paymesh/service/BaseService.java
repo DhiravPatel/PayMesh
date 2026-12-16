@@ -56,6 +56,23 @@ public abstract class BaseService {
     });
   }
 
+  /**
+   * A list answer that has no further pages to fetch: the list a POST returns, or a GET list without {@code limit} and {@code
+   * starting_after}. {@link PagedList#nextPage()} returns null.
+   */
+  protected <T extends ApiResource> PagedList<T> requestList(
+      String method, String path, Object params, RequestOptions opts, Class<T> cls) {
+    Object body = params instanceof ApiParams ? ((ApiParams) params).toMap() : params;
+    ApiResponse response = requestor.request(method, path, body, opts == null ? RequestOptions.NONE : opts);
+    JsonNode json = response.jsonBodyOrEmpty();
+    List<T> items = new ArrayList<>();
+    for (JsonNode item : json.path("data")) {
+      items.add(decode(item, null, cls));
+    }
+    String cursor = json.path("next_cursor").isTextual() ? json.get("next_cursor").asText() : null;
+    return new PagedList<>(items, json.path("has_more").asBoolean(false), cursor, response, null);
+  }
+
   @SuppressWarnings("unchecked")
   protected <T extends ApiResource> T decode(JsonNode node, ApiResponse response, Class<T> cls) {
     if (cls == PayMeshObject.class) {

@@ -97,6 +97,7 @@ var (
 	_ sdk.HealthProber       = (*Adapter)(nil)
 	_ sdk.QRCoder            = (*Adapter)(nil)
 	_ sdk.VirtualAccounter   = (*Adapter)(nil)
+	_ sdk.Transferrer        = (*Adapter)(nil)
 )
 
 // Code implements sdk.Provider.
@@ -288,7 +289,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			SaveMethod: true, ProviderReferenceMaxLen: 40, ProviderReferenceCharset: `^[A-Za-z0-9_-]+$`},
 		Refund: sdk.RefundCaps{Supported: true, Partial: true, Multiple: true, Instant: true, StatusInquiry: true, WindowDays: 180, ByPayment: true},
 		Webhooks: sdk.WebhookCaps{Supported: true, SignatureScheme: "hmac-sha256-v1", HasEventID: true, HasTimestamp: true,
-			ReplayWindow: 5 * time.Minute, Events: []string{"payment.*", "refund.*", "mandate.*", "dispute.*", "qr_code.*", "virtual_account.*"}},
+			ReplayWindow: 5 * time.Minute, Events: []string{"payment.*", "refund.*", "mandate.*", "dispute.*", "qr_code.*", "virtual_account.*", "transfer.*"}},
 		Idempotency: sdk.IdempotencyCaps{CreatePayment: idem, CreateRefund: idem, Capture: idem, Void: idem, Mandate: idem,
 			KeyHeader: "Idempotency-Key", KeyMaxLen: 64, KeyValidity: 24 * time.Hour},
 		Status: sdk.StatusCaps{ByProviderReference: p.byReference(), ByProviderID: true, VisibilityDelay: p.VisibilityDelay,
@@ -299,6 +300,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Disputes:        &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true},
 		QRCodes:         qrCaps(),
 		VirtualAccounts: vaCaps(),
+		Transfers:       transferCaps(),
 		Sandbox:         true,
 	}, nil
 }

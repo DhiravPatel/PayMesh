@@ -67,6 +67,10 @@ final class Client
     public readonly Service\QRCodeService $qrCodes;
     /** Bank account numbers (with IFSC) and UPI IDs customers pay into. */
     public readonly Service\VirtualAccountService $virtualAccounts;
+    /** Accounts at the provider that payments can be transferred to (Razorpay Route linked accounts). */
+    public readonly Service\TransferRecipientService $transferRecipients;
+    /** Parts of captured payments sent on to recipient accounts (split payments). */
+    public readonly Service\TransferService $transfers;
     public readonly Service\PaymentMethodService $paymentMethods;
     public readonly Service\AdminService $admin;
 
@@ -135,6 +139,8 @@ final class Client
         $this->batches = new Service\BatchService($this->requestor);
         $this->qrCodes = new Service\QRCodeService($this->requestor);
         $this->virtualAccounts = new Service\VirtualAccountService($this->requestor);
+        $this->transferRecipients = new Service\TransferRecipientService($this->requestor);
+        $this->transfers = new Service\TransferService($this->requestor);
         $this->paymentMethods = new Service\PaymentMethodService($this->requestor);
         $this->admin = new Service\AdminService($this->requestor);
     }

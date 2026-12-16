@@ -24,8 +24,10 @@ type Capabilities struct {
 	QRCodes     *QRCaps            `json:"qr_codes,omitempty"` // contract 2.11
 	// VirtualAccounts: contract 2.12.
 	VirtualAccounts *VACaps `json:"virtual_accounts,omitempty"`
-	Limits          []Limit `json:"limits,omitempty"`
-	Sandbox         bool    `json:"sandbox"`
+	// Transfers: contract 2.13.
+	Transfers *TransferCaps `json:"transfers,omitempty"`
+	Limits    []Limit       `json:"limits,omitempty"`
+	Sandbox   bool          `json:"sandbox"`
 }
 
 // MethodCapability declares one method and its flows.
@@ -250,6 +252,7 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 	_, fetcher := Optional[ReportFetcher](p)
 	_, qr := Optional[QRCoder](p)
 	_, va := Optional[VirtualAccounter](p)
+	_, xfr := Optional[Transferrer](p)
 	checks := []pair{
 		{"Capturer/manual_capture", c.Payment.ManualCapture, capturer},
 		{"Voider/void", c.Payment.Void, voider},
@@ -264,6 +267,7 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 		{"ReportFetcher/settlement.reports", c.Settlement != nil && c.Settlement.Reports, fetcher},
 		{"QRCoder/qr_codes", c.QRCodes != nil, qr},
 		{"VirtualAccounter/virtual_accounts", c.VirtualAccounts != nil, va},
+		{"Transferrer/transfers", c.Transfers != nil, xfr},
 	}
 	for _, ch := range checks {
 		if ch.declared != ch.has {
@@ -293,6 +297,9 @@ func CheckInterfaces(p Provider, c Capabilities) error {
 				return fmt.Errorf("adapter %s: unknown virtual_accounts receiver %q", p.Code(), r)
 			}
 		}
+	}
+	if c.Transfers != nil && len(c.Transfers.Currencies) == 0 {
+		return fmt.Errorf("adapter %s: transfers needs currencies", p.Code())
 	}
 	if c.Refund.Multiple && !c.Refund.Partial {
 		return fmt.Errorf("adapter %s: refund.multiple requires refund.partial", p.Code())

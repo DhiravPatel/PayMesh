@@ -66,6 +66,17 @@ import type {
   VirtualAccountCreateParams,
   VirtualAccountListParams,
   VirtualAccountTestTransferParams,
+  Transfer,
+  TransferCreateParams,
+  TransferHoldParams,
+  TransferList,
+  TransferListParams,
+  TransferRecipient,
+  TransferRecipientCreateParams,
+  TransferRecipientListParams,
+  TransferRecipientUpdateParams,
+  TransferReversal,
+  TransferReversalCreateParams,
   Refund,
   RefundCreateParams,
   RefundListParams,
@@ -379,6 +390,75 @@ export class VirtualAccounts extends APIResource {
    */
   testTransfer(id: string, params: VirtualAccountTestTransferParams, options?: RequestOptions): Promise<WithResponse<VirtualAccount>> {
     return this._post<VirtualAccount>(`/v1/virtual_accounts/${seg(id)}/test_transfer`, params, options);
+  }
+}
+
+/** `/v1/transfer_recipients`: accounts at the provider that payments can be transferred to. */
+export class TransferRecipients extends APIResource {
+  /**
+   * Registers a provider account (a Razorpay Route linked account `acc_...` opened and verified at
+   * Razorpay, or any id on the sandbox). Needs `connections:write`.
+   */
+  create(params: TransferRecipientCreateParams, options?: RequestOptions): Promise<WithResponse<TransferRecipient>> {
+    return this._post<TransferRecipient>("/v1/transfer_recipients", params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<TransferRecipient>> {
+    return this._get<TransferRecipient>(`/v1/transfer_recipients/${seg(id)}`, undefined, options);
+  }
+
+  /** Renames it, changes its metadata, or disables it (no new transfers) and enables it again. */
+  update(id: string, params: TransferRecipientUpdateParams, options?: RequestOptions): Promise<WithResponse<TransferRecipient>> {
+    return this._send<TransferRecipient>("PATCH", `/v1/transfer_recipients/${seg(id)}`, params, options);
+  }
+
+  /** Newest first. */
+  list(params?: TransferRecipientListParams, options?: RequestOptions): PagePromise<TransferRecipient> {
+    return this._list<TransferRecipient>("/v1/transfer_recipients", params, options);
+  }
+}
+
+/** `/v1/transfers`: parts of captured payments sent on to recipient accounts (split payments). */
+export class Transfers extends APIResource {
+  /**
+   * Sends parts of a captured payment to recipients of the connection that captured it (up to 10 at
+   * once). Returns the transfers made: each `pending` or `processed`, `failed` if the provider refused
+   * it, or `creating` when the provider did not answer (PayMesh then looks for it and never sends it again).
+   */
+  create(paymentId: string, params: TransferCreateParams, options?: RequestOptions): Promise<WithResponse<TransferList>> {
+    return this._post<TransferList>(`/v1/payments/${seg(paymentId)}/transfers`, params, options);
+  }
+
+  retrieve(id: string, options?: RequestOptions): Promise<WithResponse<Transfer>> {
+    return this._get<Transfer>(`/v1/transfers/${seg(id)}`, undefined, options);
+  }
+
+  /** Newest first. */
+  list(params?: TransferListParams, options?: RequestOptions): PagePromise<Transfer> {
+    return this._list<Transfer>("/v1/transfers", params, options);
+  }
+
+  /**
+   * Takes money back from the recipient: all that is left by default, or `amount`. Only a `processed` or
+   * `partially_reversed` transfer. The reversal is `succeeded`, `failed` or `creating`.
+   */
+  reverse(id: string, params?: TransferReversalCreateParams, options?: RequestOptions): Promise<WithResponse<TransferReversal>> {
+    return this._post<TransferReversal>(`/v1/transfers/${seg(id)}/reversals`, params, options);
+  }
+
+  /** The reversals of a transfer, oldest first. */
+  listReversals(id: string, options?: RequestOptions): PagePromise<TransferReversal> {
+    return this._list<TransferReversal>(`/v1/transfers/${seg(id)}/reversals`, undefined, options);
+  }
+
+  /** The provider holds the money until it is released, or until `hold_until`. */
+  hold(id: string, params?: TransferHoldParams, options?: RequestOptions): Promise<WithResponse<Transfer>> {
+    return this._post<Transfer>(`/v1/transfers/${seg(id)}/hold`, params, options);
+  }
+
+  /** Releases a held transfer; the recipient's settlement schedule still applies. */
+  release(id: string, options?: RequestOptions): Promise<WithResponse<Transfer>> {
+    return this._post<Transfer>(`/v1/transfers/${seg(id)}/release`, undefined, options);
   }
 }
 

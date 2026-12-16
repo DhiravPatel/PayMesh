@@ -30,25 +30,27 @@ const (
 
 // Client is a PayMesh API client. It is safe for concurrent use.
 type Client struct {
-	Payments          *PaymentsService
-	Checkout          *CheckoutService
-	Refunds           *RefundsService
-	Customers         *CustomersService
-	CustomerPortal    *CustomerPortalService
-	PaymentLinks      *PaymentLinksService
-	PaymentPages      *PaymentPagesService
-	PaymentPageOrders *PaymentPageOrdersService
-	Batches           *BatchesService
-	QRCodes           *QRCodesService
-	VirtualAccounts   *VirtualAccountsService
-	Mandates          *MandatesService
-	Plans             *PlansService
-	Coupons           *CouponsService
-	Subscriptions     *SubscriptionsService
-	Invoices          *InvoicesService
-	Disputes          *DisputesService
-	Events            *EventsService
-	Admin             *AdminService
+	Payments           *PaymentsService
+	Checkout           *CheckoutService
+	Refunds            *RefundsService
+	Customers          *CustomersService
+	CustomerPortal     *CustomerPortalService
+	PaymentLinks       *PaymentLinksService
+	PaymentPages       *PaymentPagesService
+	PaymentPageOrders  *PaymentPageOrdersService
+	Batches            *BatchesService
+	QRCodes            *QRCodesService
+	VirtualAccounts    *VirtualAccountsService
+	TransferRecipients *TransferRecipientsService
+	Transfers          *TransfersService
+	Mandates           *MandatesService
+	Plans              *PlansService
+	Coupons            *CouponsService
+	Subscriptions      *SubscriptionsService
+	Invoices           *InvoicesService
+	Disputes           *DisputesService
+	Events             *EventsService
+	Admin              *AdminService
 
 	apiKey string
 	cfg    clientConfig
@@ -92,6 +94,8 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 	c.Batches = &BatchesService{c}
 	c.QRCodes = &QRCodesService{c}
 	c.VirtualAccounts = &VirtualAccountsService{c}
+	c.TransferRecipients = &TransferRecipientsService{c}
+	c.Transfers = &TransfersService{c}
 	c.Mandates = &MandatesService{c}
 	c.Plans = &PlansService{c}
 	c.Coupons = &CouponsService{c}

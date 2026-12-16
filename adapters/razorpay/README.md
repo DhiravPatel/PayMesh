@@ -32,6 +32,7 @@ for that. An intent payment without them uses Checkout instead; a collect paymen
 | Reports | Settlements and transactions |
 | [Mandates](../../docs/guides/recurring-payments.md) | UPI AutoPay and card, see below |
 | Saved cards | No, see below |
+| [Transfers](../../docs/guides/transfers.md) | Route: to linked accounts, INR, with holds and reversals, see below |
 | [Virtual accounts](../../docs/guides/virtual-accounts.md) | Bank account and UPI ID receivers, INR, once Razorpay turns Smart Collect on for the account, see below |
 | [UPI QR codes](../../docs/guides/qr-codes.md) | Single and multiple use, INR, once Razorpay turns them on for the account, see below |
 | Request 3-D Secure | No: Checkout always runs it by itself |
@@ -118,6 +119,22 @@ then creating a code fails with Razorpay's `BAD_REQUEST_ERROR`, and the code is 
 Subscribe the connection's webhook to `qr_code.credited` and `qr_code.closed`. Payments are refunded like any other
 (`POST /v1/payments/{id}/refund`).
 
+## Transfers
+
+Route (`/v1/payments/{id}/transfers`, `/v1/transfers`). Recipients are linked accounts (`acc_...`) the merchant opened
+and verified at Razorpay.
+
+| PayMesh | Razorpay |
+|---|---|
+| Transfers of a payment | `POST /v1/payments/{id}/transfers` with `account`, `amount`, `currency`, `on_hold`, `on_hold_until` and `notes.paymesh_transfer_id`; only captured payments |
+| After a lost answer | `GET /v1/payments/{id}/transfers`, matched by the notes; never asked again |
+| Status | `created` and `pending` are `pending`; `processed`, `failed`, `reversed`, `partially_reversed` as is; `settlement_status` passed on |
+| Reversal | `POST /v1/transfers/{id}/reversals` with `amount` (at least ₹1) and `notes.paymesh_reversal_id`; a reversal exists once its id is returned (no event) |
+| Hold, release | `PATCH /v1/transfers/{id}` with `on_hold`, `on_hold_until` |
+| Events | `transfer.processed`, `transfer.failed` |
+
+Subscribe the connection's webhook to `transfer.processed` and `transfer.failed`.
+
 ## Virtual accounts
 
 Smart Collect, which Razorpay now calls Customer Identifiers (`/v1/virtual_accounts`). Razorpay turns it on for an
@@ -162,6 +179,11 @@ Razorpay hides UPI tokens: a paid approval then counts as active after 30 minute
 
 ## Still [Unverified]
 
+- Transfers: whether the provider's fee counts against the captured amount ("payment amount + fee" in one guide);
+  whether transfers to a linked account not yet activated are refused; that one create call is all or nothing; how a
+  failed transfer's `error` looks (an object in the samples, "string" in the field list). No transfer has been made
+  against a Razorpay account.
+
 - Virtual accounts: what closing a closed account answers; the order of `/payments` (PayMesh sorts them); that
   `bank_transfer` credits are captured at once (the samples show it); whether refunds of bank transfers need the payer's
   details (PayMesh uses the normal refund call); that `payment.captured` is not sent too. No account has been opened
@@ -191,4 +213,6 @@ and `.../configure-payment-methods`, `payments/payments/capture-settings/api`,
 `errors/payments/list`, `announcements/upi-collect-migration/s2s-integration`, `api/qr-codes` (create, fetch-with-id,
 fetch-all, close, fetch-payments), `webhooks/qr-codes`, `payments/qr-codes/how-it-works` (read 2026-12-14), `api/payments/smart-collect` (create-cust-id-bank-account,
 fetch-with-id, fetch-all, close, fetch-payments-cust-id, fetch-payments-bank-transfer), `webhooks/smart-collect`,
-`payments/smart-collect` (read 2026-12-16).
+`payments/smart-collect` (read 2026-12-16), `api/payments/route` (create-transfers-payments, create-transfers-orders,
+fetch-a-transfer, fetch-transfers-payment, reverse-a-transfer, fetch-reversals, refund-payments-and-reverse-transfer,
+modify-settlement-hold, create-linked-account), `webhooks/route`, `payments/route/integration-guide` (read 2026-12-16).

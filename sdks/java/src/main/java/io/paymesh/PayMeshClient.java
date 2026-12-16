@@ -23,6 +23,8 @@ import io.paymesh.service.PaymentPageService;
 import io.paymesh.service.PaymentService;
 import io.paymesh.service.QRCodeService;
 import io.paymesh.service.RefundService;
+import io.paymesh.service.TransferRecipientService;
+import io.paymesh.service.TransferService;
 import io.paymesh.service.VirtualAccountService;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -75,6 +77,8 @@ public final class PayMeshClient {
   private final BatchService batches;
   private final QRCodeService qrCodes;
   private final VirtualAccountService virtualAccounts;
+  private final TransferRecipientService transferRecipients;
+  private final TransferService transfers;
   private final PaymentMethodService paymentMethods;
   private final AdminService admin;
 
@@ -119,6 +123,8 @@ public final class PayMeshClient {
     this.batches = new BatchService(requestor);
     this.qrCodes = new QRCodeService(requestor);
     this.virtualAccounts = new VirtualAccountService(requestor);
+    this.transferRecipients = new TransferRecipientService(requestor);
+    this.transfers = new TransferService(requestor);
     this.paymentMethods = new PaymentMethodService(requestor);
     this.admin = new AdminService(requestor);
   }
@@ -201,6 +207,16 @@ public final class PayMeshClient {
   /** Bank account numbers (with IFSC) and UPI IDs customers pay into ({@code /v1/virtual_accounts}). */
   public VirtualAccountService virtualAccounts() {
     return virtualAccounts;
+  }
+
+  /** Accounts at the provider that payments can be transferred to ({@code /v1/transfer_recipients}). */
+  public TransferRecipientService transferRecipients() {
+    return transferRecipients;
+  }
+
+  /** Parts of captured payments sent on to recipients: split payments ({@code /v1/transfers}). */
+  public TransferService transfers() {
+    return transfers;
   }
 
   public PaymentMethodService paymentMethods() {

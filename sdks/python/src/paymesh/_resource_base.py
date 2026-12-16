@@ -20,8 +20,10 @@ class SyncResource:
     def _request(self, method: str, path: str, params: Mapping[str, Any], cast: Type[M]) -> M:
         return self._client._request(method, path, params, cast)  # type: ignore[no-any-return]
 
-    def _list(self, path: str, params: Mapping[str, Any], item: Type[M]) -> Page[M]:
-        return self._client._list(path, params, item)
+    def _list(
+        self, path: str, params: Mapping[str, Any], item: Type[M], method: str = "GET"
+    ) -> Page[M]:
+        return self._client._list(path, params, item, method)
 
 
 class AsyncResource:
@@ -31,5 +33,7 @@ class AsyncResource:
     async def _request(self, method: str, path: str, params: Mapping[str, Any], cast: Type[M]) -> M:
         return await self._client._request(method, path, params, cast)  # type: ignore[no-any-return]
 
-    async def _list(self, path: str, params: Mapping[str, Any], item: Type[M]) -> AsyncPage[M]:
-        return await self._client._list(path, params, item)
+    async def _list(
+        self, path: str, params: Mapping[str, Any], item: Type[M], method: str = "GET"
+    ) -> AsyncPage[M]:
+        return await self._client._list(path, params, item, method)

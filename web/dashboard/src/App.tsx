@@ -34,6 +34,11 @@ const QRCodeDetail = lazy(() => import('./pages/qrcodes/QRCodeDetail'));
 const VirtualAccountsList = lazy(() => import('./pages/vaccounts/VirtualAccountsList'));
 const NewVirtualAccount = lazy(() => import('./pages/vaccounts/NewVirtualAccount'));
 const VirtualAccountDetail = lazy(() => import('./pages/vaccounts/VirtualAccountDetail'));
+const TransfersList = lazy(() => import('./pages/transfers/TransfersList'));
+const TransferDetail = lazy(() => import('./pages/transfers/TransferDetail'));
+const RecipientsList = lazy(() => import('./pages/transfers/RecipientsList'));
+const NewRecipient = lazy(() => import('./pages/transfers/NewRecipient'));
+const RecipientDetail = lazy(() => import('./pages/transfers/RecipientDetail'));
 const BatchesList = lazy(() => import('./pages/batches/BatchesList'));
 const NewBatch = lazy(() => import('./pages/batches/NewBatch'));
 const BatchDetail = lazy(() => import('./pages/batches/BatchDetail'));
@@ -170,6 +175,11 @@ export function AppRoutes() {
           <Route path="virtual-accounts" element={<VirtualAccountsList />} />
           <Route path="virtual-accounts/new" element={<NewVirtualAccount />} />
           <Route path="virtual-accounts/:id" element={<VirtualAccountDetail />} />
+          <Route path="transfers" element={<TransfersList />} />
+          <Route path="transfers/recipients" element={<RecipientsList />} />
+          <Route path="transfers/recipients/new" element={<NewRecipient />} />
+          <Route path="transfers/recipients/:id" element={<RecipientDetail />} />
+          <Route path="transfers/:id" element={<TransferDetail />} />
           <Route path="batches" element={<BatchesList />} />
           <Route path="batches/new" element={<NewBatch />} />
           <Route path="batches/:id" element={<BatchDetail />} />

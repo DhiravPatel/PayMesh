@@ -51,6 +51,9 @@ __all__ = [
     "QRCode",
     "VirtualAccount",
     "VirtualBankAccount",
+    "TransferRecipient",
+    "Transfer",
+    "TransferReversal",
     "Mandate",
     "Plan",
     "Coupon",
@@ -140,6 +143,9 @@ __all__ = [
     "VirtualAccountReceiver",
     "VirtualAccountCloseReason",
     "BankTransferMode",
+    "TransferRecipientStatus",
+    "TransferStatus",
+    "TransferReversalStatus",
     "ReportScheduleKind",
     "ReportScheduleFrequency",
     "ReportScheduleStatus",
@@ -936,6 +942,72 @@ class VirtualAccount(PayMeshObject):
     updated_at: str
 
     _nested = {"bank_account": VirtualBankAccount}
+
+
+class TransferRecipient(PayMeshObject):
+    """An account at the provider that payments can be transferred to (a Razorpay Route linked
+    account ``acc_...``, or any id on the sandbox). PayMesh keeps only the provider's id and your
+    label."""
+
+    OBJECT_NAME = "transfer_recipient"
+    id: str
+    object: str
+    connection_id: str
+    provider_account_id: str
+    """The provider's id of the account, e.g. Razorpay's ``acc_...``."""
+    name: str
+    reference: Optional[str]
+    status: str
+    """``active`` or ``disabled`` (see :class:`TransferRecipientStatus`)."""
+    metadata: Dict[str, str]
+    livemode: bool
+    created_at: str
+    updated_at: str
+
+
+class Transfer(PayMeshObject):
+    """Part of a payment sent on to a recipient account.
+
+    ``status`` is ``creating`` until the provider confirms it. ``hold_until`` is ``None`` when the
+    transfer is not held or held until released. ``settlement_status`` is the provider's own state
+    of the recipient's money (``pending``, ``on_hold``, ``settled``). A failed transfer has
+    ``failure_code`` and ``failure_message``.
+    """
+
+    OBJECT_NAME = "transfer"
+    id: str
+    object: str
+    payment_id: str
+    recipient_id: str
+    amount: int
+    currency: str
+    status: str
+    amount_reversed: int
+    on_hold: bool
+    hold_until: Optional[str]
+    settlement_status: Optional[str]
+    failure_code: Optional[str]
+    failure_message: Optional[str]
+    description: Optional[str]
+    metadata: Dict[str, str]
+    livemode: bool
+    created_at: str
+    processed_at: Optional[str]
+
+
+class TransferReversal(PayMeshObject):
+    """Money taken back from a transfer's recipient."""
+
+    OBJECT_NAME = "transfer_reversal"
+    id: str
+    object: str
+    transfer_id: str
+    amount: int
+    status: str
+    """``creating``, ``succeeded`` or ``failed`` (see :class:`TransferReversalStatus`)."""
+    failure_message: Optional[str]
+    livemode: bool
+    created_at: str
 
 
 class Mandate(PayMeshObject):
@@ -2239,6 +2311,31 @@ class BankTransferMode:
     UPI = "UPI"
 
 
+class TransferRecipientStatus:
+    ACTIVE = "active"
+    DISABLED = "disabled"
+    """No new transfers."""
+
+
+class TransferStatus:
+    CREATING = "creating"
+    """The provider did not answer in time; PayMesh looks for the transfer and never sends it
+    again (it fails after a day if the provider never shows it)."""
+    PENDING = "pending"
+    PROCESSED = "processed"
+    """The money reached the recipient's account at the provider."""
+    FAILED = "failed"
+    """The provider refused it or it failed there (``failure_code``, ``failure_message``)."""
+    REVERSED = "reversed"
+    PARTIALLY_REVERSED = "partially_reversed"
+
+
+class TransferReversalStatus:
+    CREATING = "creating"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
 class ReportScheduleKind:
     SUMMARY = "summary"
     """Sales, refunds, disputes, customers, payment methods and failures."""
@@ -2408,6 +2505,9 @@ class EventType:
     QR_CODE_CLOSED = "qr_code.closed"
     VIRTUAL_ACCOUNT_CREATED = "virtual_account.created"
     VIRTUAL_ACCOUNT_CLOSED = "virtual_account.closed"
+    TRANSFER_PROCESSED = "transfer.processed"
+    TRANSFER_FAILED = "transfer.failed"
+    TRANSFER_REVERSED = "transfer.reversed"
     PAYMENT_METHOD_ATTACHED = "payment_method.attached"
     PAYMENT_METHOD_DETACHED = "payment_method.detached"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"

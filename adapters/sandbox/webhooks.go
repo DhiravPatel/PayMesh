@@ -66,7 +66,10 @@ type eventData struct {
 	TransferMode      string `json:"transfer_mode,omitempty"`
 	PayerAccountLast4 string `json:"payer_account_last4,omitempty"`
 	PayerIFSC         string `json:"payer_ifsc,omitempty"`
-	ObservedAt        string `json:"observed_at"`
+	// Transfers.
+	AmountReversed int64  `json:"amount_reversed,omitempty"`
+	OnHold         bool   `json:"on_hold,omitempty"`
+	ObservedAt     string `json:"observed_at"`
 }
 
 func eventType(o *object) string {
@@ -311,6 +314,8 @@ func (a *Adapter) ParseWebhook(_ context.Context, _ sdk.Connection, v sdk.Verifi
 		return []sdk.Observation{qrObservation(ev, observed)}, nil
 	case "virtual_account":
 		return []sdk.Observation{vaObservation(ev, observed)}, nil
+	case "transfer":
+		return []sdk.Observation{transferObservation(ev, observed)}, nil
 	}
 	return []sdk.Observation{{EventType: ev.Type, Ignored: true}}, nil
 }

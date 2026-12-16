@@ -38,6 +38,18 @@ semantic versioning independently of the PayMesh API version.
   `PaymentListParams.VirtualAccountID`, and `Event.Data.VirtualAccount()` for the
   `virtual_account.created` and `virtual_account.closed` events. A credit's bank transfer details are in
   `PaymentMethod.Details["bank_transfer"]` (`mode`, `payer_account_last4`, `payer_ifsc`).
+- Transfers (split payments): `TransferRecipients`, the accounts at the provider (Razorpay Route linked
+  accounts) payments can be transferred to (`Create`, `Retrieve`, `Update` to rename, change metadata or
+  disable and enable again, `List`/`Iter` with `Status` and `Reference` filters), and `Transfers`
+  (`Create(ctx, paymentID, params)` sends parts of a captured payment to up to 10 recipients and returns
+  a `*List[Transfer]`, `Retrieve`, `List`/`Iter` with `PaymentID`, `RecipientID` and `Status` filters,
+  `Reverse`, `ListReversals`, `Hold`, `Release`); types `TransferRecipient`, `Transfer` (`HoldUntil`
+  and `ProcessedAt` are `*time.Time`), `TransferReversal`, `TransferRecipientCreateParams`,
+  `TransferRecipientUpdateParams` (an empty, non-nil `Metadata` clears it), `TransferRecipientListParams`,
+  `TransferCreateParams` with `TransferCreateItem`, `TransferListParams`, `TransferReversalParams`,
+  `TransferHoldParams` and the `TransferRecipientStatus`, `TransferStatus` and `TransferReversalStatus`
+  constants. `Event.Data.Transfer()` for the `transfer.processed`, `transfer.failed` and
+  `transfer.reversed` events.
 
 ## 0.1.0 — 2026-12-04
 

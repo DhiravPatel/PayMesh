@@ -3373,6 +3373,23 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/v1/payments/{id}/transfers",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
       "method": "GET",
       "path": "/v1/payments/{id}",
       "allowed": {
@@ -3957,6 +3974,207 @@
           "admin",
           "developer",
           "finance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/transfer_recipients/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/transfer_recipients/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/transfer_recipients",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/transfer_recipients",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/transfers/{id}/hold",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/transfers/{id}/release",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/transfers/{id}/reversals",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/transfers/{id}/reversals",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/transfers/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/transfers",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
         ]
       }
     },

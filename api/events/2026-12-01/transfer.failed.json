@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/transfer.failed.json",
+  "title": "transfer.failed",
+  "description": "A transfer failed at the provider, or the provider never confirmed it. Envelope per spec 07 §7.2.1; `data.object` is a Transfer rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "transfer.failed"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Transfer"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Currency": {
+      "type": "string",
+      "description": "ISO 4217 alphabetic code, upper case.",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+        "INR"
+      ]
+    },
+    "Metadata": {
+      "type": "object",
+      "description": "Merchant key/value data. ≤ 50 keys, string values ≤ 500 characters, ≤ 8 KiB total. Values that look like card numbers (Luhn-valid 13–19 digits) are rejected (REQ-PCI-001).",
+      "maxProperties": 50,
+      "propertyNames": {
+        "maxLength": 40
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "Transfer": {
+      "type": "object",
+      "description": "Part of a payment sent on to a recipient account.",
+      "required": [
+        "id",
+        "object",
+        "payment_id",
+        "recipient_id",
+        "amount",
+        "currency",
+        "status",
+        "amount_reversed",
+        "on_hold",
+        "hold_until",
+        "metadata",
+        "livemode",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^xfr_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "transfer"
+        },
+        "payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$"
+        },
+        "recipient_id": {
+          "type": "string",
+          "pattern": "^trcp_[0-9A-Za-z]+$"
+        },
+        "amount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "creating",
+            "pending",
+            "processed",
+            "failed",
+            "reversed",
+            "partially_reversed"
+          ],
+          "description": "`creating` until the provider confirms it."
+        },
+        "amount_reversed": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "on_hold": {
+          "type": "boolean"
+        },
+        "hold_until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "settlement_status": {
+          "type": "string",
+          "description": "The provider's settlement status of the recipient's money (e.g. `pending`, `on_hold`, `settled`)."
+        },
+        "failure_code": {
+          "type": "string"
+        },
+        "failure_message": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "livemode": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "processed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

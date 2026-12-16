@@ -102,6 +102,11 @@ public final class Event extends ApiResource {
     return getDataObject(VirtualAccount.class);
   }
 
+  /** {@code transfer.processed}, {@code transfer.failed} and {@code transfer.reversed}. */
+  public Transfer getDataObjectAsTransfer() {
+    return getDataObject(Transfer.class);
+  }
+
   /** {@code payment_method.attached} and {@code payment_method.detached}. */
   public PaymentMethodToken getDataObjectAsPaymentMethodToken() {
     return getDataObject(PaymentMethodToken.class);

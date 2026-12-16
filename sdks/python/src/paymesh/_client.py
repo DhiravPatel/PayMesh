@@ -28,6 +28,8 @@ from ._async_resources import (
     AsyncPayments,
     AsyncQRCodes,
     AsyncRefunds,
+    AsyncTransferRecipients,
+    AsyncTransfers,
     AsyncVirtualAccounts,
 )
 from ._base_client import (
@@ -59,6 +61,8 @@ from ._resources import (
     Payments,
     QRCodes,
     Refunds,
+    TransferRecipients,
+    Transfers,
     VirtualAccounts,
 )
 from ._webhook import Webhook
@@ -113,6 +117,8 @@ class Client(BaseClient):
         self.batches = Batches(self)
         self.qr_codes = QRCodes(self)
         self.virtual_accounts = VirtualAccounts(self)
+        self.transfer_recipients = TransferRecipients(self)
+        self.transfers = Transfers(self)
         self.mandates = Mandates(self)
         self.plans = Plans(self)
         self.coupons = Coupons(self)
@@ -162,10 +168,16 @@ class Client(BaseClient):
                 continue
             return self._process_response(response, cast)
 
-    def _list(self, path: str, params: Mapping[str, Any], item: Any) -> Page[Any]:
-        raw = self._request("GET", path, params, None)
+    def _list(
+        self, path: str, params: Mapping[str, Any], item: Any, method: str = "GET"
+    ) -> Page[Any]:
+        """A list response. Only a ``GET`` list fetches further pages; the list a ``POST``
+        answers (e.g. the transfers it made) is complete."""
+        raw = self._request(method, path, params, None)
 
         def fetch(cursor: str) -> Page[Any]:
+            if method != "GET":
+                raise RuntimeError("%s %s answers a complete list" % (method, path))
             next_params = dict(params)
             next_params["starting_after"] = cursor
             return self._list(path, next_params, item)
@@ -236,6 +248,8 @@ class AsyncClient(BaseClient):
         self.batches = AsyncBatches(self)
         self.qr_codes = AsyncQRCodes(self)
         self.virtual_accounts = AsyncVirtualAccounts(self)
+        self.transfer_recipients = AsyncTransferRecipients(self)
+        self.transfers = AsyncTransfers(self)
         self.mandates = AsyncMandates(self)
         self.plans = AsyncPlans(self)
         self.coupons = AsyncCoupons(self)
@@ -285,10 +299,16 @@ class AsyncClient(BaseClient):
                 continue
             return self._process_response(response, cast)
 
-    async def _list(self, path: str, params: Mapping[str, Any], item: Any) -> AsyncPage[Any]:
-        raw = await self._request("GET", path, params, None)
+    async def _list(
+        self, path: str, params: Mapping[str, Any], item: Any, method: str = "GET"
+    ) -> AsyncPage[Any]:
+        """A list response. Only a ``GET`` list fetches further pages; the list a ``POST``
+        answers (e.g. the transfers it made) is complete."""
+        raw = await self._request(method, path, params, None)
 
         async def fetch(cursor: str) -> AsyncPage[Any]:
+            if method != "GET":
+                raise RuntimeError("%s %s answers a complete list" % (method, path))
             next_params = dict(params)
             next_params["starting_after"] = cursor
             return await self._list(path, next_params, item)

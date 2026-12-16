@@ -470,5 +470,6 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 var notCalled = map[string]string{
 	"POST /v1/checkout/sessions/{id}/otp": "always refused: no adapter takes one-time passwords yet",
 	"POST /v1/payment_links/{id}/send":    "live links only; internal/checkout",
+	"POST /v1/payments/{id}/transfers":    "needs recipients; checked by the contract client in TestTransfersSplitAPayment (transfers_test.go)",
 	"POST /v1/refunds/{id}/cancel":        "only refunds waiting for approval; internal/api",
 }

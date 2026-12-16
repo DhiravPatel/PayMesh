@@ -308,6 +308,24 @@
       "schema": "virtual_account.closed.json"
     },
     {
+      "type": "transfer.processed",
+      "object": "Transfer",
+      "when": "A transfer reached its recipient account",
+      "schema": "transfer.processed.json"
+    },
+    {
+      "type": "transfer.failed",
+      "object": "Transfer",
+      "when": "A transfer failed at the provider, or the provider never confirmed it",
+      "schema": "transfer.failed.json"
+    },
+    {
+      "type": "transfer.reversed",
+      "object": "Transfer",
+      "when": "Money was taken back from a transfer (all or part)",
+      "schema": "transfer.reversed.json"
+    },
+    {
       "type": "payment_method.attached",
       "object": "PaymentMethodToken",
       "when": "A payment method was saved for a customer",

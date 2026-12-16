@@ -64,12 +64,17 @@ const (
 	QRCode = "qrc_"
 	// VirtualAccount is a bank account number (or UPI ID) customers pay into.
 	VirtualAccount = "vacc_"
-	Invoice        = "inv_"
-	Alert          = "alr_"
-	AlertChannel   = "alc_"
-	Request        = "req_"
-	BlocklistEntry = "ble_"
-	Session        = "ses_"
+	// TransferRecipient is an account at the provider that payments are transferred to; Transfer is one
+	// transfer, TransferReversal money taken back from one.
+	TransferRecipient = "trcp_"
+	Transfer          = "xfr_"
+	TransferReversal  = "xfrv_"
+	Invoice           = "inv_"
+	Alert             = "alr_"
+	AlertChannel      = "alc_"
+	Request           = "req_"
+	BlocklistEntry    = "ble_"
+	Session           = "ses_"
 	// SecurityKey is a registered WebAuthn credential (security key or passkey).
 	SecurityKey = "wac_"
 )

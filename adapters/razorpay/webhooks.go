@@ -25,6 +25,7 @@ var subscribedEvents = []string{
 	"token.confirmed", "token.rejected", "token.paused", "token.cancelled",
 	"qr_code.credited", "qr_code.closed",
 	"virtual_account.credited", "virtual_account.closed",
+	"transfer.processed", "transfer.failed",
 }
 
 // autoRefundDelay tells the two kinds of auto-refund apart. Razorpay refunds a second payment
@@ -108,6 +109,9 @@ type webhookEvent struct {
 		UPITransfer *struct {
 			Entity upiTransfer `json:"entity"`
 		} `json:"upi_transfer"`
+		Transfer *struct {
+			Entity rzpTransfer `json:"entity"`
+		} `json:"transfer"`
 	} `json:"payload"`
 }
 
@@ -147,6 +151,12 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		return []sdk.Observation{{EventType: ev.Event, Ignored: true}}, nil
 	}
 	switch ev.Event {
+	case "transfer.processed", "transfer.failed":
+		obs, ok := transferEvent(&ev, at)
+		if !ok {
+			return nil, fmt.Errorf("razorpay webhook: %s without transfer entity", ev.Event)
+		}
+		return []sdk.Observation{obs}, nil
 	case "virtual_account.credited", "virtual_account.closed":
 		obs, ok := vaEvent(&ev, at)
 		if !ok {

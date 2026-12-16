@@ -409,6 +409,7 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `payment_link.paid`, `payment_link.completed`, `payment_link.expired` | [Payment link](payment-links.md#events) received a payment, takes no more, or expired; `paid` carries `data.payment` | payment_link |
 | `payment_page_order.paid` | An order of a [payment page](payment-pages.md#orders) was paid. Without the customer and their answers | payment_page_order |
 | `batch.completed` | Every row of a [batch](bulk-operations.md) was tried | batch |
+| `transfer.processed`, `transfer.failed`, `transfer.reversed` | A [transfer](transfers.md) reached its recipient, failed, or had money taken back | transfer |
 | `virtual_account.created`, `virtual_account.closed` | A [virtual account](virtual-accounts.md) was opened at the provider, or closed (by you, at its expiry, or by the provider unused) | virtual_account |
 | `qr_code.created`, `qr_code.closed` | A [UPI QR code](qr-codes.md) was made at the provider, or closed (paid, closed by you, or expired) | qr_code |
 | `payment_method.attached`, `payment_method.detached` | A [saved method](saved-methods.md) was saved for a customer, or removed (by you, by the customer in the [portal](customer-portal.md), or with the customer's erasure) | payment_method |

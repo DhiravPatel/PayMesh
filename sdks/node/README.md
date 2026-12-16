@@ -174,6 +174,8 @@ const refund = await paymesh.refunds.create({
 | `batches` (many payment links or refunds at once) | `create`, `retrieve`, `list`, `listRows`, `cancel` |
 | `qrCodes` (UPI QR codes customers scan to pay) | `create`, `retrieve`, `list`, `close`, `testPayment` |
 | `virtualAccounts` (bank account numbers and UPI IDs customers pay into) | `create`, `retrieve`, `list`, `close`, `testTransfer` |
+| `transferRecipients` (accounts payments can be transferred to) | `create`, `retrieve`, `update`, `list` |
+| `transfers` (split payments) | `create(paymentId, ...)`, `retrieve`, `list`, `reverse`, `listReversals`, `hold`, `release` |
 | `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |
 | `invoices` | `create(paymentId, ...)`, `retrieve`, `list`, `createCreditNote` |
 | `disputes` | `list`, `retrieve`, `submitEvidence`, `listDefenseReasons`, `accept`, `recordAccepted` |
@@ -278,6 +280,22 @@ console.log(va.status, va.bank_account?.account_number, va.bank_account?.ifsc, v
 await paymesh.virtualAccounts.testTransfer(va.id, { amount: 2500000, mode: "RTGS" }); // test mode: credit a sandbox account
 for await (const p of paymesh.payments.list({ virtual_account_id: va.id })) console.log(p.amount, p.payment_method?.details?.bank_transfer?.mode);
 await paymesh.virtualAccounts.close(va.id); // `virtual_account.closed` follows
+```
+
+Transfers split a captured payment between recipients (Razorpay Route linked accounts you opened and verified at
+Razorpay, or any id on the sandbox) and keep the rest with you. See [the transfers guide](../../docs/guides/transfers.md):
+
+```ts
+const seller = await paymesh.transferRecipients.create({ provider_account_id: "acc_GRWKk7qQsLnDjX", name: "Seller A", reference: "seller-a" });
+const { data: transfers } = await paymesh.transfers.create("pay_01J...", {
+  transfers: [
+    { recipient_id: seller.id, amount: 60000, description: "Order 1042" },
+    { recipient_id: "trcp_01K...", amount: 30000, on_hold: true }, // held until released
+  ],
+});
+await paymesh.transfers.release(transfers[1]!.id); // e.g. once the order is delivered
+await paymesh.transfers.reverse(transfers[0]!.id, { amount: 20000 }); // take money back; all that is left without `amount`
+for await (const t of paymesh.transfers.list({ payment_id: "pay_01J..." })) console.log(t.id, t.status, t.amount_reversed);
 ```
 
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown

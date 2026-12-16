@@ -403,6 +403,12 @@ No migration.
   to it wait.
 - Adapters: contract 2.12 adds the optional `VirtualAccounter` interface; adapters built against 2.11 load unchanged.
 
+## Changes with migration 0051
+
+- **[Transfers](transfers.md):** parts of captured payments sent to recipient accounts (Razorpay Route linked
+  accounts, or the sandbox). New tables only; `payments` is not changed.
+- Adapters: contract 2.13 adds the optional `Transferrer` interface; adapters built against 2.12 load unchanged.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

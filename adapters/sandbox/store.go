@@ -85,6 +85,11 @@ type objData struct {
 	// Virtual accounts (va.go); their expiry is QRExpires.
 	VAReceivers []string `json:"va_receivers,omitempty"`
 	VAName      string   `json:"va_name,omitempty"`
+	// Transfers (transfers.go).
+	TransferAccount string     `json:"transfer_account,omitempty"`
+	OnHold          bool       `json:"on_hold,omitempty"`
+	HoldUntil       *time.Time `json:"hold_until,omitempty"`
+	AmountReversed  int64      `json:"amount_reversed,omitempty"`
 }
 
 const objCols = `id, tenant_id, environment, connection_id, kind, reference, coalesce(parent_id,''), amount, currency, state, scenario,

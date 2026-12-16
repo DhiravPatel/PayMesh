@@ -223,6 +223,16 @@ describe("resource routes", () => {
     ["virtualAccounts.close", (p) => p.virtualAccounts.close("vacc_1"), "POST", "/v1/virtual_accounts/vacc_1/close", {}],
     ["virtualAccounts.testTransfer", (p) => p.virtualAccounts.testTransfer("vacc_1", { amount: 2500000, mode: "RTGS" }), "POST", "/v1/virtual_accounts/vacc_1/test_transfer", { amount: 2500000, mode: "RTGS" }],
     ["virtualAccounts.testTransfer with only the amount", (p) => p.virtualAccounts.testTransfer("vacc_1", { amount: 100 }), "POST", "/v1/virtual_accounts/vacc_1/test_transfer", { amount: 100 }],
+    ["transferRecipients.create", (p) => p.transferRecipients.create({ provider_account_id: "acc_GRWKk7qQsLnDjX", name: "Seller A", connection_id: "conn_1", reference: "seller-a", metadata: { tier: "gold" } }), "POST", "/v1/transfer_recipients", { provider_account_id: "acc_GRWKk7qQsLnDjX", name: "Seller A", connection_id: "conn_1", reference: "seller-a", metadata: { tier: "gold" } }],
+    ["transferRecipients.retrieve", (p) => p.transferRecipients.retrieve("trcp_1"), "GET", "/v1/transfer_recipients/trcp_1"],
+    ["transferRecipients.update", (p) => p.transferRecipients.update("trcp_1", { name: "Seller A Ltd", status: "disabled", metadata: {} }), "PATCH", "/v1/transfer_recipients/trcp_1", { name: "Seller A Ltd", status: "disabled", metadata: {} }],
+    ["transfers.create", (p) => p.transfers.create("pay_1", { transfers: [{ recipient_id: "trcp_1", amount: 60000, description: "Order 1042", metadata: { order: "1042" } }, { recipient_id: "trcp_2", amount: 30000, on_hold: true, hold_until: "2027-01-31T00:00:00.000Z" }] }), "POST", "/v1/payments/pay_1/transfers", { transfers: [{ recipient_id: "trcp_1", amount: 60000, description: "Order 1042", metadata: { order: "1042" } }, { recipient_id: "trcp_2", amount: 30000, on_hold: true, hold_until: "2027-01-31T00:00:00.000Z" }] }],
+    ["transfers.retrieve", (p) => p.transfers.retrieve("xfr_1"), "GET", "/v1/transfers/xfr_1"],
+    ["transfers.reverse with an amount", (p) => p.transfers.reverse("xfr_1", { amount: 20000 }), "POST", "/v1/transfers/xfr_1/reversals", { amount: 20000 }],
+    ["transfers.reverse without params", (p) => p.transfers.reverse("xfr_1"), "POST", "/v1/transfers/xfr_1/reversals", {}],
+    ["transfers.hold until a time", (p) => p.transfers.hold("xfr_1", { hold_until: "2027-01-31T00:00:00.000Z" }), "POST", "/v1/transfers/xfr_1/hold", { hold_until: "2027-01-31T00:00:00.000Z" }],
+    ["transfers.hold without params", (p) => p.transfers.hold("xfr_1"), "POST", "/v1/transfers/xfr_1/hold", {}],
+    ["transfers.release", (p) => p.transfers.release("xfr_1"), "POST", "/v1/transfers/xfr_1/release", {}],
     ["mandates.createExecution", (p) => p.mandates.createExecution("mdt_1", { amount: 49900, order_id: "o" }), "POST", "/v1/mandates/mdt_1/executions"],
     ["mandates.pause", (p) => p.mandates.pause("mdt_1"), "POST", "/v1/mandates/mdt_1/pause"],
     ["mandates.resume", (p) => p.mandates.resume("mdt_1"), "POST", "/v1/mandates/mdt_1/resume"],
@@ -619,6 +629,94 @@ describe("resource routes", () => {
     expect(keys[1]).toBe("va-1");
     expect(keys[3]).toBe("credit-1");
     for (const i of [0, 2, 4]) expect(keys[i]).toMatch(UUID_V4);
+  });
+
+  it("transferRecipients.list filters and auto-pages; retrieve decodes every field", async () => {
+    const recipient = (id: string, extra: Record<string, unknown> = {}) => ({ id, object: "transfer_recipient", connection_id: "conn_1", provider_account_id: "acc_GRWKk7qQsLnDjX", name: "Seller A", status: "active", metadata: {}, livemode: false, created_at: "2026-12-14T00:00:00.000Z", updated_at: "2026-12-14T00:00:00.000Z", ...extra });
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [recipient("trcp_2")], has_more: true, next_cursor: "trcp_2" } },
+      { status: 200, body: { object: "list", data: [recipient("trcp_1")], has_more: false, next_cursor: null } },
+      { status: 200, body: recipient("trcp_1", { status: "disabled", reference: "seller-a", metadata: { tier: "gold" }, livemode: true, updated_at: "2026-12-15T00:00:00.000Z" }) },
+    ]);
+    const all = await paymesh.transferRecipients.list({ status: "active", reference: "seller-a", limit: 1 }).toArray();
+    expect(all.map((r) => r.id)).toEqual(["trcp_2", "trcp_1"]);
+    expect(all[0]!.reference).toBeUndefined();
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/transfer_recipients");
+    expect(calls[0]!.url.search).toBe("?status=active&reference=seller-a&limit=1");
+    expect(calls[1]!.url.search).toBe("?status=active&reference=seller-a&limit=1&starting_after=trcp_2");
+    expect(calls[0]!.headers["idempotency-key"]).toBeUndefined();
+    const one = await paymesh.transferRecipients.retrieve("trcp_1");
+    expect(one.object).toBe("transfer_recipient");
+    expect([one.id, one.connection_id, one.provider_account_id, one.name, one.reference, one.status]).toEqual(["trcp_1", "conn_1", "acc_GRWKk7qQsLnDjX", "Seller A", "seller-a", "disabled"]);
+    expect([one.metadata, one.livemode, one.created_at, one.updated_at]).toEqual([{ tier: "gold" }, true, "2026-12-14T00:00:00.000Z", "2026-12-15T00:00:00.000Z"]);
+  });
+
+  it("transfers.create returns the list; list filters and auto-pages; retrieve and reversals decode every field", async () => {
+    const transfer = (id: string, extra: Record<string, unknown> = {}) => ({ id, object: "transfer", payment_id: "pay_1", recipient_id: "trcp_1", amount: 60000, currency: "INR", status: "processed", amount_reversed: 0, on_hold: false, hold_until: null, metadata: {}, livemode: false, created_at: "2026-12-14T00:00:00.000Z", ...extra });
+    const reversal = (id: string, extra: Record<string, unknown> = {}) => ({ id, object: "transfer_reversal", transfer_id: "xfr_1", amount: 20000, status: "succeeded", livemode: false, created_at: "2026-12-15T00:00:00.000Z", ...extra });
+    const { paymesh, calls } = client([
+      { status: 201, body: { object: "list", data: [transfer("xfr_1", { status: "pending" }), transfer("xfr_2", { recipient_id: "trcp_2", amount: 30000, status: "creating", on_hold: true, hold_until: "2027-01-31T00:00:00.000Z" })], has_more: false, next_cursor: null } },
+      { status: 200, body: { object: "list", data: [transfer("xfr_2")], has_more: true, next_cursor: "xfr_2" } },
+      { status: 200, body: { object: "list", data: [transfer("xfr_1")], has_more: false, next_cursor: null } },
+      { status: 200, body: transfer("xfr_1", { status: "partially_reversed", amount_reversed: 20000, on_hold: true, hold_until: "2027-01-31T00:00:00.000Z", settlement_status: "on_hold", description: "Order 1042", metadata: { order: "1042" }, livemode: true, processed_at: "2026-12-14T00:01:00.000Z" }) },
+      { status: 200, body: transfer("xfr_3", { status: "failed", failure_code: "provider_unconfirmed", failure_message: "The provider never confirmed the transfer" }) },
+      { status: 200, body: { object: "list", data: [reversal("xfrv_1"), reversal("xfrv_2", { amount: 5000, status: "failed", failure_message: "Insufficient balance" })], has_more: false, next_cursor: null } },
+      { status: 201, body: reversal("xfrv_3", { status: "creating" }) },
+    ]);
+    const created = await paymesh.transfers.create("pay_1", { transfers: [{ recipient_id: "trcp_1", amount: 60000 }, { recipient_id: "trcp_2", amount: 30000, on_hold: true }] });
+    expect(created.object).toBe("list");
+    expect(created.data.map((t) => [t.id, t.status, t.on_hold, t.hold_until])).toEqual([["xfr_1", "pending", false, null], ["xfr_2", "creating", true, "2027-01-31T00:00:00.000Z"]]);
+    expect([created.has_more, created.next_cursor]).toEqual([false, null]);
+    expect(calls[0]!.headers["idempotency-key"]).toMatch(UUID_V4);
+
+    const all = await paymesh.transfers.list({ payment_id: "pay_1", recipient_id: "trcp_1", status: "processed", limit: 1 }).toArray();
+    expect(all.map((t) => t.id)).toEqual(["xfr_2", "xfr_1"]);
+    expect(calls[1]!.method).toBe("GET");
+    expect(calls[1]!.url.pathname).toBe("/v1/transfers");
+    expect(calls[1]!.url.search).toBe("?payment_id=pay_1&recipient_id=trcp_1&status=processed&limit=1");
+    expect(calls[2]!.url.search).toBe("?payment_id=pay_1&recipient_id=trcp_1&status=processed&limit=1&starting_after=xfr_2");
+    expect(calls[1]!.headers["idempotency-key"]).toBeUndefined();
+
+    const one = await paymesh.transfers.retrieve("xfr_1");
+    expect(one.object).toBe("transfer");
+    expect([one.id, one.payment_id, one.recipient_id, one.amount, one.currency, one.status, one.amount_reversed]).toEqual(["xfr_1", "pay_1", "trcp_1", 60000, "INR", "partially_reversed", 20000]);
+    expect([one.on_hold, one.hold_until, one.settlement_status, one.description, one.metadata]).toEqual([true, "2027-01-31T00:00:00.000Z", "on_hold", "Order 1042", { order: "1042" }]);
+    expect([one.livemode, one.created_at, one.processed_at, one.failure_code]).toEqual([true, "2026-12-14T00:00:00.000Z", "2026-12-14T00:01:00.000Z", undefined]);
+    const failed = await paymesh.transfers.retrieve("xfr_3");
+    expect([failed.failure_code, failed.failure_message, failed.processed_at]).toEqual(["provider_unconfirmed", "The provider never confirmed the transfer", undefined]);
+
+    const reversals = await paymesh.transfers.listReversals("xfr_1");
+    expect(calls[5]!.method).toBe("GET");
+    expect(calls[5]!.url.pathname).toBe("/v1/transfers/xfr_1/reversals");
+    expect(calls[5]!.url.search).toBe("");
+    expect(reversals.data.map((r) => [r.id, r.object, r.transfer_id, r.amount, r.status, r.failure_message, r.livemode, r.created_at])).toEqual([
+      ["xfrv_1", "transfer_reversal", "xfr_1", 20000, "succeeded", undefined, false, "2026-12-15T00:00:00.000Z"],
+      ["xfrv_2", "transfer_reversal", "xfr_1", 5000, "failed", "Insufficient balance", false, "2026-12-15T00:00:00.000Z"],
+    ]);
+    expect(reversals.hasNextPage()).toBe(false);
+    const r = await paymesh.transfers.reverse("xfr_1", { amount: 20000 });
+    expect([r.id, r.status]).toEqual(["xfrv_3", "creating"]);
+  });
+
+  it("transfer recipients and transfers send an Idempotency-Key on every write", async () => {
+    const { paymesh, calls } = client([{ status: 200, body: { id: "x" } }]);
+    await paymesh.transferRecipients.create({ provider_account_id: "acc_1", name: "A" });
+    await paymesh.transferRecipients.create({ provider_account_id: "acc_1", name: "A" }, { idempotencyKey: "rcp-1" });
+    await paymesh.transferRecipients.update("trcp_1", { status: "disabled" });
+    await paymesh.transferRecipients.update("trcp_1", { status: "active" }, { idempotencyKey: "rcp-2" });
+    await paymesh.transfers.create("pay_1", { transfers: [{ recipient_id: "trcp_1", amount: 100 }] });
+    await paymesh.transfers.create("pay_1", { transfers: [{ recipient_id: "trcp_1", amount: 100 }] }, { idempotencyKey: "split-1" });
+    await paymesh.transfers.reverse("xfr_1");
+    await paymesh.transfers.reverse("xfr_1", { amount: 1 }, { idempotencyKey: "rev-1" });
+    await paymesh.transfers.hold("xfr_1");
+    await paymesh.transfers.hold("xfr_1", undefined, { idempotencyKey: "hold-1" });
+    await paymesh.transfers.release("xfr_1");
+    await paymesh.transfers.release("xfr_1", { idempotencyKey: "rel-1" });
+    const keys = calls.map((c) => c.headers["idempotency-key"]);
+    expect([keys[1], keys[3], keys[5], keys[7], keys[9], keys[11]]).toEqual(["rcp-1", "rcp-2", "split-1", "rev-1", "hold-1", "rel-1"]);
+    for (const i of [0, 2, 4, 6, 8, 10]) expect(keys[i]).toMatch(UUID_V4);
+    expect(calls.map((c) => c.method)).toEqual(["POST", "POST", "PATCH", "PATCH", "POST", "POST", "POST", "POST", "POST", "POST", "POST", "POST"]);
   });
 
   it("filters payments by virtual_account_id and decodes the bank transfer", async () => {

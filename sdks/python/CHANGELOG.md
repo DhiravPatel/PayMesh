@@ -35,6 +35,13 @@ independently of the PayMesh API version.
   `virtual_account.created` and `virtual_account.closed`, and `payment_method.details` as a
   `ReportedMethodDetails` with the `bank_transfer` details of a credit (`BankTransferDetails`: `mode`,
   `payer_account_last4`, `payer_ifsc`) and their flat copies.
+- Transfers (split payments): `client.transfer_recipients` for the provider accounts payments are sent
+  to (`create`, `retrieve`, `list` with `status` and `reference` filters, `update` to rename, change
+  metadata, disable or enable) and `client.transfers` (`create(payment_id, transfers=[...])` returning
+  the transfers made as a complete `Page`, `retrieve`, `list` with `payment_id`, `recipient_id` and
+  `status` filters, `reverse`, `list_reversals`, `hold`, `release`); models `TransferRecipient`,
+  `Transfer` and `TransferReversal`, constants `TransferRecipientStatus`, `TransferStatus` and
+  `TransferReversalStatus`, and events `transfer.processed`, `transfer.failed` and `transfer.reversed`.
 
 ## 0.1.0 — 2026-12-04
 

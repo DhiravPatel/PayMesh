@@ -1,6 +1,6 @@
 import { ApiClient, type PayMeshOptions } from "./core.js";
 import { Admin } from "./resources/admin.js";
-import { Batches, Checkout, Coupons, CustomerPortal, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, PaymentPageOrders, PaymentPages, Plans, QRCodes, Refunds, Subscriptions, VirtualAccounts } from "./resources/merchant.js";
+import { Batches, Checkout, Coupons, CustomerPortal, Customers, Disputes, Events, Invoices, Mandates, PaymentLinks, PaymentPageOrders, PaymentPages, Plans, QRCodes, Refunds, Subscriptions, TransferRecipients, Transfers, VirtualAccounts } from "./resources/merchant.js";
 import { Payments } from "./resources/payments.js";
 import { Webhooks } from "./webhooks.js";
 
@@ -28,6 +28,10 @@ export class PayMesh extends ApiClient {
   readonly qrCodes: QRCodes;
   /** Bank account numbers (with IFSC) and UPI IDs customers pay into. */
   readonly virtualAccounts: VirtualAccounts;
+  /** Accounts at the provider that payments can be transferred to. */
+  readonly transferRecipients: TransferRecipients;
+  /** Parts of captured payments sent on to recipients (split payments). */
+  readonly transfers: Transfers;
   readonly mandates: Mandates;
   readonly plans: Plans;
   readonly coupons: Coupons;
@@ -55,6 +59,8 @@ export class PayMesh extends ApiClient {
     this.batches = new Batches(this);
     this.qrCodes = new QRCodes(this);
     this.virtualAccounts = new VirtualAccounts(this);
+    this.transferRecipients = new TransferRecipients(this);
+    this.transfers = new Transfers(this);
     this.mandates = new Mandates(this);
     this.plans = new Plans(this);
     this.coupons = new Coupons(this);

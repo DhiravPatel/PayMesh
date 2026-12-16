@@ -29,6 +29,13 @@ the PayMesh API version.
   `virtual_account_id` filter of `payments.list`, event types `virtual_account.created` and
   `virtual_account.closed`, and `PaymentMethod.details` typed as `PaymentMethodReportedDetails` with the
   `bank_transfer` details of a credit (`mode`, `payer_account_last4`, `payer_ifsc`) and their flat copies.
+- `transferRecipients` and `transfers`: split payments, parts of a captured payment sent on to recipient
+  accounts at the provider (Razorpay Route linked accounts, or any id on the sandbox). `transferRecipients`:
+  `create`, `retrieve`, `update` (rename, metadata, `status: "disabled"` / `"active"`), `list` with `status` and
+  `reference` filters. `transfers`: `create(paymentId, { transfers })` (up to 10, returns a `TransferList`),
+  `retrieve`, `list` with `payment_id`, `recipient_id` and `status` filters, `reverse`, `listReversals`, `hold`,
+  `release`. Types `TransferRecipient`, `Transfer`, `TransferReversal`, `TransferList`, `TransferCreateItem` and
+  their params; event types `transfer.processed`, `transfer.failed` and `transfer.reversed`.
 
 ## 0.1.0 (2026-12-04)
 

@@ -239,6 +239,7 @@ types of the same names in [`adapters/sdk`](../../adapters/sdk) document what ea
 | `disputes` | [DisputeCaps](#disputecaps) (optional) |
 | `qr_codes` | [QRCaps](#qrcaps) (optional) |
 | `virtual_accounts` | [VACaps](#vacaps) (optional) |
+| `transfers` | [TransferCaps](#transfercaps) (optional) |
 | `limits` | array of [Limit](#limit) |
 | `sandbox` | boolean |
 
@@ -677,6 +678,7 @@ An empty object: `{}`.
 | `report` | [ReportNotice](#reportnotice) (optional) |
 | `qr_code` | [QRCodeObservation](#qrcodeobservation) (optional) |
 | `virtual_account` | [VAObservation](#vaobservation) (optional) |
+| `transfer` | [TransferObservation](#transferobservation) (optional) |
 
 ## Observations
 
@@ -1033,6 +1035,29 @@ An empty object: `{}`.
 | `exp_year` | integer |
 | `issuer_country` | string |
 | `type` | string |
+
+## TransferCaps
+
+| Field | Type |
+|---|---|
+| `currencies` | array of string |
+| `hold` | boolean |
+| `max_per_request` | integer |
+
+## TransferObservation
+
+| Field | Type |
+|---|---|
+| `provider_transfer_id` | string |
+| `transfer_id` | string |
+| `state` | string |
+| `amount` | [Money](#money) |
+| `amount_reversed` | integer |
+| `on_hold` | boolean |
+| `hold_until` | string (RFC 3339 time) (optional) |
+| `settlement_status` | string |
+| `failure` | [Failure](#failure) (optional) |
+| `observed_at` | string (RFC 3339 time) |
 
 ## TxnPage
 

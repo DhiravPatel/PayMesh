@@ -1,0 +1,175 @@
+package paymesh
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+const recipientJSON = `{"id":"trcp_1","object":"transfer_recipient","connection_id":"conn_1","provider_account_id":"acc_GRWKk7qQsLnDjX","name":"Seller A","reference":"seller-a","status":"active","metadata":{"region":"west"},"livemode":true,"created_at":"2026-12-14T00:00:00.000Z","updated_at":"2026-12-15T00:00:00.000Z"}`
+
+const recipientDisabledJSON = `{"id":"trcp_2","object":"transfer_recipient","connection_id":"conn_1","provider_account_id":"acc_fail1","name":"Seller B","status":"disabled","metadata":{},"livemode":false,"created_at":"2026-12-14T00:00:00.000Z","updated_at":"2026-12-14T00:00:00.000Z"}`
+
+const transferJSON = `{"id":"xfr_1","object":"transfer","payment_id":"pay_1","recipient_id":"trcp_1","amount":60000,"currency":"INR","status":"partially_reversed","amount_reversed":20000,"on_hold":true,"hold_until":"2027-01-10T00:00:00.000Z","settlement_status":"on_hold","description":"Order 1042","metadata":{"order":"1042"},"livemode":true,"created_at":"2026-12-14T00:00:00.000Z","processed_at":"2026-12-14T00:01:00.000Z"}`
+
+const transferFailedJSON = `{"id":"xfr_2","object":"transfer","payment_id":"pay_1","recipient_id":"trcp_2","amount":30000,"currency":"INR","status":"failed","amount_reversed":0,"on_hold":false,"hold_until":null,"failure_code":"provider_unconfirmed","failure_message":"The provider never confirmed the transfer","metadata":{},"livemode":false,"created_at":"2026-12-14T00:00:00.000Z"}`
+
+const reversalJSON = `{"id":"xfrv_1","object":"transfer_reversal","transfer_id":"xfr_1","amount":20000,"status":"succeeded","livemode":true,"created_at":"2026-12-15T00:00:00.000Z"}`
+
+const reversalFailedJSON = `{"id":"xfrv_2","object":"transfer_reversal","transfer_id":"xfr_1","amount":40000,"status":"failed","failure_message":"Insufficient balance in the linked account","livemode":true,"created_at":"2026-12-15T00:01:00.000Z"}`
+
+func TestTransferRecipients(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 201, body: recipientJSON},
+		fakeResponse{status: 201, body: recipientDisabledJSON},
+		fakeResponse{status: 200, body: recipientJSON},
+		fakeResponse{status: 200, body: recipientDisabledJSON},
+		fakeResponse{status: 200, body: recipientJSON},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + recipientJSON + `],"has_more":true,"next_cursor":"trcp_1"}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + recipientDisabledJSON + `],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[],"has_more":false,"next_cursor":null}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	r, err := c.TransferRecipients.Create(ctx, &TransferRecipientCreateParams{
+		ConnectionID: "conn_1", ProviderAccountID: "acc_GRWKk7qQsLnDjX", Name: "Seller A", Reference: "seller-a",
+		Metadata: map[string]string{"region": "west"},
+	}, WithIdempotencyKey("trcp-1"))
+	if err != nil || r.ID != "trcp_1" || r.Object != "transfer_recipient" || r.ConnectionID != "conn_1" ||
+		r.ProviderAccountID != "acc_GRWKk7qQsLnDjX" || r.Name != "Seller A" || r.Reference != "seller-a" ||
+		r.Status != TransferRecipientActive || r.Metadata["region"] != "west" || !r.Livemode ||
+		!r.CreatedAt.Equal(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)) || !r.UpdatedAt.Equal(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r, err = c.TransferRecipients.Create(ctx, &TransferRecipientCreateParams{ProviderAccountID: "acc_fail1", Name: "Seller B"})
+	if err != nil || r.Status != TransferRecipientDisabled || r.Reference != "" || r.Livemode {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r, err := c.TransferRecipients.Retrieve(ctx, "trcp_1"); err != nil || r.ID != "trcp_1" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r, err := c.TransferRecipients.Update(ctx, "trcp_2", &TransferRecipientUpdateParams{Status: TransferRecipientDisabled, Metadata: map[string]string{}}, WithIdempotencyKey("trcp-up")); err != nil || r.Status != TransferRecipientDisabled {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := c.TransferRecipients.Update(ctx, "trcp_1", &TransferRecipientUpdateParams{Name: String("Seller A Ltd"), Status: TransferRecipientActive, Metadata: map[string]string{"region": "west"}}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := c.TransferRecipients.Iter(ctx, &TransferRecipientListParams{ListParams: ListParams{Limit: 1}, Status: TransferRecipientActive, Reference: "seller-a"}).All()
+	if err != nil || len(all) != 2 || all[0].ID != "trcp_1" || all[1].ID != "trcp_2" {
+		t.Fatalf("%+v %v", all, err)
+	}
+	if l, err := c.TransferRecipients.List(ctx, nil); err != nil || len(l.Data) != 0 || l.HasMore {
+		t.Fatalf("%+v %v", l, err)
+	}
+	checkRequests(t, f, []wantRequest{
+		{"POST", "/v1/transfer_recipients", "", `{"connection_id":"conn_1","provider_account_id":"acc_GRWKk7qQsLnDjX","name":"Seller A","reference":"seller-a","metadata":{"region":"west"}}`},
+		{"POST", "/v1/transfer_recipients", "", `{"provider_account_id":"acc_fail1","name":"Seller B"}`},
+		{"GET", "/v1/transfer_recipients/trcp_1", "", ""},
+		{"PATCH", "/v1/transfer_recipients/trcp_2", "", `{"metadata":{},"status":"disabled"}`},
+		{"PATCH", "/v1/transfer_recipients/trcp_1", "", `{"name":"Seller A Ltd","status":"active","metadata":{"region":"west"}}`},
+		{"GET", "/v1/transfer_recipients", "limit=1&reference=seller-a&status=active", ""},
+		{"GET", "/v1/transfer_recipients", "limit=1&reference=seller-a&starting_after=trcp_1&status=active", ""},
+		{"GET", "/v1/transfer_recipients", "", ""},
+	})
+	if key := f.reqs()[0].Header.Get("Idempotency-Key"); key != "trcp-1" {
+		t.Fatalf("Idempotency-Key %q", key)
+	}
+	if key := f.reqs()[3].Header.Get("Idempotency-Key"); key != "trcp-up" {
+		t.Fatalf("Idempotency-Key %q", key)
+	}
+}
+
+func TestTransfers(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 201, body: `{"object":"list","data":[` + transferJSON + `,` + transferFailedJSON + `],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 200, body: transferFailedJSON},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + transferJSON + `],"has_more":true,"next_cursor":"xfr_1"}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + transferFailedJSON + `],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 201, body: reversalJSON},
+		fakeResponse{status: 201, body: reversalFailedJSON},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + reversalJSON + `,` + reversalFailedJSON + `],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 200, body: transferJSON},
+		fakeResponse{status: 200, body: transferJSON},
+		fakeResponse{status: 200, body: transferJSON})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	until := time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
+	l, err := c.Transfers.Create(ctx, "pay_1", &TransferCreateParams{Transfers: []TransferCreateItem{
+		{RecipientID: "trcp_1", Amount: 60000, OnHold: true, HoldUntil: &until, Description: "Order 1042", Metadata: map[string]string{"order": "1042"}},
+		{RecipientID: "trcp_2", Amount: 30000},
+	}}, WithIdempotencyKey("split-1"))
+	if err != nil || l.Object != "list" || len(l.Data) != 2 || l.HasMore {
+		t.Fatalf("%+v %v", l, err)
+	}
+	x := l.Data[0]
+	if x.ID != "xfr_1" || x.Object != "transfer" || x.PaymentID != "pay_1" || x.RecipientID != "trcp_1" || x.Amount != 60000 ||
+		x.Currency != "INR" || x.Status != TransferPartiallyReversed || x.AmountReversed != 20000 || !x.OnHold ||
+		x.HoldUntil == nil || !x.HoldUntil.Equal(until) || x.SettlementStatus != "on_hold" || x.FailureCode != "" ||
+		x.FailureMessage != "" || x.Description != "Order 1042" || x.Metadata["order"] != "1042" || !x.Livemode ||
+		x.CreatedAt.IsZero() || x.ProcessedAt == nil || !x.ProcessedAt.Equal(time.Date(2026, 12, 14, 0, 1, 0, 0, time.UTC)) {
+		t.Fatalf("%+v", x)
+	}
+	if x := l.Data[1]; x.Status != TransferFailed || x.HoldUntil != nil || x.ProcessedAt != nil || x.OnHold ||
+		x.FailureCode != "provider_unconfirmed" || x.FailureMessage != "The provider never confirmed the transfer" {
+		t.Fatalf("%+v", x)
+	}
+	if x, err := c.Transfers.Retrieve(ctx, "xfr_2"); err != nil || x.ID != "xfr_2" || x.Status != TransferFailed {
+		t.Fatalf("%+v %v", x, err)
+	}
+	all, err := c.Transfers.Iter(ctx, &TransferListParams{ListParams: ListParams{Limit: 1}, PaymentID: "pay_1", RecipientID: "trcp_1", Status: TransferProcessed}).All()
+	if err != nil || len(all) != 2 || all[0].ID != "xfr_1" || all[1].ID != "xfr_2" {
+		t.Fatalf("%+v %v", all, err)
+	}
+	if l, err := c.Transfers.List(ctx, nil); err != nil || len(l.Data) != 0 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	rv, err := c.Transfers.Reverse(ctx, "xfr_1", &TransferReversalParams{Amount: 20000}, WithIdempotencyKey("rev-1"))
+	if err != nil || rv.ID != "xfrv_1" || rv.Object != "transfer_reversal" || rv.TransferID != "xfr_1" || rv.Amount != 20000 ||
+		rv.Status != TransferReversalSucceeded || rv.FailureMessage != "" || !rv.Livemode || rv.CreatedAt.IsZero() {
+		t.Fatalf("%+v %v", rv, err)
+	}
+	if rv, err := c.Transfers.Reverse(ctx, "xfr_1", nil); err != nil || rv.Status != TransferReversalFailed ||
+		rv.FailureMessage != "Insufficient balance in the linked account" {
+		t.Fatalf("%+v %v", rv, err)
+	}
+	rl, err := c.Transfers.ListReversals(ctx, "xfr_1")
+	if err != nil || len(rl.Data) != 2 || rl.Data[0].ID != "xfrv_1" || rl.Data[1].Status != TransferReversalFailed {
+		t.Fatalf("%+v %v", rl, err)
+	}
+	if x, err := c.Transfers.Hold(ctx, "xfr_1", &TransferHoldParams{HoldUntil: &until}, WithIdempotencyKey("hold-1")); err != nil || !x.OnHold {
+		t.Fatalf("%+v %v", x, err)
+	}
+	if _, err := c.Transfers.Hold(ctx, "xfr_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Transfers.Release(ctx, "xfr_1", WithIdempotencyKey("rel-1")); err != nil {
+		t.Fatal(err)
+	}
+	checkRequests(t, f, []wantRequest{
+		{"POST", "/v1/payments/pay_1/transfers", "", `{"transfers":[{"recipient_id":"trcp_1","amount":60000,"on_hold":true,"hold_until":"2027-01-10T00:00:00Z","description":"Order 1042","metadata":{"order":"1042"}},{"recipient_id":"trcp_2","amount":30000}]}`},
+		{"GET", "/v1/transfers/xfr_2", "", ""},
+		{"GET", "/v1/transfers", "limit=1&payment_id=pay_1&recipient_id=trcp_1&status=processed", ""},
+		{"GET", "/v1/transfers", "limit=1&payment_id=pay_1&recipient_id=trcp_1&starting_after=xfr_1&status=processed", ""},
+		{"GET", "/v1/transfers", "", ""},
+		{"POST", "/v1/transfers/xfr_1/reversals", "", `{"amount":20000}`},
+		{"POST", "/v1/transfers/xfr_1/reversals", "", `{}`},
+		{"GET", "/v1/transfers/xfr_1/reversals", "", ""},
+		{"POST", "/v1/transfers/xfr_1/hold", "", `{"hold_until":"2027-01-10T00:00:00Z"}`},
+		{"POST", "/v1/transfers/xfr_1/hold", "", `{}`},
+		{"POST", "/v1/transfers/xfr_1/release", "", `{}`},
+	})
+	for i, want := range map[int]string{0: "split-1", 5: "rev-1", 8: "hold-1", 10: "rel-1"} {
+		if key := f.reqs()[i].Header.Get("Idempotency-Key"); key != want {
+			t.Fatalf("request %d: Idempotency-Key %q, want %q", i, key, want)
+		}
+	}
+
+	for _, typ := range []string{"transfer.processed", "transfer.failed", "transfer.reversed"} {
+		var ev Event
+		if err := json.Unmarshal([]byte(`{"id":"evt_1","object":"event","type":"`+typ+`","data":{"object":`+transferJSON+`}}`), &ev); err != nil {
+			t.Fatal(err)
+		}
+		if x, err := ev.Data.Transfer(); err != nil || ev.Type != typ || x.ID != "xfr_1" || x.AmountReversed != 20000 || x.HoldUntil == nil {
+			t.Fatalf("%s: %+v %v", typ, x, err)
+		}
+	}
+}

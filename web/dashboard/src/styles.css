@@ -1859,6 +1859,54 @@ select.input {
   }
 }
 
+/* ---------- Transfers: the rows that split a payment among recipients ---------- */
+.transfer-form {
+  margin: 0 0 1rem;
+  padding: 0.9rem;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.transfer-row {
+  display: grid;
+  grid-template-columns: minmax(12rem, 2fr) minmax(7rem, 1fr) minmax(10rem, 2fr);
+  gap: 0 0.75rem;
+  align-items: start;
+}
+.transfer-row__hold {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 1rem;
+}
+.transfer-row__hold .field--checkbox {
+  margin-bottom: 1.4rem;
+}
+.transfer-row__hold .field:not(.field--checkbox) {
+  flex: 0 1 16rem;
+}
+.transfer-row__remove {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+.transfer-form__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0 0 0.75rem;
+}
+.transfer-form__summary p {
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .transfer-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---------- First payment ---------- */
 .first-payment__code {
   margin: 0.75rem 0;

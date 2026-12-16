@@ -163,6 +163,9 @@ export type EventType = Loose<
   | "qr_code.closed"
   | "virtual_account.created"
   | "virtual_account.closed"
+  | "transfer.processed"
+  | "transfer.failed"
+  | "transfer.reversed"
   | "payment_method.attached"
   | "payment_method.detached"
   | "connection.health_changed"
@@ -1324,6 +1327,150 @@ export interface VirtualAccountTestTransferParams {
   amount: number;
   /** Default `NEFT`; `UPI` for an account with a UPI ID. */
   mode?: BankTransferMode;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Transfers (split payments)
+// ---------------------------------------------------------------------------------------------
+
+export type TransferRecipientStatus = Loose<"active" | "disabled">;
+
+/** `creating` until the provider confirms the transfer. */
+export type TransferStatus = Loose<"creating" | "pending" | "processed" | "failed" | "reversed" | "partially_reversed">;
+
+/** `creating` until the provider confirms the reversal. */
+export type TransferReversalStatus = Loose<"creating" | "succeeded" | "failed">;
+
+/**
+ * An account at the provider that payments can be transferred to (a Razorpay Route linked account, or any
+ * id on the sandbox). PayMesh keeps only the provider's id and your label.
+ */
+export interface TransferRecipient {
+  id: string;
+  object: "transfer_recipient";
+  connection_id: string;
+  /** The provider's id of the account, e.g. Razorpay's `acc_...`. */
+  provider_account_id: string;
+  name: string;
+  reference?: string;
+  status: TransferRecipientStatus;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface TransferRecipientCreateParams {
+  /** The provider's id of the account, e.g. Razorpay's `acc_...` (3 to 64 letters, digits, `_` or `-`). */
+  provider_account_id: string;
+  /** Up to 100 characters. */
+  name: string;
+  /** By default the first active connection, in routing order, whose provider makes transfers. */
+  connection_id?: string;
+  /** Up to 64 characters. */
+  reference?: string;
+  metadata?: Metadata;
+}
+
+export interface TransferRecipientUpdateParams {
+  /** Up to 100 characters. */
+  name?: string;
+  /** `disabled` takes no new transfers; `active` enables it again. */
+  status?: TransferRecipientStatus;
+  metadata?: Metadata;
+}
+
+export interface TransferRecipientListParams {
+  limit?: number;
+  starting_after?: string;
+  status?: TransferRecipientStatus;
+  /** The recipient with this reference. */
+  reference?: string;
+}
+
+/** Part of a payment sent on to a recipient account. */
+export interface Transfer {
+  id: string;
+  object: "transfer";
+  payment_id: string;
+  recipient_id: string;
+  /** Minor units. */
+  amount: number;
+  currency: string;
+  status: TransferStatus;
+  /** Minor units taken back by reversals. */
+  amount_reversed: number;
+  on_hold: boolean;
+  /** The provider releases it then; `null` when held until released, or not held. */
+  hold_until: Timestamp | null;
+  /** The provider's settlement status of the recipient's money (e.g. `pending`, `on_hold`, `settled`). */
+  settlement_status?: string;
+  /** E.g. `provider_unconfirmed` when the provider never showed the transfer. */
+  failure_code?: string;
+  failure_message?: string;
+  description?: string;
+  metadata: Metadata;
+  livemode: boolean;
+  created_at: Timestamp;
+  processed_at?: Timestamp;
+}
+
+/** One transfer in `transfers.create`. */
+export interface TransferCreateItem {
+  recipient_id: string;
+  /** Minor units. */
+  amount: number;
+  /** The provider holds the money until it is released. */
+  on_hold?: boolean;
+  /** Needs `on_hold`; at most a year ahead. */
+  hold_until?: Timestamp;
+  /** Up to 255 characters. */
+  description?: string;
+  metadata?: Metadata;
+}
+
+export interface TransferCreateParams {
+  /** 1 to 10 transfers. */
+  transfers: TransferCreateItem[];
+}
+
+/** The transfers made by `transfers.create`, all on one page. */
+export interface TransferList {
+  object: "list";
+  data: Transfer[];
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+export interface TransferListParams {
+  limit?: number;
+  starting_after?: string;
+  payment_id?: string;
+  recipient_id?: string;
+  status?: TransferStatus;
+}
+
+/** Money taken back from a transfer's recipient. */
+export interface TransferReversal {
+  id: string;
+  object: "transfer_reversal";
+  transfer_id: string;
+  /** Minor units. */
+  amount: number;
+  status: TransferReversalStatus;
+  failure_message?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+export interface TransferReversalCreateParams {
+  /** Minor units; by default all that is left of the transfer. */
+  amount?: number;
+}
+
+export interface TransferHoldParams {
+  /** By default until released; at most a year ahead. */
+  hold_until?: Timestamp;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -66,6 +66,9 @@ from ._models import (
     Timeline,
     Timeseries,
     ValidationResult,
+    Transfer,
+    TransferRecipient,
+    TransferReversal,
     VirtualAccount,
     WebhookDelivery,
     WebhookEndpoint,
@@ -167,6 +170,13 @@ if TYPE_CHECKING:
         SettlementBankCheckParams,
         SettlementListParams,
         SettlementSummaryParams,
+        TransferCreateParams,
+        TransferHoldParams,
+        TransferListParams,
+        TransferRecipientCreateParams,
+        TransferRecipientListParams,
+        TransferRecipientUpdateParams,
+        TransferReversalCreateParams,
         VirtualAccountCreateParams,
         VirtualAccountListParams,
         VirtualAccountTestTransferParams,
@@ -528,6 +538,79 @@ class AsyncVirtualAccounts(AsyncResource):
         return await self._request(
             "POST", "/v1/virtual_accounts/%s/test_transfer" % _p(id), params, VirtualAccount
         )
+
+
+class AsyncTransferRecipients(AsyncResource):
+    """Accounts at the provider that payments can be transferred to (Razorpay Route linked
+    accounts, or any id on the sandbox)."""
+
+    async def create(self, **params: Unpack[TransferRecipientCreateParams]) -> TransferRecipient:
+        """Add an account you opened and verified at the provider. Needs ``connections:write``."""
+        return await self._request("POST", "/v1/transfer_recipients", params, TransferRecipient)
+
+    async def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> TransferRecipient:
+        return await self._request(
+            "GET", "/v1/transfer_recipients/%s" % _p(id), params, TransferRecipient
+        )
+
+    async def list(self, **params: Unpack[TransferRecipientListParams]) -> AsyncPage[TransferRecipient]:
+        """Newest first."""
+        return await self._list("/v1/transfer_recipients", params, TransferRecipient)
+
+    async def update(
+        self, id: str, **params: Unpack[TransferRecipientUpdateParams]
+    ) -> TransferRecipient:
+        """Rename it, change its metadata, or disable it (no new transfers) and enable it again."""
+        return await self._request(
+            "PATCH", "/v1/transfer_recipients/%s" % _p(id), params, TransferRecipient
+        )
+
+
+class AsyncTransfers(AsyncResource):
+    """Parts of captured payments sent on to recipient accounts (split payments)."""
+
+    async def create(self, payment_id: str, **params: Unpack[TransferCreateParams]) -> AsyncPage[Transfer]:
+        """``POST /v1/payments/{id}/transfers``: send parts of a captured payment to recipients
+        of the connection that captured it (up to 10 at once).
+
+        Returns the transfers made, in a complete list. Each is ``pending`` or ``processed``,
+        ``failed`` if the provider refused it, or ``creating`` when the provider did not answer
+        (PayMesh then looks for it and never sends it again).
+        """
+        return await self._list(
+            "/v1/payments/%s/transfers" % _p(payment_id), params, Transfer, method="POST"
+        )
+
+    async def retrieve(self, id: str, **params: Unpack[RequestOptions]) -> Transfer:
+        return await self._request("GET", "/v1/transfers/%s" % _p(id), params, Transfer)
+
+    async def list(self, **params: Unpack[TransferListParams]) -> AsyncPage[Transfer]:
+        """Newest first."""
+        return await self._list("/v1/transfers", params, Transfer)
+
+    async def reverse(self, id: str, **params: Unpack[TransferReversalCreateParams]) -> TransferReversal:
+        """Take money back from the recipient: all that is left by default, or ``amount``.
+
+        Only a ``processed`` (or ``partially_reversed``) transfer. The reversal is ``succeeded``,
+        ``failed`` (e.g. the recipient's balance is too low) or ``creating``.
+        """
+        return await self._request(
+            "POST", "/v1/transfers/%s/reversals" % _p(id), params, TransferReversal
+        )
+
+    async def list_reversals(
+        self, id: str, **params: Unpack[RequestOptions]
+    ) -> AsyncPage[TransferReversal]:
+        """The reversals of a transfer, oldest first (one list, not paginated)."""
+        return await self._list("/v1/transfers/%s/reversals" % _p(id), params, TransferReversal)
+
+    async def hold(self, id: str, **params: Unpack[TransferHoldParams]) -> Transfer:
+        """The provider holds the money until you release it, or until ``hold_until``."""
+        return await self._request("POST", "/v1/transfers/%s/hold" % _p(id), params, Transfer)
+
+    async def release(self, id: str, **params: Unpack[RequestOptions]) -> Transfer:
+        """Release a held transfer; the provider's settlement schedule still applies."""
+        return await self._request("POST", "/v1/transfers/%s/release" % _p(id), params, Transfer)
 
 
 class AsyncMandates(AsyncResource):

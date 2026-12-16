@@ -155,6 +155,8 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.batches` (many payment links or refunds at once) | `create`, `retrieve`, `list`, `list_rows`, `cancel` |
 | `client.qr_codes` (UPI QR codes customers scan to pay) | `create`, `retrieve`, `list`, `close`, `test_payment` |
 | `client.virtual_accounts` (bank account numbers and UPI IDs customers pay into) | `create`, `retrieve`, `list`, `close`, `test_transfer` |
+| `client.transfer_recipients` (provider accounts payments are transferred to) | `create`, `retrieve`, `list`, `update` |
+| `client.transfers` (parts of captured payments sent to recipients) | `create`, `retrieve`, `list`, `reverse`, `list_reversals`, `hold`, `release` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
 | `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |
 | `client.disputes` | `list`, `retrieve`, `submit_evidence`, `list_defense_reasons`, `accept` |
@@ -331,6 +333,32 @@ for p in client.payments.list(virtual_account_id=va.id).auto_paging_iter():
     print(p.amount, p.payment_method.type)  # bank_transfer, or upi for a payment to the UPI ID
 client.virtual_accounts.close(va.id)  # `virtual_account.closed` follows
 ```
+
+### Transfers (split payments)
+
+Send parts of a captured payment on to recipient accounts at the same provider (Razorpay Route linked
+accounts; any id on the sandbox), up to 10 at once, and keep the rest. See
+[the transfers guide](../../docs/guides/transfers.md).
+
+```python
+seller = client.transfer_recipients.create(provider_account_id="acc_GRWKk7qQsLnDjX", name="Seller A", reference="seller-a")
+made = client.transfers.create(
+    "pay_01J...",
+    transfers=[
+        {"recipient_id": seller.id, "amount": 60000, "description": "Order 1042"},
+        {"recipient_id": "trcp_01K...", "amount": 30000, "on_hold": True},  # held until released
+    ],
+)
+for t in made:
+    print(t.id, t.status)  # pending | processed | failed | creating (PayMesh looks for it, never sends it twice)
+client.transfers.release(made[1].id)
+reversal = client.transfers.reverse(made[0].id, amount=20000)  # without amount: all that is left
+print(reversal.status)  # succeeded | failed | creating
+for t in client.transfers.list(payment_id="pay_01J...").auto_paging_iter():
+    print(t.amount, t.amount_reversed, t.settlement_status)
+```
+
+Events: `transfer.processed`, `transfer.failed` and `transfer.reversed`, each with the `Transfer`.
 
 ### Models
 

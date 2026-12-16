@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
-import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, VirtualAccount } from "../src/index.js";
+import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, Transfer, VirtualAccount } from "../src/index.js";
 
 const secret = "whsec_test_secret";
 const now = 1764399600;
@@ -80,6 +80,23 @@ describe("webhooks.constructEvent", () => {
     const closed: Event<VirtualAccount> = deliver("virtual_account.closed", { id: "vacc_1", object: "virtual_account", status: "closed", receivers: ["vpa"], vpa: "pm.va@sandbox", close_reason: "expired", payments_count: 1, amount_received: 2500000 });
     expect(closed.type).toBe("virtual_account.closed");
     expect(closed.data.object.close_reason).toBe("expired");
+  });
+
+  it("returns transfer.processed, transfer.failed and transfer.reversed events with the transfer", () => {
+    const deliver = (type: EventType, object: unknown) => {
+      const raw = JSON.stringify({ ...event, type, data: { object } });
+      return paymesh.webhooks.constructEvent(raw, `v1=${sign(raw, secret, now)}`, String(now), secret, 300, now);
+    };
+    const base = { id: "xfr_1", object: "transfer", payment_id: "pay_1", recipient_id: "trcp_1", amount: 60000, currency: "INR", amount_reversed: 0, on_hold: false, hold_until: null, metadata: {}, livemode: false, created_at: "2026-12-14T00:00:00.000Z" };
+    const processed: Event<Transfer> = deliver("transfer.processed", { ...base, status: "processed", settlement_status: "pending", processed_at: "2026-12-14T00:01:00.000Z" });
+    expect(processed.type).toBe("transfer.processed");
+    expect(processed.data.object.processed_at).toBe("2026-12-14T00:01:00.000Z");
+    const failed: Event<Transfer> = deliver("transfer.failed", { ...base, status: "failed", failure_code: "provider_unconfirmed", failure_message: "never confirmed" });
+    expect(failed.type).toBe("transfer.failed");
+    expect(failed.data.object.failure_code).toBe("provider_unconfirmed");
+    const reversed: Event<Transfer> = deliver("transfer.reversed", { ...base, status: "partially_reversed", amount_reversed: 20000 });
+    expect(reversed.type).toBe("transfer.reversed");
+    expect(reversed.data.object.amount_reversed).toBe(20000);
   });
 
   it("verifies a valid signature (string body) and returns the parsed event", () => {

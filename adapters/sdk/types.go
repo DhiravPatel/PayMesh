@@ -997,6 +997,8 @@ const (
 	// ObsVirtualAccount reports a virtual account: a credit to it (VirtualAccount.Payment) or that it
 	// closed. Contract 2.12.
 	ObsVirtualAccount ObservationKind = "virtual_account"
+	// ObsTransfer reports a transfer of a payment to a recipient account. Contract 2.13.
+	ObsTransfer ObservationKind = "transfer"
 )
 
 // ReportNotice names a report file that is ready at the provider.
@@ -1028,6 +1030,8 @@ type Observation struct {
 	QRCode *QRCodeObservation
 
 	VirtualAccount *VAObservation
+
+	Transfer *TransferObservation
 }
 
 // CredentialAccessor lazily decrypts connection secrets.
