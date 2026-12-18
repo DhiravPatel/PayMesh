@@ -30,7 +30,7 @@ export default function RecipientsList() {
       <PageHeader
         breadcrumb={{ to: '/transfers', label: 'Transfers' }}
         title="Recipients"
-        subtitle="Accounts at the provider that payments can be transferred to, such as Razorpay Route linked accounts."
+        subtitle="Accounts at the provider that payments can be transferred to, such as Razorpay Route linked accounts or Cashfree Easy Split vendors."
         actions={add}
       />
       <div className="filters__form filters__form--inline" role="search" aria-label="Recipient filters">
@@ -51,8 +51,8 @@ export default function RecipientsList() {
             <EmptyState title="No recipients match these filters">Try another status or reference.</EmptyState>
           ) : (
             <EmptyState title="No recipients" action={add}>
-              A recipient is a seller’s or partner’s account at your provider: for Razorpay, a Route linked account (acc_…) that you open and verify at
-              Razorpay. PayMesh keeps only its ID and your label; the seller’s KYC stays with the provider.
+              A recipient is a seller’s or partner’s account at your provider: for Razorpay, a Route linked account (acc_…), for Cashfree, an Easy Split
+              vendor, that you open and verify at the provider. PayMesh keeps only its ID and your label; the seller’s KYC stays with the provider.
             </EmptyState>
           )
         }

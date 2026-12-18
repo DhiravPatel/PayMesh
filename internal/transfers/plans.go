@@ -329,6 +329,10 @@ func (s *Service) carryOut(ctx context.Context, p *planRow) error {
 	if errors.Is(err, errPlanTaken) {
 		return nil
 	}
+	if te := (tooEarly{}); errors.As(err, &te) {
+		// The provider takes the transfers a little after the capture: wait for it.
+		return s.reschedule(ctx, sc, p.PaymentID, te.until.Sub(s.now())+5*time.Second)
+	}
 	if ae, ok := apierr.As(err); ok && ae.Status() < 500 {
 		return s.endPlan(ctx, sc, p, "failed", ae.Message)
 	}
@@ -337,7 +341,7 @@ func (s *Service) carryOut(ctx context.Context, p *planRow) error {
 	}
 	call, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	if err := s.send(call, conn, pay, rows); err != nil {
+	if err := s.send(call, conn, pay, rows, false); err != nil {
 		s.log().Warn("planned transfers not confirmed by the provider yet", "payment_id", p.PaymentID, "error", err)
 	}
 	return nil

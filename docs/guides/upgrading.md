@@ -415,6 +415,11 @@ No migration.
   links. Adds a nullable column to `checkout_sessions` and `payment_links` (instant) and a table for the plans of
   payments.
 
+## Changes without a migration (phase 48)
+
+- **[Transfers at Cashfree](transfers.md):** Easy Split vendors as recipients. Adapter contract 2.14 adds
+  `TransferCaps.Idempotent` and `TransferCaps.MinDelay`; adapters built against 2.13 load unchanged.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

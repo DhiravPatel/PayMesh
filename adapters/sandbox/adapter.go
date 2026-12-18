@@ -135,6 +135,10 @@ type Profile struct {
 	ErrorRate5xx         float64       `json:"error_rate_5xx,omitempty"`
 	LatencyP50           time.Duration `json:"-"`
 	LatencyP99           time.Duration `json:"-"`
+	// TransferIdempotent makes transfers and reversals idempotent by PayMesh's id, as Cashfree's are
+	// (TransferCaps.Idempotent); TransferDelay takes transfers only that long after the capture.
+	TransferIdempotent bool          `json:"transfer_idempotent,omitempty"`
+	TransferDelay      time.Duration `json:"-"`
 	// visibilityLag: visibility_delay was set explicitly, so new payments really stay
 	// invisible to status inquiry for that long (the default only declares the window).
 	visibilityLag bool
@@ -159,6 +163,7 @@ func ParseProfile(raw string) (Profile, error) {
 		WebhookDelay    string `json:"webhook_delay"`
 		LatencyP50      string `json:"latency_p50"`
 		LatencyP99      string `json:"latency_p99"`
+		TransferDelay   string `json:"transfer_delay"`
 	}
 	doc.Profile = p
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
@@ -196,6 +201,9 @@ func ParseProfile(raw string) (Profile, error) {
 		return p, err
 	}
 	if err := dur(doc.LatencyP99, &p.LatencyP99, "latency_p99"); err != nil {
+		return p, err
+	}
+	if err := dur(doc.TransferDelay, &p.TransferDelay, "transfer_delay"); err != nil {
 		return p, err
 	}
 	if doc.WebhookDelay != "" {
@@ -300,7 +308,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 		Disputes:        &sdk.DisputeCaps{Webhooks: true, API: true, Evidence: true, Accept: true},
 		QRCodes:         qrCaps(),
 		VirtualAccounts: vaCaps(),
-		Transfers:       transferCaps(),
+		Transfers:       transferCaps(p),
 		Sandbox:         true,
 	}, nil
 }

@@ -17,9 +17,16 @@ In the dashboard, open **Transfers**.
 | Provider | Notes |
 |---|---|
 | Razorpay | Route: transfers to linked accounts, INR. You open and verify each linked account at Razorpay (its KYC: PAN, bank account, GST as required), then add it here as a recipient. |
+| Cashfree | Easy Split, INR. Recipients are vendors (`vendor_id`) you add and verify at Cashfree; Cashfree turns Easy Split on for an account on request. Up to 5 recipients per payment; transfers are taken from about 2 minutes after the payment (PayMesh waits for it) and within the order's split window (1 to 2 days by default). No holds: Cashfree's settlement delays are set in its dashboard. A reversal takes the amount back from the vendor's unsettled balance (at least ₹10). |
 | Sandbox (test mode) | Any account id. An id starting with `acc_fail` fails its transfers, `acc_slow` stays pending for a minute, `acc_poor` refuses reversals, to try each path. |
 
 A [plugin](../reference/plugin-protocol.md) cannot make transfers yet.
+
+At a provider that takes transfers only a while after the capture (Cashfree), a transfer asked for too early is
+refused with the time to try again (`409` with `Retry-After`), and nothing is stored: send the same request, with the
+same `Idempotency-Key`, again then. A split plan waits for that time by itself. In test
+mode the sandbox connection's `sandbox_profile` can behave the same way: `{"transfer_delay": "3m",
+"transfer_idempotent": true}`.
 
 ## Add a recipient
 
@@ -102,7 +109,7 @@ POST /v1/payment_links
 
 | Status | Meaning |
 |---|---|
-| `creating` | The provider did not answer in time. PayMesh looks for the transfer at the provider by its id and **never sends it again**; if the provider never shows it within a day, it becomes `failed` (`failure_code: provider_unconfirmed`): check your provider's dashboard before transferring again. |
+| `creating` | The provider did not answer in time. At Razorpay PayMesh looks for the transfer by its id and **never sends it again**; if Razorpay never shows it within a day, it becomes `failed` (`failure_code: provider_unconfirmed`): check your provider's dashboard before transferring again. At Cashfree, whose requests carry an idempotency key, PayMesh asks again with the same key for 30 minutes, which returns the original result and never splits twice; a refusal of the repeat does not fail the transfer, since the first request may have gone through. If Cashfree has not answered by then, PayMesh waits, and after a day the transfer becomes `failed` (`provider_unconfirmed`) in the same way. |
 | `pending` | The provider accepted it; PayMesh reads it every 15 minutes until it is processed or failed. |
 | `processed` | The money reached the recipient's account at the provider. |
 | `failed` | The provider refused it or it failed there (`failure_code`, `failure_message`), e.g. your balance was too low. It does not count against the payment. |

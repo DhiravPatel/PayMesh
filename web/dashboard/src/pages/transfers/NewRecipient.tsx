@@ -73,12 +73,12 @@ function RecipientForm() {
     <form ref={form} onSubmit={submit} noValidate aria-label="Add recipient">
       <Section title="Account at the provider" id="rcp-account">
         <p className="muted small">
-          Open and verify the account at the provider first (Razorpay: Route, linked accounts, with the seller’s KYC). PayMesh keeps only its ID and your
+          Open and verify the account at the provider first (Razorpay: a Route linked account; Cashfree: an Easy Split vendor; each with the seller’s KYC). PayMesh keeps only its ID and your
           label. In the sandbox any ID works: one starting with acc_fail fails its transfers.
         </p>
         <TextField
           label="Provider account ID"
-          hint="Razorpay’s linked account ID, such as acc_GRWKk7qQsLnDjX."
+          hint="Razorpay’s linked account ID (such as acc_GRWKk7qQsLnDjX) or Cashfree’s vendor ID."
           value={d.providerAccountId}
           onChange={(e) => update({ providerAccountId: e.target.value })}
           error={errors.provider_account_id}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,9 @@ const (
 	neverSeen   = "the provider never confirmed it: check the provider's dashboard before trying again"
 	// codeUnconfirmed: failed because the provider never showed it; a later sighting at the provider wins.
 	codeUnconfirmed = "provider_unconfirmed"
+	// resendWindow bounds how long a lost request is sent again to an idempotent provider: well within the time
+	// it keeps an idempotency key, so a late repeat is never taken as a new request.
+	resendWindow = 30 * time.Minute
 )
 
 // ErrUnmatched: a provider event about a transfer PayMesh does not know.
@@ -151,7 +155,9 @@ func (s *Service) failTransfers(ctx context.Context, sc db.Scope, list []*transf
 }
 
 // send asks the provider for transfers stored as creating, once.
-func (s *Service) send(ctx context.Context, conn *registry.Conn, pay paid, list []*transfer) error {
+// retry marks a request sent again after a lost answer: the first one may have been made, so a refusal
+// now is no proof that nothing moved, and the transfers stay creating (never failed as refused).
+func (s *Service) send(ctx context.Context, conn *registry.Conn, pay paid, list []*transfer, retry bool) error {
 	tr, _, err := s.transferrer(ctx, conn)
 	if err != nil {
 		return err
@@ -182,7 +188,7 @@ func (s *Service) send(ctx context.Context, conn *registry.Conn, pay paid, list 
 	}
 	got, err := tr.CreateTransfers(ctx, s.Registry.SDKConn(conn), req)
 	if err != nil {
-		if ae := sdk.AsAdapterError(err); ae.Definitive() {
+		if ae := sdk.AsAdapterError(err); ae.Definitive() && !retry {
 			msg := "the provider refused the transfers"
 			if ae.ProviderCode != "" {
 				msg += " (" + ae.ProviderCode + ")"
@@ -202,8 +208,8 @@ func (s *Service) send(ctx context.Context, conn *registry.Conn, pay paid, list 
 			if t == nil && obs.TransferID == "" && len(got) == len(list) && obs.Amount.Amount == list[i].Amount {
 				t = list[i] // the provider answers in the order asked; the amount must agree
 			}
-			if t == nil {
-				continue
+			if t == nil || t.Status != StatusCreating {
+				continue // a transfer recorded before a re-send (resend): the answer repeated is not newer
 			}
 			if err := s.observe(ctx, tx, t, obs); err != nil {
 				return err
@@ -214,7 +220,7 @@ func (s *Service) send(ctx context.Context, conn *registry.Conn, pay paid, list 
 }
 
 // reverse asks the provider for a reversal stored as creating, once.
-func (s *Service) reverse(ctx context.Context, conn *registry.Conn, t *transfer, reversalID string, amount int64) error {
+func (s *Service) reverse(ctx context.Context, conn *registry.Conn, t *transfer, reversalID string, amount int64, retry bool) error {
 	tr, _, err := s.transferrer(ctx, conn)
 	if err != nil {
 		return err
@@ -222,7 +228,7 @@ func (s *Service) reverse(ctx context.Context, conn *registry.Conn, t *transfer,
 	obs, err := tr.ReverseTransfer(ctx, s.Registry.SDKConn(conn), sdk.ReverseTransferRequest{ReversalID: reversalID,
 		ProviderTransferID: t.ProviderTransferID, Amount: sdk.Money{Amount: amount, Currency: t.Currency}})
 	if err != nil {
-		if ae := sdk.AsAdapterError(err); ae.Definitive() {
+		if ae := sdk.AsAdapterError(err); ae.Definitive() && !retry {
 			msg := "the provider refused the reversal"
 			if ae.ProviderCode != "" {
 				msg += " (" + ae.ProviderCode + ")"
@@ -342,7 +348,7 @@ func (s *Service) checkTransfer(ctx context.Context, t *transfer) error {
 	if err != nil {
 		return s.schedule(ctx, sc, "transfers", t.ID, time.Hour)
 	}
-	tr, _, err := s.transferrer(ctx, conn)
+	tr, caps, err := s.transferrer(ctx, conn)
 	if err != nil {
 		return s.schedule(ctx, sc, "transfers", t.ID, time.Hour)
 	}
@@ -350,6 +356,10 @@ func (s *Service) checkTransfer(ctx context.Context, t *transfer) error {
 	defer cancel()
 	switch t.Status {
 	case StatusCreating:
+		if caps.Idempotent && s.now().Sub(t.CreatedAt) < resendWindow {
+			return s.resend(call, ctx, conn, t)
+		}
+		// Past the re-send window (or a provider without idempotency): only look.
 		var ref sdk.PaymentRef
 		if err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
 			return tx.QueryRow(ctx, `SELECT coalesce(a.provider_payment_id,''), coalesce(a.provider_reference,''), coalesce(a.provider_order_id,'')
@@ -408,12 +418,27 @@ func (s *Service) checkReversal(ctx context.Context, sc db.Scope, id, transferID
 	if err != nil {
 		return s.schedule(ctx, sc, "transfer_reversals", id, time.Hour)
 	}
-	tr, _, err := s.transferrer(ctx, conn)
+	tr, caps, err := s.transferrer(ctx, conn)
 	if err != nil {
 		return s.schedule(ctx, sc, "transfer_reversals", id, time.Hour)
 	}
 	call, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
+	if caps.Idempotent && s.now().Sub(created) < resendWindow {
+		// The provider returns the original result for the same reversal id: ask again.
+		var amount int64
+		if err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
+			return tx.QueryRow(ctx, `SELECT amount FROM transfer_reversals WHERE id = $1 AND tenant_id = $2`, id, sc.TenantID).Scan(&amount)
+		}); err != nil {
+			return err
+		}
+		err := s.reverse(call, conn, t, id, amount, true)
+		if err != nil {
+			return errors.Join(err, s.schedule(ctx, sc, "transfer_reversals", id, recoverAfter))
+		}
+		return nil
+	}
+	// Past the re-send window (or a provider without idempotency): only look.
 	list, err := tr.FindReversals(call, s.Registry.SDKConn(conn), t.ProviderTransferID)
 	if err == nil {
 		for _, obs := range list {
@@ -452,4 +477,46 @@ func (s *Service) Apply(ctx context.Context, conn *registry.Conn, o sdk.Observat
 		return ErrUnmatched
 	}
 	return s.DB.Tenant(ctx, sc, func(tx db.Tx) error { return s.observe(ctx, tx, t, *obs) })
+}
+
+// resend asks an idempotent provider again for the transfers of t's request (they share their creation
+// time and payment): the provider returns the original result for the same ids and moves no money twice.
+func (s *Service) resend(call, ctx context.Context, conn *registry.Conn, t *transfer) error {
+	sc := t.scope()
+	var pay paid
+	var batch []*transfer
+	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT p.status, p.amount_captured, p.currency, coalesce(a.connection_id,''), coalesce(a.provider_payment_id,''),
+			coalesce(a.provider_reference,''), coalesce(a.provider_order_id,''), p.updated_at
+			FROM payments p JOIN payment_attempts a ON a.id = p.current_attempt_id WHERE p.id = $1 AND p.tenant_id = $2`, t.PaymentID, t.TenantID).
+			Scan(&pay.status, &pay.captured, &pay.currency, &pay.connectionID, &pay.providerPaymentID, &pay.pref, &pay.orderID, &pay.updatedAt); err != nil {
+			return err
+		}
+		// The whole request, also transfers of it recorded meanwhile (an event): the provider keys the request
+		// by its ids, and another set would be a new request.
+		rows, err := tx.Query(ctx, `SELECT `+transferCols+` FROM transfers WHERE payment_id = $1 AND tenant_id = $2 AND created_at = $3
+			ORDER BY id`, t.PaymentID, t.TenantID, t.CreatedAt)
+		if err != nil {
+			return err
+		}
+		batch, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*transfer, error) { return scanTransfer(row) })
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	creating := slices.DeleteFunc(slices.Clone(batch), func(b *transfer) bool { return b.Status != StatusCreating })
+	if len(creating) == 0 {
+		return nil // recorded meanwhile
+	}
+	err = s.send(call, conn, pay, batch, true)
+	if err == nil {
+		return nil
+	}
+	for _, b := range creating {
+		if serr := s.schedule(ctx, sc, "transfers", b.ID, recoverAfter); serr != nil {
+			return errors.Join(err, serr)
+		}
+	}
+	return err
 }

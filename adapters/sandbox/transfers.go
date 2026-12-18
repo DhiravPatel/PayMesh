@@ -25,8 +25,8 @@ var _ sdk.Transferrer = (*Adapter)(nil)
 
 const slowTransfer = time.Minute
 
-func transferCaps() *sdk.TransferCaps {
-	return &sdk.TransferCaps{Currencies: []string{"INR"}, Hold: true}
+func transferCaps(p Profile) *sdk.TransferCaps {
+	return &sdk.TransferCaps{Currencies: []string{"INR"}, Hold: true, Idempotent: p.TransferIdempotent, MinDelay: p.TransferDelay}
 }
 
 func (o *object) transferObs(now time.Time) sdk.TransferObservation {
@@ -68,18 +68,25 @@ func (a *Adapter) CreateTransfers(ctx context.Context, conn sdk.Connection, req 
 		if pay == nil || pay.State != string(sdk.AttemptSucceeded) {
 			return notProcessed(400, "payment_not_captured", 0, "sandbox: only a captured payment can be transferred")
 		}
+		if d := profileOf(conn).TransferDelay; d > 0 && now.Before(pay.UpdatedAt.Add(d)) {
+			return notProcessed(400, "not_synced", 0, "sandbox: transaction is not synced, retry later")
+		}
 		existing, err := children(ctx, tx, pay, "transfer")
 		if err != nil {
 			return err
 		}
 		var used, want int64
+		made := map[string]bool{}
 		for _, t := range existing {
+			made[t.Reference] = true
 			if t.State != sdk.TransferFailed {
 				used += t.Amount - t.Data.AmountReversed
 			}
 		}
 		for _, s := range req.Transfers {
-			want += s.Amount.Amount
+			if !made[s.TransferID] { // one made already is answered as it is, not counted again
+				want += s.Amount.Amount
+			}
 		}
 		if used+want > pay.Data.Captured {
 			return notProcessed(400, "transfer_amount_exceeded", 0, "sandbox: the transfers exceed the captured amount")
@@ -220,6 +227,14 @@ func (a *Adapter) ReverseTransfer(ctx context.Context, conn sdk.Connection, req 
 		}
 		if t == nil {
 			return notProcessed(404, "not_found", 0, "sandbox: no such transfer")
+		}
+		// The original answer first: the reversal may have taken the whole transfer back.
+		if prev, err := lockByRef(ctx, tx, conn.TenantID, string(conn.Environment), conn.ID, "reversal", req.ReversalID); err != nil {
+			return err
+		} else if prev != nil && profileOf(conn).TransferIdempotent {
+			out = sdk.ReversalObservation{ProviderReversalID: prev.ID, ReversalID: prev.Reference, Amount: sdk.Money{Amount: prev.Amount,
+				Currency: prev.Currency}, ObservedAt: prev.CreatedAt}
+			return nil
 		}
 		if st := t.transferObs(now).State; st != sdk.TransferProcessed && st != sdk.TransferPartiallyReversed {
 			return notProcessed(400, "transfer_not_processed", 0, "sandbox: the transfer is not processed")

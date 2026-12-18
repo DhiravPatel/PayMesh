@@ -144,6 +144,7 @@ func (a *Adapter) Capabilities(_ context.Context, conn sdk.Connection) (sdk.Capa
 			FileTypes: evidenceFileTypes, FileRequired: true, MaxText: 1000}},
 		Mandates:   mandateCaps(),
 		Settlement: &sdk.SettlementCaps{Settlements: true, Transactions: true},
+		Transfers:  transferCaps(),
 		Sandbox:    true,
 	}, nil
 }

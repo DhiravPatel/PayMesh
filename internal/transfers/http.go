@@ -398,7 +398,13 @@ type paid struct {
 	captured, refunded, refundPending               int64
 	currency, connectionID, providerPaymentID, pref string
 	orderID                                         string
+	updatedAt                                       time.Time // about when it was captured (it changes little after)
 }
+
+// tooEarly: the provider takes transfers of the payment only from until (TransferCaps.MinDelay).
+type tooEarly struct{ until time.Time }
+
+func (e tooEarly) Error() string { return "transfers: too early for the provider" }
 
 func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Require(r, auth.ScopePaymentsWrite); err != nil {
@@ -423,7 +429,7 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) error {
 	}
 	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
 	defer cancel()
-	if err := s.send(call, conn, pay, rows); err != nil {
+	if err := s.send(call, conn, pay, rows, false); err != nil {
 		s.log().Warn("transfers not confirmed by the provider yet", "payment_id", paymentID, "error", err)
 	}
 	out := make([]*Object, 0, len(rows))
@@ -615,7 +621,7 @@ func (s *Service) handleReverse(w http.ResponseWriter, r *http.Request) error {
 	if err == nil {
 		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
 		defer cancel()
-		if err := s.reverse(call, conn, t, rv.ID, rv.Amount); err != nil {
+		if err := s.reverse(call, conn, t, rv.ID, rv.Amount, false); err != nil {
 			s.log().Warn("reversal not confirmed by the provider yet", "reversal_id", rv.ID, "error", err)
 		}
 	}
@@ -837,11 +843,12 @@ func (s *Service) makeTransfers(ctx context.Context, sc db.Scope, paymentID stri
 		// The payment row stays locked until the transfers are stored: two requests cannot both count the
 		// same captured money.
 		err := tx.QueryRow(ctx, `SELECT p.status, p.amount_captured, p.amount_refunded, p.amount_refund_pending, p.currency,
-			coalesce(a.connection_id,''), coalesce(a.provider_payment_id,''), coalesce(a.provider_reference,''), coalesce(a.provider_order_id,'')
+			coalesce(a.connection_id,''), coalesce(a.provider_payment_id,''), coalesce(a.provider_reference,''), coalesce(a.provider_order_id,''),
+			p.updated_at
 			FROM payments p LEFT JOIN payment_attempts a ON a.id = p.current_attempt_id
 			WHERE p.id = $1 AND p.tenant_id = $2 AND p.environment = $3 FOR UPDATE OF p`, paymentID, sc.TenantID, sc.Environment).
 			Scan(&pay.status, &pay.captured, &pay.refunded, &pay.refundPending, &pay.currency, &pay.connectionID, &pay.providerPaymentID,
-				&pay.pref, &pay.orderID)
+				&pay.pref, &pay.orderID, &pay.updatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apierr.Missing("payment", paymentID)
 		}
@@ -869,6 +876,27 @@ func (s *Service) makeTransfers(ctx context.Context, sc db.Scope, paymentID stri
 		}
 		if caps.MaxPerRequest > 0 && len(in.Transfers) > caps.MaxPerRequest {
 			return apierr.Invalid("transfers", "the connection takes at most %d transfers at once", caps.MaxPerRequest)
+		}
+		// The transfers of one request share their creation time, which keeps them apart from another
+		// request's: resend asks an idempotent provider again with exactly the transfers of the first call
+		// (Cashfree keys a split by that set). A request at the same instant takes the next microsecond; the
+		// payment row is locked, so the requests of a payment come one after the other.
+		var last *time.Time
+		if err := tx.QueryRow(ctx, `SELECT max(created_at) FROM transfers WHERE payment_id = $1 AND tenant_id = $2 AND environment = $3`,
+			paymentID, sc.TenantID, sc.Environment).Scan(&last); err != nil {
+			return err
+		}
+		now = now.Truncate(time.Microsecond) // as stored
+		if last != nil && !now.After(*last) {
+			now = last.Add(time.Microsecond)
+		}
+		if until := pay.updatedAt.Add(caps.MinDelay); caps.MinDelay > 0 && now.Before(until) {
+			e := apierr.Transition("the provider takes transfers of this payment from %s; try again then",
+				until.UTC().Format(time.RFC3339))
+			// Retry-After: nothing was done, so the Idempotency-Key is not kept for this answer and the
+			// same request can be sent again then.
+			e.RetryAfter = int((until.Sub(now) + time.Second - 1) / time.Second)
+			return e.Wrap(tooEarly{until})
 		}
 		var want int64
 		for i, t := range in.Transfers {

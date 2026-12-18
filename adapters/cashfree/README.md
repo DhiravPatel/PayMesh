@@ -117,6 +117,27 @@ must still enter an OTP. PayMesh stays out of PCI scope, so `SaveMethod` is not 
 [token vault](https://www.cashfree.com/docs/payments/features/token-vault),
 [Order Pay](https://www.cashfree.com/docs/api-reference/payments/latest/payments/order-pay).
 
+
+## Transfers (Easy Split)
+
+| PayMesh | Cashfree |
+|---|---|
+| Recipient's `provider_account_id` | `vendor_id` of a vendor added and verified at Cashfree (status ACTIVE) |
+| Transfers of a payment | `POST /easy-split/orders/{order_id}/split` with `split[]` (`vendor_id`, `amount` in rupees, `tags.paymesh_transfer_id`), `disable_split: false`; `x-idempotency-key` from PayMesh's transfer ids |
+| Transfer id | Cashfree has none per split: `split:<order_id>:<vendor_id>:<PayMesh id>` |
+| Status | `processed` once Cashfree accepts the split; `settlement_status` `settled` when the order's split details show a `settlement_id` for the vendor (`GET /easy-split/orders/{order_id}`) |
+| Lost answer | asked again with the same idempotency key (TransferCaps.Idempotent) for 30 minutes; a refusal then does not fail the transfer; after that PayMesh only looks, and after a day marks it `provider_unconfirmed` |
+| Reversal | `POST /easy-split/vendors/{vendor_id}/transfer` with `transfer_from: VENDOR`, `transfer_type: ADJUSTMENT` (at least ₹10, from the vendor's unsettled balance) |
+| Hold | not offered: settlement delays are configured in Cashfree's dashboard |
+
+Easy Split is enabled per account by Cashfree (and only payments made after it was enabled can be split), at most 5
+vendors per payment, from about 2 minutes after the payment (PayMesh waits 3) until the split window ends (default 1
+to 2 days). `VENDOR_SETTLEMENT_*` events are per vendor settlement, not per split, and are not used.
+
+Unverified: that the idempotency key returns the original split (the header is documented for Easy Split, the replay
+behaviour only in general terms); that an ADJUSTMENT from the vendor returns the money to the merchant; the shape of
+`settlement_id` (number or string). No split has been made against a Cashfree account.
+
 ## Mandates
 
 Cashfree Subscriptions, always with `x-api-version: 2026-01-01`.

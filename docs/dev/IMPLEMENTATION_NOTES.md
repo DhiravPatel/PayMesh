@@ -2365,3 +2365,36 @@ event `transfer_plan.failed`.
   payment's plan is looked at every 5 minutes for up to 30 days. A connection that cannot be read for a moment makes
   the plan wait, not fail.
 - **Not done:** split plans on payment pages and subscriptions, editing a link's plan, rules per item.
+
+### 10.57 Transfers at Cashfree (Easy Split)
+
+Adapter contract 2.14 (`TransferCaps.Idempotent`, `TransferCaps.MinDelay`), `adapters/cashfree/transfers.go`, guide
+`docs/guides/transfers.md`. No migration.
+
+- **Idempotent providers are asked again.** Cashfree takes an `x-idempotency-key` on Easy Split calls, and returns no
+  tags when splits are read, so looking a lost split up cannot work. For a connection that declares
+  `TransferCaps.Idempotent`, the job sends the same request again (the transfers of one request, which share their
+  creation time, with the same key) instead of only looking; reversals likewise. Razorpay keeps the look-only path.
+  `TestTransfersIdempotentProviderIsAskedAgain` fails without the re-send. The request asked again must be the very
+  same set of ids, or Cashfree takes it as a new split: a request takes the next microsecond when another request of
+  the payment has its creation time (`TestReview48ResendKeepsEachRequestApart`), the whole request is sent again even
+  when part of it was recorded meanwhile, and only the transfers still creating take the answer
+  (`TestReview48ResendSendsTheWholeRequest`); the adapter sends the split in the ids' order.
+- **A re-send is never trusted to fail.** Cashfree's replay answers are not documented: a request repeated after one
+  that went through could be refused (the split exists, the balance is used). So a definitive refusal of a re-sent
+  transfer or reversal leaves it creating (`send`/`reverse` with `retry`), and re-sending stops 30 minutes after the
+  transfer was created (`resendWindow`), well inside any key lifetime, so a late repeat is never taken as new. After
+  that the job only looks, as for Razorpay, and gives up after a day with `provider_unconfirmed`. Cashfree's split
+  details carry no PayMesh id, so the lookup never matches: a transfer still unanswered after 30 minutes waits, then
+  fails asking the merchant to check Cashfree's dashboard.
+  `TestTransfersResendRefusalIsNotFailure` fails without either safeguard.
+- **A delay after the capture.** Cashfree refuses a split for about 2 minutes after the payment. With
+  `TransferCaps.MinDelay` the API answers 409 with the time to try again before storing anything, and a split plan
+  reschedules itself to that time (`tooEarly`). The capture time is approximated by `payments.updated_at`, which only
+  errs late. `TestTransfersWaitForTheProvidersDelay`. The 409 carries `Retry-After`, and a 409 with `Retry-After` does not
+  keep the `Idempotency-Key`: the same request can be sent again then (`TestReview48TooEarlyLeavesTheIdempotencyKeyFree`).
+- **Cashfree's shape.** A split has no id: `split:<order_id>:<vendor_id>:<PayMesh id>`. A reversal is a balance
+  adjustment from the vendor (no reversal API); holds are not offered (Cashfree's settlement delays are dashboard
+  settings). The sandbox's `sandbox_profile` gains `transfer_idempotent` and `transfer_delay` to test both paths.
+- **Not done:** vendors created through PayMesh (KYC would pass through it), Cashfree's settlement-eligibility date as a
+  hold, `VENDOR_SETTLEMENT_*` events (per settlement batch, not per split), refunds with `refund_splits`.

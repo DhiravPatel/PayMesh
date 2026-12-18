@@ -40,6 +40,8 @@ settings_schema:
         error_rate_5xx: { type: number, minimum: 0, maximum: 1 }
         latency_p50: { type: string }
         latency_p99: { type: string }
+        transfer_idempotent: { type: boolean, description: "Transfers and reversals are idempotent by PayMesh's id, as Cashfree's are." }
+        transfer_delay: { type: string, description: "Transfers of a payment are taken only this long after its capture (e.g. 3m), as at Cashfree." }
 deadlines:
   create_payment: 10s
   get_payment: 5s

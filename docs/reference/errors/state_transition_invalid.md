@@ -37,6 +37,9 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 - Confirm on a payment that already has an attempt that reached the provider.
 - Review decision on a payment that is not `requires_review`.
 - Mandate pause/resume/revoke from a state that does not allow it.
+- A transfer of a payment captured moments ago, at a provider that takes transfers only a while after the capture
+  (Cashfree). This answer carries `Retry-After`; nothing was stored and the `Idempotency-Key` is not kept for it, so
+  send the same request again then.
 
 ## How to fix
 

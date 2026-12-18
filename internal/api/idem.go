@@ -107,7 +107,8 @@ func (s *Server) idempotent(w http.ResponseWriter, r *http.Request, st *reqState
 		status = http.StatusOK
 	}
 	switch {
-	case status >= 500 || releasable[status] || status == http.StatusConflict && errorCode(cw.buf.Bytes()) == "idempotency_request_in_progress":
+	case status >= 500 || releasable[status] || status == http.StatusConflict && (errorCode(cw.buf.Bytes()) == "idempotency_request_in_progress" ||
+		cw.Header().Get("Retry-After") != ""): // a conflict that passes (a provider's delay): nothing was done
 		// 5xx: release when no side effect was recorded (no resource attached); otherwise the
 		// record stays in progress but unlocked, and the next request with this key resumes
 		// with the resource's current state (04 §4.1.3).

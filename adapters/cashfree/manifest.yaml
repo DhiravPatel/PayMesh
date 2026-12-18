@@ -1,7 +1,7 @@
 code: cashfree
 display_name: Cashfree Payments
 version: 0.5.0
-contract: "2.6"
+contract: "2.14"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a Cashfree test account.
 maturity: experimental

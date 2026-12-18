@@ -1043,6 +1043,8 @@ An empty object: `{}`.
 | `currencies` | array of string |
 | `hold` | boolean |
 | `max_per_request` | integer |
+| `idempotent` | boolean |
+| `min_delay_ms` | integer (milliseconds) |
 
 ## TransferObservation
 

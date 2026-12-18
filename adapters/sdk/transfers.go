@@ -25,6 +25,12 @@ type TransferCaps struct {
 	Hold bool `json:"hold"`
 	// MaxPerRequest bounds the transfers of one CreateTransfers call (0: none).
 	MaxPerRequest int `json:"max_per_request,omitempty"`
+	// Idempotent: CreateTransfers with the same TransferIDs, or ReverseTransfer with the same
+	// ReversalID, returns the original result and never moves money again. The core then asks again
+	// after a lost answer, instead of only looking the transfer up. Contract 2.14.
+	Idempotent bool `json:"idempotent,omitempty"`
+	// MinDelay: the provider takes transfers of a payment only this long after its capture. Contract 2.14.
+	MinDelay time.Duration `json:"min_delay,omitempty"`
 }
 
 // TransferSpec is one transfer to make.

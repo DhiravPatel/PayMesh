@@ -4132,7 +4132,7 @@ paths:
       x-paymesh-scopes:
       - payments:write
       description: |-
-        Sends parts of a captured payment to recipient accounts of the connection that captured it (up to 10 at once). The transfers, less what was reversed, never exceed the captured amount; a payment with refunds cannot be transferred. Each transfer is `pending` or `processed` in the answer, `failed` if the provider refused it, or `creating` when the provider did not answer: PayMesh then looks for it at the provider and never sends it again (it fails after a day if the provider never shows it).
+        Sends parts of a captured payment to recipient accounts of the connection that captured it (up to 10 at once). The transfers, less what was reversed, never exceed the captured amount; a payment with refunds cannot be transferred. Each transfer is `pending` or `processed` in the answer, `failed` if the provider refused it, or `creating` when the provider did not answer: PayMesh then looks for it at the provider and never sends it again (it fails after a day if the provider never shows it); at a provider whose transfers are idempotent (Cashfree) it asks again with the same idempotency key instead. A provider that takes transfers only a while after the capture (Cashfree) makes a request sent too early fail with `409 state_transition_invalid` and `Retry-After`: nothing is stored, and the same request, with the same `Idempotency-Key`, can be sent again then.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -24616,6 +24616,13 @@ components:
               type: boolean
             max_per_request:
               type: integer
+            idempotent:
+              type: boolean
+              description: A repeated transfer or reversal with the same ids returns the original result (contract 2.14).
+            min_delay:
+              type: integer
+              format: int64
+              description: Transfers of a payment are taken only this long after its capture, in nanoseconds (contract 2.14).
         limits:
           type: array
           items:

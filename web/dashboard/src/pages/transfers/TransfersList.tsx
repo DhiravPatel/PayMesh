@@ -85,7 +85,7 @@ export default function TransfersList() {
                 </Link>
               }
             >
-              A transfer sends part of a captured payment to a seller’s or partner’s account at the same provider (Razorpay Route), and the rest stays
+              A transfer sends part of a captured payment to a seller’s or partner’s account at the same provider (Razorpay Route, Cashfree Easy Split), and the rest stays
               with you as your commission. Add the recipients first, then open a succeeded payment and choose Transfer.
             </EmptyState>
           )
