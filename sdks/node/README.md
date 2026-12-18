@@ -175,7 +175,7 @@ const refund = await paymesh.refunds.create({
 | `qrCodes` (UPI QR codes customers scan to pay) | `create`, `retrieve`, `list`, `close`, `testPayment` |
 | `virtualAccounts` (bank account numbers and UPI IDs customers pay into) | `create`, `retrieve`, `list`, `close`, `testTransfer` |
 | `transferRecipients` (accounts payments can be transferred to) | `create`, `retrieve`, `update`, `list` |
-| `transfers` (split payments) | `create(paymentId, ...)`, `retrieve`, `list`, `reverse`, `listReversals`, `hold`, `release` |
+| `transfers` (split payments) | `create(paymentId, ...)`, `retrieve`, `list`, `reverse`, `listReversals`, `hold`, `release`, `retrievePlan(paymentId)` |
 | `mandates` | `create`, `retrieve`, `list`, `createExecution`, `pause`, `resume`, `revoke` |
 | `invoices` | `create(paymentId, ...)`, `retrieve`, `list`, `createCreditNote` |
 | `disputes` | `list`, `retrieve`, `submitEvidence`, `listDefenseReasons`, `accept`, `recordAccepted` |
@@ -296,6 +296,23 @@ const { data: transfers } = await paymesh.transfers.create("pay_01J...", {
 await paymesh.transfers.release(transfers[1]!.id); // e.g. once the order is delivered
 await paymesh.transfers.reverse(transfers[0]!.id, { amount: 20000 }); // take money back; all that is left without `amount`
 for await (const t of paymesh.transfers.list({ payment_id: "pay_01J..." })) console.log(t.id, t.status, t.amount_reversed);
+```
+
+Or give a split plan when the payment is made (`transfers` on `payments.create`, `checkout.sessions.create` and
+`paymentLinks.create`, which passes it to every payment made with the link): PayMesh makes the transfers once the
+payment is captured. Each item has an `amount` or a `percent` of the captured amount (at most two decimals); links
+whose amount varies take percentages only. A plan that cannot be carried out sends `transfer_plan.failed`:
+
+```ts
+const link = await paymesh.paymentLinks.create({
+  amount: 50000, currency: "INR", description: "Handmade lamp",
+  transfers: [
+    { recipient_id: seller.id, percent: 87.5 },
+    { recipient_id: "trcp_01K...", amount: 2000, on_hold: true, hold_days: 7 }, // released 7 days after it is made
+  ],
+});
+const plan = await paymesh.transfers.retrievePlan("pay_01J..."); // a payment made with the link
+console.log(plan.status, plan.transfer_ids, plan.failure_message); // pending | done | failed | skipped
 ```
 
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown

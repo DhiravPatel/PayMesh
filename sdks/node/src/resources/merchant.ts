@@ -71,6 +71,7 @@ import type {
   TransferHoldParams,
   TransferList,
   TransferListParams,
+  TransferPlan,
   TransferRecipient,
   TransferRecipientCreateParams,
   TransferRecipientListParams,
@@ -459,6 +460,14 @@ export class Transfers extends APIResource {
   /** Releases a held transfer; the recipient's settlement schedule still applies. */
   release(id: string, options?: RequestOptions): Promise<WithResponse<Transfer>> {
     return this._post<Transfer>(`/v1/transfers/${seg(id)}/release`, undefined, options);
+  }
+
+  /**
+   * The split plan a payment was created with (directly, or through its checkout session or payment
+   * link) and what became of it: `pending`, `done` (`transfer_ids`), `failed` or `skipped`.
+   */
+  retrievePlan(paymentId: string, options?: RequestOptions): Promise<WithResponse<TransferPlan>> {
+    return this._get<TransferPlan>(`/v1/payments/${seg(paymentId)}/transfer_plan`, undefined, options);
   }
 }
 

@@ -114,6 +114,7 @@ type createPaymentRequest struct {
 	OffSession          bool                      `json:"off_session"`
 	Channel             string                    `json:"channel"`
 	Metadata            map[string]string         `json:"metadata"`
+	Transfers           []payments.PlanItem       `json:"transfers"`
 }
 
 // scenario reads the sandbox scenario header (test environment only, 12 §12.2.2).
@@ -169,7 +170,8 @@ func (s *Server) createPayment(w http.ResponseWriter, r *http.Request) error {
 		ReturnURL: req.ReturnURL, CancelURL: req.CancelURL, Confirm: req.Confirm == nil || *req.Confirm, Routing: req.Routing,
 		StatementDescriptor: req.StatementDescriptor, Billing: req.BillingAddress, Shipping: req.ShippingAddress,
 		BrowserInfo: req.BrowserInfo, Mandate: req.Mandate, SetupFutureUsage: req.SetupFutureUsage, OffSession: req.OffSession, Metadata: req.Metadata,
-		IdempotencyKey: IdempotencyKey(r.Context()), Scenario: sc, ActorID: p.ActorID(), Channel: req.Channel}
+		IdempotencyKey: IdempotencyKey(r.Context()), Scenario: sc, ActorID: p.ActorID(), Channel: req.Channel,
+		TransferPlan: req.Transfers}
 	if cp.CaptureMethod == "" {
 		cp.CaptureMethod = sdk.CaptureAutomatic
 	}

@@ -409,6 +409,12 @@ No migration.
   accounts, or the sandbox). New tables only; `payments` is not changed.
 - Adapters: contract 2.13 adds the optional `Transferrer` interface; adapters built against 2.12 load unchanged.
 
+## Changes with migration 0052
+
+- **[Split plans](transfers.md#split-automatically-split-plans):** `transfers` on payments, checkout sessions and payment
+  links. Adds a nullable column to `checkout_sessions` and `payment_links` (instant) and a table for the plans of
+  payments.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

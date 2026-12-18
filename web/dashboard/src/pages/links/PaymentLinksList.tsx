@@ -18,6 +18,9 @@ import { useCan } from '../../lib/permissions';
 import { CURRENCIES, useTenant } from '../../lib/queries';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { SplitPlanEditor, useSplitPlan } from '../transfers/SplitPlanEditor';
+import { emptyPlanRow } from '../transfers/plan';
+import type { PlanRowDraft } from '../transfers/plan';
 import {
   ChoiceFields,
   LINK_REFERENCE,
@@ -51,6 +54,9 @@ export default function PaymentLinksList() {
   const [choice, setChoice] = useState(false); // the customer chooses the amount
   const [choiceDraft, setChoiceDraft] = useState(emptyChoice);
   const [beforeExpiry, setBeforeExpiry] = useState(false);
+  const [split, setSplit] = useState(false); // split each payment among recipients
+  const [planRows, setPlanRows] = useState<PlanRowDraft[]>(() => [emptyPlanRow()]);
+  const [planTried, setPlanTried] = useState(false);
   const set = (key: keyof typeof EMPTY) => (e: { target: { value: string } }) => setF({ ...f, [key]: e.target.value });
 
   const base = tenant.data?.default_currency ?? 'INR';
@@ -71,6 +77,9 @@ export default function PaymentLinksList() {
   const bounds = checkChoice(choiceDraft, currency, amount);
   const choiceInvalid = choice && Object.values(bounds.errors).some(Boolean);
   const invalid = Boolean(usesError || expiresError || referenceError || minPartialError || daysError || choiceInvalid);
+  // The amount of each payment varies when it is paid in parts or chosen by the customer: percentages only.
+  const percentOnly = partial || choice;
+  const plan = useSplitPlan(planRows, { currency, percentOnly, amount: percentOnly ? null : amount }, split);
 
   const create = useApiMutation({
     fn: (body: PaymentLinkInput, key) => paymentLinks.create(body, key),
@@ -83,6 +92,10 @@ export default function PaymentLinksList() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!amount || invalid) return;
+    if (split && plan.invalid) {
+      setPlanTried(true);
+      return;
+    }
     create.mutate({
       amount,
       currency,
@@ -101,6 +114,7 @@ export default function PaymentLinksList() {
       ...(expires ? { expires_at: expires } : {}),
       ...(Array.isArray(days) ? { reminder_days: days } : {}),
       ...(remindBefore ? { remind_before_expiry: true } : {}),
+      ...(split ? { transfers: plan.body } : {}),
     });
   };
 
@@ -127,6 +141,10 @@ export default function PaymentLinksList() {
                     setChoice(false);
                     setChoiceDraft(emptyChoice());
                     setBeforeExpiry(false);
+                    setSplit(false);
+                    setPlanRows([emptyPlanRow()]);
+                    setPlanTried(false);
+                    create.reset();
                     setCreating(true);
                   }}
                 >
@@ -174,6 +192,11 @@ export default function PaymentLinksList() {
                       <Mono>{l.reference}</Mono>
                     </div>
                   )}
+                  {(l.transfers?.length ?? 0) > 0 && (
+                    <div className="muted small">
+                      Split among {l.transfers!.length} {l.transfers!.length === 1 ? 'recipient' : 'recipients'}
+                    </div>
+                  )}
                 </>
               ),
             },
@@ -202,7 +225,7 @@ export default function PaymentLinksList() {
         <Pagination page={list.page} hasPrev={list.hasPrev} hasNext={list.hasNext} onPrev={list.prev} onNext={list.next} isFetching={list.isFetching} />
       </QueryState>
 
-      <Dialog open={creating} onClose={() => setCreating(false)} title="Create payment link" busy={create.isPending} error={create.error}>
+      <Dialog open={creating} onClose={() => setCreating(false)} title="Create payment link" size={split ? 'lg' : 'md'} busy={create.isPending} error={create.error}>
         <form onSubmit={submit} className="form">
           <TextField
             label={choice ? 'Suggested amount' : 'Amount'}
@@ -272,6 +295,29 @@ export default function PaymentLinksList() {
             hasExpiry={Boolean(expires)}
             live={environment === 'live'}
           />
+          <CheckboxField
+            label="Split each payment"
+            hint="Send parts of every payment of this link on to recipients, such as sellers or partners, once it is captured."
+            checked={split}
+            onChange={(e) => {
+              setSplit(e.target.checked);
+              if (create.isError) create.reset();
+            }}
+          />
+          {split && (
+            <SplitPlanEditor
+              rows={planRows}
+              onChange={(rows) => {
+                setPlanRows(rows);
+                if (create.isError) create.reset();
+              }}
+              check={plan}
+              currency={currency}
+              percentOnly={percentOnly}
+              showMissing={planTried}
+              error={create.error}
+            />
+          )}
           <div className="form-actions">
             <Button onClick={() => setCreating(false)}>Cancel</Button>
             <Button type="submit" variant="primary" loading={create.isPending} disabled={!amount || invalid}>

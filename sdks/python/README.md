@@ -156,7 +156,7 @@ print(refund.status)       # pending | processing | succeeded | failed | unknown
 | `client.qr_codes` (UPI QR codes customers scan to pay) | `create`, `retrieve`, `list`, `close`, `test_payment` |
 | `client.virtual_accounts` (bank account numbers and UPI IDs customers pay into) | `create`, `retrieve`, `list`, `close`, `test_transfer` |
 | `client.transfer_recipients` (provider accounts payments are transferred to) | `create`, `retrieve`, `list`, `update` |
-| `client.transfers` (parts of captured payments sent to recipients) | `create`, `retrieve`, `list`, `reverse`, `list_reversals`, `hold`, `release` |
+| `client.transfers` (parts of captured payments sent to recipients) | `create`, `retrieve`, `list`, `reverse`, `list_reversals`, `hold`, `release`, `retrieve_plan` |
 | `client.mandates` | `create`, `retrieve`, `list`, `create_execution`, `pause`, `resume`, `revoke` |
 | `client.invoices` | `create(payment_id, ...)`, `retrieve`, `list`, `create_credit_note` |
 | `client.disputes` | `list`, `retrieve`, `submit_evidence`, `list_defense_reasons`, `accept` |
@@ -358,7 +358,25 @@ for t in client.transfers.list(payment_id="pay_01J...").auto_paging_iter():
     print(t.amount, t.amount_reversed, t.settlement_status)
 ```
 
-Events: `transfer.processed`, `transfer.failed` and `transfer.reversed`, each with the `Transfer`.
+Or give a split plan when the payment is made: `transfers=[...]` on `payments.create`,
+`checkout.sessions.create` and `payment_links.create` (a link passes it to every payment made with it).
+PayMesh makes the transfers once the payment is captured. Each item has an `amount` or a `percent` of the
+captured amount (a `float`, at most two decimals); links whose amount varies take percentages only.
+
+```python
+link = client.payment_links.create(
+    amount=50000, currency="INR", description="Handmade lamp",
+    transfers=[
+        {"recipient_id": seller.id, "percent": 87.5},
+        {"recipient_id": "trcp_01K...", "amount": 2000, "on_hold": True, "hold_days": 7},  # released 7 days later
+    ],
+)
+plan = client.transfers.retrieve_plan("pay_01J...")  # a payment made with the link
+print(plan.status, plan.transfer_ids, plan.failure_message)  # pending | done | failed | skipped
+```
+
+Events: `transfer.processed`, `transfer.failed` and `transfer.reversed`, each with the `Transfer`, and
+`transfer_plan.failed` with the `TransferPlan`.
 
 ### Models
 

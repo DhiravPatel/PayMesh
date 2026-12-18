@@ -143,7 +143,7 @@ export default function PaymentDetail() {
       </Section>
 
       {p.status === 'succeeded' && p.amount_captured > 0 && <PaymentInvoice payment={p} />}
-      {p.status === 'succeeded' && p.amount_captured > 0 && <PaymentTransfers payment={p} />}
+      <PaymentTransfers payment={p} />
 
       <Tabs
         label="Payment details"

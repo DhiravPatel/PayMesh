@@ -56,6 +56,9 @@ type CreateParams struct {
 	OffSession          bool // the customer is not there; only with a saved method
 	Metadata            map[string]string
 	Channel             string
+	// TransferPlan splits the payment once it is captured; the payment is then captured at the
+	// recipients' connection.
+	TransferPlan []PlanItem
 
 	// Set by the API layer.
 	IdempotencyKey string
@@ -357,6 +360,9 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 	if err := e.validate(&p, s, t); err != nil {
 		return nil, err
 	}
+	if err := e.pinPlan(ctx, s, &p); err != nil {
+		return nil, err
+	}
 	now := e.now()
 	pay := &Payment{ID: ids.Payment + ids.ULIDAt(now), TenantID: s.TenantID, Environment: s.Environment, OrderID: p.OrderID,
 		Amount: p.Amount, Currency: p.Currency, Status: sm.PaymentCreated, CaptureMethod: p.CaptureMethod,
@@ -440,6 +446,11 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 		}
 		if err := insertPayment(ctx, tx, pay); err != nil {
 			return err
+		}
+		if len(p.TransferPlan) > 0 {
+			if err := e.Plans.SavePlan(ctx, tx, s, pay.ID, p.TransferPlan); err != nil {
+				return err
+			}
 		}
 		if p.IdempotencyKey != "" {
 			if err := idempotency.AttachResource(ctx, tx, s, p.IdempotencyKey, pay.ID); err != nil {

@@ -173,3 +173,62 @@ func TestTransfers(t *testing.T) {
 		}
 	}
 }
+
+const planJSON = `{"object":"transfer_plan","payment_id":"pay_1","status":"done","transfers":[{"recipient_id":"trcp_1","percent":87.5,"description":"Seller share"},{"recipient_id":"trcp_2","amount":2000,"on_hold":true,"hold_days":7}],"transfer_ids":["xfr_1","xfr_2"],"livemode":false,"created_at":"2026-12-14T00:00:00.000Z","updated_at":"2026-12-14T00:01:00.000Z"}`
+
+const planFailedJSON = `{"object":"transfer_plan","payment_id":"pay_1","status":"failed","transfers":[{"recipient_id":"trcp_2","percent":12.5}],"transfer_ids":[],"failure_message":"The recipient trcp_2 is disabled","livemode":true,"created_at":"2026-12-14T00:00:00.000Z","updated_at":"2026-12-14T00:01:00.000Z"}`
+
+func TestTransferPlans(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 201, body: `{"id":"pay_1","object":"payment","status":"requires_action"}`},
+		fakeResponse{status: 201, body: `{"id":"cs_1","object":"checkout_session","status":"open","amount":100000,"currency":"INR","order_id":"o","url":"https://pay/cs_1","expires_at":"2026-12-15T00:00:00.000Z","created_at":"2026-12-14T00:00:00.000Z","livemode":false,"transfers":[{"recipient_id":"trcp_1","percent":12.25}]}`},
+		fakeResponse{status: 201, body: `{"id":"plink_1","object":"payment_link","url":"https://pay/l/1","amount":50000,"currency":"INR","created_at":"2026-12-14T00:00:00.000Z","livemode":false,"accept_partial":false,"amount_paid":0,"remind_before_expiry":false,"reminders_sent":0,"transfers":[{"recipient_id":"trcp_1","percent":87.5},{"recipient_id":"trcp_2","amount":2000,"on_hold":true,"hold_days":7}]}`},
+		fakeResponse{status: 200, body: planJSON},
+		fakeResponse{status: 200, body: planFailedJSON})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	plan := []TransferPlanItem{
+		{RecipientID: "trcp_1", Percent: 87.5, Description: "Seller share"},
+		{RecipientID: "trcp_2", Amount: 2000, OnHold: true, HoldDays: 7},
+	}
+	if _, err := c.Payments.Create(ctx, &PaymentCreateParams{Amount: 100000, Currency: "INR", OrderID: "o", Transfers: plan}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.Checkout.Sessions.Create(ctx, &CheckoutSessionCreateParams{Amount: 100000, Currency: "INR", OrderID: "o", ReturnURL: "https://m/r",
+		Transfers: []TransferPlanItem{{RecipientID: "trcp_1", Percent: 12.25}, {RecipientID: "trcp_2", Amount: 60000, OnHold: true}}})
+	if err != nil || len(s.Transfers) != 1 || s.Transfers[0].RecipientID != "trcp_1" || s.Transfers[0].Percent != 12.25 || s.Transfers[0].Amount != 0 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	l, err := c.PaymentLinks.Create(ctx, &PaymentLinkCreateParams{Amount: 50000, Currency: "INR", Description: "Handmade lamp",
+		Transfers: []TransferPlanItem{{RecipientID: "trcp_1", Percent: 87.5}, {RecipientID: "trcp_2", Amount: 2000, OnHold: true, HoldDays: 7}}})
+	if err != nil || len(l.Transfers) != 2 || l.Transfers[0].Percent != 87.5 || l.Transfers[1].Amount != 2000 || !l.Transfers[1].OnHold || l.Transfers[1].HoldDays != 7 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	p, err := c.Transfers.RetrievePlan(ctx, "pay_1")
+	if err != nil || p.Object != "transfer_plan" || p.PaymentID != "pay_1" || p.Status != TransferPlanDone || len(p.TransferIDs) != 2 ||
+		p.TransferIDs[1] != "xfr_2" || p.FailureMessage != "" || p.Livemode ||
+		!p.CreatedAt.Equal(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)) || !p.UpdatedAt.Equal(time.Date(2026, 12, 14, 0, 1, 0, 0, time.UTC)) ||
+		len(p.Transfers) != 2 || p.Transfers[0] != plan[0] || p.Transfers[1] != plan[1] {
+		t.Fatalf("%+v %v", p, err)
+	}
+	p, err = c.Transfers.RetrievePlan(ctx, "pay_1")
+	if err != nil || p.Status != TransferPlanFailed || len(p.TransferIDs) != 0 || p.FailureMessage != "The recipient trcp_2 is disabled" ||
+		!p.Livemode || p.Transfers[0].Percent != 12.5 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	checkRequests(t, f, []wantRequest{
+		{"POST", "/v1/payments", "", `{"amount":100000,"currency":"INR","order_id":"o","transfers":[{"recipient_id":"trcp_1","percent":87.5,"description":"Seller share"},{"recipient_id":"trcp_2","amount":2000,"on_hold":true,"hold_days":7}]}`},
+		{"POST", "/v1/checkout/sessions", "", `{"amount":100000,"currency":"INR","order_id":"o","return_url":"https://m/r","transfers":[{"recipient_id":"trcp_1","percent":12.25},{"recipient_id":"trcp_2","amount":60000,"on_hold":true}]}`},
+		{"POST", "/v1/payment_links", "", `{"amount":50000,"currency":"INR","description":"Handmade lamp","transfers":[{"recipient_id":"trcp_1","percent":87.5},{"recipient_id":"trcp_2","amount":2000,"on_hold":true,"hold_days":7}]}`},
+		{"GET", "/v1/payments/pay_1/transfer_plan", "", ""},
+		{"GET", "/v1/payments/pay_1/transfer_plan", "", ""},
+	})
+
+	var ev Event
+	if err := json.Unmarshal([]byte(`{"id":"evt_1","object":"event","type":"transfer_plan.failed","data":{"object":`+planFailedJSON+`}}`), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if x, err := ev.Data.TransferPlan(); err != nil || ev.Type != "transfer_plan.failed" || x.Status != TransferPlanFailed ||
+		x.PaymentID != "pay_1" || x.FailureMessage != "The recipient trcp_2 is disabled" || x.Transfers[0].Percent != 12.5 {
+		t.Fatalf("%+v %v", x, err)
+	}
+}

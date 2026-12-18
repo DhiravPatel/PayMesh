@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/transfer_plan.failed.json",
+  "title": "transfer_plan.failed",
+  "description": "The split plan of a captured payment could not be carried out. Envelope per spec 07 §7.2.1; `data.object` is a TransferPlan rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "transfer_plan.failed"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/TransferPlan"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "TransferPlan": {
+      "type": "object",
+      "description": "The split plan of a payment and what became of it.",
+      "required": [
+        "object",
+        "payment_id",
+        "status",
+        "transfers",
+        "transfer_ids",
+        "livemode",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "object": {
+          "type": "string",
+          "const": "transfer_plan"
+        },
+        "payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "done",
+            "failed",
+            "skipped"
+          ],
+          "description": "`pending` until the payment is captured; `done` once its transfers were made (see each transfer's own status); `failed` when they could not be (failure_message); `skipped` when the payment was not captured."
+        },
+        "transfers": {
+          "$ref": "#/$defs/TransferPlanItems"
+        },
+        "transfer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^xfr_[0-9A-Za-z]+$"
+          }
+        },
+        "failure_message": {
+          "type": "string"
+        },
+        "livemode": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "TransferPlanItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One transfer of a split plan, made once the payment is captured.",
+      "required": [
+        "recipient_id"
+      ],
+      "properties": {
+        "recipient_id": {
+          "type": "string",
+          "pattern": "^trcp_[0-9A-Za-z]+$"
+        },
+        "amount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "description": "In minor units. Give either amount or percent."
+        },
+        "percent": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100,
+          "description": "Of the captured amount, at most two decimals; rounded down to the minor unit. The only choice for payments whose amount varies (links paid in parts or at the customer's choice)."
+        },
+        "on_hold": {
+          "type": "boolean"
+        },
+        "hold_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "description": "With on_hold, the transfer is released this many days after it is made; 0 holds it until released."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 255
+        }
+      }
+    },
+    "TransferPlanItems": {
+      "type": "array",
+      "description": "A split plan. The payment is then captured at the recipients' connection, and PayMesh makes these transfers once it is captured (see `GET /v1/payments/{id}/transfer_plan`).",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/TransferPlanItem"
+      }
+    }
+  }
+}

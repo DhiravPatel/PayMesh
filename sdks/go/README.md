@@ -170,7 +170,7 @@ r, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{
 | `QRCodes` (UPI QR codes customers scan to pay) | `Create`, `Retrieve`, `List`, `Iter`, `Close`, `TestPayment` |
 | `VirtualAccounts` (bank account numbers and UPI IDs customers pay into) | `Create`, `Retrieve`, `List`, `Iter`, `Close`, `TestTransfer` |
 | `TransferRecipients` (accounts payments are transferred to) | `Create`, `Retrieve`, `Update`, `List`, `Iter` |
-| `Transfers` (split payments) | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `Reverse`, `ListReversals`, `Hold`, `Release` |
+| `Transfers` (split payments) | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `Reverse`, `ListReversals`, `Hold`, `Release`, `RetrievePlan` (for a payment) |
 | `Mandates` | `Create`, `Retrieve`, `List`, `Iter`, `CreateExecution`, `Pause`, `Resume`, `Revoke` |
 | `Invoices` | `Create` (for a payment), `Retrieve`, `List`, `Iter`, `CreateCreditNote` |
 | `Disputes` | `List`, `Iter`, `Retrieve`, `SubmitEvidence`, `ListDefenseReasons`, `Accept`, `RecordAccepted` |
@@ -311,6 +311,24 @@ for _, t := range transfers.Data {
 _, err = client.Transfers.Release(ctx, transfers.Data[1].ID)
 rev, err := client.Transfers.Reverse(ctx, transfers.Data[0].ID, &paymesh.TransferReversalParams{Amount: 20000}) // nil: all that is left
 // transfer.processed, transfer.failed and transfer.reversed follow; ev.Data.Transfer() decodes them
+```
+
+Or give a split plan when the payment is made (`Transfers` on `PaymentCreateParams`,
+`CheckoutSessionCreateParams` and `PaymentLinkCreateParams`; a link passes it to every payment made with it).
+PayMesh makes the transfers once the payment is captured. Each item has an `Amount` or a `Percent` of the
+captured amount (a `float64`, at most two decimals); links whose amount varies take percentages only:
+
+```go
+link, err := client.PaymentLinks.Create(ctx, &paymesh.PaymentLinkCreateParams{
+	Amount: 50000, Currency: "INR", Description: "Handmade lamp",
+	Transfers: []paymesh.TransferPlanItem{
+		{RecipientID: seller.ID, Percent: 87.5},
+		{RecipientID: "trcp_01K...", Amount: 2000, OnHold: true, HoldDays: 7}, // released 7 days after it is made
+	},
+})
+plan, err := client.Transfers.RetrievePlan(ctx, "pay_01J...") // a payment made with the link
+fmt.Println(plan.Status, plan.TransferIDs, plan.FailureMessage) // pending, done, failed or skipped
+// transfer_plan.failed follows a plan that could not be carried out; ev.Data.TransferPlan() decodes it
 ```
 
 ## Pagination

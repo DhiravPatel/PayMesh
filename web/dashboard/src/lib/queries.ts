@@ -5,11 +5,12 @@ import type { Connection } from '../api/types';
 import { dayStart } from './format';
 
 /** All provider connections of the current tenant/environment (bounded), for selects and labels. */
-export function useConnections() {
+export function useConnections(enabled = true) {
   const q = useQuery({
     queryKey: ['connections', 'all'],
     queryFn: () => fetchAllPages<Connection>((c) => connections.list(c)),
     staleTime: 60_000,
+    enabled,
   });
   const byId = new Map((q.data ?? []).map((c) => [c.id, c]));
   return {

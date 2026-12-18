@@ -326,6 +326,12 @@
       "schema": "transfer.reversed.json"
     },
     {
+      "type": "transfer_plan.failed",
+      "object": "TransferPlan",
+      "when": "The split plan of a captured payment could not be carried out",
+      "schema": "transfer_plan.failed.json"
+    },
+    {
       "type": "payment_method.attached",
       "object": "PaymentMethodToken",
       "when": "A payment method was saved for a customer",

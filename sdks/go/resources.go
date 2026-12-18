@@ -33,6 +33,8 @@ type CheckoutSessionCreateParams struct {
 	UI             *CheckoutSessionUI  `json:"ui,omitempty"`
 	ExpiresIn      int                 `json:"expires_in,omitempty"`
 	Metadata       map[string]string   `json:"metadata,omitempty"`
+	// Transfers is a split plan (1 to 10 items) for the session's payment.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
 // Create creates a checkout session. Redirect the customer to session.URL, or
@@ -266,6 +268,9 @@ type PaymentLinkCreateParams struct {
 	MaxAmount int64 `json:"max_amount,omitempty"`
 	// Presets are up to four amounts offered as buttons, within the bounds. customer_choice only.
 	Presets []int64 `json:"presets,omitempty"`
+	// Transfers is a split plan (1 to 10 items), passed to every payment made with the link. Links
+	// whose amount varies (AcceptPartial, customer_choice) take percentages only.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
 // PaymentLinkUpdateParams is the body of PATCH /v1/payment_links/{id}. Nil (zero) fields are

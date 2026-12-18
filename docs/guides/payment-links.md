@@ -39,7 +39,8 @@ of it, as an SVG image.
 | `allowed_methods`, `return_url`, `metadata` | As for checkout sessions (`api/openapi.yaml`). Payments of the link carry `metadata.payment_link_id`. |
 
 To create many links at once, use a [batch](bulk-operations.md); to let customers choose what they buy, use a
-[payment page](payment-pages.md).
+[payment page](payment-pages.md). To pay a seller their share of every payment of a link automatically, give the link a
+[split plan](transfers.md#split-automatically-split-plans).
 
 ## What the customer sees
 

@@ -60,6 +60,8 @@ type Engine struct {
 	PreviousTokenKey []byte
 	// SessionHook links checkout sessions (set by the checkout package).
 	SessionHook SessionHook
+	// Plans checks and keeps split plans (internal/transfers); nil refuses payments with one.
+	Plans Plans
 	// DebitHook is called inside the transaction that changes the status of a mandate debit, and
 	// MandateHook inside the one that changes the status of a mandate (set by the subscriptions
 	// package). The payment or mandate row is locked.

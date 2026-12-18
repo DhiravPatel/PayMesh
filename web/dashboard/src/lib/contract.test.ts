@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import type { CouponInput, CouponUpdate } from '../api/endpoints';
+import type { CouponInput, CouponUpdate, PaymentLinkInput } from '../api/endpoints';
+import type { CheckoutSession, PaymentLink, TransferPlan, TransferPlanItem } from '../api/types';
 import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, Transfer, TransferCreateRequest, TransferHoldRequest, TransferInput, TransferRecipient, TransferRecipientCreateRequest, TransferRecipientUpdateRequest, TransferReversal, TransferReversalCreateRequest, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest, VirtualAccount, VirtualAccountCreateRequest, VirtualAccountTestTransferRequest } from '../api/types';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
 import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
@@ -15,6 +16,7 @@ import { CLOSE_REASONS, FORM_FIELDS, QR_STATUSES, QR_USAGES, emptyQR, readQR } f
 import { CLOSE_REASONS as VA_CLOSE_REASONS, FORM_FIELDS as VA_FORM_FIELDS, TRANSFER_MODES, VA_RECEIVERS, VA_STATUSES, emptyVA, readVA } from '../pages/vaccounts/virtualAccount';
 import { EXPORT_OBJECTS, FORMATS, FREQUENCIES, KINDS, RUN_STATUSES, SCHEDULE_STATUSES, createBody as reportCreateBody, draftOf as reportDraftOf, emptyDraft as emptyReport, updateBody as reportUpdateBody } from '../pages/reports/schedule';
 import { RECIPIENT_FIELDS, RECIPIENT_STATUSES, REVERSAL_STATUSES, ROW_FIELDS, TRANSFER_STATUSES, emptyRecipient, emptyRow, readRecipient, readRows } from '../pages/transfers/transfer';
+import { MAX_HOLD_DAYS, MAX_PLAN_ROWS, PLAN_FIELDS, PLAN_STATUSES, emptyPlanRow, readPlan } from '../pages/transfers/plan';
 import { COUPON_USES } from './coupons';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
 import { currencyExponent } from './money';
@@ -381,12 +383,12 @@ it('reads transfers and recipients as the API gives them, and sends what it take
 it('calls transfer routes that exist', () => {
   const endpoints = readFileSync('src/api/endpoints.ts', 'utf8');
   const used = new Set(
-    Array.from(endpoints.matchAll(/['`](\/v1\/(?:transfer_recipients|transfers|payments\/\$\{enc\(paymentId\)\}\/transfers)[^'`]*)['`]/g), (m) =>
+    Array.from(endpoints.matchAll(/['`](\/v1\/(?:transfer_recipients|transfers|payments\/\$\{enc\(paymentId\)\}\/transfer(?:s|_plan))[^'`]*)['`]/g), (m) =>
       m[1]!.replace(/\$\{enc\((?:id|paymentId)\)\}/, '{id}'),
     ),
   );
   expect([...used].sort()).toEqual([
-    '/v1/payments/{id}/transfers', '/v1/transfer_recipients', '/v1/transfer_recipients/{id}', '/v1/transfers', '/v1/transfers/{id}',
+    '/v1/payments/{id}/transfer_plan', '/v1/payments/{id}/transfers', '/v1/transfer_recipients', '/v1/transfer_recipients/{id}', '/v1/transfers', '/v1/transfers/{id}',
     '/v1/transfers/{id}/hold', '/v1/transfers/{id}/release', '/v1/transfers/{id}/reversals',
   ]);
   for (const path of used) expect(openapi).toContain(`\n  ${path}:\n`);
@@ -399,4 +401,54 @@ it('calls transfer routes that exist', () => {
   // The reversals and the hold of a transfer, and the scopes the pages check.
   expect(openapi.split('\n  /v1/transfer_recipients:\n')[1]?.split('\n    get:\n')[0]).toContain('- connections:write');
   expect(openapi.split('\n  /v1/payments/{id}/transfers:\n')[1]?.split(/\n {2}\/v1\//)[0]).toContain('- payments:write');
+  // A payment's split plan is read as the payment; 404 when it has none.
+  const plan = openapi.split('\n  /v1/payments/{id}/transfer_plan:\n')[1]?.split(/\n {2}\/v1\//)[0] ?? '';
+  expect(plan).toContain('- payments:read');
+  expect(plan).toContain("\n        '404':\n");
+  expect(plan).toContain("$ref: '#/components/schemas/TransferPlan'");
+});
+
+it('reads split plans as the API gives them, and sends what it takes', () => {
+  // Every property of the types, listed by the compiler; `?` marks the optional ones.
+  const item = { recipient_id: 1, amount: '?', percent: '?', on_hold: '?', hold_days: '?', description: '?' } satisfies Record<keyof TransferPlanItem, 1 | '?'>;
+  expect(Object.keys(item).sort()).toEqual(propertiesOf('TransferPlanItem'));
+  expect(Object.entries(item).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('TransferPlanItem'));
+  const plan = {
+    object: 1, payment_id: 1, status: 1, transfers: 1, transfer_ids: 1, failure_message: '?', livemode: 1, created_at: 1, updated_at: 1,
+  } satisfies Record<keyof TransferPlan, 1 | '?'>;
+  expect(Object.keys(plan).sort()).toEqual(propertiesOf('TransferPlan'));
+  expect(Object.entries(plan).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('TransferPlan'));
+  expect([...PLAN_STATUSES].sort()).toEqual(enumOfProperty('TransferPlan', 'status'));
+  // The limits the editor checks.
+  expect(schemaBlock('TransferPlanItems')).toContain(`maxItems: ${MAX_PLAN_ROWS}`);
+  expect(schemaBlock('TransferPlanItem').split('\n        hold_days:\n')[1]?.split(/\n {8}[a-z]/)[0]).toContain(`maximum: ${MAX_HOLD_DAYS}`);
+  const percent = schemaBlock('TransferPlanItem').split('\n        percent:\n')[1]?.split(/\n {8}[a-z]/)[0] ?? '';
+  expect(percent).toContain('minimum: 0.01');
+  expect(percent).toContain('maximum: 100');
+
+  // The plan is given on payments, checkout sessions and payment links, and read back on sessions and links.
+  for (const schema of ['PaymentCreateRequest', 'CheckoutSession', 'CheckoutSessionCreateRequest', 'PaymentLink', 'PaymentLinkCreateRequest']) {
+    expect([schema, schemaBlock(schema)]).toEqual([schema, expect.stringContaining("\n        transfers:\n          $ref: '#/components/schemas/TransferPlanItems'\n")]);
+  }
+  expect(propertiesOf('PaymentLinkUpdateRequest')).not.toContain('transfers');
+  const typed = ['transfers'] satisfies (keyof PaymentLink & keyof CheckoutSession & keyof PaymentLinkInput)[];
+  expect(typed).toEqual(['transfers']);
+
+  // The editor sends only what the API takes; its fields are properties, so the server's errors land on them.
+  const read = readPlan(
+    [
+      { ...emptyPlanRow(), recipient: 'trcp_1', percent: '87.5', onHold: true, holdDays: '7', description: 'Seller share' },
+      { ...emptyPlanRow(), recipient: 'trcp_2', by: 'amount', amount: '20' },
+    ],
+    { currency: 'INR', amount: 50_000, connectionOf: () => 'conn_1' },
+  );
+  expect(read.errors).toEqual([{}, {}]);
+  expect(Object.keys(read.body[0]!).sort()).toEqual(['description', 'hold_days', 'on_hold', 'percent', 'recipient_id']);
+  expect(Object.keys(read.body[1]!).sort()).toEqual(['amount', 'recipient_id']);
+  for (const b of read.body) expect(Object.keys(b).filter((p) => !(p in item))).toEqual([]);
+  expect(PLAN_FIELDS.filter((f) => !(f in item))).toEqual([]);
+
+  // The event of a plan that failed carries the plan.
+  const event = openapi.split('\n  transfer_plan.failed:\n')[1]?.split(/\n {2}[a-z_]+\.[a-z_.]+:\n/)[0] ?? '';
+  expect(event).toContain("$ref: '#/components/schemas/TransferPlan'");
 });

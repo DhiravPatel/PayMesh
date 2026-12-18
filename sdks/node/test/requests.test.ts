@@ -233,6 +233,10 @@ describe("resource routes", () => {
     ["transfers.hold until a time", (p) => p.transfers.hold("xfr_1", { hold_until: "2027-01-31T00:00:00.000Z" }), "POST", "/v1/transfers/xfr_1/hold", { hold_until: "2027-01-31T00:00:00.000Z" }],
     ["transfers.hold without params", (p) => p.transfers.hold("xfr_1"), "POST", "/v1/transfers/xfr_1/hold", {}],
     ["transfers.release", (p) => p.transfers.release("xfr_1"), "POST", "/v1/transfers/xfr_1/release", {}],
+    ["transfers.retrievePlan", (p) => p.transfers.retrievePlan("pay_1"), "GET", "/v1/payments/pay_1/transfer_plan"],
+    ["payments.create with a split plan", (p) => p.payments.create({ amount: 100000, currency: "INR", order_id: "o", transfers: [{ recipient_id: "trcp_1", percent: 87.5, description: "Seller share" }, { recipient_id: "trcp_2", amount: 2000, on_hold: true, hold_days: 7 }] }), "POST", "/v1/payments", { amount: 100000, currency: "INR", order_id: "o", transfers: [{ recipient_id: "trcp_1", percent: 87.5, description: "Seller share" }, { recipient_id: "trcp_2", amount: 2000, on_hold: true, hold_days: 7 }] }],
+    ["checkout.sessions.create with a split plan", (p) => p.checkout.sessions.create({ amount: 100000, currency: "INR", order_id: "o", return_url: "https://m/r", transfers: [{ recipient_id: "trcp_1", amount: 60000 }, { recipient_id: "trcp_2", percent: 12.25, on_hold: true, hold_days: 0 }] }), "POST", "/v1/checkout/sessions", { amount: 100000, currency: "INR", order_id: "o", return_url: "https://m/r", transfers: [{ recipient_id: "trcp_1", amount: 60000 }, { recipient_id: "trcp_2", percent: 12.25, on_hold: true, hold_days: 0 }] }],
+    ["paymentLinks.create with a split plan", (p) => p.paymentLinks.create({ amount: 50000, currency: "INR", description: "Handmade lamp", transfers: [{ recipient_id: "trcp_1", percent: 87.5 }, { recipient_id: "trcp_2", amount: 2000, on_hold: true, hold_days: 7 }] }), "POST", "/v1/payment_links", { amount: 50000, currency: "INR", description: "Handmade lamp", transfers: [{ recipient_id: "trcp_1", percent: 87.5 }, { recipient_id: "trcp_2", amount: 2000, on_hold: true, hold_days: 7 }] }],
     ["mandates.createExecution", (p) => p.mandates.createExecution("mdt_1", { amount: 49900, order_id: "o" }), "POST", "/v1/mandates/mdt_1/executions"],
     ["mandates.pause", (p) => p.mandates.pause("mdt_1"), "POST", "/v1/mandates/mdt_1/pause"],
     ["mandates.resume", (p) => p.mandates.resume("mdt_1"), "POST", "/v1/mandates/mdt_1/resume"],
@@ -697,6 +701,36 @@ describe("resource routes", () => {
     expect(reversals.hasNextPage()).toBe(false);
     const r = await paymesh.transfers.reverse("xfr_1", { amount: 20000 });
     expect([r.id, r.status]).toEqual(["xfrv_3", "creating"]);
+  });
+
+  it("sends percentages of a split plan as JSON numbers", async () => {
+    const { paymesh, calls } = client([{ status: 201, body: payment }]);
+    await paymesh.payments.create({ amount: 100000, currency: "INR", order_id: "o", transfers: [{ recipient_id: "trcp_1", percent: 12.5 }, { recipient_id: "trcp_2", percent: 100 }] });
+    expect(calls[0]!.body).toContain('"transfers":[{"recipient_id":"trcp_1","percent":12.5},{"recipient_id":"trcp_2","percent":100}]');
+  });
+
+  it("transfers.retrievePlan decodes the plan; sessions and links decode their plans", async () => {
+    const plan = { object: "transfer_plan", payment_id: "pay_1", status: "done", transfers: [{ recipient_id: "trcp_1", percent: 87.5, description: "Seller share" }, { recipient_id: "trcp_2", amount: 2000, on_hold: true, hold_days: 7 }], transfer_ids: ["xfr_1", "xfr_2"], livemode: false, created_at: "2026-12-14T00:00:00.000Z", updated_at: "2026-12-14T00:01:00.000Z" };
+    const { paymesh, calls } = client([
+      { status: 200, body: plan },
+      { status: 200, body: { ...plan, status: "failed", transfer_ids: [], failure_message: "The recipient trcp_2 is disabled" } },
+      { status: 200, body: { id: "cs_1", object: "checkout_session", status: "open", amount: 100000, currency: "INR", order_id: "o", allowed_methods: [], method_order: [], url: "https://pay/cs_1", return_url: "https://m/r", ui: {}, expires_at: "2026-12-15T00:00:00.000Z", created_at: "2026-12-14T00:00:00.000Z", livemode: false, transfers: [{ recipient_id: "trcp_1", percent: 12.5 }] } },
+      { status: 200, body: { id: "plink_1", object: "payment_link", url: "https://pay/l/1", amount: 50000, currency: "INR", status: "active", use_count: 0, created_at: "2026-12-14T00:00:00.000Z", livemode: false, transfers: [{ recipient_id: "trcp_1", amount: 40000 }] } },
+    ]);
+    const done = await paymesh.transfers.retrievePlan("pay_1");
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/payments/pay_1/transfer_plan");
+    expect([done.object, done.payment_id, done.status, done.transfer_ids, done.failure_message, done.livemode, done.created_at, done.updated_at]).toEqual(["transfer_plan", "pay_1", "done", ["xfr_1", "xfr_2"], undefined, false, "2026-12-14T00:00:00.000Z", "2026-12-14T00:01:00.000Z"]);
+    expect(done.transfers.map((t) => [t.recipient_id, t.amount, t.percent, t.on_hold, t.hold_days, t.description])).toEqual([
+      ["trcp_1", undefined, 87.5, undefined, undefined, "Seller share"],
+      ["trcp_2", 2000, undefined, true, 7, undefined],
+    ]);
+    const failed = await paymesh.transfers.retrievePlan("pay_1");
+    expect([failed.status, failed.transfer_ids, failed.failure_message]).toEqual(["failed", [], "The recipient trcp_2 is disabled"]);
+    const session = await paymesh.checkout.sessions.retrieve("cs_1");
+    expect(session.transfers).toEqual([{ recipient_id: "trcp_1", percent: 12.5 }]);
+    const link = await paymesh.paymentLinks.retrieve("plink_1");
+    expect(link.transfers).toEqual([{ recipient_id: "trcp_1", amount: 40000 }]);
   });
 
   it("transfer recipients and transfers send an Idempotency-Key on every write", async () => {

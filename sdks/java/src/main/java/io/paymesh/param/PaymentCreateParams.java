@@ -1,6 +1,9 @@
 package io.paymesh.param;
 
 import io.paymesh.model.PaymentMethod;
+import io.paymesh.model.TransferPlanItem;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /** Parameters for {@code POST /v1/payments} (spec 04 §4.3.1). */
@@ -44,6 +47,11 @@ public final class PaymentCreateParams extends ApiParams {
     public Builder setupFutureUsage(String v) { return set("setup_future_usage", v); }
     /** Charges a saved method while the customer is not there. */
     public Builder offSession(boolean v) { return set("off_session", v); }
+    /**
+     * A split plan (1 to 10 items): PayMesh makes these transfers once the payment is captured. The payment is then
+     * captured at the recipients' connection.
+     */
+    public Builder transfers(List<TransferPlanItem> v) { return set("transfers", v == null ? null : new ArrayList<>(v)); }
 
     public PaymentCreateParams build() {
       require("amount", "currency", "order_id");

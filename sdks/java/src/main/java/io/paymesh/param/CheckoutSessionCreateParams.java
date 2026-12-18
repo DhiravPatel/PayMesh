@@ -1,5 +1,7 @@
 package io.paymesh.param;
 
+import io.paymesh.model.TransferPlanItem;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -25,6 +27,8 @@ public final class CheckoutSessionCreateParams extends ApiParams {
     /** {@code {"mode": "hosted"|"embedded", "locale": "en-IN", "theme": {...}}}. */
     public Builder ui(Map<String, Object> v) { return set("ui", v); }
     public Builder expiresIn(Integer seconds) { return set("expires_in", seconds); }
+    /** A split plan (1 to 10 items) for the session's payment. */
+    public Builder transfers(List<TransferPlanItem> v) { return set("transfers", v == null ? null : new ArrayList<>(v)); }
 
     public CheckoutSessionCreateParams build() {
       require("amount", "currency", "order_id");

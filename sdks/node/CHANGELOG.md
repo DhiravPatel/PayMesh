@@ -36,6 +36,11 @@ the PayMesh API version.
   `retrieve`, `list` with `payment_id`, `recipient_id` and `status` filters, `reverse`, `listReversals`, `hold`,
   `release`. Types `TransferRecipient`, `Transfer`, `TransferReversal`, `TransferList`, `TransferCreateItem` and
   their params; event types `transfer.processed`, `transfer.failed` and `transfer.reversed`.
+- Split plans: `transfers` (a list of `TransferPlanItem`, each with `amount` or `percent`, `on_hold`, `hold_days`
+  and `description`) on `payments.create`, `checkout.sessions.create` and `paymentLinks.create`, and on the
+  `CheckoutSession` and `PaymentLink` objects; PayMesh makes the transfers once the payment is captured.
+  `transfers.retrievePlan(paymentId)` returns the payment's `TransferPlan` (`status` `pending`, `done`, `failed` or
+  `skipped`, `transfer_ids`, `failure_message`); event type `transfer_plan.failed`.
 
 ## 0.1.0 (2026-12-04)
 

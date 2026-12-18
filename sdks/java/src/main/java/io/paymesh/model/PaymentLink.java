@@ -30,6 +30,7 @@ public class PaymentLink extends ApiResource {
   private Long minAmount;
   private Long maxAmount;
   private List<Long> presets;
+  private List<TransferPlanItem> transfers;
 
   public String getId() {
     return id;
@@ -146,5 +147,10 @@ public class PaymentLink extends ApiResource {
   /** Customer-choice links: up to four amounts offered as buttons, smallest first; null when none. */
   public List<Long> getPresets() {
     return presets;
+  }
+
+  /** The link's split plan, passed to every payment made with it; null when it has none. */
+  public List<TransferPlanItem> getTransfers() {
+    return transfers;
   }
 }

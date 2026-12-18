@@ -35,6 +35,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "GET /v1/transfer_recipients/{id}", s.handleGetRecipient)
 	httpx.Route(m, "PATCH /v1/transfer_recipients/{id}", s.handleUpdateRecipient)
 	httpx.Route(m, "POST /v1/payments/{id}/transfers", s.handleCreate)
+	httpx.Route(m, "GET /v1/payments/{id}/transfer_plan", s.handleGetPlan)
 	httpx.Route(m, "GET /v1/transfers", s.handleList)
 	httpx.Route(m, "GET /v1/transfers/{id}", s.handleGet)
 	httpx.Route(m, "POST /v1/transfers/{id}/reversals", s.handleReverse)
@@ -416,99 +417,7 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) error {
 	if err := in.check(now); err != nil {
 		return err
 	}
-	actor := actorOf(r)
-	var rows []*transfer
-	var conn *registry.Conn
-	var pay paid
-	err = s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
-		// The payment row stays locked until the transfers are stored: two requests cannot both count the
-		// same captured money.
-		err := tx.QueryRow(ctx, `SELECT p.status, p.amount_captured, p.amount_refunded, p.amount_refund_pending, p.currency,
-			coalesce(a.connection_id,''), coalesce(a.provider_payment_id,''), coalesce(a.provider_reference,''), coalesce(a.provider_order_id,'')
-			FROM payments p LEFT JOIN payment_attempts a ON a.id = p.current_attempt_id
-			WHERE p.id = $1 AND p.tenant_id = $2 AND p.environment = $3 FOR UPDATE OF p`, paymentID, sc.TenantID, sc.Environment).
-			Scan(&pay.status, &pay.captured, &pay.refunded, &pay.refundPending, &pay.currency, &pay.connectionID, &pay.providerPaymentID,
-				&pay.pref, &pay.orderID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apierr.Missing("payment", paymentID)
-		}
-		if err != nil {
-			return err
-		}
-		if pay.status != "succeeded" || pay.captured <= 0 {
-			return apierr.Transition("only a captured payment can be transferred; this one is %s", pay.status)
-		}
-		if pay.refunded > 0 || pay.refundPending > 0 {
-			return apierr.Transition("the payment has refunds: providers do not transfer a payment once a refund has started")
-		}
-		if conn, err = s.Registry.Get(ctx, sc, pay.connectionID); err != nil {
-			return apierr.Transition("the payment's connection is gone")
-		}
-		_, caps, err := s.transferrer(ctx, conn)
-		if err != nil {
-			return apierr.Transition("the payment was captured at a connection whose provider does not make transfers")
-		}
-		if !slices.Contains(caps.Currencies, pay.currency) {
-			return apierr.Transition("the connection makes transfers only in %s", strings.Join(caps.Currencies, ", "))
-		}
-		if caps.MaxPerRequest > 0 && len(in.Transfers) > caps.MaxPerRequest {
-			return apierr.Invalid("transfers", "the connection takes at most %d transfers at once", caps.MaxPerRequest)
-		}
-		var want int64
-		for i, t := range in.Transfers {
-			want += t.Amount
-			if t.OnHold && !caps.Hold {
-				return apierr.Invalid(fmt.Sprintf("transfers[%d].on_hold", i), "the connection's provider does not hold transfers")
-			}
-			rc, err := scanRecipient(tx.QueryRow(ctx, `SELECT `+recipientCols+` FROM transfer_recipients WHERE id = $1 AND tenant_id = $2
-				AND environment = $3`, t.RecipientID, sc.TenantID, sc.Environment))
-			if errors.Is(err, db.ErrNotFound) {
-				return apierr.Param("resource_missing", fmt.Sprintf("transfers[%d].recipient_id", i), "no such recipient: '%s'", t.RecipientID)
-			}
-			if err != nil {
-				return err
-			}
-			if rc.Status != "active" {
-				return apierr.Invalid(fmt.Sprintf("transfers[%d].recipient_id", i), "the recipient is disabled")
-			}
-			if rc.ConnectionID != conn.ID {
-				return apierr.Invalid(fmt.Sprintf("transfers[%d].recipient_id", i), "the recipient belongs to another connection than the one that captured the payment")
-			}
-		}
-		var used int64
-		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount - amount_reversed), 0) FROM transfers WHERE payment_id = $1 AND tenant_id = $2
-			AND environment = $3 AND status <> 'failed'`, paymentID, sc.TenantID, sc.Environment).Scan(&used); err != nil {
-			return err
-		}
-		if used+want > pay.captured {
-			return apierr.Invalid("transfers", "the transfers come to %d, but only %d of the captured %d is left to transfer", want,
-				max(pay.captured-used, 0), pay.captured)
-		}
-		for _, t := range in.Transfers {
-			meta := t.Metadata
-			if meta == nil {
-				meta = map[string]string{}
-			}
-			row, err := scanTransfer(tx.QueryRow(ctx, `INSERT INTO transfers (id, tenant_id, environment, payment_id, recipient_id, connection_id,
-				amount, currency, on_hold, hold_until, description, metadata, create_tries, check_at, created_by, created_at)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12,1,$13,$14,$15) RETURNING `+transferCols,
-				ids.New(ids.Transfer), sc.TenantID, sc.Environment, paymentID, t.RecipientID, conn.ID, t.Amount, pay.currency, t.OnHold,
-				t.HoldUntil, t.Description, meta, now.Add(recoverAfter), actor.ActorID, now))
-			if err != nil {
-				return err
-			}
-			rows = append(rows, row)
-		}
-		ids := make([]string, len(rows))
-		for i, t := range rows {
-			ids[i] = t.ID
-		}
-		// A retry after a crash answers with the transfers of this request (ResumeCreate).
-		if err := idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), resumePrefix+rows[0].ID); err != nil {
-			return err
-		}
-		return writeAudit(ctx, tx, actor, "transfer.create", "payment", paymentID, map[string]any{"transfers": ids, "amount": want})
-	})
+	rows, conn, pay, err := s.makeTransfers(ctx, sc, paymentID, in.Transfers, actorOf(r), nil)
 	if err != nil {
 		return err
 	}
@@ -912,4 +821,117 @@ func (s *Service) Resolvers() map[string]func(ctx context.Context, sc db.Scope, 
 			return rv, rv.Status != StatusCreating, nil
 		},
 	}
+}
+
+// makeTransfers stores transfers of a payment as creating, after checking them against the payment (locked
+// while they are counted) and its connection; within runs in the same transaction. The caller then asks the
+// provider (send). Validation problems are API errors.
+func (s *Service) makeTransfers(ctx context.Context, sc db.Scope, paymentID string, inputs []TransferInput, actor audit.Event,
+	within func(ctx context.Context, tx db.Tx, rows []*transfer) error) ([]*transfer, *registry.Conn, paid, error) {
+	in := CreateParams{Transfers: inputs}
+	now := s.now()
+	var rows []*transfer
+	var conn *registry.Conn
+	var pay paid
+	err := s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		// The payment row stays locked until the transfers are stored: two requests cannot both count the
+		// same captured money.
+		err := tx.QueryRow(ctx, `SELECT p.status, p.amount_captured, p.amount_refunded, p.amount_refund_pending, p.currency,
+			coalesce(a.connection_id,''), coalesce(a.provider_payment_id,''), coalesce(a.provider_reference,''), coalesce(a.provider_order_id,'')
+			FROM payments p LEFT JOIN payment_attempts a ON a.id = p.current_attempt_id
+			WHERE p.id = $1 AND p.tenant_id = $2 AND p.environment = $3 FOR UPDATE OF p`, paymentID, sc.TenantID, sc.Environment).
+			Scan(&pay.status, &pay.captured, &pay.refunded, &pay.refundPending, &pay.currency, &pay.connectionID, &pay.providerPaymentID,
+				&pay.pref, &pay.orderID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apierr.Missing("payment", paymentID)
+		}
+		if err != nil {
+			return err
+		}
+		if pay.status != "succeeded" || pay.captured <= 0 {
+			return apierr.Transition("only a captured payment can be transferred; this one is %s", pay.status)
+		}
+		if pay.refunded > 0 || pay.refundPending > 0 {
+			return apierr.Transition("the payment has refunds: providers do not transfer a payment once a refund has started")
+		}
+		if conn, err = s.Registry.Get(ctx, sc, pay.connectionID); err != nil {
+			if errors.Is(err, registry.ErrNotFound) {
+				return apierr.Transition("the payment's connection is gone")
+			}
+			return err // a passing failure: a plan is tried again, not failed
+		}
+		_, caps, err := s.transferrer(ctx, conn)
+		if err != nil {
+			return apierr.Transition("the payment was captured at a connection whose provider does not make transfers")
+		}
+		if !slices.Contains(caps.Currencies, pay.currency) {
+			return apierr.Transition("the connection makes transfers only in %s", strings.Join(caps.Currencies, ", "))
+		}
+		if caps.MaxPerRequest > 0 && len(in.Transfers) > caps.MaxPerRequest {
+			return apierr.Invalid("transfers", "the connection takes at most %d transfers at once", caps.MaxPerRequest)
+		}
+		var want int64
+		for i, t := range in.Transfers {
+			if t.Amount > pay.captured-want { // more than was captured; also keeps the sum from overflowing
+				return apierr.Invalid("transfers", "the transfers come to more than the captured %d", pay.captured)
+			}
+			want += t.Amount
+			if t.OnHold && !caps.Hold {
+				return apierr.Invalid(fmt.Sprintf("transfers[%d].on_hold", i), "the connection's provider does not hold transfers")
+			}
+			rc, err := scanRecipient(tx.QueryRow(ctx, `SELECT `+recipientCols+` FROM transfer_recipients WHERE id = $1 AND tenant_id = $2
+				AND environment = $3`, t.RecipientID, sc.TenantID, sc.Environment))
+			if errors.Is(err, db.ErrNotFound) {
+				return apierr.Param("resource_missing", fmt.Sprintf("transfers[%d].recipient_id", i), "no such recipient: '%s'", t.RecipientID)
+			}
+			if err != nil {
+				return err
+			}
+			if rc.Status != "active" {
+				return apierr.Invalid(fmt.Sprintf("transfers[%d].recipient_id", i), "the recipient is disabled")
+			}
+			if rc.ConnectionID != conn.ID {
+				return apierr.Invalid(fmt.Sprintf("transfers[%d].recipient_id", i), "the recipient belongs to another connection than the one that captured the payment")
+			}
+		}
+		var used int64
+		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount - amount_reversed), 0) FROM transfers WHERE payment_id = $1 AND tenant_id = $2
+			AND environment = $3 AND status <> 'failed'`, paymentID, sc.TenantID, sc.Environment).Scan(&used); err != nil {
+			return err
+		}
+		if used+want > pay.captured {
+			return apierr.Invalid("transfers", "the transfers come to %d, but only %d of the captured %d is left to transfer", want,
+				max(pay.captured-used, 0), pay.captured)
+		}
+		for _, t := range in.Transfers {
+			meta := t.Metadata
+			if meta == nil {
+				meta = map[string]string{}
+			}
+			row, err := scanTransfer(tx.QueryRow(ctx, `INSERT INTO transfers (id, tenant_id, environment, payment_id, recipient_id, connection_id,
+				amount, currency, on_hold, hold_until, description, metadata, create_tries, check_at, created_by, created_at)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12,1,$13,$14,$15) RETURNING `+transferCols,
+				ids.New(ids.Transfer), sc.TenantID, sc.Environment, paymentID, t.RecipientID, conn.ID, t.Amount, pay.currency, t.OnHold,
+				t.HoldUntil, t.Description, meta, now.Add(recoverAfter), actor.ActorID, now))
+			if err != nil {
+				return err
+			}
+			rows = append(rows, row)
+		}
+		ids := make([]string, len(rows))
+		for i, t := range rows {
+			ids[i] = t.ID
+		}
+		// A retry after a crash answers with the transfers of this request (ResumeCreate).
+		if err := idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), resumePrefix+rows[0].ID); err != nil {
+			return err
+		}
+		if within != nil {
+			if err := within(ctx, tx, rows); err != nil {
+				return err
+			}
+		}
+		return writeAudit(ctx, tx, actor, "transfer.create", "payment", paymentID, map[string]any{"transfers": ids, "amount": want})
+	})
+	return rows, conn, pay, err
 }

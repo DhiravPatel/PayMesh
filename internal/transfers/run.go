@@ -275,6 +275,10 @@ func (s *Service) reversed(ctx context.Context, t *transfer, reversalID string, 
 // Check looks at the transfers and reversals that are due, within a time budget.
 func (s *Service) Check(ctx context.Context) error {
 	deadline := time.Now().Add(checkBudget)
+	// Plans first: a plan carried out makes transfers the same run may look at.
+	if err := s.checkPlans(ctx, deadline.Add(-checkBudget/2)); err != nil {
+		s.log().Warn("transfer plans not checked", "error", err)
+	}
 	for time.Now().Before(deadline) {
 		var due []*transfer
 		var revs []struct{ id, transferID, tenant, env string }

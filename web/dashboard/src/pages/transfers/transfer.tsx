@@ -107,7 +107,7 @@ export function holdText(t: Pick<Transfer, 'on_hold' | 'hold_until'>): string {
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const MAX_HOLD_MS = 365 * 86_400_000;
 
-function textError(v: string, max: number, required = false): string | undefined {
+export function textError(v: string, max: number, required = false): string | undefined {
   if (required && !v) return 'Required';
   if ([...v].length > max) return `At most ${max} characters`;
   if (CONTROL.test(v)) return 'No line breaks or tabs';

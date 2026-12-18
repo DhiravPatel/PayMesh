@@ -50,6 +50,12 @@ semantic versioning independently of the PayMesh API version.
   `TransferHoldParams` and the `TransferRecipientStatus`, `TransferStatus` and `TransferReversalStatus`
   constants. `Event.Data.Transfer()` for the `transfer.processed`, `transfer.failed` and
   `transfer.reversed` events.
+- Split plans: `Transfers []TransferPlanItem` (`RecipientID`, `Amount` or `Percent` as a `float64`,
+  `OnHold`, `HoldDays`, `Description`) on `PaymentCreateParams`, `CheckoutSessionCreateParams` and
+  `PaymentLinkCreateParams`, and on `CheckoutSession` and `PaymentLink`; PayMesh makes the transfers once
+  the payment is captured. `Transfers.RetrievePlan(ctx, paymentID)` returns the payment's `TransferPlan`
+  (`Status` with the `TransferPlanStatus` constants, `TransferIDs`, `FailureMessage`);
+  `Event.Data.TransferPlan()` for the `transfer_plan.failed` event.
 
 ## 0.1.0 — 2026-12-04
 

@@ -255,6 +255,8 @@ paths:
           $ref: '#/components/responses/PaymentRequired'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -1080,6 +1082,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -2363,6 +2367,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -4182,6 +4188,61 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payments/{id}/transfer_plan:
+    get:
+      operationId: getTransferPlan
+      summary: Retrieve the split plan of a payment
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        The plan the payment was created with (directly, or through its checkout session or payment link) and what became of it.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^pay_
+        description: Payment ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferPlan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -17786,6 +17847,48 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  transfer_plan.failed:
+    post:
+      operationId: event_transfer_plan_failed
+      summary: '`transfer_plan.failed` — The split plan of a captured payment could not be carried out'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: transfer_plan.failed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/TransferPlan'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   payment_method.attached:
     post:
       operationId: event_payment_method_attached
@@ -18849,6 +18952,7 @@ components:
       - transfer.processed
       - transfer.failed
       - transfer.reversed
+      - transfer_plan.failed
       - payment_method.attached
       - payment_method.detached
       - connection.health_changed
@@ -19918,6 +20022,8 @@ components:
       - currency
       - order_id
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
         amount:
           $ref: '#/components/schemas/Amount'
         currency:
@@ -20255,6 +20361,8 @@ components:
       - created_at
       - livemode
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
         id:
           type: string
           pattern: ^cs_[0-9A-Za-z]+$
@@ -20333,6 +20441,8 @@ components:
       - order_id
       - return_url
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
         amount:
           $ref: '#/components/schemas/Amount'
         currency:
@@ -20754,6 +20864,8 @@ components:
       - created_at
       - livemode
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
         id:
           type: string
           pattern: ^plink_[0-9A-Za-z]+$
@@ -21613,6 +21725,8 @@ components:
       - amount
       - currency
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
         amount:
           $ref: '#/components/schemas/Amount'
         currency:
@@ -29036,6 +29150,87 @@ components:
           type: string
           format: date-time
           description: By default until released; at most a year ahead.
+    TransferPlanItem:
+      type: object
+      additionalProperties: false
+      description: One transfer of a split plan, made once the payment is captured.
+      required:
+      - recipient_id
+      properties:
+        recipient_id:
+          type: string
+          pattern: ^trcp_[0-9A-Za-z]+$
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: In minor units. Give either amount or percent.
+        percent:
+          type: number
+          minimum: 0.01
+          maximum: 100
+          description: Of the captured amount, at most two decimals; rounded down to the minor unit. The only choice for payments whose amount varies (links paid in parts or at the customer's choice).
+        on_hold:
+          type: boolean
+        hold_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+          description: With on_hold, the transfer is released this many days after it is made; 0 holds it until released.
+        description:
+          type: string
+          maxLength: 255
+    TransferPlanItems:
+      type: array
+      description: A split plan. The payment is then captured at the recipients' connection, and PayMesh makes these transfers once it is captured (see `GET /v1/payments/{id}/transfer_plan`).
+      minItems: 1
+      maxItems: 10
+      items:
+        $ref: '#/components/schemas/TransferPlanItem'
+    TransferPlan:
+      type: object
+      description: The split plan of a payment and what became of it.
+      required:
+      - object
+      - payment_id
+      - status
+      - transfers
+      - transfer_ids
+      - livemode
+      - created_at
+      - updated_at
+      properties:
+        object:
+          type: string
+          const: transfer_plan
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+        status:
+          type: string
+          enum:
+          - pending
+          - done
+          - failed
+          - skipped
+          description: '`pending` until the payment is captured; `done` once its transfers were made (see each transfer''s own status); `failed` when they could not be (failure_message); `skipped` when the payment was not captured.'
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
+        transfer_ids:
+          type: array
+          items:
+            type: string
+            pattern: ^xfr_[0-9A-Za-z]+$
+        failure_message:
+          type: string
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
     BatchList:
       type: object
       description: Cursor-paginated list of Batch objects.

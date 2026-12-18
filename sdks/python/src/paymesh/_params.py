@@ -45,6 +45,28 @@ class RetrieveParams(RequestOptions, total=False):
 # ---------------------------------------------------------------------------- payments
 
 
+class _TransferPlanItemParamRequired(TypedDict):
+    recipient_id: str
+
+
+class TransferPlanItemParam(_TransferPlanItemParamRequired, total=False):
+    """One transfer of a split plan (``transfers`` on payments, checkout sessions and payment
+    links), made once the payment is captured. Give either ``amount`` or ``percent``."""
+
+    #: Minor units.
+    amount: int
+    #: Of the captured amount (0.01 to 100, at most two decimals), rounded down to the minor unit.
+    #: The only choice for payments whose amount varies (links paid in parts or at the customer's
+    #: choice). Sent as a JSON number.
+    percent: float
+    on_hold: bool
+    #: With ``on_hold``, the transfer is released this many days after it is made (0 to 365);
+    #: 0 holds it until released.
+    hold_days: int
+    #: Up to 255 characters; copied to the transfer.
+    description: str
+
+
 class UpiOptionsParam(TypedDict, total=False):
     flow: str
     vpa: str
@@ -95,6 +117,9 @@ class PaymentCreateParams(_PaymentCreateRequired, RequestOptions, total=False):
     setup_future_usage: str
     off_session: bool
     metadata: Mapping[str, str]
+    #: A split plan (1 to 10 items): PayMesh makes these transfers once the payment is captured.
+    #: The payment is then captured at the recipients' connection.
+    transfers: Sequence[TransferPlanItemParam]
 
 
 class PaymentListParams(ListParams, total=False):
@@ -154,6 +179,8 @@ class CheckoutSessionCreateParams(_CheckoutSessionCreateRequired, RequestOptions
     ui: Mapping[str, Any]
     expires_in: int
     metadata: Mapping[str, str]
+    #: A split plan (1 to 10 items) for the session's payment.
+    transfers: Sequence[TransferPlanItemParam]
 
 
 # ---------------------------------------------------------------------------- refunds
@@ -259,6 +286,9 @@ class PaymentLinkCreateParams(_PaymentLinkCreateRequired, RequestOptions, total=
     max_amount: int
     #: customer_choice only. Up to four amounts offered as buttons, within the bounds.
     presets: Sequence[int]
+    #: A split plan (1 to 10 items), passed to every payment made with the link. Links whose
+    #: amount varies (``accept_partial``, ``customer_choice``) take percentages only.
+    transfers: Sequence[TransferPlanItemParam]
 
 
 class PaymentLinkUpdateParams(RequestOptions, total=False):

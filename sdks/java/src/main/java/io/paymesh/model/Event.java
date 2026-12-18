@@ -107,6 +107,11 @@ public final class Event extends ApiResource {
     return getDataObject(Transfer.class);
   }
 
+  /** {@code transfer_plan.failed}. */
+  public TransferPlan getDataObjectAsTransferPlan() {
+    return getDataObject(TransferPlan.class);
+  }
+
   /** {@code payment_method.attached} and {@code payment_method.detached}. */
   public PaymentMethodToken getDataObjectAsPaymentMethodToken() {
     return getDataObject(PaymentMethodToken.class);

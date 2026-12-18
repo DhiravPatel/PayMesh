@@ -3373,6 +3373,30 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/v1/payments/{id}/transfer_plan",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
       "method": "POST",
       "path": "/v1/payments/{id}/transfers",
       "allowed": {

@@ -32,6 +32,9 @@ type PaymentCreateParams struct {
 	// OffSession charges a saved method while the customer is not there.
 	OffSession bool              `json:"off_session,omitempty"`
 	Metadata   map[string]string `json:"metadata,omitempty"`
+	// Transfers is a split plan (1 to 10 items): PayMesh makes these transfers once the payment is
+	// captured. The payment is then captured at the recipients' connection.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
 // PaymentRetrieveParams are query params for GET /v1/payments/{id}.

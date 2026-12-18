@@ -207,4 +207,89 @@ final class TransferTest extends TestCase
             self::assertSame($object['amount_reversed'], $event->getDataObject()->amount_reversed);
         }
     }
+
+    private static function plan(): array
+    {
+        return ['object' => 'transfer_plan', 'payment_id' => 'pay_1', 'status' => 'done', 'transfers' => self::PLAN,
+            'transfer_ids' => ['xfr_1', 'xfr_2'], 'livemode' => false, 'created_at' => '2026-12-14T00:00:00.000Z',
+            'updated_at' => '2026-12-14T00:01:00.000Z'];
+    }
+
+    private const PLAN = [
+        ['recipient_id' => 'trcp_1', 'percent' => 87.5, 'description' => 'Seller share'],
+        ['recipient_id' => 'trcp_2', 'amount' => 2000, 'on_hold' => true, 'hold_days' => 7],
+    ];
+
+    public function testSplitPlans(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(201, ['id' => 'pay_1', 'object' => 'payment', 'status' => 'requires_action']);
+        $this->http->queueJson(201, ['id' => 'cs_1', 'object' => 'checkout_session', 'status' => 'open', 'amount' => 100000,
+            'currency' => 'INR', 'order_id' => 'o', 'url' => 'https://pay/cs_1', 'transfers' => [['recipient_id' => 'trcp_1', 'percent' => 12.25]]]);
+        $this->http->queueJson(201, ['id' => 'plink_1', 'object' => 'payment_link', 'url' => 'https://pay/l/1', 'amount' => 50000,
+            'currency' => 'INR', 'transfers' => self::PLAN]);
+
+        $client->payments->create(['amount' => 100000, 'currency' => 'INR', 'order_id' => 'o', 'transfers' => self::PLAN]);
+        $session = $client->checkoutSessions->create(['amount' => 100000, 'currency' => 'INR', 'order_id' => 'o', 'return_url' => 'https://m/r',
+            'transfers' => [['recipient_id' => 'trcp_1', 'percent' => 12.25], ['recipient_id' => 'trcp_2', 'amount' => 60000, 'on_hold' => true]]]);
+        $link = $client->paymentLinks->create(['amount' => 50000, 'currency' => 'INR', 'description' => 'Handmade lamp', 'transfers' => self::PLAN]);
+
+        self::assertSame(['POST /v1/payments', 'POST /v1/checkout/sessions', 'POST /v1/payment_links'], $this->lines());
+        $plan = '"transfers":[{"recipient_id":"trcp_1","percent":87.5,"description":"Seller share"},'
+            . '{"recipient_id":"trcp_2","amount":2000,"on_hold":true,"hold_days":7}]';
+        self::assertSame('{"amount":100000,"currency":"INR","order_id":"o",' . $plan . '}', $this->body(0));
+        self::assertSame('{"amount":100000,"currency":"INR","order_id":"o","return_url":"https://m/r","transfers":['
+            . '{"recipient_id":"trcp_1","percent":12.25},{"recipient_id":"trcp_2","amount":60000,"on_hold":true}]}', $this->body(1));
+        self::assertSame('{"amount":50000,"currency":"INR","description":"Handmade lamp",' . $plan . '}', $this->body(2));
+
+        self::assertSame(12.25, $session->transfers[0]->percent);
+        self::assertNull($session->transfers[0]->amount);
+        self::assertSame(87.5, $link->transfers[0]->percent);
+        self::assertSame(2000, $link->transfers[1]->amount);
+        self::assertTrue($link->transfers[1]->on_hold);
+        self::assertSame(7, $link->transfers[1]->hold_days);
+    }
+
+    public function testRetrievePlan(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(200, self::plan());
+        $this->http->queueJson(200, ['status' => 'failed', 'transfer_ids' => [], 'failure_message' => 'The recipient trcp_2 is disabled'] + self::plan());
+
+        $plan = $client->transfers->retrievePlan('pay_1');
+        foreach (self::plan() as $field => $value) {
+            if ($field !== 'transfers') {
+                self::assertSame($value, $plan->{$field}, $field);
+            }
+        }
+        self::assertNull($plan->failure_message);
+        self::assertCount(2, $plan->transfers);
+        foreach (self::PLAN as $i => $item) {
+            self::assertSame($item, $plan->transfers[$i]->toArray());
+        }
+        self::assertSame(87.5, $plan->transfers[0]->percent);
+        self::assertNull($plan->transfers[0]->hold_days);
+
+        $failed = $client->transfers->retrievePlan('pay_1');
+        self::assertSame('failed', $failed->status);
+        self::assertSame([], $failed->transfer_ids);
+        self::assertSame('The recipient trcp_2 is disabled', $failed->failure_message);
+
+        self::assertSame(['GET /v1/payments/pay_1/transfer_plan', 'GET /v1/payments/pay_1/transfer_plan'], $this->lines());
+        self::assertFalse($this->http->requests[0]->hasHeader('Idempotency-Key'));
+    }
+
+    public function testPlanFailedEvent(): void
+    {
+        $object = ['status' => 'failed', 'transfer_ids' => [], 'failure_message' => 'The recipient trcp_2 is disabled'] + self::plan();
+        $payload = json_encode(['id' => 'evt_1', 'object' => 'event', 'type' => 'transfer_plan.failed', 'data' => ['object' => $object]], JSON_THROW_ON_ERROR);
+        $headers = Webhook::generateTestHeaders($payload, 'whsec_x', 1764399600);
+        $event = Webhook::constructEvent($payload, $headers['PayMesh-Signature'], $headers['PayMesh-Timestamp'], 'whsec_x', 300, 1764399600);
+        self::assertSame('transfer_plan.failed', $event->getType());
+        $plan = $event->getDataObject();
+        self::assertSame('transfer_plan', $plan->object);
+        self::assertSame('failed', $plan->status);
+        self::assertSame('The recipient trcp_2 is disabled', $plan->failure_message);
+        self::assertSame(87.5, $plan->transfers[0]->percent);
+    }
 }

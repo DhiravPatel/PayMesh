@@ -42,6 +42,49 @@ const (
 	TransferReversalFailed    TransferReversalStatus = "failed"
 )
 
+// TransferPlanStatus is the state of a payment's split plan.
+type TransferPlanStatus string
+
+// Transfer plan statuses: pending until the payment is captured; done once its transfers were made
+// (see each transfer's own status); failed when they could not be (FailureMessage); skipped when the
+// payment was not captured.
+const (
+	TransferPlanPending TransferPlanStatus = "pending"
+	TransferPlanDone    TransferPlanStatus = "done"
+	TransferPlanFailed  TransferPlanStatus = "failed"
+	TransferPlanSkipped TransferPlanStatus = "skipped"
+)
+
+// TransferPlanItem is one transfer of a split plan, made once the payment is captured: the
+// Transfers of PaymentCreateParams, CheckoutSessionCreateParams and PaymentLinkCreateParams. Give
+// either Amount or Percent.
+type TransferPlanItem struct {
+	RecipientID string `json:"recipient_id"`
+	Amount      int64  `json:"amount,omitempty"` // minor units
+	// Percent is a share of the captured amount (0.01 to 100, at most two decimals), rounded down to
+	// the minor unit; sent as a JSON number. The only choice for payments whose amount varies (links
+	// paid in parts or at the customer's choice).
+	Percent float64 `json:"percent,omitempty"`
+	OnHold  bool    `json:"on_hold,omitempty"`
+	// HoldDays, with OnHold, releases the transfer this many days after it is made (0 to 365); 0
+	// holds it until released.
+	HoldDays    int    `json:"hold_days,omitempty"`
+	Description string `json:"description,omitempty"` // up to 255 characters, copied to the transfer
+}
+
+// TransferPlan is the split plan of a payment and what became of it.
+type TransferPlan struct {
+	Object         string             `json:"object"` // transfer_plan
+	PaymentID      string             `json:"payment_id"`
+	Status         TransferPlanStatus `json:"status"`
+	Transfers      []TransferPlanItem `json:"transfers"`
+	TransferIDs    []string           `json:"transfer_ids"` // the transfers made, once done
+	FailureMessage string             `json:"failure_message,omitempty"`
+	Livemode       bool               `json:"livemode"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
 // TransferRecipient is an account at the provider that payments can be transferred to: a Razorpay
 // Route linked account (acc_...), or any id on the sandbox. PayMesh keeps only the provider's id and
 // your label.
@@ -101,6 +144,11 @@ type TransferReversal struct {
 // transfer.reversed).
 func (d EventData) Transfer() (*Transfer, error) {
 	return decodeAs[Transfer](d.Object)
+}
+
+// TransferPlan decodes data.object as a TransferPlan (transfer_plan.failed).
+func (d EventData) TransferPlan() (*TransferPlan, error) {
+	return decodeAs[TransferPlan](d.Object)
 }
 
 // TransferRecipientCreateParams is the body of POST /v1/transfer_recipients.
@@ -263,4 +311,11 @@ func (s *TransfersService) Hold(ctx context.Context, id string, params *Transfer
 // Release releases a held transfer; the provider's settlement schedule still applies.
 func (s *TransfersService) Release(ctx context.Context, id string, opts ...RequestOption) (*Transfer, error) {
 	return doObj[Transfer](ctx, s.c, http.MethodPost, pathf("/v1/transfers/%s/release", id), nil, nil, opts)
+}
+
+// RetrievePlan fetches the split plan a payment was created with (directly, or through its checkout
+// session or payment link) and what became of it: pending, done (TransferIDs), failed
+// (FailureMessage) or skipped.
+func (s *TransfersService) RetrievePlan(ctx context.Context, paymentID string, opts ...RequestOption) (*TransferPlan, error) {
+	return doObj[TransferPlan](ctx, s.c, http.MethodGet, pathf("/v1/payments/%s/transfer_plan", paymentID), nil, nil, opts)
 }

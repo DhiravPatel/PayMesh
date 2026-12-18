@@ -166,6 +166,7 @@ export type EventType = Loose<
   | "transfer.processed"
   | "transfer.failed"
   | "transfer.reversed"
+  | "transfer_plan.failed"
   | "payment_method.attached"
   | "payment_method.detached"
   | "connection.health_changed"
@@ -383,6 +384,11 @@ export interface PaymentCreateParams {
   /** Charge a saved method while the customer is not there. */
   off_session?: boolean;
   metadata?: Metadata;
+  /**
+   * A split plan (1 to 10 items): PayMesh makes these transfers once the payment is captured. The
+   * payment is then captured at the recipients' connection.
+   */
+  transfers?: TransferPlanItem[];
 }
 
 export interface ExpandParams {
@@ -476,6 +482,8 @@ export interface CheckoutSession {
   created_at: Timestamp;
   livemode: boolean;
   metadata?: Metadata;
+  /** The session's split plan, passed to its payment. */
+  transfers?: TransferPlanItem[];
 }
 
 export interface CheckoutSessionCreateParams {
@@ -489,6 +497,8 @@ export interface CheckoutSessionCreateParams {
   ui?: CheckoutUI;
   expires_in?: number;
   metadata?: Metadata;
+  /** A split plan (1 to 10 items) for the session's payment. */
+  transfers?: TransferPlanItem[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -731,6 +741,8 @@ export interface PaymentLink {
   max_amount?: number;
   /** customer_choice only: amounts offered as buttons on the page, smallest first. */
   presets?: number[];
+  /** The link's split plan, passed to every payment made with it. */
+  transfers?: TransferPlanItem[];
 }
 
 export interface PaymentLinkCreateParams {
@@ -766,6 +778,11 @@ export interface PaymentLinkCreateParams {
   max_amount?: number;
   /** customer_choice only. Up to four amounts offered as buttons, within the bounds. */
   presets?: number[];
+  /**
+   * A split plan (1 to 10 items), passed to every payment made with the link. Links whose amount
+   * varies (`accept_partial`, `customer_choice`) take percentages only.
+   */
+  transfers?: TransferPlanItem[];
 }
 
 /**
@@ -1471,6 +1488,45 @@ export interface TransferReversalCreateParams {
 export interface TransferHoldParams {
   /** By default until released; at most a year ahead. */
   hold_until?: Timestamp;
+}
+
+/**
+ * One transfer of a split plan, made once the payment is captured. Give either `amount` or `percent`.
+ */
+export interface TransferPlanItem {
+  recipient_id: string;
+  /** Minor units. */
+  amount?: number;
+  /**
+   * Of the captured amount (0.01 to 100, at most two decimals), rounded down to the minor unit. The
+   * only choice for payments whose amount varies (links paid in parts or at the customer's choice).
+   */
+  percent?: number;
+  on_hold?: boolean;
+  /** With `on_hold`, the transfer is released this many days after it is made (0 to 365); 0 holds it until released. */
+  hold_days?: number;
+  /** Up to 255 characters; copied to the transfer. */
+  description?: string;
+}
+
+/**
+ * `pending` until the payment is captured; `done` once its transfers were made; `failed` when they could
+ * not be (`failure_message`); `skipped` when the payment was not captured.
+ */
+export type TransferPlanStatus = Loose<"pending" | "done" | "failed" | "skipped">;
+
+/** The split plan of a payment and what became of it. */
+export interface TransferPlan {
+  object: "transfer_plan";
+  payment_id: string;
+  status: TransferPlanStatus;
+  transfers: TransferPlanItem[];
+  /** The transfers made, once `done`. */
+  transfer_ids: string[];
+  failure_message?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
 }
 
 // ---------------------------------------------------------------------------------------------

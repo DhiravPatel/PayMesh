@@ -63,6 +63,9 @@ type eligQuery struct {
 	Amount       int64
 	Currency     string
 	ConnectionID string // only this connection (test payment)
+	// Pinned: only this connection, as it takes customers' payments (a split payment, captured at its
+	// recipients' connection).
+	Pinned string
 }
 
 type eligEntry struct {
@@ -80,7 +83,7 @@ func (s *Service) eligibleMethods(ctx context.Context, sc db.Scope, q eligQuery)
 	} else {
 		return nil, err
 	}
-	key := fmt.Sprintf("%s|%s|%d|%s|%t|%s", sc.TenantID, sc.Environment, q.Amount, q.Currency, q.AllowCollect, q.ConnectionID)
+	key := fmt.Sprintf("%s|%s|%d|%s|%t|%s|%s", sc.TenantID, sc.Environment, q.Amount, q.Currency, q.AllowCollect, q.ConnectionID, q.Pinned)
 	now := s.now()
 	if s.eligTTL > 0 {
 		s.eligMu.Lock()
@@ -101,6 +104,9 @@ func (s *Service) eligibleMethods(ctx context.Context, sc db.Scope, q eligQuery)
 	}
 	if q.ConnectionID != "" {
 		conns = slices.DeleteFunc(conns, func(c *registry.Conn) bool { return c.ID != q.ConnectionID })
+	}
+	if q.Pinned != "" {
+		conns = slices.DeleteFunc(conns, func(c *registry.Conn) bool { return c.ID != q.Pinned })
 	}
 	infos := s.registry.RoutingInfo(ctx, conns)
 	if q.ConnectionID != "" {

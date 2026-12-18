@@ -93,6 +93,8 @@ export interface PaymentLinkInput {
   max_amount?: number;
   /** Up to four amounts within the bounds. */
   presets?: number[];
+  /** A split plan passed to every payment of the link (payment_links:write, as the link). */
+  transfers?: T.TransferPlanItem[];
 }
 
 /** PATCH /v1/payment_links/{id}: absent fields are kept, null clears. Amount, currency and methods never change. */
@@ -189,6 +191,8 @@ export const transfers = {
     api.post<T.TransferReversal>(`/v1/transfers/${enc(id)}/reversals`, body, k(key)),
   hold: (id: string, body: T.TransferHoldRequest, key?: string) => api.post<T.Transfer>(`/v1/transfers/${enc(id)}/hold`, body, k(key)),
   release: (id: string, key?: string) => api.post<T.Transfer>(`/v1/transfers/${enc(id)}/release`, {}, k(key)),
+  /** The split plan of a payment; 404 when it has none. */
+  plan: (paymentId: string) => api.get<T.TransferPlan>(`/v1/payments/${enc(paymentId)}/transfer_plan`),
 };
 
 export const refunds = {

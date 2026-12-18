@@ -302,3 +302,122 @@ def test_transfer_events() -> None:
     assert failed.data.object.failure_code == "provider_unconfirmed"
     reversed_ = deliver("transfer.reversed", FULL_TRANSFER)
     assert isinstance(reversed_.data.object, paymesh.Transfer) and reversed_.data.object.amount_reversed == 20000
+
+
+def plan_body(**extra: Any) -> Dict[str, Any]:
+    body: Dict[str, Any] = {
+        "object": "transfer_plan",
+        "payment_id": "pay_1",
+        "status": "done",
+        "transfers": [
+            {"recipient_id": "trcp_1", "percent": 87.5, "description": "Seller share"},
+            {"recipient_id": "trcp_2", "amount": 2000, "on_hold": True, "hold_days": 7},
+        ],
+        "transfer_ids": ["xfr_1", "xfr_2"],
+        "livemode": False,
+        "created_at": "2026-12-14T00:00:00.000Z",
+        "updated_at": "2026-12-14T00:01:00.000Z",
+    }
+    body.update(extra)
+    return body
+
+
+PLAN = [
+    {"recipient_id": "trcp_1", "percent": 87.5, "description": "Seller share"},
+    {"recipient_id": "trcp_2", "amount": 2000, "on_hold": True, "hold_days": 7},
+]
+
+
+def test_split_plans_on_payments_sessions_and_links() -> None:
+    session = {"id": "cs_1", "object": "checkout_session", "status": "open", "amount": 100000, "currency": "INR",
+               "order_id": "o", "url": "https://pay/cs_1", "transfers": [{"recipient_id": "trcp_1", "percent": 12.25}]}
+    link = {"id": "plink_1", "object": "payment_link", "url": "https://pay/l/1", "amount": 50000, "currency": "INR",
+            "transfers": PLAN}
+    client, server, _ = make_client(
+        [json_response(201, {"id": "pay_1", "object": "payment", "status": "requires_action"}),
+         json_response(201, session), json_response(201, link)]
+    )
+    client.payments.create(amount=100000, currency="INR", order_id="o", transfers=PLAN)
+    s = client.checkout.sessions.create(
+        amount=100000, currency="INR", order_id="o", return_url="https://m/r",
+        transfers=[{"recipient_id": "trcp_1", "percent": 12.25}, {"recipient_id": "trcp_2", "amount": 60000,
+                                                                 "on_hold": True, "hold_days": 0}],
+    )
+    pl = client.payment_links.create(amount=50000, currency="INR", description="Handmade lamp", transfers=PLAN)
+
+    r = server.requests
+    assert [(x.method, x.url.path) for x in r] == [
+        ("POST", "/v1/payments"), ("POST", "/v1/checkout/sessions"), ("POST", "/v1/payment_links"),
+    ]
+    assert server.body(0) == {"amount": 100000, "currency": "INR", "order_id": "o", "transfers": PLAN}
+    assert server.body(1)["transfers"] == [
+        {"recipient_id": "trcp_1", "percent": 12.25},
+        {"recipient_id": "trcp_2", "amount": 60000, "on_hold": True, "hold_days": 0},
+    ]
+    assert server.body(2) == {"amount": 50000, "currency": "INR", "description": "Handmade lamp", "transfers": PLAN}
+    # percentages are JSON numbers, never strings
+    assert b'"percent":87.5,' in r[0].content and b'"percent":12.25}' in r[1].content
+    assert isinstance(server.body(0)["transfers"][0]["percent"], float)
+
+    assert isinstance(s, paymesh.CheckoutSession) and isinstance(s.transfers[0], paymesh.TransferPlanItem)
+    assert s.transfers[0].percent == 12.25 and s.transfers[0].amount is None
+    assert isinstance(pl, paymesh.PaymentLink) and isinstance(pl.transfers[1], paymesh.TransferPlanItem)
+    assert (pl.transfers[1].amount, pl.transfers[1].on_hold, pl.transfers[1].hold_days) == (2000, True, 7)
+    assert pl.to_dict()["transfers"] == PLAN
+
+
+def test_retrieve_plan() -> None:
+    client, server, _ = make_client(
+        [json_response(200, plan_body()),
+         json_response(200, plan_body(status="failed", transfer_ids=[],
+                                      failure_message="The recipient trcp_2 is disabled"))]
+    )
+    plan = client.transfers.retrieve_plan("pay_1")
+    assert isinstance(plan, paymesh.TransferPlan)
+    assert (plan.object, plan.payment_id, plan.status) == ("transfer_plan", "pay_1", paymesh.TransferPlanStatus.DONE)
+    assert plan.transfer_ids == ["xfr_1", "xfr_2"] and plan.failure_message is None and plan.livemode is False
+    assert (plan.created_at, plan.updated_at) == ("2026-12-14T00:00:00.000Z", "2026-12-14T00:01:00.000Z")
+    assert all(isinstance(t, paymesh.TransferPlanItem) for t in plan.transfers)
+    first, second = plan.transfers
+    assert (first.recipient_id, first.amount, first.percent, first.on_hold, first.hold_days, first.description) == (
+        "trcp_1", None, 87.5, None, None, "Seller share")
+    assert (second.recipient_id, second.amount, second.percent, second.on_hold, second.hold_days) == (
+        "trcp_2", 2000, None, True, 7)
+    assert plan.to_dict() == plan_body()
+
+    failed = client.transfers.retrieve_plan("pay_1")
+    assert failed.status == paymesh.TransferPlanStatus.FAILED and failed.transfer_ids == []
+    assert failed.failure_message == "The recipient trcp_2 is disabled"
+    assert [(x.method, x.url.path) for x in server.requests] == [
+        ("GET", "/v1/payments/pay_1/transfer_plan"), ("GET", "/v1/payments/pay_1/transfer_plan"),
+    ]
+    assert server.requests[0].content == b""
+
+
+async def test_async_split_plans() -> None:
+    client, server, _ = make_async_client(
+        [json_response(201, {"id": "pay_1", "object": "payment"}), json_response(200, plan_body(status="pending",
+                                                                                                transfer_ids=[]))]
+    )
+    async with client:
+        await client.payments.create(amount=100000, currency="INR", order_id="o", transfers=PLAN)
+        plan = await client.transfers.retrieve_plan("pay_1")
+    assert isinstance(plan, paymesh.TransferPlan) and plan.status == paymesh.TransferPlanStatus.PENDING
+    assert isinstance(plan.transfers[0], paymesh.TransferPlanItem) and plan.transfers[0].percent == 87.5
+    assert server.body(0)["transfers"] == PLAN
+    assert [(x.method, x.url.path) for x in server.requests] == [
+        ("POST", "/v1/payments"), ("GET", "/v1/payments/pay_1/transfer_plan"),
+    ]
+
+
+def test_transfer_plan_failed_event() -> None:
+    assert paymesh.EventType.TRANSFER_PLAN_FAILED == "transfer_plan.failed"
+    obj = plan_body(status="failed", transfer_ids=[], failure_message="The recipient trcp_2 is disabled")
+    raw = json.dumps({"id": "evt_1", "object": "event", "type": "transfer_plan.failed", "data": {"object": obj}})
+    h = paymesh.Webhook.generate_test_headers(raw, "whsec_x", int(time.time()))
+    ev = paymesh.Webhook.construct_event(raw, h["PayMesh-Signature"], h["PayMesh-Timestamp"], "whsec_x")
+    assert ev.type == paymesh.EventType.TRANSFER_PLAN_FAILED
+    plan = ev.data.object
+    assert isinstance(plan, paymesh.TransferPlan) and plan.status == paymesh.TransferPlanStatus.FAILED
+    assert plan.failure_message == "The recipient trcp_2 is disabled" and plan.payment_id == "pay_1"
+    assert isinstance(plan.transfers[1], paymesh.TransferPlanItem) and plan.transfers[1].hold_days == 7

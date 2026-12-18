@@ -25,6 +25,7 @@ export const EVENT_CATALOGUE: Record<string, string[]> = {
   qr_code: ['qr_code.created', 'qr_code.closed'],
   virtual_account: ['virtual_account.created', 'virtual_account.closed'],
   transfer: ['transfer.processed', 'transfer.failed', 'transfer.reversed'],
+  transfer_plan: ['transfer_plan.failed'],
   batch: ['batch.completed'],
   payment_method: ['payment_method.attached', 'payment_method.detached'],
   connection: ['connection.health_changed', 'connection.credentials_invalid'],

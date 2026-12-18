@@ -81,6 +81,8 @@ type link struct {
 	MinAmount  *int64 // customer_choice bounds
 	MaxAmount  *int64
 	Presets    []int64 // customer_choice buttons
+
+	TransferPlan []payments.PlanItem // split plan passed on to each payment
 }
 
 // chosen reports whether the customer chooses the amount.
@@ -127,16 +129,19 @@ type NotifyInput struct {
 const linkCols = `id, tenant_id, environment, token, status, amount, currency, coalesce(description,''), allowed_methods, max_uses, uses,
 	customer_notify, coalesce(return_url,''), metadata, expires_at, emailed_at, created_at, coalesce(reference,''), accept_partial,
 	min_partial_amount, amount_paid, reminder_days, remind_before_expiry, next_reminder_at, reminders_sent, version,
-	amount_type, min_amount, max_amount, presets, messaged_at`
+	amount_type, min_amount, max_amount, presets, messaged_at, transfer_plan`
 
 func scanLink(row pgx.Row) (*link, error) {
 	var l link
-	var notify, meta []byte
+	var notify, meta, plan []byte
 	if err := row.Scan(&l.ID, &l.TenantID, &l.Environment, &l.Token, &l.Status, &l.Amount, &l.Currency, &l.Description, &l.AllowedMethods,
 		&l.MaxUses, &l.Uses, &notify, &l.ReturnURL, &meta, &l.ExpiresAt, &l.EmailedAt, &l.CreatedAt, &l.Reference, &l.AcceptPartial,
 		&l.MinPartial, &l.AmountPaid, &l.ReminderDays, &l.RemindBeforeExpiry, &l.NextReminderAt, &l.RemindersSent, &l.Version,
-		&l.AmountType, &l.MinAmount, &l.MaxAmount, &l.Presets, &l.MessagedAt); err != nil {
+		&l.AmountType, &l.MinAmount, &l.MaxAmount, &l.Presets, &l.MessagedAt, &plan); err != nil {
 		return nil, db.NotFound(err)
+	}
+	if len(plan) > 0 && string(plan) != "null" {
+		_ = json.Unmarshal(plan, &l.TransferPlan)
 	}
 	l.Currency = strings.TrimSpace(l.Currency)
 	if len(notify) > 0 && string(notify) != "null" {
@@ -188,6 +193,9 @@ type LinkObject struct {
 	MinAmount  *int64  `json:"min_amount,omitempty"`
 	MaxAmount  *int64  `json:"max_amount,omitempty"`
 	Presets    []int64 `json:"presets,omitempty"`
+
+	// Transfers splits each payment of the link once it is captured (a split plan).
+	Transfers []payments.PlanItem `json:"transfers,omitempty"`
 }
 
 func (s *Service) renderLink(l *link) LinkObject {
@@ -195,7 +203,7 @@ func (s *Service) renderLink(l *link) LinkObject {
 	o := LinkObject{ID: l.ID, Object: "payment_link", URL: s.baseURL + "/pay/" + l.Token, Amount: l.Amount, Currency: l.Currency,
 		Description: l.Description, Status: st, Active: st == LinkActive, MaxUses: l.MaxUses, Uses: l.Uses, UseCount: l.Uses,
 		CustomerNotify: l.NotifyMasked, AllowedMethods: l.AllowedMethods, ReturnURL: l.ReturnURL, Metadata: l.Metadata,
-		Livemode: l.Environment == "live", CreatedAt: stamp.At(ms(l.CreatedAt))}
+		Livemode: l.Environment == "live", CreatedAt: stamp.At(ms(l.CreatedAt)), Transfers: l.TransferPlan}
 	if l.ExpiresAt != nil {
 		t := ms(*l.ExpiresAt)
 		o.ExpiresAt = stamp.Ptr(&t)
@@ -265,6 +273,9 @@ type CreateLinkParams struct {
 	MinAmount  *int64  `json:"min_amount,omitempty"`
 	MaxAmount  *int64  `json:"max_amount,omitempty"`
 	Presets    []int64 `json:"presets,omitempty"`
+
+	// Transfers splits each payment of the link once it is captured (a split plan).
+	Transfers []payments.PlanItem `json:"transfers,omitempty"`
 }
 
 func validateLink(p *CreateLinkParams, env string, allowedCurrencies []string, now time.Time) error {
@@ -359,6 +370,16 @@ func (s *Service) CheckLink(ctx context.Context, sc db.Scope, p *CreateLinkParam
 	if err := validateLink(p, sc.Environment, t.Settings.AllowedCurrencies, s.now()); err != nil {
 		return err
 	}
+	if len(p.Transfers) > 0 {
+		if s.engine.Plans == nil {
+			return apierr.Invalid("transfers", "this server does not make transfers")
+		}
+		// A link whose payments vary in amount splits them by percent only.
+		varies := p.AcceptPartial || p.AmountType == AmountCustomerChoice
+		if _, err := s.engine.Plans.CheckPlan(ctx, sc, p.Transfers, p.Amount, p.Currency, varies, true); err != nil {
+			return err
+		}
+	}
 	return payments.CheckReturnDomain(t, p.ReturnURL, sc.Environment)
 }
 
@@ -383,7 +404,7 @@ func (s *Service) CreateLinkWithin(ctx context.Context, sc db.Scope, p CreateLin
 		Status: LinkActive, Amount: p.Amount, Currency: p.Currency, Description: p.Description, AllowedMethods: p.AllowedMethods,
 		MaxUses: p.MaxUses, ReturnURL: p.ReturnURL, Metadata: p.Metadata, ExpiresAt: p.ExpiresAt, CreatedAt: now,
 		Reference: p.Reference, AcceptPartial: p.AcceptPartial, MinPartial: p.MinPartialAmount, RemindBeforeExpiry: p.RemindBeforeExpiry,
-		AmountType: p.AmountType, MinAmount: p.MinAmount, MaxAmount: p.MaxAmount, Presets: p.Presets}
+		AmountType: p.AmountType, MinAmount: p.MinAmount, MaxAmount: p.MaxAmount, Presets: p.Presets, TransferPlan: p.Transfers}
 	for _, d := range p.ReminderDays {
 		l.ReminderDays = append(l.ReminderDays, int32(d))
 	}
@@ -406,11 +427,12 @@ func (s *Service) CreateLinkWithin(ctx context.Context, sc db.Scope, p CreateLin
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO payment_links (id, tenant_id, environment, token, status, amount, currency, description,
 			allowed_methods, max_uses, customer_notify, customer_notify_enc, return_url, metadata, expires_at, created_at, updated_at,
-			reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry, amount_type, min_amount, max_amount, presets)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),$14,$15,$16,$16,NULLIF($17,''),$18,$19,$20,$21,$22,$23,$24,$25)`,
+			reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry, amount_type, min_amount, max_amount, presets,
+			transfer_plan)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),$14,$15,$16,$16,NULLIF($17,''),$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
 			l.ID, l.TenantID, l.Environment, l.Token, l.Status, l.Amount, l.Currency, l.Description, allowed, l.MaxUses, masked, enc,
 			l.ReturnURL, mustJSON(l.Metadata), l.ExpiresAt, l.CreatedAt, l.Reference, l.AcceptPartial, l.MinPartial, l.ReminderDays,
-			l.RemindBeforeExpiry, l.AmountType, l.MinAmount, l.MaxAmount, l.Presets); err != nil {
+			l.RemindBeforeExpiry, l.AmountType, l.MinAmount, l.MaxAmount, l.Presets, planJSON(l.TransferPlan)); err != nil {
 			if db.IsUniqueViolation(err, "payment_links_reference") {
 				return apierr.Param("invalid_request", "reference", "a payment link with reference %q already exists", l.Reference)
 			}
@@ -792,7 +814,7 @@ func (s *Service) startLinkSession(ctx context.Context, token, amount string) (*
 	meta["payment_link_id"] = l.ID
 	return s.CreateSession(ctx, l.scope(), CreateSessionParams{Amount: pay, Currency: l.Currency,
 		OrderID: l.ID + "_" + ids.Random(10), AllowedMethods: l.AllowedMethods, ReturnURL: l.ReturnURL, Description: l.Description,
-		ExpiresIn: int(ttl / time.Second), Metadata: meta, paymentLinkID: l.ID})
+		ExpiresIn: int(ttl / time.Second), Metadata: meta, paymentLinkID: l.ID, Transfers: l.TransferPlan})
 }
 
 // ungroup removes the digit-grouping commas of an amount typed on a link's page: 1,500.00 and

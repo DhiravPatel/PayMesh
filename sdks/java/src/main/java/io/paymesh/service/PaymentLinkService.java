@@ -24,12 +24,15 @@ public final class PaymentLinkService extends BaseService {
   /**
    * {@code {amount, currency, description, expires_at, max_uses, customer_notify, allowed_methods, return_url, metadata,
    * reference, accept_partial, min_partial_amount, reminder_days, remind_before_expiry, amount_type, min_amount, max_amount,
-   * presets}}. With {@code accept_partial} the customer pays in parts until {@code amount} is paid (not with
+   * presets, transfers}}. With {@code accept_partial} the customer pays in parts until {@code amount} is paid (not with
    * {@code max_uses}). {@code reminder_days} (up to 3 days after creation, 1 to 60) and {@code remind_before_expiry} need
    * {@code customer_notify.email}; only live links are e-mailed. With {@code amount_type} {@code customer_choice}
    * ({@link io.paymesh.model.PaymentLinkAmountType#getValue()}) the customer chooses the amount: {@code amount} is the
    * suggestion and lies within the optional {@code min_amount} and {@code max_amount}, as do the up to four
-   * {@code presets}; not with {@code accept_partial}.
+   * {@code presets}; not with {@code accept_partial}. {@code transfers} is a split plan (a list of
+   * {@link io.paymesh.model.TransferPlanItem}, or of maps with {@code recipient_id}, {@code amount} or {@code percent},
+   * {@code on_hold}, {@code hold_days}, {@code description}) passed to every payment made with the link; links whose amount
+   * varies take percentages only.
    */
   public PaymentLink create(Map<String, Object> params) {
     return create(params, RequestOptions.NONE);

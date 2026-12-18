@@ -137,6 +137,9 @@
         "livemode"
       ],
       "properties": {
+        "transfers": {
+          "$ref": "#/$defs/TransferPlanItems"
+        },
         "id": {
           "type": "string",
           "pattern": "^plink_[0-9A-Za-z]+$"
@@ -335,6 +338,54 @@
         "international_apm"
       ],
       "description": "Normalized payment method type."
+    },
+    "TransferPlanItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One transfer of a split plan, made once the payment is captured.",
+      "required": [
+        "recipient_id"
+      ],
+      "properties": {
+        "recipient_id": {
+          "type": "string",
+          "pattern": "^trcp_[0-9A-Za-z]+$"
+        },
+        "amount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "description": "In minor units. Give either amount or percent."
+        },
+        "percent": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100,
+          "description": "Of the captured amount, at most two decimals; rounded down to the minor unit. The only choice for payments whose amount varies (links paid in parts or at the customer's choice)."
+        },
+        "on_hold": {
+          "type": "boolean"
+        },
+        "hold_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "description": "With on_hold, the transfer is released this many days after it is made; 0 holds it until released."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 255
+        }
+      }
+    },
+    "TransferPlanItems": {
+      "type": "array",
+      "description": "A split plan. The payment is then captured at the recipients' connection, and PayMesh makes these transfers once it is captured (see `GET /v1/payments/{id}/transfer_plan`).",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/TransferPlanItem"
+      }
     }
   }
 }

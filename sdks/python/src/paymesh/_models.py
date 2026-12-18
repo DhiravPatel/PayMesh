@@ -54,6 +54,8 @@ __all__ = [
     "TransferRecipient",
     "Transfer",
     "TransferReversal",
+    "TransferPlanItem",
+    "TransferPlan",
     "Mandate",
     "Plan",
     "Coupon",
@@ -146,6 +148,7 @@ __all__ = [
     "TransferRecipientStatus",
     "TransferStatus",
     "TransferReversalStatus",
+    "TransferPlanStatus",
     "ReportScheduleKind",
     "ReportScheduleFrequency",
     "ReportScheduleStatus",
@@ -505,6 +508,19 @@ class Timeline(PayMeshObject):
 # Checkout, customers, links, mandates, disputes, events
 
 
+class TransferPlanItem(PayMeshObject):
+    """One transfer of a split plan, made once the payment is captured: ``amount`` (minor units)
+    or ``percent`` of the captured amount (a ``float``, at most two decimals). With ``on_hold`` the
+    transfer is released ``hold_days`` days after it is made (``None`` or 0: until released)."""
+
+    recipient_id: str
+    amount: Optional[int]
+    percent: Optional[float]
+    on_hold: Optional[bool]
+    hold_days: Optional[int]
+    description: Optional[str]
+
+
 class CheckoutSession(PayMeshObject):
     OBJECT_NAME = "checkout_session"
     id: str
@@ -526,6 +542,10 @@ class CheckoutSession(PayMeshObject):
     expires_at: str
     created_at: str
     livemode: bool
+    #: The session's split plan, passed to its payment.
+    transfers: Optional[List[TransferPlanItem]]
+
+    _nested = {"transfers": TransferPlanItem}
 
 
 class Customer(PayMeshObject):
@@ -655,8 +675,12 @@ class PaymentLink(PayMeshObject):
     min_amount: Optional[int]
     max_amount: Optional[int]
     presets: Optional[List[int]]
+    #: The link's split plan, passed to every payment made with it.
+    transfers: Optional[List[TransferPlanItem]]
     created_at: str
     livemode: bool
+
+    _nested = {"transfers": TransferPlanItem}
 
 
 class PaymentPageItem(PayMeshObject):
@@ -1008,6 +1032,28 @@ class TransferReversal(PayMeshObject):
     failure_message: Optional[str]
     livemode: bool
     created_at: str
+
+
+class TransferPlan(PayMeshObject):
+    """The split plan of a payment and what became of it.
+
+    ``status`` is ``pending`` until the payment is captured, ``done`` once its transfers were made
+    (``transfer_ids``), ``failed`` when they could not be (``failure_message``) and ``skipped``
+    when the payment was not captured (see :class:`TransferPlanStatus`).
+    """
+
+    OBJECT_NAME = "transfer_plan"
+    object: str
+    payment_id: str
+    status: str
+    transfers: List[TransferPlanItem]
+    transfer_ids: List[str]
+    failure_message: Optional[str]
+    livemode: bool
+    created_at: str
+    updated_at: str
+
+    _nested = {"transfers": TransferPlanItem}
 
 
 class Mandate(PayMeshObject):
@@ -2336,6 +2382,17 @@ class TransferReversalStatus:
     FAILED = "failed"
 
 
+class TransferPlanStatus:
+    PENDING = "pending"
+    """The payment is not captured yet."""
+    DONE = "done"
+    """Its transfers were made (``transfer_ids``; see each transfer's own status)."""
+    FAILED = "failed"
+    """They could not be made (``failure_message``)."""
+    SKIPPED = "skipped"
+    """The payment was not captured (failed, expired, cancelled, or not captured within 30 days)."""
+
+
 class ReportScheduleKind:
     SUMMARY = "summary"
     """Sales, refunds, disputes, customers, payment methods and failures."""
@@ -2508,6 +2565,7 @@ class EventType:
     TRANSFER_PROCESSED = "transfer.processed"
     TRANSFER_FAILED = "transfer.failed"
     TRANSFER_REVERSED = "transfer.reversed"
+    TRANSFER_PLAN_FAILED = "transfer_plan.failed"
     PAYMENT_METHOD_ATTACHED = "payment_method.attached"
     PAYMENT_METHOD_DETACHED = "payment_method.detached"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"

@@ -62,6 +62,42 @@ Rules:
 
 A good moment to transfer is when you receive `payment.succeeded`, or when the order is delivered.
 
+## Split automatically (split plans)
+
+Instead of calling the API after each payment, give the split when the payment is made: on a payment, a checkout
+session or a payment link. PayMesh makes the transfers once the payment is captured.
+
+```http
+POST /v1/payment_links
+{
+  "amount": 50000, "currency": "INR", "description": "Handmade lamp",
+  "transfers": [
+    { "recipient_id": "trcp_01J...", "percent": 87.5 },
+    { "recipient_id": "trcp_01K...", "amount": 2000, "on_hold": true, "hold_days": 7 }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `amount` or `percent` | A fixed amount, or a percentage of the captured amount (at most two decimals, rounded down to the paisa). Links whose amount varies (paid in parts, or at the customer's choice) take percentages only. |
+| `on_hold`, `hold_days` | Hold the transfer; with `hold_days` it is released by itself that many days later. |
+| `description` | Copied to the transfer. |
+
+- The `transfers` field works the same on `POST /v1/payments`, `POST /v1/checkout/sessions` and
+  `POST /v1/payment_links`. A link passes its plan to every payment made with it.
+- A split payment is captured at its recipients' connection: PayMesh routes it there, and refuses a `routing` that
+  points elsewhere. Keep that connection active while links and sessions with plans are open: if it is disabled, their
+  customers cannot pay.
+- The plan is checked when you create the payment, session or link. A recipient disabled later never stops a
+  customer from paying: the plan then fails, and you receive `transfer_plan.failed`.
+- Within about a minute of the capture, PayMesh makes the transfers once, by the rules of the next section, and
+  `GET /v1/payments/{id}/transfer_plan` shows the plan's `status`: `pending` (not captured yet), `done` (with
+  `transfer_ids`), `failed` (`failure_message`), or `skipped` (the payment failed, expired or was cancelled, or was not
+  captured within 30 days). Should a skipped payment still succeed later (a late success), its plan is carried out
+  then.
+- The checkout page of a split session or link offers only the methods of the recipients' connection.
+
 ## Statuses
 
 | Status | Meaning |
@@ -111,6 +147,7 @@ transfers first if they should pay for the refund.
 | `transfer.processed` | A transfer reached its recipient. |
 | `transfer.failed` | A transfer failed, or the provider never confirmed it. |
 | `transfer.reversed` | Money was taken back from a transfer (all or part). |
+| `transfer_plan.failed` | The split plan of a captured payment could not be carried out (`data.object` is the plan). |
 
 ## Permissions
 

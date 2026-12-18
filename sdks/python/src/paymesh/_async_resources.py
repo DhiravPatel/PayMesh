@@ -67,6 +67,7 @@ from ._models import (
     Timeseries,
     ValidationResult,
     Transfer,
+    TransferPlan,
     TransferRecipient,
     TransferReversal,
     VirtualAccount,
@@ -611,6 +612,15 @@ class AsyncTransfers(AsyncResource):
     async def release(self, id: str, **params: Unpack[RequestOptions]) -> Transfer:
         """Release a held transfer; the provider's settlement schedule still applies."""
         return await self._request("POST", "/v1/transfers/%s/release" % _p(id), params, Transfer)
+
+    async def retrieve_plan(self, payment_id: str, **params: Unpack[RequestOptions]) -> TransferPlan:
+        """``GET /v1/payments/{id}/transfer_plan``: the split plan the payment was created with
+        (directly, or through its checkout session or payment link) and what became of it:
+        ``pending``, ``done`` (``transfer_ids``), ``failed`` (``failure_message``) or ``skipped``.
+        """
+        return await self._request(
+            "GET", "/v1/payments/%s/transfer_plan" % _p(payment_id), params, TransferPlan
+        )
 
 
 class AsyncMandates(AsyncResource):

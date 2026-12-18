@@ -6,10 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.paymesh.model.CheckoutSession;
 import io.paymesh.model.Event;
+import io.paymesh.model.PaymentLink;
 import io.paymesh.model.Transfer;
+import io.paymesh.model.TransferPlan;
+import io.paymesh.model.TransferPlanItem;
 import io.paymesh.model.TransferRecipient;
 import io.paymesh.model.TransferReversal;
+import io.paymesh.param.CheckoutSessionCreateParams;
+import io.paymesh.param.PaymentCreateParams;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -48,6 +54,18 @@ class TransferTest {
   private static final String REVERSAL_FAILED =
       "{\"id\":\"xfrv_2\",\"object\":\"transfer_reversal\",\"transfer_id\":\"xfr_1\",\"amount\":40000,\"status\":\"failed\","
         + "\"failure_message\":\"The recipient's balance is too low\",\"livemode\":true,\"created_at\":\"2026-12-16T00:02:00.000Z\"}";
+
+  private static final String PLAN =
+      "{\"object\":\"transfer_plan\",\"payment_id\":\"pay_1\",\"status\":\"done\",\"transfers\":["
+        + "{\"recipient_id\":\"trcp_1\",\"percent\":87.5,\"description\":\"Seller share\"},"
+        + "{\"recipient_id\":\"trcp_2\",\"amount\":2000,\"on_hold\":true,\"hold_days\":7}],"
+        + "\"transfer_ids\":[\"xfr_1\",\"xfr_2\"],\"livemode\":false,"
+        + "\"created_at\":\"2026-12-15T00:00:00.000Z\",\"updated_at\":\"2026-12-15T00:01:00.000Z\"}";
+  private static final String PLAN_FAILED =
+      "{\"object\":\"transfer_plan\",\"payment_id\":\"pay_1\",\"status\":\"failed\",\"transfers\":["
+        + "{\"recipient_id\":\"trcp_2\",\"percent\":12.5}],\"transfer_ids\":[],"
+        + "\"failure_message\":\"The recipient trcp_2 is disabled\",\"livemode\":true,"
+        + "\"created_at\":\"2026-12-15T00:00:00.000Z\",\"updated_at\":\"2026-12-15T00:01:00.000Z\"}";
 
   private TestServer server;
   private PayMeshClient client;
@@ -261,6 +279,101 @@ class TransferTest {
     Event reversed = event("transfer.reversed", PROCESSED);
     assertEquals("transfer.reversed", reversed.getType());
     assertEquals(20000L, reversed.getDataObjectAsTransfer().getAmountReversed());
+  }
+
+  @Test
+  void splitPlans() {
+    server.json(201, "{\"id\":\"pay_1\",\"object\":\"payment\",\"status\":\"requires_action\",\"amount\":100000,\"currency\":\"INR\"}")
+        .json(201, "{\"id\":\"cs_1\",\"object\":\"checkout_session\",\"status\":\"open\",\"amount\":100000,\"currency\":\"INR\","
+            + "\"order_id\":\"o\",\"url\":\"https://pay/cs_1\",\"livemode\":false,"
+            + "\"transfers\":[{\"recipient_id\":\"trcp_1\",\"percent\":12.25}]}")
+        .json(201, "{\"id\":\"plink_1\",\"object\":\"payment_link\",\"url\":\"https://pay/l/1\",\"amount\":50000,"
+            + "\"currency\":\"INR\",\"livemode\":false,\"transfers\":[{\"recipient_id\":\"trcp_1\",\"percent\":87.5},"
+            + "{\"recipient_id\":\"trcp_2\",\"amount\":2000,\"on_hold\":true,\"hold_days\":7}]}");
+    List<TransferPlanItem> plan = List.of(TransferPlanItem.ofPercent("trcp_1", 87.5).description("Seller share"),
+        TransferPlanItem.ofAmount("trcp_2", 2000).hold(7));
+    client.payments().create(PaymentCreateParams.builder().amount(100000L).currency("INR").orderId("o").transfers(plan).build());
+    CheckoutSession s = client.checkoutSessions().create(CheckoutSessionCreateParams.builder().amount(100000L).currency("INR")
+        .orderId("o").returnUrl("https://m/r")
+        .transfers(List.of(TransferPlanItem.ofPercent("trcp_1", 12.25), TransferPlanItem.ofAmount("trcp_2", 60000).hold()))
+        .build());
+    assertEquals(1, s.getTransfers().size());
+    assertEquals("trcp_1", s.getTransfers().get(0).getRecipientId());
+    assertEquals(12.25, s.getTransfers().get(0).getPercent());
+    assertNull(s.getTransfers().get(0).getAmount());
+    assertFalse(s.getTransfers().get(0).isOnHold());
+    PaymentLink link = client.paymentLinks().create(map("amount", 50000, "currency", "INR", "description", "Handmade lamp",
+        "transfers", List.of(TransferPlanItem.ofPercent("trcp_1", 87.5),
+            map("recipient_id", "trcp_2", "amount", 2000, "on_hold", true, "hold_days", 7))));
+    assertEquals(2, link.getTransfers().size());
+    assertEquals(87.5, link.getTransfers().get(0).getPercent());
+    assertEquals(2000L, link.getTransfers().get(1).getAmount());
+    assertTrue(link.getTransfers().get(1).isOnHold());
+    assertEquals(7, link.getTransfers().get(1).getHoldDays());
+
+    assertEquals("POST /v1/payments", line(0));
+    assertEquals("{\"amount\":100000,\"currency\":\"INR\",\"order_id\":\"o\",\"transfers\":["
+        + "{\"recipient_id\":\"trcp_1\",\"percent\":87.5,\"description\":\"Seller share\"},"
+        + "{\"recipient_id\":\"trcp_2\",\"amount\":2000,\"on_hold\":true,\"hold_days\":7}]}", server.request(0).body);
+    assertEquals("POST /v1/checkout/sessions", line(1));
+    assertEquals("{\"amount\":100000,\"currency\":\"INR\",\"order_id\":\"o\",\"return_url\":\"https://m/r\",\"transfers\":["
+        + "{\"recipient_id\":\"trcp_1\",\"percent\":12.25},{\"recipient_id\":\"trcp_2\",\"amount\":60000,\"on_hold\":true}]}",
+        server.request(1).body);
+    assertEquals("POST /v1/payment_links", line(2));
+    assertEquals("{\"amount\":50000,\"currency\":\"INR\",\"description\":\"Handmade lamp\",\"transfers\":["
+        + "{\"recipient_id\":\"trcp_1\",\"percent\":87.5},"
+        + "{\"recipient_id\":\"trcp_2\",\"amount\":2000,\"on_hold\":true,\"hold_days\":7}]}", server.request(2).body);
+  }
+
+  @Test
+  void retrievePlan() {
+    server.json(200, PLAN).json(200, PLAN_FAILED);
+    TransferPlan p = client.transfers().retrievePlan("pay_1");
+    assertEquals("transfer_plan", p.getObject());
+    assertEquals("pay_1", p.getPaymentId());
+    assertEquals("done", p.getStatus());
+    assertEquals(List.of("xfr_1", "xfr_2"), p.getTransferIds());
+    assertNull(p.getFailureMessage());
+    assertFalse(p.isLivemode());
+    assertEquals("2026-12-15T00:00:00.000Z", p.getCreatedAt());
+    assertEquals("2026-12-15T00:01:00.000Z", p.getUpdatedAt());
+    assertEquals("req_hdr", p.getLastResponse().getRequestId());
+    TransferPlanItem first = p.getTransfers().get(0);
+    assertEquals("trcp_1", first.getRecipientId());
+    assertNull(first.getAmount());
+    assertEquals(87.5, first.getPercent());
+    assertNull(first.getOnHold());
+    assertNull(first.getHoldDays());
+    assertEquals("Seller share", first.getDescription());
+    TransferPlanItem second = p.getTransfers().get(1);
+    assertEquals(2000L, second.getAmount());
+    assertNull(second.getPercent());
+    assertTrue(second.isOnHold());
+    assertEquals(7, second.getHoldDays());
+    assertNull(second.getDescription());
+
+    TransferPlan failed = client.transfers().retrievePlan("pay_1", RequestOptions.NONE);
+    assertEquals("failed", failed.getStatus());
+    assertTrue(failed.getTransferIds().isEmpty());
+    assertEquals("The recipient trcp_2 is disabled", failed.getFailureMessage());
+    assertTrue(failed.isLivemode());
+    assertEquals(12.5, failed.getTransfers().get(0).getPercent());
+
+    assertEquals("GET /v1/payments/pay_1/transfer_plan", line(0));
+    assertNull(server.request(0).header("Idempotency-Key"));
+    assertEquals("GET /v1/payments/pay_1/transfer_plan", line(1));
+  }
+
+  @Test
+  void planFailedEvent() {
+    Event ev = event("transfer_plan.failed", PLAN_FAILED);
+    assertEquals("transfer_plan.failed", ev.getType());
+    TransferPlan p = ev.getDataObjectAsTransferPlan();
+    assertEquals("failed", p.getStatus());
+    assertEquals("pay_1", p.getPaymentId());
+    assertEquals("The recipient trcp_2 is disabled", p.getFailureMessage());
+    assertEquals(12.5, p.getTransfers().get(0).getPercent());
+    assertNotNull(p.getRawJson());
   }
 
   private static Event event(String type, String object) {

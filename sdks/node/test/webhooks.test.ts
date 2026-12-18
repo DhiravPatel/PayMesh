@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
-import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, Transfer, VirtualAccount } from "../src/index.js";
+import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, Transfer, TransferPlan, VirtualAccount } from "../src/index.js";
 
 const secret = "whsec_test_secret";
 const now = 1764399600;
@@ -97,6 +97,16 @@ describe("webhooks.constructEvent", () => {
     const reversed: Event<Transfer> = deliver("transfer.reversed", { ...base, status: "partially_reversed", amount_reversed: 20000 });
     expect(reversed.type).toBe("transfer.reversed");
     expect(reversed.data.object.amount_reversed).toBe(20000);
+  });
+
+  it("returns transfer_plan.failed events with the plan", () => {
+    const raw = JSON.stringify({ ...event, type: "transfer_plan.failed", data: { object: { object: "transfer_plan", payment_id: "pay_1", status: "failed", transfers: [{ recipient_id: "trcp_1", percent: 87.5 }, { recipient_id: "trcp_2", amount: 2000, on_hold: true, hold_days: 7 }], transfer_ids: [], failure_message: "The recipient trcp_2 is disabled", livemode: false, created_at: "2026-12-14T00:00:00.000Z", updated_at: "2026-12-14T00:01:00.000Z" } } });
+    const ev: Event<TransferPlan> = paymesh.webhooks.constructEvent(raw, `v1=${sign(raw, secret, now)}`, String(now), secret, 300, now);
+    const type: EventType = ev.type;
+    expect(type).toBe("transfer_plan.failed");
+    expect([ev.data.object.object, ev.data.object.payment_id, ev.data.object.status, ev.data.object.failure_message]).toEqual(["transfer_plan", "pay_1", "failed", "The recipient trcp_2 is disabled"]);
+    expect(ev.data.object.transfers[0]!.percent).toBe(87.5);
+    expect(ev.data.object.transfers[1]!.hold_days).toBe(7);
   });
 
   it("verifies a valid signature (string body) and returns the parsed event", () => {

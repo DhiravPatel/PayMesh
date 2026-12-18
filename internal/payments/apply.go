@@ -677,6 +677,11 @@ func (e *Engine) onSuccess(ctx context.Context, tx db.Tx, t *tenant.Tenant, c *c
 		return nil
 	}
 	p.LateSuccess = p.LateSuccess || sm.LateSuccess(from)
+	if e.Plans != nil {
+		if err := e.Plans.ReopenPlan(ctx, tx, p.Scope(), p.ID); err != nil {
+			return err
+		}
+	}
 	if from == sm.PaymentCancelled {
 		e.Log.Warn("late success after cancellation (P25): merchant must refund or fulfil", "payment_id", p.ID, "attempt_id", a.ID)
 	}

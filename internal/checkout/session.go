@@ -86,6 +86,7 @@ type session struct {
 	PaymentPageID  string // its order is in payment_page_orders
 	ConnectionID   string // test payment of this connection (testpayment.go)
 	ChargeID       string // the subscription charge it pays
+	TransferPlan   []payments.PlanItem
 	Metadata       map[string]string
 	ExpiresAt      time.Time
 	CompletedAt    *time.Time
@@ -104,15 +105,19 @@ func (cs *session) expiredAt(now time.Time) bool { return !now.Before(cs.Expires
 const sessionCols = `id, tenant_id, environment, status, amount, currency, order_id, allowed_methods, method_order,
 	coalesce(customer_id,''), customer_enc, coalesce(description,''), coalesce(return_url,''), ui, client_secret_hash,
 	coalesce(payment_id,''), coalesce(payment_link_id,''), coalesce(connection_id,''), metadata, expires_at, completed_at, version, created_at, updated_at,
-	coalesce(subscription_charge_id,''), coalesce(payment_page_id,'')`
+	coalesce(subscription_charge_id,''), coalesce(payment_page_id,''), transfer_plan`
 
 func scanSession(row pgx.Row) (*session, error) {
 	var cs session
-	var ui, meta []byte
+	var ui, meta, plan []byte
 	if err := row.Scan(&cs.ID, &cs.TenantID, &cs.Environment, &cs.Status, &cs.Amount, &cs.Currency, &cs.OrderID, &cs.AllowedMethods,
 		&cs.MethodOrder, &cs.CustomerID, &cs.CustomerEnc, &cs.Description, &cs.ReturnURL, &ui, &cs.SecretHash, &cs.PaymentID,
-		&cs.PaymentLinkID, &cs.ConnectionID, &meta, &cs.ExpiresAt, &cs.CompletedAt, &cs.Version, &cs.CreatedAt, &cs.UpdatedAt, &cs.ChargeID, &cs.PaymentPageID); err != nil {
+		&cs.PaymentLinkID, &cs.ConnectionID, &meta, &cs.ExpiresAt, &cs.CompletedAt, &cs.Version, &cs.CreatedAt, &cs.UpdatedAt, &cs.ChargeID, &cs.PaymentPageID,
+		&plan); err != nil {
 		return nil, db.NotFound(err)
+	}
+	if len(plan) > 0 && string(plan) != "null" {
+		_ = json.Unmarshal(plan, &cs.TransferPlan)
 	}
 	cs.Currency = strings.TrimSpace(cs.Currency)
 	_ = json.Unmarshal(ui, &cs.UI)
@@ -134,11 +139,11 @@ func loadSession(ctx context.Context, tx db.Tx, sc db.Scope, id string, forUpdat
 func insertSession(ctx context.Context, tx db.Tx, cs *session) error {
 	_, err := tx.Exec(ctx, `INSERT INTO checkout_sessions (id, tenant_id, environment, status, amount, currency, order_id, allowed_methods,
 		method_order, customer_id, customer_enc, description, return_url, ui, client_secret_hash, payment_link_id, metadata, expires_at,
-		created_at, updated_at, connection_id, subscription_charge_id, payment_page_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,NULLIF($12,''),NULLIF($13,''),$14,$15,NULLIF($16,''),$17,$18,$19,$19,NULLIF($20,''),NULLIF($21,''),NULLIF($22,''))`,
+		created_at, updated_at, connection_id, subscription_charge_id, payment_page_id, transfer_plan)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,NULLIF($12,''),NULLIF($13,''),$14,$15,NULLIF($16,''),$17,$18,$19,$19,NULLIF($20,''),NULLIF($21,''),NULLIF($22,''),$23)`,
 		cs.ID, cs.TenantID, cs.Environment, cs.Status, cs.Amount, cs.Currency, cs.OrderID, cs.AllowedMethods, cs.MethodOrder,
 		cs.CustomerID, cs.CustomerEnc, cs.Description, cs.ReturnURL, mustJSON(cs.UI), cs.SecretHash, cs.PaymentLinkID,
-		mustJSON(cs.Metadata), cs.ExpiresAt, cs.CreatedAt, cs.ConnectionID, cs.ChargeID, cs.PaymentPageID)
+		mustJSON(cs.Metadata), cs.ExpiresAt, cs.CreatedAt, cs.ConnectionID, cs.ChargeID, cs.PaymentPageID, planJSON(cs.TransferPlan))
 	return err
 }
 
@@ -149,6 +154,14 @@ func saveSession(ctx context.Context, tx db.Tx, cs *session) error {
 		WHERE id=$1 AND tenant_id=$6 AND environment=$7`,
 		cs.ID, cs.Status, cs.PaymentID, cs.CompletedAt, cs.Version, cs.TenantID, cs.Environment)
 	return err
+}
+
+// planJSON stores a split plan, NULL without one.
+func planJSON(p []payments.PlanItem) any {
+	if len(p) == 0 {
+		return nil
+	}
+	return mustJSON(p)
 }
 
 func mustJSON(v any) []byte {
@@ -246,6 +259,8 @@ type CreateSessionParams struct {
 	ExpiresIn      int               `json:"expires_in,omitempty"`
 	Description    string            `json:"description,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
+	// Transfers splits the session's payment once it is captured (a split plan).
+	Transfers []payments.PlanItem `json:"transfers,omitempty"`
 
 	// Internal: sessions created by a payment link (return_url optional).
 	paymentLinkID string
@@ -395,27 +410,28 @@ func methodList(param string, in []string) ([]string, error) {
 
 // SessionObject is the checkout_session representation (IMPLEMENTATION_NOTES §6).
 type SessionObject struct {
-	ID             string            `json:"id"`
-	Object         string            `json:"object"`
-	Status         string            `json:"status"`
-	Amount         int64             `json:"amount"`
-	Currency       string            `json:"currency"`
-	OrderID        string            `json:"order_id"`
-	AllowedMethods []string          `json:"allowed_methods"`
-	MethodOrder    []string          `json:"method_order"`
-	URL            string            `json:"url"`
-	ClientSecret   string            `json:"client_secret,omitempty"`
-	PaymentID      string            `json:"payment_id,omitempty"`
-	PaymentLinkID  string            `json:"payment_link_id,omitempty"`
-	PaymentPageID  string            `json:"payment_page_id,omitempty"`
-	ReturnURL      string            `json:"return_url"`
-	UI             UI                `json:"ui"`
-	Description    string            `json:"description,omitempty"`
-	Metadata       map[string]string `json:"metadata"`
-	ExpiresAt      stamp.Time        `json:"expires_at"`
-	CompletedAt    *stamp.Time       `json:"completed_at,omitempty"`
-	CreatedAt      stamp.Time        `json:"created_at"`
-	Livemode       bool              `json:"livemode"`
+	ID             string              `json:"id"`
+	Object         string              `json:"object"`
+	Status         string              `json:"status"`
+	Amount         int64               `json:"amount"`
+	Currency       string              `json:"currency"`
+	OrderID        string              `json:"order_id"`
+	AllowedMethods []string            `json:"allowed_methods"`
+	MethodOrder    []string            `json:"method_order"`
+	URL            string              `json:"url"`
+	ClientSecret   string              `json:"client_secret,omitempty"`
+	PaymentID      string              `json:"payment_id,omitempty"`
+	PaymentLinkID  string              `json:"payment_link_id,omitempty"`
+	PaymentPageID  string              `json:"payment_page_id,omitempty"`
+	ReturnURL      string              `json:"return_url"`
+	UI             UI                  `json:"ui"`
+	Description    string              `json:"description,omitempty"`
+	Metadata       map[string]string   `json:"metadata"`
+	Transfers      []payments.PlanItem `json:"transfers,omitempty"`
+	ExpiresAt      stamp.Time          `json:"expires_at"`
+	CompletedAt    *stamp.Time         `json:"completed_at,omitempty"`
+	CreatedAt      stamp.Time          `json:"created_at"`
+	Livemode       bool                `json:"livemode"`
 }
 
 // render builds the merchant representation. secret is set only in the create response; the
@@ -424,7 +440,7 @@ func (s *Service) render(cs *session, secret string) SessionObject {
 	o := SessionObject{ID: cs.ID, Object: "checkout_session", Status: cs.Status, Amount: cs.Amount, Currency: cs.Currency,
 		OrderID: cs.OrderID, AllowedMethods: cs.AllowedMethods, MethodOrder: cs.MethodOrder, URL: s.sessionURL(cs.ID, secret),
 		ClientSecret: secret, PaymentID: cs.PaymentID, PaymentLinkID: cs.PaymentLinkID, PaymentPageID: cs.PaymentPageID, ReturnURL: cs.ReturnURL, UI: cs.UI,
-		Description: cs.Description, Metadata: cs.Metadata, ExpiresAt: stamp.At(ms(cs.ExpiresAt)), CreatedAt: stamp.At(ms(cs.CreatedAt)),
+		Description: cs.Description, Metadata: cs.Metadata, Transfers: cs.TransferPlan, ExpiresAt: stamp.At(ms(cs.ExpiresAt)), CreatedAt: stamp.At(ms(cs.CreatedAt)),
 		Livemode: cs.Environment == "live"}
 	if o.UI.Mode == "" {
 		o.UI.Mode = "hosted"
@@ -468,11 +484,23 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 			return nil, err
 		}
 	}
+	// A split plan is checked here; one a payment link passes on was checked when the link was made.
+	if len(p.Transfers) > 0 && p.paymentLinkID == "" {
+		if p.paymentPageID != "" || p.chargeID != "" || p.connectionID != "" {
+			return nil, apierr.Invalid("transfers", "this session cannot be split")
+		}
+		if s.engine.Plans == nil {
+			return nil, apierr.Invalid("transfers", "this server does not make transfers")
+		}
+		if _, err := s.engine.Plans.CheckPlan(ctx, sc, p.Transfers, p.Amount, p.Currency, false, true); err != nil {
+			return nil, err
+		}
+	}
 	now := s.now()
 	cs := &session{ID: ids.New(ids.CheckoutSession), TenantID: sc.TenantID, Environment: sc.Environment, Status: StatusOpen,
 		Amount: p.Amount, Currency: p.Currency, OrderID: p.OrderID, AllowedMethods: p.AllowedMethods, MethodOrder: p.MethodOrder,
 		Description: p.Description, ReturnURL: p.ReturnURL, UI: *p.UI, PaymentLinkID: p.paymentLinkID, PaymentPageID: p.paymentPageID, ConnectionID: p.connectionID, ChargeID: p.chargeID, Metadata: p.Metadata,
-		ExpiresAt: now.Add(time.Duration(p.ExpiresIn) * time.Second), CreatedAt: now, Version: 1}
+		ExpiresAt: now.Add(time.Duration(p.ExpiresIn) * time.Second), CreatedAt: now, Version: 1, TransferPlan: p.Transfers}
 	if cs.Metadata == nil {
 		cs.Metadata = map[string]string{}
 	}

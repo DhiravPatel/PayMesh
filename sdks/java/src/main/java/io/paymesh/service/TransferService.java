@@ -3,6 +3,7 @@ package io.paymesh.service;
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.model.Transfer;
+import io.paymesh.model.TransferPlan;
 import io.paymesh.model.TransferReversal;
 import io.paymesh.net.ApiRequestor;
 import java.util.Map;
@@ -91,5 +92,17 @@ public final class TransferService extends BaseService {
 
   public Transfer release(String id, RequestOptions opts) {
     return request("POST", path("/v1/transfers/%s/release", id), null, opts, Transfer.class);
+  }
+
+  /**
+   * The split plan a payment was created with (directly, or through its checkout session or payment link) and what became of
+   * it: {@code pending}, {@code done} ({@code transfer_ids}), {@code failed} ({@code failure_message}) or {@code skipped}.
+   */
+  public TransferPlan retrievePlan(String paymentId) {
+    return retrievePlan(paymentId, RequestOptions.NONE);
+  }
+
+  public TransferPlan retrievePlan(String paymentId, RequestOptions opts) {
+    return request("GET", path("/v1/payments/%s/transfer_plan", paymentId), null, opts, TransferPlan.class);
   }
 }

@@ -10,7 +10,11 @@ use PayMesh\PayMeshObject;
 /** Payments (04 §4.3). */
 final class PaymentService extends AbstractService
 {
-    /** POST /v1/payments. A decline is a payment result (status "failed"), not an exception. */
+    /**
+     * POST /v1/payments. A decline is a payment result (status "failed"), not an exception. 'transfers' is a split plan (1 to 10
+     * items: recipient_id, amount or percent as a float, on_hold, hold_days, description) carried out once the payment is
+     * captured; see TransferService::retrievePlan().
+     */
     public function create(array $params, array $opts = []): PayMeshObject
     {
         return $this->request('POST', '/v1/payments', $params, $opts);

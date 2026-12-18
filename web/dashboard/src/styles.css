@@ -1906,6 +1906,33 @@ select.input {
     grid-template-columns: 1fr;
   }
 }
+/* A split plan: each row's share is a "Split by" choice and its value side by side. */
+.plan-row {
+  grid-template-columns: minmax(12rem, 2fr) minmax(14rem, 2fr) minmax(10rem, 2fr);
+}
+.plan-row__share {
+  display: flex;
+  gap: 0 0.6rem;
+  min-width: 0;
+}
+.plan-row__share > .field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.plan-status {
+  margin: 0 0 1rem;
+}
+.plan-status .subhead {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0;
+}
+@media (max-width: 720px) {
+  .plan-row {
+    grid-template-columns: 1fr;
+  }
+}
 
 /* ---------- First payment ---------- */
 .first-payment__code {

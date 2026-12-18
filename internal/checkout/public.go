@@ -103,7 +103,14 @@ func (s *Service) loadState(ctx context.Context, sc db.Scope, id string) (*sessi
 	}
 	st.eligible = []EligibleMethod{}
 	if st.cs.Status == StatusOpen && !st.cs.expiredAt(s.now()) && !st.linkClosed {
-		all, err := s.eligibleMethods(ctx, sc, eligQuery{Amount: st.cs.Amount, Currency: st.cs.Currency, ConnectionID: st.cs.ConnectionID})
+		q := eligQuery{Amount: st.cs.Amount, Currency: st.cs.Currency, ConnectionID: st.cs.ConnectionID}
+		if len(st.cs.TransferPlan) > 0 && s.engine.Plans != nil {
+			// A split payment is captured at its recipients' connection only: offer what that one takes.
+			if q.Pinned, err = s.engine.Plans.CheckPlan(ctx, sc, st.cs.TransferPlan, 0, "", false, false); err != nil {
+				return nil, err
+			}
+		}
+		all, err := s.eligibleMethods(ctx, sc, q)
 		if err != nil {
 			return nil, err
 		}
@@ -305,7 +312,8 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	}
 	obj, err := s.engine.Create(ctx, sc, payments.CreateParams{Routing: route, Amount: cs.Amount, Currency: cs.Currency, OrderID: cs.OrderID,
 		Method: pm, Customer: cust, Description: cs.Description, ReturnURL: cs.ReturnURL, Metadata: meta,
-		CheckoutSessionID: cs.ID, OrderOnce: cs.ChargeID != "", Channel: "web", ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo})
+		CheckoutSessionID: cs.ID, OrderOnce: cs.ChargeID != "", Channel: "web", ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo,
+		TransferPlan: cs.TransferPlan})
 	if err != nil {
 		return err
 	}

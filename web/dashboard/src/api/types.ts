@@ -513,6 +513,8 @@ export interface CheckoutSession {
   expires_at: Timestamp;
   created_at: Timestamp;
   livemode: boolean;
+  /** The split plan its payment is made with. */
+  transfers?: TransferPlanItem[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1286,6 +1288,8 @@ export interface PaymentLink {
   max_amount?: number;
   /** customer_choice only: up to four amounts offered as buttons, smallest first. */
   presets?: number[];
+  /** The split plan every payment of the link is made with. */
+  transfers?: TransferPlanItem[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1534,6 +1538,35 @@ export interface TransferReversalCreateRequest {
 export interface TransferHoldRequest {
   /** Default: until released; at most a year ahead. */
   hold_until?: Timestamp;
+}
+
+/** One transfer of a split plan, made once the payment is captured. Either amount or percent. */
+export interface TransferPlanItem {
+  recipient_id: Id;
+  /** Minor units. */
+  amount?: number;
+  /** Of the captured amount, at most two decimals, rounded down to the minor unit. */
+  percent?: number;
+  on_hold?: boolean;
+  /** With on_hold: released this many days after the transfer is made; 0 holds it until released. */
+  hold_days?: number;
+  description?: string;
+}
+
+export type TransferPlanStatus = 'pending' | 'done' | 'failed' | 'skipped';
+
+/** GET /v1/payments/{id}/transfer_plan: the split plan of a payment and what became of it. */
+export interface TransferPlan {
+  object: 'transfer_plan';
+  payment_id: Id;
+  /** pending until the payment is captured; done (transfer_ids), failed (failure_message), or skipped when it never was. */
+  status: Open<TransferPlanStatus>;
+  transfers: TransferPlanItem[];
+  transfer_ids: Id[];
+  failure_message?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
 }
 
 // ---------------------------------------------------------------------------

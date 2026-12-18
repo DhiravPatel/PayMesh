@@ -23,6 +23,7 @@ public class CheckoutSession extends ApiResource {
   private String expiresAt;
   private String createdAt;
   private boolean livemode;
+  private List<TransferPlanItem> transfers;
 
   public String getId() {
     return id;
@@ -97,5 +98,10 @@ public class CheckoutSession extends ApiResource {
 
   public boolean isLivemode() {
     return livemode;
+  }
+
+  /** The session's split plan, passed to its payment; null when it has none. */
+  public List<TransferPlanItem> getTransfers() {
+    return transfers;
   }
 }

@@ -15,7 +15,9 @@ use PayMesh\PayMeshObject;
  * remind_before_expiry (needs expires_at and customer_notify.email), amount_type ('fixed', the default, or
  * 'customer_choice': the customer chooses the amount and amount is the suggestion; not with accept_partial),
  * min_amount and max_amount (customer_choice bounds) and presets (up to four amounts within the bounds,
- * offered as buttons). Links carry amount_type, and min_amount, max_amount and presets when set.
+ * offered as buttons). Links carry amount_type, and min_amount, max_amount and presets when set. transfers is a split
+ * plan (1 to 10 items: recipient_id, amount or percent as a float, on_hold, hold_days, description) passed to every payment
+ * made with the link (links whose amount varies take percentages only); links carry it when set.
  */
 final class PaymentLinkService extends AbstractService
 {

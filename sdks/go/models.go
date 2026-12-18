@@ -470,6 +470,7 @@ type CheckoutSession struct {
 	CreatedAt     time.Time          `json:"created_at"`
 	Livemode      bool               `json:"livemode"`
 	Metadata      map[string]string  `json:"metadata,omitempty"`
+	Transfers     []TransferPlanItem `json:"transfers,omitempty"` // the split plan, passed to its payment
 }
 
 // ---- customer ----
@@ -643,6 +644,9 @@ type PaymentLink struct {
 	MinAmount  *int64                `json:"min_amount,omitempty"` // customer_choice: the least the customer may pay
 	MaxAmount  *int64                `json:"max_amount,omitempty"` // customer_choice: the most the customer may pay
 	Presets    []int64               `json:"presets,omitempty"`    // customer_choice: amounts offered as buttons, smallest first
+
+	// Transfers is the link's split plan, passed to every payment made with it.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
 // ---- mandate ----

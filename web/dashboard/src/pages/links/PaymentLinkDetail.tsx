@@ -15,6 +15,8 @@ import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { PlanTable } from '../transfers/PlanViews';
+import { useRecipients } from '../transfers/transfer';
 import { EditPaymentLink } from './EditPaymentLink';
 import { isChoice, presetList, reminderSchedule } from './linkForm';
 import { usesOf } from './PaymentLinksList';
@@ -28,6 +30,8 @@ export default function PaymentLinkDetail() {
   const [dialog, setDialog] = useState<null | 'send' | 'deactivate'>(null);
   const [editing, setEditing] = useState({ key: 0, open: false }); // a new key each time: the form starts from the saved values
   const q = useQuery({ queryKey: ['payment_links', 'detail', id], queryFn: () => paymentLinks.get(id) });
+  const planned = q.data?.transfers ?? [];
+  const recipients = useRecipients(planned.length > 0);
   const paid = useCursorList<Payment>(['payments', 'of_link', id], (c) => payments.list({ ...c, payment_link_id: id }), { enabled: q.isSuccess });
   const send = useApiMutation({
     fn: (_: void, key) => paymentLinks.send(id, key),
@@ -142,6 +146,21 @@ export default function PaymentLinkDetail() {
             ]}
           />
           {environment !== 'live' && <p className="muted small">Reminders go to live links only; this test link is never e-mailed.</p>}
+        </Section>
+      )}
+      {planned.length > 0 && (
+        <Section title="Split plan" id="link-split">
+          <p className="muted small">
+            Every payment of this link is captured at the recipients’ connection, and PayMesh makes these transfers once it is captured. The rest
+            stays with you. The plan cannot be changed: create a new link for another split.
+          </p>
+          <PlanTable
+            items={planned}
+            currency={l.currency}
+            amount={choice || l.accept_partial ? null : l.amount}
+            recipientName={recipients.name}
+            caption="Transfers made from each payment"
+          />
         </Section>
       )}
       <Section title="Payments" id="link-payments">

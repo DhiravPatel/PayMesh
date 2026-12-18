@@ -2336,3 +2336,32 @@ Migration 0051, package `internal/transfers`, adapter contract 2.13 (`Transferre
 - **Not done:** transfers planned at payment creation and made at capture, opening linked accounts by API (KYC data
   would pass through PayMesh), Cashfree Easy Split, direct transfers from the balance, settlement reports per
   recipient, reversing transfers as part of a refund.
+
+### 10.56 Split plans
+
+Migration 0052, `payments.Plans` (implemented by `internal/transfers`), guide `docs/guides/transfers.md` ("Split
+automatically"). `transfers` on payments, checkout sessions and payment links; `GET /v1/payments/{id}/transfer_plan`;
+event `transfer_plan.failed`.
+
+- **Pinned to the recipients' connection.** A payment with a plan routes only to the connection its recipients belong
+  to (`RoutingOverride.ConnectionID`), since transfers are made where the money was captured; a `routing` that points
+  elsewhere is refused. The checkout page of a split session offers only the methods of that connection
+  (`eligQuery.Pinned`), so a customer cannot pick one that would fail.
+- **Never blocks a customer.** Plans are checked strictly when the merchant creates a payment, session or link
+  (recipients active, amounts within the payment, percents only for links whose amount varies). A payment created
+  from a checkout session only resolves the connection: a recipient disabled since makes the plan fail
+  (`transfer_plan.failed`), not the customer's payment.
+- **Carried out once.** The minute job (`transfers.check`) claims pending plans of captured payments and makes their
+  transfers through the same code as `POST /v1/payments/{id}/transfers` (`makeTransfers`), whose transaction also
+  marks the plan done, only while it is pending; a second run finds it taken and rolls its transfers back. Percents
+  are of `amount_captured`, rounded down (`shareOf`, which cannot overflow); a share that rounds to nothing is left
+  out. Fixed amounts are counted against the payment one by one, so their sum cannot wrap around.
+- **Late success.** A plan skipped because its payment failed, expired, was cancelled or was not captured in 30 days is
+  made pending again (`ReopenPlan`) in the transaction that records the payment's success, so a late success is split
+  too; only a skipped plan, which made no transfers, is reopened.
+- **Known limits:** a split payment can only be captured at its recipients' connection, so if that connection is
+  disabled after a link or session was made, its customers cannot pay (the page offers no method); a refund started
+  before the plan runs fails the plan for good (providers do not transfer a payment with refunds); an authorized
+  payment's plan is looked at every 5 minutes for up to 30 days. A connection that cannot be read for a moment makes
+  the plan wait, not fail.
+- **Not done:** split plans on payment pages and subscriptions, editing a link's plan, rules per item.

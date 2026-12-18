@@ -15,6 +15,10 @@ use PayMesh\PayMeshObject;
  * provider's, e.g. pending, on_hold, settled), failure_code, failure_message, description, metadata, livemode, created_at and
  * processed_at. A reversal has id, transfer_id, amount, status (creating, succeeded or failed), failure_message, livemode and
  * created_at.
+ *
+ * A split plan ('transfers' on payments, checkout sessions and payment links: a list of ['recipient_id' => 'trcp_...',
+ * 'amount' => 2000 or 'percent' => 87.5 (a float, at most two decimals), 'on_hold' => true, 'hold_days' => 7, 'description' =>
+ * ...]) is carried out once the payment is captured; retrievePlan() shows what became of it.
  */
 final class TransferService extends AbstractService
 {
@@ -70,5 +74,16 @@ final class TransferService extends AbstractService
     public function release(string $id, array $opts = []): PayMeshObject
     {
         return $this->request('POST', self::path('/v1/transfers/%s/release', $id), [], $opts);
+    }
+
+    /**
+     * GET /v1/payments/{id}/transfer_plan: the split plan a payment was created with (directly, or through its checkout session
+     * or payment link) and what became of it. The plan (object transfer_plan) has payment_id, status (pending until the payment
+     * is captured, done once its transfers were made, failed when they could not be, skipped when the payment was not captured),
+     * transfers (the plan's items), transfer_ids, failure_message, livemode, created_at and updated_at.
+     */
+    public function retrievePlan(string $paymentId, array $opts = []): PayMeshObject
+    {
+        return $this->request('GET', self::path('/v1/payments/%s/transfer_plan', $paymentId), null, $opts);
     }
 }

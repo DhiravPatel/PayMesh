@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { transfers } from '../../api/endpoints';
 import { describeError, isApiError } from '../../api/errors';
 import { fetchAllPages } from '../../api/pagination';
-import type { Payment, Transfer, TransferInput } from '../../api/types';
+import type { Payment, Transfer, TransferInput, TransferPlan } from '../../api/types';
 import { Button } from '../../components/Button';
 import { CheckboxField, SelectField, TextField } from '../../components/Field';
 import { Callout, Money, Section } from '../../components/Misc';
@@ -14,20 +14,55 @@ import { sentence } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
 import { useLeaveWarning } from '../../lib/leave';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { PaymentPlan } from './PlanViews';
 import { MAX_DESCRIPTION, MAX_ROWS, emptyRow, leftToTransfer, readRows, rowFieldOf, transferable, useCanManageRecipients, useCanTransfer, useRecipients } from './transfer';
 import type { RowDraft, RowErrors } from './transfer';
 import { TransfersTable } from './TransfersTable';
 
-/** The transfers of a captured payment, and the form that splits it among recipients. */
+/** The split plan of a payment, or null when it has none (404). Read while it waits for the capture. */
+function usePaymentPlan(p: Payment) {
+  const captured = p.status === 'succeeded' && p.amount_captured > 0;
+  return useQuery({
+    queryKey: ['transfer_plans', p.id],
+    queryFn: async (): Promise<TransferPlan | null> => {
+      try {
+        return await transfers.plan(p.id);
+      } catch (e) {
+        if (isApiError(e) && e.status === 404) return null;
+        throw e;
+      }
+    },
+    // A captured payment's plan is carried out within about a minute.
+    refetchInterval: (query) => (captured && query.state.data?.status === 'pending' ? 15_000 : false),
+  });
+}
+
+/**
+ * The transfers of a payment: its split plan, if it was made with one, and once it is captured the
+ * transfers made and the form that splits it among recipients.
+ */
 export function PaymentTransfers({ payment: p }: { payment: Payment }) {
   const canTransfer = useCanTransfer();
   const [open, setOpen] = useState(false);
-  const recipients = useRecipients();
+  const captured = p.status === 'succeeded' && p.amount_captured > 0;
+  const plan = usePaymentPlan(p);
+  const recipients = useRecipients(captured || Boolean(plan.data));
   const list = useQuery({
     queryKey: ['transfers', 'of_payment', p.id],
     queryFn: () => fetchAllPages<Transfer>((c) => transfers.list({ ...c, payment_id: p.id })),
     refetchInterval: (query) => (query.state.data?.some((t) => t.status === 'creating') ? 10_000 : false),
+    enabled: captured,
   });
+  // The transfers a plan made show up once it is done.
+  const queryClient = useQueryClient();
+  const planStatus = plan.data?.status;
+  const lastStatus = useRef(planStatus);
+  useEffect(() => {
+    if (lastStatus.current === 'pending' && planStatus && planStatus !== 'pending') void queryClient.invalidateQueries({ queryKey: ['transfers'] });
+    lastStatus.current = planStatus;
+  }, [planStatus, queryClient]);
+
+  if (!captured && !plan.data) return null;
   const items = list.data ?? [];
   const left = leftToTransfer(p, items);
   const allowed = canTransfer && transferable(p);
@@ -48,24 +83,38 @@ export function PaymentTransfers({ payment: p }: { payment: Payment }) {
         )
       }
     >
-      {list.isSuccess && (
-        <p className="muted small" role="status">
-          <Money amount={left} currency={p.currency} /> of the captured <Money amount={p.amount_captured} currency={p.currency} /> is left to transfer.
-          {refunded && ' This payment has refunds, so it cannot be transferred: providers refuse it once a refund has started.'}
+      {plan.data && <PaymentPlan plan={plan.data} payment={p} recipientName={recipients.name} />}
+      {plan.isError && (
+        <p className="form-error" role="alert">
+          The split plan of this payment could not be loaded: {describeError(plan.error)}{' '}
+          <Button variant="ghost" size="sm" onClick={() => void plan.refetch()}>
+            Retry
+          </Button>
         </p>
       )}
-      {open && allowed && <TransferForm payment={p} left={left} onDone={() => setOpen(false)} />}
-      <QueryState
-        query={list}
-        isEmpty={items.length === 0}
-        empty={
-          <EmptyState title="No transfers">
-            Send parts of this payment on to sellers or partners: their recipient accounts at the provider. The rest stays with you.
-          </EmptyState>
-        }
-      >
-        <TransfersTable rows={items} recipientName={recipients.name} hide="payment" caption="Transfers of this payment" />
-      </QueryState>
+      {captured && (
+        <>
+          {plan.data && <h3 className="subhead">Transfers made</h3>}
+          {list.isSuccess && (
+            <p className="muted small" role="status">
+              <Money amount={left} currency={p.currency} /> of the captured <Money amount={p.amount_captured} currency={p.currency} /> is left to transfer.
+              {refunded && ' This payment has refunds, so it cannot be transferred: providers refuse it once a refund has started.'}
+            </p>
+          )}
+          {open && allowed && <TransferForm payment={p} left={left} onDone={() => setOpen(false)} />}
+          <QueryState
+            query={list}
+            isEmpty={items.length === 0}
+            empty={
+              <EmptyState title="No transfers">
+                Send parts of this payment on to sellers or partners: their recipient accounts at the provider. The rest stays with you.
+              </EmptyState>
+            }
+          >
+            <TransfersTable rows={items} recipientName={recipients.name} hide="payment" caption="Transfers of this payment" />
+          </QueryState>
+        </>
+      )}
     </Section>
   );
 }
