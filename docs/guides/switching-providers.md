@@ -21,13 +21,14 @@ talk to PayMesh, so they do not change.
        { "method": "upi", "percent_bps": 0, "fixed": 0, "currency": "INR" },
        { "method": "card", "network": "visa", "percent_bps": 200, "fixed": 0, "tax_bps": 1800 }
      ],
-     "settings": { "auto_capture": true }
+     "settings": { "checkout_name": "Example Shop" }
    }
    ```
 
    Credential fields come from the adapter manifest (`GET /v1/admin/adapters`). The response never
    contains credential values; it contains `credential_fingerprint` and the `webhook_url` to
-   configure at the provider (`https://<host>/hooks/razorpay/conn_01JD...`).
+   configure at the provider (`https://<host>/hooks/razorpay/conn_01JD...`). A credential with
+   `after_webhook` (Stripe, Adyen) can be left out now and added with `rotate_credentials`.
 2. **Validate** it: `POST /v1/admin/connections/{id}/validate`.
 3. **Configure the provider's webhook** with the `webhook_url`.
 4. **Check capabilities and maturity**: `GET /v1/admin/connections/{id}/capabilities`. In live

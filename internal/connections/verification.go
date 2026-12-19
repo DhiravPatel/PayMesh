@@ -3,6 +3,7 @@ package connections
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/paymesh/paymesh/internal/auth"
@@ -105,6 +106,10 @@ func (s *Service) verification(ctx context.Context, tx db.Tx, c *registry.Conn) 
 		keys.Status, keys.Message = checkPassed, ""
 	}
 	v.Checks = []Check{keys}
+	secretMissing, err := s.webhookSecretMissing(ctx, tx, c)
+	if err != nil {
+		return v, err
+	}
 	add := func(supported bool, name, message string) {
 		if !supported {
 			return
@@ -114,6 +119,11 @@ func (s *Service) verification(ctx context.Context, tx db.Tx, c *registry.Conn) 
 			return
 		}
 		k := Check{Name: name, Status: checkPending, Message: message}
+		if name == registry.CheckWebhook && secretMissing {
+			k.Message = "Create the webhook in the provider's dashboard, then add its secret here. Until then PayMesh refuses the webhooks."
+			v.Checks = append(v.Checks, k)
+			return
+		}
 		if name == registry.CheckWebhook && paid && s.now().Sub(paidAt) > webhookOverdue {
 			k.Status = checkFailed
 			k.Message = "A payment went through, but the provider's webhook never arrived. Check the webhook URL, the webhook secret and the chosen events in the provider's dashboard."
@@ -140,6 +150,21 @@ func (s *Service) verification(ctx context.Context, tx db.Tx, c *registry.Conn) 
 		v.VerifiedAt = stamp.Ptr(&last)
 	}
 	return v, nil
+}
+
+// webhookSecretMissing reports a connection that still waits for the secret the provider issues with
+// the webhook.
+func (s *Service) webhookSecretMissing(ctx context.Context, tx db.Tx, c *registry.Conn) (bool, error) {
+	if c.Adapter == nil || c.Adapter.Manifest == nil {
+		return false, nil
+	}
+	for _, f := range c.Adapter.Manifest.Credentials {
+		if f.AfterWebhook {
+			fields, err := s.vault.SecretFields(ctx, tx, registry.SecretRef(c))
+			return err == nil && !slices.Contains(fields, f.Name), err
+		}
+	}
+	return false, nil
 }
 
 func (s *Service) getVerification(w http.ResponseWriter, r *http.Request) error {

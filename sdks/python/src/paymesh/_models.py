@@ -1538,6 +1538,10 @@ class Adapter(PayMeshObject):
     methods: List[PayMeshObject]
     currencies: List[str]
     live_allowed: bool
+    setup: List[str]
+    """What to do in the provider's dashboard, in order."""
+    webhook_events: List[str]
+    """The events to choose for the webhook in the provider's dashboard."""
     plugin: Optional[PayMeshObject]
     """Set for an out-of-process adapter plugin: kind, state (up, down, starting), since, restarts."""
 

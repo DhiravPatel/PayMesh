@@ -16,7 +16,7 @@ import (
 )
 
 // Fixtures in this file are synthetic, shaped after the documented PayU responses (docs
-// reviewed 2026-12-08); none were recorded against a PayU account.
+// reviewed 2026-12-19); none were recorded against a PayU account.
 
 const (
 	testKey    = "FAKEKEY"
@@ -115,7 +115,7 @@ func TestRegistration(t *testing.T) {
 	if m.Maturity != sdk.MaturityExperimental || New().Info().Maturity != sdk.MaturityExperimental {
 		t.Fatal("maturity must be experimental")
 	}
-	if m.WebhookCredential() != credSalt || m.DocsReviewedAt != "2026-12-08" || m.Contract != "2.4" {
+	if m.WebhookCredential() != credSalt || m.DocsReviewedAt != "2026-12-19" || m.Contract != "2.16" {
 		t.Fatalf("manifest = %+v", m)
 	}
 	caps, _ := New().Capabilities(context.Background(), newConn(nil, nil))

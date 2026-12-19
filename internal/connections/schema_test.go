@@ -114,18 +114,44 @@ func TestCheckCredentialFields(t *testing.T) {
 	m := sdk.Manifest{Credentials: []sdk.CredentialField{{Name: "key_id", Fingerprint: true}, {Name: "key_secret", Secret: true},
 		{Name: "extra", Optional: true}}}
 	a := &registry.Adapter{Info: sdk.AdapterInfo{Code: "x"}, Manifest: &m}
-	got := codes(checkCredentialFields(a, map[string]string{"key_id": "", "nope": "v"}, true))
+	got := codes(checkCredentialFields(a, sdk.EnvTest, map[string]string{"key_id": "", "nope": "v"}, true))
 	if got["credentials.key_id"] != "required" || got["credentials.nope"] != "unknown_credential" || got["credentials.key_secret"] != "required" {
 		t.Fatalf("issues: %v", got)
 	}
 	if _, ok := got["credentials.extra"]; ok {
 		t.Fatal("optional credential reported missing")
 	}
-	if iss := checkCredentialFields(a, map[string]string{"key_secret": "s"}, false); len(iss) != 0 {
+	if iss := checkCredentialFields(a, sdk.EnvTest, map[string]string{"key_secret": "s"}, false); len(iss) != 0 {
 		t.Fatalf("partial rotation rejected: %v", iss)
 	}
 	fp, ok := fingerprintOf(a, map[string]string{"key_id": "rzp_test_abc"})
 	if !ok || fp != registry.Fingerprint("rzp_test_abc") || len(fp) != 8 {
 		t.Fatalf("fingerprint %q %v", fp, ok)
+	}
+}
+
+func TestCredentialFormats(t *testing.T) {
+	m := sdk.Manifest{Credentials: []sdk.CredentialField{
+		{Name: "key", Label: "Secret key", Secret: true, Prefixes: map[sdk.Environment][]string{sdk.EnvTest: {"sk_test_", "rk_test_"}, sdk.EnvLive: {"sk_live_"}}},
+		{Name: "hook", Label: "Webhook secret", Secret: true, Webhook: true, AfterWebhook: true, Pattern: "^whsec_"}}}
+	a := &registry.Adapter{Info: sdk.AdapterInfo{Code: "x"}, Manifest: &m}
+	if iss := checkCredentialFields(a, sdk.EnvTest, map[string]string{"key": "rk_test_1"}, true); len(iss) != 0 {
+		t.Fatalf("a webhook secret issued later must not be required: %v", iss)
+	}
+	for name, c := range map[string]struct {
+		env   sdk.Environment
+		creds map[string]string
+		want  string
+	}{
+		"live key in test": {sdk.EnvTest, map[string]string{"key": "sk_live_SECRET"}, "Secret key is for the live environment, but this is a test connection"},
+		"test key in live": {sdk.EnvLive, map[string]string{"key": "sk_test_SECRET"}, "Secret key is for the test environment, but this is a live connection"},
+		"another key":      {sdk.EnvTest, map[string]string{"key": "SECRET"}, "Secret key must begin with sk_test_ or rk_test_"},
+		"pasted line":      {sdk.EnvTest, map[string]string{"key": "sk_test_SECRET\n"}, "Secret key begins or ends with a space or line break"},
+		"wrong format":     {sdk.EnvTest, map[string]string{"hook": "SECRET"}, "Webhook secret does not have the provider's format"},
+	} {
+		iss := checkCredentialFields(a, c.env, c.creds, false)
+		if len(iss) != 1 || iss[0].Code != "invalid_format" || iss[0].Message != c.want {
+			t.Errorf("%s: %+v", name, iss)
+		}
 	}
 }

@@ -456,6 +456,17 @@ No migration.
   During a rolling upgrade a replica of the previous version can run the batch and would make the refund without taking
   the transfers back: use it once every replica is upgraded.
 
+## Provider setup in the dashboard
+
+No migration. Existing connections keep working unchanged.
+
+- New credentials are checked for the provider's format: a key of the other environment, or one with a space or
+  line break at its end, answers `invalid_format`. A script that sends such values must be corrected.
+- Stripe and Adyen connections can be created without the webhook secret. Add it with
+  `rotate_credentials`; until then their webhooks are refused.
+- Adapters: contract 2.16 adds `help`, `prefixes`, `pattern` and `after_webhook` to credentials and `setup` to the
+  [manifest](adapter-development.md#manifest). All are optional; adapters built against 2.15 load unchanged.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

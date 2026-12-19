@@ -26,6 +26,8 @@ import (
 // knowing them (see CanRequestThreeDS).
 //
 // Changelog:
+//   - 2.16: setup help in the manifest: Manifest.Setup and CredentialField.Help, .Prefixes, .Pattern and
+//     .AfterWebhook (a webhook secret the provider issues only once it has the webhook URL).
 //   - 2.15: TransferCaps.MandateDebits (the payments of a mandate can be transferred too).
 //   - 2.14: TransferCaps.Idempotent (the core repeats a lost CreateTransfers or ReverseTransfer with the
 //     same ids) and TransferCaps.MinDelay (transfers only that long after the capture).
@@ -59,7 +61,7 @@ import (
 //   - 2.1: CreatePaymentRequest.RequestThreeDS; PaymentCaps.ThreeDS now means "honours
 //     RequestThreeDS" (an adapter that cannot map it must not declare ThreeDS).
 //   - 2.0: initial contract of this major.
-const ContractVersion = "2.15"
+const ContractVersion = "2.16"
 
 // CanRequestThreeDS reports whether the core may set CreatePaymentRequest.RequestThreeDS on a
 // connection of this adapter: the adapter declares Payment.ThreeDS and was built against

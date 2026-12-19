@@ -14,7 +14,7 @@ import (
 )
 
 // Fixtures in this file are synthetic, written from Stripe's public API reference
-// (docs reviewed 2026-12-08); none were recorded against a Stripe account.
+// (docs reviewed 2026-12-19); none were recorded against a Stripe account.
 
 const (
 	testSecret  = "sk_test_51SECRETkeyDoNotLeak"
@@ -99,7 +99,7 @@ func TestRegistration(t *testing.T) {
 	if got := a.Manifest().WebhookCredential(); got != credWebhookSecret {
 		t.Fatalf("webhook credential = %q", got)
 	}
-	if a.Info().DocsReviewedAt.Format("2006-01-02") != "2026-12-08" {
+	if a.Info().DocsReviewedAt.Format("2006-01-02") != "2026-12-19" {
 		t.Fatal("docs_reviewed_at")
 	}
 }

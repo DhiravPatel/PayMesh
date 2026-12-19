@@ -7,14 +7,17 @@ import type { AdapterManifest, Connection, CreateConnectionRequest, FeeScheduleR
 import { Badge, MaturityBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { CheckboxField, CheckboxGroup, TextAreaField, TextField } from '../../components/Field';
-import { Callout, CopyButton, DescriptionList, Mono, PageHeader, Section } from '../../components/Misc';
+import { Callout, DescriptionList, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, QueryState } from '../../components/States';
 import { formatBps, formatMoney, parseMajorToMinor } from '../../lib/money';
 import { humanize } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
-import { CredentialFields, FeeScheduleEditor, draftToFeeRow, missingCredentials } from './connectionForms';
+import { CredentialFields, FeeScheduleEditor, credentialProblem, draftToFeeRow, missingCredentials } from './connectionForms';
 import type { FeeRowDraft } from './connectionForms';
+import { ProviderSetup } from './ProviderSetup';
+import { SettingsFields, draftToSettings, hasNestedSettings, missingSettings } from './SettingsFields';
+import type { SettingsDraft } from './SettingsFields';
 
 const STEPS = ['Provider', 'Credentials', 'Methods & limits', 'Fees', 'Review'] as const;
 
@@ -34,12 +37,15 @@ export default function AddConnectionWizard() {
   const [currencies, setCurrencies] = useState<string[]>([]);
   const [limits, setLimits] = useState<Record<string, LimitDraft>>({});
   const [fees, setFees] = useState<FeeRowDraft[]>([]);
+  const [settingsDraft, setSettingsDraft] = useState<SettingsDraft>({});
   const [settingsText, setSettingsText] = useState('{}');
   const [allowExperimental, setAllowExperimental] = useState(false);
   const [testFirst, setTestFirst] = useState(true);
   const [stepError, setStepError] = useState<string | null>(null);
   const [created, setCreated] = useState<Connection | null>(null);
 
+  // Stripe and Adyen issue the webhook secret once they have the webhook URL: it is asked for at the end.
+  const nowFields = adapter?.credentials.filter((f) => !f.after_webhook) ?? [];
   const currency = currencies[0] ?? adapter?.currencies[0] ?? 'INR';
 
   const create = useApiMutation({
@@ -89,10 +95,10 @@ export default function AddConnectionWizard() {
     let settings: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(settingsText || '{}');
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'Settings must be a JSON object';
-      settings = parsed as Record<string, unknown>;
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'More settings must be a JSON object';
+      settings = { ...(parsed as Record<string, unknown>), ...draftToSettings(settingsDraft) };
     } catch {
-      return 'Settings is not valid JSON';
+      return 'More settings is not valid JSON';
     }
     return {
       provider: adapter.code,
@@ -114,16 +120,21 @@ export default function AddConnectionWizard() {
     setStepError(null);
     if (step === 0 && !adapter) return setStepError('Choose a provider to continue.');
     if (step === 1 && adapter) {
-      const missing = missingCredentials(adapter.credentials, creds);
+      const missing = missingCredentials(nowFields, creds);
       if (missing.length) return setStepError(`Required: ${missing.join(', ')}`);
+      if (nowFields.some((f) => credentialProblem(f, creds[f.name] ?? ''))) return setStepError('Check the marked credentials.');
     }
     if (step === 2) {
       if (methods.length === 0) return setStepError('Enable at least one payment method.');
       if (currencies.length === 0) return setStepError('Enable at least one currency.');
     }
+    if (step === 2 && adapter) {
+      const missing = missingSettings(adapter.settings_schema, settingsDraft);
+      if (missing.length) return setStepError(`Required setting: ${missing.join(', ')}`);
+    }
     if (step >= 2 && typeof built === 'string' && step < 4) {
       // Only block on errors relevant to the steps completed so far.
-      if (step === 2 && /Minimum|Maximum/.test(built)) return setStepError(built);
+      if (step === 2 && /Minimum|Maximum|settings/.test(built)) return setStepError(built);
       if (step === 3 && /fee|percent|tax|fixed/i.test(built)) return setStepError(built);
     }
     setStep((s) => Math.min(s + 1, STEPS.length - 1));
@@ -133,15 +144,8 @@ export default function AddConnectionWizard() {
     return (
       <>
         <PageHeader breadcrumb={{ to: '/providers', label: 'Providers' }} title="Connection created" />
-        <Section title="Configure the provider webhook" id="wiz-webhook">
-          <p>
-            Copy this URL into the <strong>{adapter?.display_name}</strong> dashboard as the webhook URL so PayMesh receives payment
-            updates. Without it, PayMesh relies on status inquiries only.
-          </p>
-          <div className="secret-box">
-            <Mono>{created.webhook_url}</Mono>
-            <CopyButton value={created.webhook_url} label="Copy webhook URL" />
-          </div>
+        <Section title={`Set up ${adapter?.display_name ?? 'the provider'}`} id="wiz-webhook">
+          <ProviderSetup connection={created} adapter={adapter} />
           {validate.data && (
             <Callout tone={validate.data.valid ? 'info' : 'danger'}>
               {validate.data.valid ? (
@@ -206,8 +210,11 @@ export default function AddConnectionWizard() {
                         onChange={() => {
                           setAdapter(a);
                           setCreds({});
+                          setSettingsDraft({});
+                          setSettingsText('{}');
                           setMethods(a.methods.filter((m) => m.verified).map((m) => m.type));
-                          setCurrencies(a.currencies.slice(0, 1));
+                          // Not the first of a long alphabetical list (AED) when the usual one is there.
+                          setCurrencies(a.currencies.includes('INR') ? ['INR'] : a.currencies.slice(0, 1));
                           setDisplayName(`${a.display_name} ${environment}`);
                         }}
                       />
@@ -246,7 +253,10 @@ export default function AddConnectionWizard() {
               Credentials are sent once over TLS, stored encrypted and never returned by the API. Use {environment} credentials from your{' '}
               {adapter.display_name} account.
             </Callout>
-            <CredentialFields fields={adapter.credentials} values={creds} onChange={setCreds} />
+            <CredentialFields fields={nowFields} values={creds} onChange={setCreds} />
+            {nowFields.length < adapter.credentials.length && (
+              <p className="muted small">{adapter.display_name} shows the webhook secret once it has the webhook URL. You add it after the connection is created.</p>
+            )}
           </>
         )}
 
@@ -289,19 +299,18 @@ export default function AddConnectionWizard() {
                 onChange={(e) => setAllowExperimental(e.target.checked)}
               />
             )}
-            <TextAreaField
-              label="Adapter settings (JSON)"
-              hint={
-                Object.keys(adapter.settings_schema ?? {}).length
-                  ? `Schema: ${JSON.stringify(adapter.settings_schema).slice(0, 300)}`
-                  : 'This adapter has no settings.'
-              }
-              rows={4}
-              spellCheck={false}
-              className="mono-input"
-              value={settingsText}
-              onChange={(e) => setSettingsText(e.target.value)}
-            />
+            <SettingsFields schema={adapter.settings_schema} values={settingsDraft} onChange={setSettingsDraft} />
+            {hasNestedSettings(adapter.settings_schema) && (
+              <TextAreaField
+                label="More settings (JSON)"
+                hint={`Schema: ${JSON.stringify(adapter.settings_schema).slice(0, 300)}`}
+                rows={4}
+                spellCheck={false}
+                className="mono-input"
+                value={settingsText}
+                onChange={(e) => setSettingsText(e.target.value)}
+              />
+            )}
           </>
         )}
 

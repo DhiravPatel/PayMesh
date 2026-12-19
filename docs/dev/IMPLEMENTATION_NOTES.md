@@ -2535,3 +2535,22 @@ Migration 0056 (`payment_page_items.transfer_plan`), `internal/checkout/pagespli
   `reverse_transfers`, not the batch (`TestBatchRefundsTakeTransfersBack`).
 - **Not done:** fixed amounts per item (an item has a fixed price, but a discount can make it less than the share), a split
   column in the CSV of bulk links, different connections within one page.
+
+### 10.62 What each provider needs (contract 2.16)
+
+All six adapters were compared with the providers' official documentation again on 2026-12-19. The calls matched;
+what was missing was on the setup side.
+
+- **The manifest explains itself**: `help`, `prefixes`, `pattern` and `after_webhook` per credential, and `setup` steps. The
+  dashboard and `GET /v1/admin/adapters` show them, so a plugin gets the same form as a built-in adapter.
+- **Formats are checked before the provider is called** (`CredentialField.CheckFormat`, issue `invalid_format`). Only documented
+  prefixes are declared, because every other value is refused. The message never repeats the value.
+- **Webhook secrets issued after the URL** (Stripe, Adyen): creating a connection demanded a secret that did not exist
+  yet. Now it is added with `rotate_credentials`. Without it every webhook is refused (`ErrMissingSecret`), never
+  accepted unverified, and the connection check says what is missing.
+- **Settings are fields built from the schema.** Nested settings (the sandbox's profile) stay JSON. The dashboard sends
+  text also for numbers and booleans, which `validateSettings` accepts; only what changed is sent.
+- **Rotation of one credential**: the API always took a subset, the dashboard demanded all.
+- **Live tests refund up to 100.00 instead of 1.00**: PayU's test server fails every refund below INR 100.
+- **Not done:** no payment at a real provider. That needs the keys of a merchant's own test accounts; no provider publishes
+  keys meant for everybody.

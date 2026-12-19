@@ -7,7 +7,7 @@ import { Badge, MaturityBadge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
 import { TextField } from '../../components/Field';
-import { Callout, CopyButton, DescriptionList, Mono, PageHeader, Section } from '../../components/Misc';
+import { Callout, DescriptionList, Mono, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, ErrorState, Loading, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { Tabs } from '../../components/Tabs';
@@ -17,7 +17,10 @@ import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { describeError } from '../../api/errors';
 import { ConnectionCheck } from './ConnectionCheck';
-import { CredentialFields, missingCredentials } from './connectionForms';
+import { CredentialFields, credentialProblem } from './connectionForms';
+import { ProviderSetup } from './ProviderSetup';
+import { SettingsFields, draftToSettings, missingSettings, settingsToDraft } from './SettingsFields';
+import type { SettingsDraft } from './SettingsFields';
 
 type OverrideState = 'forced_open' | 'forced_closed' | 'auto';
 
@@ -32,6 +35,7 @@ export default function ConnectionDetail() {
   const [tab, setTab] = useState('health');
   const [toggle, setToggle] = useState(false);
   const [rotateOpen, setRotateOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [override, setOverride] = useState<{ method: string; state: OverrideState } | null>(null);
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const canManage = useCan('connections:manage');
@@ -39,6 +43,9 @@ export default function ConnectionDetail() {
   const q = useQuery({ queryKey: ['connections', 'detail', id], queryFn: () => connections.get(id), refetchInterval: (x) => (x.state.data?.verified_at ? false : 15_000) });
   const health = useQuery({ queryKey: ['connections', 'health', id], queryFn: () => connections.health(id), enabled: q.isSuccess, refetchInterval: 15_000 });
   const caps = useQuery({ queryKey: ['connections', 'caps', id], queryFn: () => connections.capabilities(id), enabled: q.isSuccess && tab === 'capabilities' });
+
+  const manifests = useQuery({ queryKey: ['adapters'], queryFn: adapters.list, staleTime: 300_000 });
+  const manifest = manifests.data?.data.find((a) => a.code === q.data?.adapter.code);
 
   const validate = useApiMutation({
     fn: (_: void, key) => connections.validate(id, key),
@@ -86,6 +93,7 @@ export default function ConnectionDetail() {
                   Validate credentials
                 </Button>
                 <Button onClick={() => setRotateOpen(true)}>Rotate credentials</Button>
+                {manifest && Object.keys(manifest.settings_schema.properties ?? {}).length > 0 && <Button onClick={() => setSettingsOpen(true)}>Settings</Button>}
                 <Button variant={enabled ? 'danger' : 'primary'} onClick={() => setToggle(true)}>
                   {enabled ? 'Disable' : 'Enable'}
                 </Button>
@@ -114,12 +122,8 @@ export default function ConnectionDetail() {
         </Callout>
       )}
 
-      <Section title="Webhook URL to configure at the provider" id="conn-webhook">
-        <p>Paste this URL in the provider dashboard’s webhook settings for this account.</p>
-        <div className="secret-box">
-          <Mono>{c.webhook_url}</Mono>
-          <CopyButton value={c.webhook_url} label="Copy webhook URL" />
-        </div>
+      <Section title="Set up at the provider" id="conn-webhook">
+        <ProviderSetup connection={c} adapter={manifest} />
       </Section>
 
       <ConnectionCheck connection={c} />
@@ -299,7 +303,55 @@ export default function ConnectionDetail() {
       />
 
       <RotateCredentialsDialog open={rotateOpen} onClose={() => setRotateOpen(false)} connection={c} />
+      {settingsOpen && manifest && <SettingsDialog onClose={() => setSettingsOpen(false)} connection={c} schema={manifest.settings_schema} />}
     </>
+  );
+}
+
+function SettingsDialog({ onClose, connection: c, schema }: { onClose: () => void; connection: Connection; schema: Record<string, unknown> }) {
+  const before = settingsToDraft(schema, c.settings ?? {});
+  const [values, setValues] = useState<SettingsDraft>(before);
+  const missing = missingSettings(schema, values);
+  const save = useApiMutation({
+    fn: (settings: Record<string, unknown>, key) => connections.update(c.id, { settings }, key),
+    invalidate: [['connections']],
+    silentError: true,
+    successMessage: 'Settings saved.',
+    onSuccess: onClose,
+  });
+  const submit = () => {
+    const after = draftToSettings(values);
+    // Only what changed; null removes a setting, so the adapter's default applies again.
+    const patch: Record<string, unknown> = {};
+    for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (before[k] !== after[k]) patch[k] = after[k] ?? null;
+    }
+    if (Object.keys(patch).length === 0) onClose();
+    else save.mutate(patch);
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Settings"
+      busy={save.isPending}
+      error={save.error}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={save.isPending}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={submit} loading={save.isPending} disabled={missing.length > 0}>
+            Save settings
+          </Button>
+        </>
+      }
+    >
+      <div className="form">
+        <p className="muted">New payments use the new settings at once, and the connection check starts again.</p>
+        <SettingsFields schema={schema} values={values} onChange={setValues} />
+      </div>
+    </Dialog>
   );
 }
 
@@ -318,7 +370,8 @@ function RotateCredentialsDialog({ open, onClose, connection }: { open: boolean;
   });
   const overlapHours = Number(overlap);
   const overlapValid = /^\d+$/.test(overlap) && overlapHours >= 0 && overlapHours <= 168;
-  const missing = manifest ? missingCredentials(manifest.credentials, values) : [];
+  // A field left blank keeps its value, so one credential can be replaced on its own.
+  const ready = Object.values(values).some((v) => v !== '') && !manifest?.credentials.some((f) => credentialProblem(f, values[f.name] ?? ''));
 
   const close = () => {
     setValues({});
@@ -356,7 +409,7 @@ function RotateCredentialsDialog({ open, onClose, connection }: { open: boolean;
         ) : (
           <>
             <Button onClick={close}>Cancel</Button>
-            <Button variant="primary" disabled={!manifest || missing.length > 0 || !overlapValid} onClick={() => setConfirming(true)}>
+            <Button variant="primary" disabled={!manifest || !ready || !overlapValid} onClick={() => setConfirming(true)}>
               Review
             </Button>
           </>
@@ -367,7 +420,12 @@ function RotateCredentialsDialog({ open, onClose, connection }: { open: boolean;
         <div className="form">
           {manifests.isPending && <Loading label="Loading credential fields…" />}
           {manifests.isError && <ErrorState error={manifests.error} />}
-          {manifest && <CredentialFields fields={manifest.credentials} values={values} onChange={setValues} />}
+          {manifest && (
+            <>
+              <p className="muted">Fill in what changes. A blank field keeps its current value.</p>
+              <CredentialFields fields={manifest.credentials} values={values} onChange={setValues} keepBlank />
+            </>
+          )}
           <TextField
             label="Overlap (hours)"
             hint="Old credentials keep verifying inbound provider webhooks for this long (0–168)."

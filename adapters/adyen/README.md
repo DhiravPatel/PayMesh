@@ -1,7 +1,7 @@
 # Adyen adapter (`adyen`)
 
 Maturity: **experimental**. The adapter follows Adyen's public documentation and the Checkout v71
-specification, read on 2026-12-08, but nothing has run against an Adyen account yet. All fixtures
+specification, read on 2026-12-19, but nothing has run against an Adyen account yet. All fixtures
 are synthetic. The core keeps experimental methods out of live routing unless the tenant opts in
 (REQ-ADP-001/003).
 
@@ -28,6 +28,8 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 1. **Credentials**: `api_key`, `client_key` and `hmac_key` (hex, from the Standard webhook). Optional:
    `report_api_key`, the API key of a Report user with the Merchant Report Download role, to download
    payout reports.
+   Under Client settings > Allowed origins of the API credential add the address of your checkout page, or
+   Drop-in does not load. `hmac_key` exists only after you made the webhook, so add it to the connection then.
 2. **Settings**: `merchant_account`; for live also `live_url_prefix` (Customer Area > Developers >
    API URLs); `capture_mode` must match the account's capture setting (`automatic` or `manual`);
    `client_environment` if your live region is not `live`; `one_click_without_cvc` for saved cards

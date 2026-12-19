@@ -73,6 +73,10 @@ type Adapter struct {
 	Methods        []AdapterMethod     `json:"methods,omitempty"`
 	Currencies     []string            `json:"currencies,omitempty"`
 	LiveAllowed    bool                `json:"live_allowed"`
+	// Setup is what to do in the provider's dashboard, in order; WebhookEvents are the events to
+	// choose for the webhook there.
+	Setup         []string `json:"setup,omitempty"`
+	WebhookEvents []string `json:"webhook_events,omitempty"`
 	// Plugin is set for an out-of-process adapter plugin.
 	Plugin *AdapterPlugin `json:"plugin,omitempty"`
 }
@@ -91,6 +95,14 @@ type AdapterCredential struct {
 	Label    string `json:"label"`
 	Secret   bool   `json:"secret"`
 	Optional bool   `json:"optional"`
+	// Webhook marks the credential that verifies inbound webhooks.
+	Webhook bool `json:"webhook,omitempty"`
+	// Help says where to find the value; Prefixes are its beginnings in this environment.
+	Help     string   `json:"help,omitempty"`
+	Prefixes []string `json:"prefixes,omitempty"`
+	// AfterWebhook: the provider issues it once it has the webhook URL. Create the connection
+	// without it and add it with RotateCredentials.
+	AfterWebhook bool `json:"after_webhook,omitempty"`
 }
 
 // AdapterMethod is a method supported by an adapter.

@@ -8,10 +8,13 @@ export function CredentialFields({
   fields,
   values,
   onChange,
+  keepBlank = false,
 }: {
   fields: AdapterCredentialField[];
   values: Record<string, string>;
   onChange: (v: Record<string, string>) => void;
+  /** Nothing is required: a blank field keeps its value. */
+  keepBlank?: boolean;
 }) {
   return (
     <>
@@ -22,14 +25,26 @@ export function CredentialFields({
           type={f.secret ? 'password' : 'text'}
           autoComplete={f.secret ? 'new-password' : 'off'}
           spellCheck={false}
-          required={!f.optional}
-          hint={[f.secret ? 'Stored encrypted; never shown again.' : null, f.optional ? 'Optional.' : null].filter(Boolean).join(' ') || undefined}
+          required={!keepBlank && !f.optional}
+          error={credentialProblem(f, values[f.name] ?? '')}
+          hint={[f.help, f.secret ? 'Stored encrypted; never shown again.' : null, f.optional ? 'Optional.' : null].filter(Boolean).join(' ') || undefined}
           value={values[f.name] ?? ''}
           onChange={(e) => onChange({ ...values, [f.name]: e.target.value })}
+          // Not while typing: a password may contain spaces.
+          onBlur={(e) => e.target.value !== e.target.value.trim() && onChange({ ...values, [f.name]: e.target.value.trim() })}
         />
       ))}
     </>
   );
+}
+
+/** What is wrong with a value, as far as its beginning says. The server checks the rest. */
+export function credentialProblem(f: AdapterCredentialField, typed: string): string | null {
+  const value = typed.trim();
+  const ps = f.prefixes ?? [];
+  // While typing, a value that can still become right is not an error.
+  if (!value || !ps.length || ps.some((p) => value.startsWith(p) || p.startsWith(value))) return null;
+  return `Must begin with ${ps.join(' or ')} on this connection`;
 }
 
 export function missingCredentials(fields: AdapterCredentialField[], values: Record<string, string>): string[] {

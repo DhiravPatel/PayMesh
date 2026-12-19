@@ -1,7 +1,7 @@
 # PhonePe adapter (`phonepe`)
 
 Maturity: **experimental**. The adapter follows PhonePe's official documentation and SDK sources,
-read on 2026-12-08. It has never run against a PhonePe account, so test it with your own UAT
+read on 2026-12-19. It has never run against a PhonePe account, so test it with your own UAT
 account before you go live.
 
 It uses **Standard Checkout v2**: PayMesh creates an order and sends the customer to PhonePe's

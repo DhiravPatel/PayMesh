@@ -1,14 +1,14 @@
 # PayU India adapter (`payu`)
 
 Maturity: **experimental**. The adapter follows PayU's official documentation and SDK sources, read
-on 2026-12-08. It has never run against a PayU account, so test it with your own test account
+on 2026-12-19. It has never run against a PayU account, so test it with your own test account
 before you go live.
 
 It uses **PayU Hosted Checkout**: the customer's browser posts a signed form to PayU's page.
 
 ## Set up
 
-1. Enter the **Merchant key** and **Merchant salt** from the PayU dashboard.
+1. Enter the **Merchant key** and **Merchant salt** (v1, 32 characters; not v2) from the PayU dashboard.
 2. Ask PayU to whitelist the domain of your PayMesh checkout page. Otherwise PayU refuses the
    payment (`E347`).
 3. In the dashboard, open Developers > Webhooks and add the PayMesh webhook URL of the connection:
@@ -22,6 +22,10 @@ Settings: `preflight_verify` (default `true`: ask PayU for the transaction befor
 `default_email`, `default_phone`, `default_firstname`, `default_productinfo`, and `upi_collect`
 (default `false`; NPCI ended UPI collect on 28 February 2026 except for a
 [few categories](https://docs.payu.in/docs/upi-collect-disablement-information)).
+
+Testing: PayU's test server completes refunds of INR 100 to 200, fails smaller ones and leaves larger ones in
+progress. If a firewall protects PayMesh, let PayU's webhooks in: from 180.179.174.1, 3.6.73.183 and 3.6.83.44
+in test; from 3.7.89.1 to 3.7.89.3, 52.140.8.88, 52.140.8.89 and 52.140.8.64 in production.
 
 ## Capabilities
 

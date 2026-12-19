@@ -3,12 +3,12 @@
 code: adyen
 display_name: Adyen
 version: 0.4.0
-contract: "2.10"
+contract: "2.16"
 # No Adyen test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
 provider_api_version: "Checkout v71"
 docs_url: https://docs.adyen.com/api-explorer/Checkout/71/overview
-docs_reviewed_at: 2026-12-09
+docs_reviewed_at: 2026-12-19
 maintainer: core-team
 security_contact: security@paymesh.dev
 egress_hosts:
@@ -21,18 +21,38 @@ credentials:
   - name: api_key
     label: API key (X-API-Key) of a web service user
     secret: true
+    help: "Customer Area > Developers > API credentials > your ws@Company user > API key. The user needs the role Checkout webservice."
   - name: client_key
     label: Client key (public, used by Adyen Web Drop-in/Components)
     secret: false
     fingerprint: true
+    prefixes: { test: [test_], live: [live_] }
+    help: "On the same API credential, under Client settings > Client key."
   - name: hmac_key
     label: HMAC key of the Standard webhook (hex)
     secret: true
     webhook: true
+    after_webhook: true
+    pattern: "^[0-9A-Fa-f]{64}$"
+    help: "Generate it on the Standard webhook: Developers > Webhooks > your webhook > Security > HMAC key (64 characters)."
   - name: report_api_key
-    label: API key of a Report user with the Merchant Report Download role (optional; downloads settlement reports)
+    label: Report user API key
     secret: true
     optional: true
+    help: "Only to download settlement reports: the API key of a separate Report user (Developers > API credentials) with the role Merchant Report Download."
+setup:
+  - >-
+    On the API credential, add the address of your checkout page (for example https://pay.example.com) under Client settings > Allowed origins. Without it Adyen's card form does not load.
+  - >-
+    Open Developers > Webhooks and create a Standard webhook with the webhook URL, method JSON. Choose the events below; OFFER_CLOSED is off by default.
+  - >-
+    Generate the HMAC key of that webhook, save the webhook and copy the key into this connection.
+  - >-
+    Set merchant_account to the merchant account code (not the company account). For live also set live_url_prefix, from Developers > API URLs.
+  - >-
+    Set capture_mode to the capture setting of the merchant account (Settings > Account settings), or PayMesh reports payments as captured too early.
+  - >-
+    Switch on the payment methods you want under Settings > Payment methods. For saved cards and mandates the API user also needs the roles API tokenise payment details and Merchant Recurring.
 settings_schema:
   type: object
   required: [merchant_account]

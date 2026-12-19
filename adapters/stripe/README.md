@@ -1,7 +1,7 @@
 # Stripe adapter (`stripe`)
 
 Maturity: **experimental**. The adapter follows Stripe's public documentation and API
-specification, read on 2026-12-08, but nothing has run against a Stripe account yet. All fixtures
+specification, read on 2026-12-19, but nothing has run against a Stripe account yet. All fixtures
 are synthetic. The core keeps experimental methods out of live routing unless the tenant opts in
 (REQ-ADP-003).
 
@@ -25,7 +25,7 @@ are synthetic. The core keeps experimental methods out of live routing unless th
 
 ## What you must configure
 
-1. **Keys**: `secret_key`, `publishable_key` and `webhook_secret`. Test keys work only on test
+1. **Keys**: `secret_key` and `publishable_key`; add `webhook_secret` once the endpoint exists. Test keys work only on test
    connections and live keys only on live ones. A restricted key (`rk_...`) needs write access to
    PaymentIntents, Checkout Sessions, Refunds, Customers, PaymentMethods, Disputes and Files, and read access to
    SetupIntents, Balance transactions and Payouts.

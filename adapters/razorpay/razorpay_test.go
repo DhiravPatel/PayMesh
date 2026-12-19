@@ -17,7 +17,7 @@ import (
 )
 
 // Fixtures in this file are synthetic, shaped after the documented Razorpay entities
-// (docs reviewed 2026-12-08); none were recorded against a Razorpay account.
+// (docs reviewed 2026-12-19); none were recorded against a Razorpay account.
 
 const (
 	testKeyID         = "rzp_test_FAKEKEY1234"
@@ -84,7 +84,7 @@ func TestRegistration(t *testing.T) {
 	if m.WebhookCredential() != credWebhookSecret {
 		t.Fatalf("webhook credential = %q", m.WebhookCredential())
 	}
-	if m.DocsReviewedAt != "2026-12-08" {
+	if m.DocsReviewedAt != "2026-12-19" {
 		t.Fatalf("docs_reviewed_at = %q", m.DocsReviewedAt)
 	}
 	caps, _ := New().Capabilities(context.Background(), newConn(nil, nil))

@@ -1,13 +1,13 @@
 code: phonepe
 display_name: PhonePe Payment Gateway
 version: 0.3.0
-contract: "2.7"
+contract: "2.16"
 # REQ-ADP-001/003: no PhonePe account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a PhonePe UAT account.
 maturity: experimental
 provider_api_version: "standard-checkout-v2"
 docs_url: https://developer.phonepe.com/payment-gateway/website-integration/standard-checkout/api-integration/api-integration-website
-docs_reviewed_at: 2026-12-08
+docs_reviewed_at: 2026-12-19
 maintainer: core-team
 egress_hosts:
   test: [api-preprod.phonepe.com]
@@ -17,19 +17,34 @@ credentials:
     label: Client ID
     secret: false
     fingerprint: true
+    help: "PhonePe Business Dashboard > Developer Settings. Turn Test Mode on for a test connection. The old merchant ID and salt key do not work."
   - name: client_version
     label: Client version
     secret: false
+    pattern: "^[0-9]+$"
+    help: "The whole number next to the client ID."
   - name: client_secret
     label: Client secret
     secret: true
+    help: "Next to the client ID. If the dashboard shows no v2 credentials, ask PhonePe's integration team for them."
   - name: webhook_username
     label: Webhook username (authentication type SHA)
     secret: false
+    help: "Choose one yourself and type the same one in PhonePe's webhook form."
   - name: webhook_password
     label: Webhook password
     secret: true
     webhook: true
+    help: "Choose one yourself and type the same one in PhonePe's webhook form."
+setup:
+  - >-
+    In the PhonePe Business Dashboard open Developer Settings > Webhook > Create Webhook. Paste the webhook URL, choose the authentication type SHA (not HMAC), type the username and password you entered here and choose the events below.
+  - >-
+    The webhook URL must be https, without a port or an IP address.
+  - >-
+    Ask PhonePe to whitelist the domain of your checkout page. Only one website is allowed per merchant ID, and live payments from any other are blocked.
+  - >-
+    PhonePe test payments end on a page where you choose Success, Failure or Pending. UPI apps need the PhonePe test app, or scan the QR code with a normal UPI app.
 settings_schema:
   type: object
   properties: {}

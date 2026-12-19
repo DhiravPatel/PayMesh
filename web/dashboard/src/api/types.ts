@@ -973,6 +973,8 @@ export interface Connection {
   settings: Record<string, unknown>;
   allow_experimental: boolean;
   credential_fingerprint: string;
+  /** Names of the credentials that are stored; never their values. */
+  credential_fields?: string[];
   webhook_url: string;
   adapter: { code: string; version: string; maturity: Maturity };
   /** When the last step of the connection check passed; absent until all have. */
@@ -1044,6 +1046,13 @@ export interface AdapterCredentialField {
   label: string;
   secret: boolean;
   optional: boolean;
+  webhook?: boolean;
+  /** Where to find the value at the provider. */
+  help?: string;
+  /** The value begins with one of these in this environment. */
+  prefixes?: string[];
+  /** The provider issues it once it has the webhook URL, so it is added after the connection exists. */
+  after_webhook?: boolean;
 }
 
 export interface AdapterManifest {
@@ -1057,6 +1066,10 @@ export interface AdapterManifest {
   methods: { type: string; flows: string[]; verified: boolean }[];
   currencies: string[];
   live_allowed: boolean;
+  /** What to do in the provider's dashboard, in order. */
+  setup?: string[];
+  /** The events to choose for the webhook there. */
+  webhook_events?: string[];
   /** Set for an out-of-process adapter plugin (docs/guides/plugins.md). */
   plugin?: AdapterPluginState;
 }

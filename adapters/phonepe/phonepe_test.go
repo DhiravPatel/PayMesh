@@ -102,7 +102,7 @@ func adapterErr(t *testing.T, err error) *sdk.AdapterError {
 func TestRegistration(t *testing.T) {
 	testkit.CheckRegistration(t, New())
 	m := New().Manifest()
-	if m.Maturity != sdk.MaturityExperimental || m.WebhookCredential() != credWebhookPassword || m.DocsReviewedAt != "2026-12-08" {
+	if m.Maturity != sdk.MaturityExperimental || m.WebhookCredential() != credWebhookPassword || m.DocsReviewedAt != "2026-12-19" {
 		t.Fatalf("manifest = %+v", m)
 	}
 	caps, _ := New().Capabilities(ctx, newConn(nil, nil))

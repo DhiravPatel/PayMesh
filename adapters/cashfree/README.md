@@ -1,7 +1,7 @@
 # Cashfree Payments adapter (`cashfree`)
 
 Maturity: **experimental**. The adapter was checked against Cashfree's official docs, OpenAPI files
-and server SDK on 2026-12-08. No Cashfree account was used, so all test fixtures are synthetic
+and server SDK on 2026-12-19. No Cashfree account was used, so all test fixtures are synthetic
 (REQ-ADP-001/003).
 
 **[Verified]** means read in an official source on 2026-12-08. **[Unverified]** means only a real

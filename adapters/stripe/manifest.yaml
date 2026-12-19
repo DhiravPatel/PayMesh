@@ -3,12 +3,12 @@
 code: stripe
 display_name: Stripe
 version: 0.5.0
-contract: "2.6"
+contract: "2.16"
 # No Stripe test account was used to record fixtures: never claim more than experimental.
 maturity: experimental
 provider_api_version: "2026-07-29.dahlia"
 docs_url: https://docs.stripe.com/api
-docs_reviewed_at: 2026-12-08
+docs_reviewed_at: 2026-12-19
 maintainer: core-team
 security_contact: security@paymesh.dev
 egress_hosts:
@@ -19,14 +19,32 @@ credentials:
   - name: secret_key
     label: Secret key (sk_test_/sk_live_ or restricted rk_test_/rk_live_)
     secret: true
+    help: "Stripe Dashboard > Developers > API keys. Turn on the sandbox or test mode for a test connection."
+    prefixes: { test: [sk_test_, rk_test_], live: [sk_live_, rk_live_] }
   - name: publishable_key
     label: Publishable key (pk_test_/pk_live_), sent to the browser for Stripe.js
     secret: false
     fingerprint: true
+    help: "On the same page as the secret key."
+    prefixes: { test: [pk_test_], live: [pk_live_] }
   - name: webhook_secret
     label: Webhook endpoint signing secret (whsec_...)
     secret: true
     webhook: true
+    after_webhook: true
+    pattern: "^whsec_"
+    help: "Stripe shows it after you have created the endpoint: Developers > Webhooks > your endpoint > Signing secret."
+setup:
+  - >-
+    In the Stripe Dashboard open Developers > Webhooks and add an endpoint for your own account's events. Paste the webhook URL, choose the events below and an API version of 2025-03-31.basil or newer.
+  - >-
+    Copy the endpoint's signing secret (whsec_...) into this connection. Every endpoint has its own.
+  - >-
+    Switch on the payment methods you want under Settings > Payment methods.
+  - >-
+    Set a shortened statement descriptor under Settings > Business > Public details. Card statements begin with it.
+  - >-
+    For Apple Pay and Google Pay in your own page, register the domain of the page under Settings > Payment method domains.
 settings_schema:
   type: object
   properties:

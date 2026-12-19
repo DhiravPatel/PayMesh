@@ -5,7 +5,7 @@
 code: template
 display_name: "Template Pay"
 version: 0.1.0
-contract: "2.2"
+contract: "2.16"
 # REQ-ADP-001/003: new adapters start at experimental. Never raise this without a passing
 # `paymesh adapter test --suite full --live-test-account` report.
 maturity: experimental
@@ -29,6 +29,10 @@ credentials:
     label: Key ID
     secret: false
     fingerprint: true
+    # TEMPLATE: optional help for the setup form: where to find the value, and its documented format
+    # (prefixes per environment, or a pattern). Add after_webhook: true to a webhook secret that the
+    # provider issues only once it has the webhook URL.
+    help: "Provider dashboard > API keys."
   - name: key_secret
     label: Key secret
     secret: true
@@ -36,6 +40,9 @@ credentials:
     label: Webhook signing secret
     secret: true
     webhook: true
+# TEMPLATE: what the merchant does in the provider's dashboard, in order.
+setup:
+  - Add the webhook URL in the provider's dashboard and choose the events below.
 settings_schema:
   type: object
   properties:

@@ -1,7 +1,7 @@
 code: cashfree
 display_name: Cashfree Payments
 version: 0.5.0
-contract: "2.14"
+contract: "2.16"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a Cashfree test account.
 maturity: experimental
@@ -9,7 +9,7 @@ maturity: experimental
 # request body was checked against its OpenAPI file. Override with the setting api_version.
 provider_api_version: "2023-08-01"
 docs_url: https://www.cashfree.com/docs/api-reference/payments/latest/orders/create
-docs_reviewed_at: 2026-12-08
+docs_reviewed_at: 2026-12-19
 maintainer: core-team
 egress_hosts:
   test: [sandbox.cashfree.com]
@@ -19,10 +19,21 @@ credentials:
     label: App ID (x-client-id)
     secret: false
     fingerprint: true
+    help: "Cashfree Dashboard > Developers > API Keys (Payment Gateway). Choose Switch to Test for a test connection."
   - name: client_secret
     label: Secret key (x-client-secret; also signs webhooks)
     secret: true
     webhook: true
+    help: "Next to the App ID. It also signs the webhooks, so there is no separate webhook secret."
+setup:
+  - >-
+    In the Cashfree Dashboard open Developers > Webhooks and add the webhook URL for Success Payment, Failed Payment, User Dropped Payment, Refund and Dispute, and for Subscription if you use recurring payments.
+  - >-
+    For live payments add the https domain of your checkout page under Developers > Whitelisting. Cashfree reviews it, usually within 24 hours, and blocks the checkout on any other domain. The sandbox needs no approval.
+  - >-
+    Cashfree needs the phone number of every customer. Collect it, or set default_customer_phone.
+  - >-
+    If you switched on IP whitelisting, add the outgoing IP addresses of your PayMesh server, or refunds are refused.
 settings_schema:
   type: object
   properties:

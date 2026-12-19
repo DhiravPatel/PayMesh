@@ -186,9 +186,9 @@ func checkConfig(a *registry.Adapter, caps sdk.Capabilities, c *config) []issue 
 }
 
 // checkCredentialFields validates credential names and values against the manifest. full
-// requires every non-optional field (create); otherwise only the given fields are checked
-// (rotation of a subset).
-func checkCredentialFields(a *registry.Adapter, creds map[string]string, full bool) []issue {
+// requires every non-optional field (create), except a webhook secret the provider issues only
+// once it has the webhook URL; otherwise only the given fields are checked (rotation of a subset).
+func checkCredentialFields(a *registry.Adapter, env sdk.Environment, creds map[string]string, full bool) []issue {
 	var issues []issue
 	add := func(path, code, format string, args ...any) {
 		issues = append(issues, issue{path, code, fmt.Sprintf(format, args...)})
@@ -224,12 +224,20 @@ func checkCredentialFields(a *registry.Adapter, creds map[string]string, full bo
 			add(path, "too_long", "%s is longer than 8192 bytes", k)
 		case !utf8.ValidString(v):
 			add(path, "invalid_value", "%s must be valid UTF-8 text", k)
+		default:
+			if problem := declared[k].CheckFormat(env, v); problem != "" {
+				label := declared[k].Label
+				if label == "" {
+					label = k
+				}
+				add(path, "invalid_format", "%s %s", label, problem)
+			}
 		}
 	}
 	if full {
 		if declared != nil {
 			for _, f := range a.Manifest.Credentials {
-				if _, ok := creds[f.Name]; !ok && !f.Optional {
+				if _, ok := creds[f.Name]; !ok && !f.Optional && !f.AfterWebhook {
 					add("credentials."+f.Name, "required", "credential %s (%s) is required", f.Name, f.Label)
 				}
 			}

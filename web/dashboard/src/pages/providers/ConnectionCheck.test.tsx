@@ -66,4 +66,23 @@ describe('Connection check', () => {
     await user.click(screen.getByRole('button', { name: 'Enable' }));
     expect(await screen.findByText(/has not passed its connection check yet/)).toBeInTheDocument();
   });
+
+  it('edits the settings in fields and sends only what changed', async () => {
+    const user = userEvent.setup();
+    const c = connection({ settings: { mode: 'sdk', phone: '9999999999', odd: 1 } });
+    const schema = { type: 'object', properties: { mode: { type: 'string', enum: ['hosted', 'sdk'] }, phone: { type: 'string' }, note: { type: 'string' } } };
+    const { calls } = mockFetch({
+      ...routes(c),
+      'GET /v1/admin/adapters': { body: { object: 'list', data: [{ object: 'adapter', code: 'razorpay', display_name: 'Razorpay', version: '1', maturity: 'sandbox_verified', docs_url: '', credentials: [], settings_schema: schema, methods: [], currencies: ['INR'], live_allowed: true }] } },
+      'PATCH /v1/admin/connections/conn_rzp': { body: c },
+    });
+    renderApp('/providers/conn_rzp');
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    await user.clear(within(dialog).getByLabelText(/Phone/));
+    await user.type(within(dialog).getByLabelText(/Note/), 'hi');
+    await user.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(calls.find((x) => x.method === 'PATCH')!.body).toEqual({ settings: { phone: null, note: 'hi' } });
+  });
 });

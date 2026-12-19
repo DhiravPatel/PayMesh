@@ -47,6 +47,10 @@ type AdapterObject struct {
 	Methods            []AdapterMethod     `json:"methods"`
 	Currencies         []string            `json:"currencies"`
 	LiveAllowed        bool                `json:"live_allowed"`
+	// Setup is what to do in the provider's dashboard, in order; WebhookEvents are the events to
+	// choose for the webhook there.
+	Setup         []string `json:"setup"`
+	WebhookEvents []string `json:"webhook_events"`
 	// Plugin is set for an out-of-process adapter.
 	Plugin *PluginState `json:"plugin,omitempty"`
 }
@@ -69,6 +73,11 @@ type AdapterCredential struct {
 	// Webhook marks the credential that verifies inbound webhooks (kept for the overlap
 	// window on rotation).
 	Webhook bool `json:"webhook,omitempty"`
+	// Help says where to find the value; Prefixes are its beginnings in this environment.
+	Help     string   `json:"help,omitempty"`
+	Prefixes []string `json:"prefixes,omitempty"`
+	// AfterWebhook: the provider issues it once it has the webhook URL, so it may be added later.
+	AfterWebhook bool `json:"after_webhook,omitempty"`
 }
 
 // AdapterMethod is a method the adapter declares with its default configuration. verified is
@@ -95,7 +104,8 @@ func (s *Service) listAdapters(w http.ResponseWriter, r *http.Request) error {
 		o := AdapterObject{Object: "adapter", Code: a.Info.Code, DisplayName: a.Info.DisplayName, Version: a.Info.Version,
 			Maturity: string(a.Info.Maturity), DocsURL: a.Info.DocsURL, ProviderAPIVersion: a.Info.ProviderAPIVersion,
 			Credentials: []AdapterCredential{}, SettingsSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-			Methods: []AdapterMethod{}, Currencies: []string{}, LiveAllowed: a.LiveAllowed()}
+			Methods: []AdapterMethod{}, Currencies: []string{}, LiveAllowed: a.LiveAllowed(),
+			Setup: []string{}, WebhookEvents: []string{}}
 		if st, ok := plugs[a.Info.Code]; ok {
 			o.Plugin = &st
 		}
@@ -105,7 +115,11 @@ func (s *Service) listAdapters(w http.ResponseWriter, r *http.Request) error {
 		if a.Manifest != nil {
 			for _, c := range a.Manifest.Credentials {
 				o.Credentials = append(o.Credentials, AdapterCredential{Name: c.Name, Label: c.Label, Secret: c.Secret,
-					Optional: c.Optional || (a.Info.Code == "sandbox" && c.Webhook), Webhook: c.Webhook})
+					Optional: c.Optional || (a.Info.Code == "sandbox" && c.Webhook), Webhook: c.Webhook,
+					Help: c.Help, Prefixes: c.Prefixes[env], AfterWebhook: c.AfterWebhook})
+			}
+			if a.Manifest.Setup != nil {
+				o.Setup = a.Manifest.Setup
 			}
 			if a.Manifest.SettingsSchema != nil {
 				o.SettingsSchema = a.Manifest.SettingsSchema
@@ -128,6 +142,9 @@ func (s *Service) listAdapters(w http.ResponseWriter, r *http.Request) error {
 			}
 			if caps.Currencies != nil {
 				o.Currencies = caps.Currencies
+			}
+			if caps.Webhooks.Events != nil {
+				o.WebhookEvents = caps.Webhooks.Events
 			}
 		} else {
 			s.log.Warn("adapter capabilities unavailable", "adapter", a.Info.Code, "error", err)
@@ -216,7 +233,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 			req.Credentials[wf] = "whsec_" + ids.Random(32)
 		}
 	}
-	if err := invalid(checkCredentialFields(a, req.Credentials, true)); err != nil {
+	if err := invalid(checkCredentialFields(a, env, req.Credentials, true)); err != nil {
 		return err
 	}
 	if req.Settings == nil {
@@ -648,7 +665,7 @@ func (s *Service) rotate(w http.ResponseWriter, r *http.Request) error {
 	if c.Adapter == nil {
 		return apierr.New("connection_disabled", "the %s adapter is not available in this build", c.AdapterCode)
 	}
-	if err := invalid(checkCredentialFields(c.Adapter, req.Credentials, false)); err != nil {
+	if err := invalid(checkCredentialFields(c.Adapter, c.Environment, req.Credentials, false)); err != nil {
 		return err
 	}
 	conn := s.reg.SDKConn(c)

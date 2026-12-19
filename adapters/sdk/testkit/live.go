@@ -227,7 +227,7 @@ func liveCreate(t *testing.T, p sdk.Provider, conn sdk.Connection, caps sdk.Capa
 	}
 }
 
-// RunLivePaid looks up and partly refunds a payment a person paid before the run, for providers
+// RunLivePaid looks up and refunds a payment (up to 100.00 of it) a person paid before the run, for providers
 // whose test payments need their page: pay once through PayMesh with a test connection, then set
 // PAYMESH_<ADAPTER>_PAID_REFERENCE, _PAID_PAYMENT_ID, _PAID_ORDER_ID (from the payment's attempt),
 // _PAID_AMOUNT (minor units) and _PAID_CURRENCY (default INR).
@@ -261,12 +261,16 @@ func RunLivePaid(t *testing.T, p sdk.Provider) {
 	LiveRefund(t, p, conn, caps, ref)
 }
 
-// LiveRefund refunds a small part of a paid test payment and looks the refund up.
+// liveRefundMinor is the refund the live tests send, in minor units: PayU's test server fails refunds
+// below INR 100 and leaves those above INR 200 in progress (reference/refund_transaction_api, 2026-12-19).
+const liveRefundMinor = 10000
+
+// LiveRefund refunds up to 100.00 of a paid test payment and looks the refund up.
 func LiveRefund(t *testing.T, p sdk.Provider, conn sdk.Connection, caps sdk.Capabilities, ref sdk.PaymentRef) {
 	t.Helper()
 	ctx := LiveContext(t)
 	id := "rfd_" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	part := sdk.Money{Amount: min(100, ref.Amount.Amount), Currency: ref.Amount.Currency}
+	part := sdk.Money{Amount: min(liveRefundMinor, ref.Amount.Amount), Currency: ref.Amount.Currency}
 	obs, err := p.CreateRefund(ctx, conn, sdk.CreateRefundRequest{OperationID: "op_" + id, RefundID: id, ProviderReference: id,
 		IdempotencyKey: id, Payment: ref, Amount: part, PaymentAmount: ref.Amount, Reason: "requested_by_customer", Speed: "normal"})
 	if err != nil || obs.State == sdk.RefundFailed || obs.State == sdk.RefundUnknown || obs.State == "" {

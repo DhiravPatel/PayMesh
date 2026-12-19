@@ -206,7 +206,7 @@ Every adapter ships `manifest.yaml`, embedded and parsed at registration
 code: acmepay
 display_name: AcmePay
 version: 0.1.0
-contract: "2.2"
+contract: "2.16"
 maturity: experimental           # planned | experimental | sandbox_verified | test_account_verified | production
 provider_api_version: "2026-01-01"
 docs_url: https://docs.acmepay.example/
@@ -220,12 +220,19 @@ credentials:
   - name: key_id
     label: Key ID
     secret: false
+    help: Settings > API keys.   # where to find it
+    prefixes: { test: [ak_test_], live: [ak_live_] }  # a key of the other environment is refused
   - name: key_secret
     label: Key secret
     secret: true
   - name: webhook_secret
     label: Webhook secret
     secret: true
+    webhook: true
+    after_webhook: true          # issued once the provider has the webhook URL; added later
+    pattern: "^whsec_"           # documented format (RE2)
+setup:                           # what the merchant does in the provider's dashboard, in order
+  - Add the webhook URL under Settings > Webhooks and choose the events below.
 settings_schema:
   type: object
   properties:
@@ -236,6 +243,10 @@ rate_limits:
 deadlines:
   create_payment: 10s
 ```
+
+`help`, `prefixes`, `pattern`, `after_webhook` and `setup` need contract 2.16. Declare a prefix or pattern only
+when the provider documents it: PayMesh refuses every other value. The dashboard builds the settings form from
+`settings_schema`, so give every setting a `description`.
 
 Maturity levels, lowest to highest: `planned`, `experimental`, `sandbox_verified`,
 `test_account_verified`, `production`. New adapters start at `experimental`; promotion requires a
@@ -317,7 +328,7 @@ git) for your test keys, then runs these tests for every provider that has keys.
 
 Stripe's test cards pay without a browser, so `TestLiveCharge` also covers charge, decline, refund,
 capture and void. For the other providers a person pays first, and `TestLivePaid` then looks the
-payment up and refunds a small part of it:
+payment up and refunds up to 100.00 of it (pay at least INR 100 at PayU: its test server fails smaller refunds):
 
 1. Pay a test payment through PayMesh with a test connection of the same account.
 2. Copy the IDs from the payment's attempt into `PAYMESH_<ADAPTER>_PAID_REFERENCE`,

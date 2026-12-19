@@ -10,11 +10,11 @@ export const TEST_DATA: Record<string, { pay: string[]; docs?: string }> = {
     docs: 'https://www.cashfree.com/docs/payments/online/resources/sandbox-environment',
   },
   payu: {
-    pay: ['Card 5123 4567 8901 2346, expiry 05/30, CVV 123, OTP 123456', 'UPI ID anything@payu'],
-    docs: 'https://docs.payu.in/docs/test-cards-upi-id-and-wallets',
+    pay: ['Card 5123 4567 8901 2346, expiry 05/30, CVV 123, OTP 123456', 'UPI ID anything@payu', 'Refund between INR 100 and INR 200: PayU’s test server makes smaller refunds fail'],
+    docs: 'https://docs.payu.in/docs/test-integration',
   },
   phonepe: {
-    pay: ['Card 4208 5851 9011 6667, expiry 06/2027, CVV 508, OTP 123456. Then choose Success'],
+    pay: ['Card 4208 5851 9011 6667, expiry 06/2027, CVV 508, OTP 123456. Then choose Success', 'UPI: scan the QR code with a normal UPI app, open the link and choose Success'],
     docs: 'https://developer.phonepe.com/payment-gateway/uat-testing-go-live/uat-sandbox',
   },
   stripe: { pay: ['Card 4242 4242 4242 4242, any future expiry, any CVC'], docs: 'https://docs.stripe.com/testing' },

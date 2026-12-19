@@ -1,13 +1,13 @@
 code: payu
 display_name: PayU India
 version: 0.3.0
-contract: "2.4"
+contract: "2.16"
 # REQ-ADP-001/003: no test account has been used to verify this adapter. Never raise this
 # without a passing conformance report recorded against a PayU test account.
 maturity: experimental
 provider_api_version: "postservice form=2 / _payment v1"
 docs_url: https://docs.payu.in/
-docs_reviewed_at: 2026-12-08
+docs_reviewed_at: 2026-12-19
 maintainer: core-team
 egress_hosts:
   # Only server-to-server calls (postservice, payouts). The hosted payment page
@@ -19,10 +19,23 @@ credentials:
     label: Merchant key
     secret: false
     fingerprint: true
+    help: "PayU Dashboard > Developer > API Keys. Switch Test Mode on for a test connection."
   - name: merchant_salt
     label: Merchant salt
     secret: true
     webhook: true
+    help: "The salt v1 (32 characters) next to the key, not salt v2. It also signs the webhooks."
+setup:
+  - >-
+    Ask PayU to approve the domain of your checkout page. Otherwise PayU refuses live payments with the error E347.
+  - >-
+    In the PayU Dashboard open Developer > Webhooks > Create Webhook. Choose the type Payments and create one webhook with the URL for each event below.
+  - >-
+    PayU needs an e-mail address and a phone number for every payment. Collect both from your customers, or set default_email and default_phone.
+  - >-
+    PayU's test server accepts only a few calls in half a minute. If test payments fail with rate_limited, set preflight_verify to false on the test connection.
+  - >-
+    Refund between INR 100 and INR 200 when you test. PayU's test server makes smaller refunds fail and leaves larger ones in progress.
 settings_schema:
   type: object
   properties:

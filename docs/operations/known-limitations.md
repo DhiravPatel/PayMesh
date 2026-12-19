@@ -8,12 +8,12 @@ updated with every release.
 
 - **Real-provider adapters are `experimental`.** Stripe, Adyen, Razorpay, Cashfree, PayU and
   PhonePe pass the offline conformance suite against fixtures written from the providers' documentation
-  (reviewed 2026-12-08). None has passed the
+  (reviewed 2026-12-19). None has passed the
   suite against a provider test account, so every capability except the sandbox's is "declared,
   not verified" in the [capability matrix](release-evidence.md). Do not use them for live
   payments before a passing `paymesh adapter test --suite full --live-test-account` report. These
   [live tests](../guides/adapter-development.md#live-tests) exist for all six and only need your
-  test keys: `sh scripts/test-providers.sh`. On 2026-12-08 all six real test servers were called with
+  test keys: `sh scripts/test-providers.sh`. On 2026-12-19 all six real test servers were called with
   made-up keys: each was reached and its refusal was recognised as wrong credentials. The
   [connection check](../guides/connection-check.md) shows what your own account has proved.
 - **3-D Secure re-attempts only where the connection can request 3DS.** After an

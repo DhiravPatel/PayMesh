@@ -2226,13 +2226,32 @@ export interface Adapter {
   version: string;
   maturity: AdapterMaturity;
   docs_url?: string;
-  credentials: { name: string; label: string; secret: boolean; optional: boolean }[];
+  credentials: AdapterCredential[];
   settings_schema: Record<string, unknown>;
   methods: { type: PaymentMethodType; flows: string[]; verified: boolean }[];
   currencies: string[];
   live_allowed: boolean;
+  /** What to do in the provider's dashboard, in order. */
+  setup?: string[];
+  /** The events to choose for the webhook in the provider's dashboard. */
+  webhook_events?: string[];
   /** Set for an out-of-process adapter plugin. */
   plugin?: AdapterPlugin;
+}
+
+export interface AdapterCredential {
+  name: string;
+  label: string;
+  secret: boolean;
+  optional: boolean;
+  /** Verifies inbound webhooks. */
+  webhook?: boolean;
+  /** Where to find the value at the provider. */
+  help?: string;
+  /** The value begins with one of these in this environment. */
+  prefixes?: string[];
+  /** The provider issues it once it has the webhook URL: create the connection without it, then rotate it in. */
+  after_webhook?: boolean;
 }
 
 export interface AdapterPlugin {

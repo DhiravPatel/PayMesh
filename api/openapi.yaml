@@ -8232,7 +8232,8 @@ paths:
       x-paymesh-dashboard-roles:
       - owner
       - admin
-      description: New credentials are used for new calls; the old version is kept for webhook verification for `overlap_hours`.
+      description: New credentials are used for new calls; the old version is kept for webhook verification for `overlap_hours`. Fields you
+        leave out keep their value.
         Requires recent re-authentication in the dashboard.
       security:
       - secretKey: []
@@ -24040,6 +24041,18 @@ components:
               webhook:
                 type: boolean
                 description: Verifies inbound webhooks; not used for API calls.
+              help:
+                type: string
+                description: Where to find the value at the provider.
+              prefixes:
+                type: array
+                description: The value begins with one of these in this environment. Another value is refused with `invalid_format`.
+                items:
+                  type: string
+              after_webhook:
+                type: boolean
+                description: The provider issues it only once it has the webhook URL. Create the connection without it, then add
+                  it with `rotate_credentials`; until then its webhooks are refused.
         settings_schema:
           type: object
           description: JSON Schema for connection `settings`.
@@ -24072,6 +24085,16 @@ components:
         live_allowed:
           type: boolean
           description: '`false` for the sandbox adapter (REQ-SBX-002).'
+        setup:
+          type: array
+          description: What to do in the provider's dashboard, in order.
+          items:
+            type: string
+        webhook_events:
+          type: array
+          description: The events to choose for the webhook in the provider's dashboard.
+          items:
+            type: string
         provider_api_version:
           type: string
         docs_reviewed_at:

@@ -1,6 +1,6 @@
 # Razorpay adapter (`razorpay`)
 
-Maturity: **experimental**. The adapter was checked against Razorpay's official docs on 2026-12-08.
+Maturity: **experimental**. The adapter was checked against Razorpay's official docs on 2026-12-19.
 No Razorpay account was used, so all test fixtures are synthetic (REQ-ADP-001/003).
 
 **[Verified]** means read in an official source on 2026-12-08. **[Unverified]** means only a real

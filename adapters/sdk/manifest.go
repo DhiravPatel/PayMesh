@@ -31,6 +31,9 @@ type Manifest struct {
 	// LiveAllowed is false for adapters that must never be used with live connections
 	// (the sandbox, REQ-SBX-002).
 	LiveAllowed *bool `yaml:"live_allowed" json:"live_allowed,omitempty"`
+	// Setup lists what the merchant does in the provider's dashboard, in order, as plain sentences.
+	// The events to choose for the webhook come from Capabilities.Webhooks.Events.
+	Setup []string `yaml:"setup" json:"setup,omitempty"`
 }
 
 // CredentialField declares one credential the dashboard asks for.
@@ -43,6 +46,46 @@ type CredentialField struct {
 	Webhook bool `yaml:"webhook" json:"webhook,omitempty"`
 	// Fingerprint marks the public key ID used for credential_fingerprint.
 	Fingerprint bool `yaml:"fingerprint" json:"fingerprint,omitempty"`
+	// Help says where to find the value at the provider.
+	Help string `yaml:"help" json:"help,omitempty"`
+	// Prefixes are the documented beginnings of the value per environment. The core refuses another
+	// beginning, so a live key cannot end up on a test connection or the other way round.
+	Prefixes map[Environment][]string `yaml:"prefixes" json:"prefixes,omitempty"`
+	// Pattern is a documented format (RE2), the same in every environment.
+	Pattern string `yaml:"pattern" json:"pattern,omitempty"`
+	// AfterWebhook marks a webhook credential that the provider issues only once it has the webhook
+	// URL: a connection can be created without it. Until it is added, webhooks are refused.
+	AfterWebhook bool `yaml:"after_webhook" json:"after_webhook,omitempty"`
+}
+
+// CheckFormat returns what is wrong with a value of this credential, or "". It never repeats the value.
+func (c CredentialField) CheckFormat(env Environment, v string) string {
+	if strings.TrimSpace(v) != v {
+		return "begins or ends with a space or line break"
+	}
+	if ps := c.Prefixes[env]; len(ps) > 0 && !hasAnyPrefix(v, ps) {
+		for other, qs := range c.Prefixes {
+			if other != env && hasAnyPrefix(v, qs) {
+				return fmt.Sprintf("is for the %s environment, but this is a %s connection", other, env)
+			}
+		}
+		return "must begin with " + strings.Join(ps, " or ")
+	}
+	if c.Pattern != "" {
+		if re, err := regexp.Compile(c.Pattern); err == nil && !re.MatchString(v) {
+			return "does not have the provider's format"
+		}
+	}
+	return ""
+}
+
+func hasAnyPrefix(v string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(v, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // RateLimit is a token bucket declaration.
@@ -119,6 +162,12 @@ func (m Manifest) Validate() error {
 			errs = append(errs, fmt.Errorf("credential name %q empty or duplicated", c.Name))
 		}
 		seen[c.Name] = true
+		if _, err := regexp.Compile(c.Pattern); err != nil {
+			errs = append(errs, fmt.Errorf("credential %s: pattern: %w", c.Name, err))
+		}
+		if c.AfterWebhook && !c.Webhook {
+			errs = append(errs, fmt.Errorf("credential %s: after_webhook needs webhook", c.Name))
+		}
 	}
 	for op, rl := range m.RateLimits {
 		if rl.RPS <= 0 || rl.Burst <= 0 {
