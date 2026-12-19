@@ -3,6 +3,7 @@ package paymesh
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -279,5 +280,34 @@ func TestRefundTransferReversals(t *testing.T) {
 	if x, err := ev.Data.RefundTransferReversal(); err != nil || ev.Type != "refund_transfer_reversal.failed" || x.Status != RefundTransferReversalFailed ||
 		x.RefundID != "rfd_1" || x.PaymentID != "pay_1" || x.FailureMessage != "Insufficient balance at the recipient" || len(x.ReversalIDs) != 1 {
 		t.Fatalf("%+v %v", x, err)
+	}
+}
+
+func TestTransferStatements(t *testing.T) {
+	entry := `{"id":"xfe_1","object":"transfer_entry","type":"reversal","recipient_id":"trcp_1","transfer_id":"xfr_1","payment_id":"pay_1","order_id":"ORDER-1","reversal_id":"xfrv_1","refund_id":"rfd_1","amount":-15000,"currency":"INR","description":"Lamp","livemode":false,"created_at":"2026-12-14T00:01:00.000Z"}`
+	total := `{"id":"trcp_1:INR","object":"transfer_total","recipient_id":"trcp_1","recipient_name":"Seller A","recipient_reference":"seller-a","currency":"INR","transferred":60000,"transfer_count":2,"reversed":15000,"reversal_count":1,"net":45000,"livemode":false}`
+	f := newFake(t, fakeResponse{status: 200, body: `{"object":"list","data":[` + entry + `],"has_more":true,"next_cursor":"xfe_1"}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[],"has_more":false,"next_cursor":null}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[` + total + `],"has_more":true,"next_cursor":"trcp_1:INR"}`},
+		fakeResponse{status: 200, body: `{"object":"list","data":[],"has_more":false,"next_cursor":null}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	el, err := c.Transfers.IterEntries(ctx, &TransferEntryListParams{From: &from, To: &to, RecipientID: "trcp_1"}).All()
+	if err != nil || len(el) != 1 || el[0].Type != TransferEntryReversal || el[0].Amount != -15000 || el[0].OrderID != "ORDER-1" ||
+		el[0].RefundID != "rfd_1" || el[0].ReversalID != "xfrv_1" || el[0].Description != "Lamp" {
+		t.Fatalf("%+v %v", el, err)
+	}
+	tl, err := c.Transfers.IterTotals(ctx, &TransferTotalListParams{From: &from, To: &to}).All()
+	if err != nil || len(tl) != 1 || tl[0].Net != 45000 || tl[0].Transferred != 60000 || tl[0].ReversalCount != 1 || tl[0].RecipientReference != "seller-a" {
+		t.Fatalf("%+v %v", tl, err)
+	}
+	for i, want := range []struct{ path, cursor string }{{"/v1/transfer_entries", ""}, {"/v1/transfer_entries", "xfe_1"}, {"/v1/transfer_totals", ""}, {"/v1/transfer_totals", "trcp_1:INR"}} {
+		r := f.reqs()[i]
+		q, _ := url.ParseQuery(r.Query)
+		got, err := time.Parse(time.RFC3339Nano, q.Get("from"))
+		if r.Path != want.path || q.Get("starting_after") != want.cursor || err != nil || !got.Equal(from) {
+			t.Fatalf("request %d: %s?%s", i, r.Path, r.Query)
+		}
 	}
 }

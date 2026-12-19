@@ -2433,3 +2433,31 @@ Migration 0053, `internal/transfers/refunds.go`, `RefundParams.ReverseTransfers`
   reversals work at every provider with transfers and keep one path for lost answers. Explicit amounts per transfer
   (use `POST /v1/transfers/{id}/reversals`), `reverse_transfers` in batch refunds, giving shares back to recipients
   when a succeeded refund is later reversed by the bank.
+
+### 10.59 Statements of recipients
+
+Migration 0054 (`transfer_entries`, trigger `pm_transfer_entries`), `internal/transfers/entries.go`, guide
+`docs/guides/transfers.md#statements`.
+
+- **A ledger, not a sum over transfers.** `transfers.amount_reversed` is a running total without times, and a reversal made
+  in the provider's dashboard has no row at all, so a period's statement could not be computed and an old one would
+  change. Each movement is an entry at the time PayMesh recorded it; entries of a transfer add up to `amount -
+  amount_reversed` (`ledgerAgrees` in the tests).
+- **Written by the database.** The trigger covers every path that changes a transfer, and replicas of the previous version
+  during a rolling upgrade. It computes what is missing from the entries there are, so a change seen twice adds
+  nothing. It also names the reversal on its entries: a read of the transfer may have counted the amount before the
+  reversal's answer came (`TestTransferEntryOfALostReversal`), and after a reversal in the provider's dashboard
+  `amount_reversed` rises only by the difference, so one reversal can have several entries (`review50_test.go`). Only
+  a dashboard reversal of the same amount within a minute of PayMesh's can be named wrongly; the sums cannot be wrong.
+- **No foreign key on `reversal_id`.** It would lock `transfer_reversals` after `transfers`, the opposite order of
+  `reversed()`, and the upgrade deadlocked. The migrator now also tries again after a deadlock (40P01), as after a lock
+  timeout.
+- **The past.** The migration creates the trigger first (which blocks changes to transfers until it commits), then enters
+  transfers at `processed_at`, succeeded reversals at their last change, and the rest of `amount_reversed` at the
+  transfer's last change (`TestTransferEntriesBackfill`).
+- **Half-open periods** (`from` included, `to` not), unlike `created[gte]`/`[lte]`: months that follow each other must
+  add up.
+- **Order ids** are read from `payments` within the time bounds in the payment ids, so a page touches only the
+  partitions it needs. Exports leave them out for that reason and carry `payment_id`.
+- **Not done:** e-mailing statements to sellers (a recipient has no contact details), the commission the merchant kept,
+  and the provider's payouts to a recipient's bank.

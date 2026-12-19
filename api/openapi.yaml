@@ -4302,6 +4302,174 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/transfer_entries:
+    get:
+      operationId: listTransferEntries
+      summary: List the entries of recipients' statements
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        What reached each recipient and what was taken back, newest first: one entry when a transfer is processed and one for every amount reversed (a reversal can have more than one, whose amounts add up to it), also when that was done in the provider's dashboard. Entries are only added, at the time PayMesh recorded the movement, so the entries of a period that is over do not change.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - name: from
+        in: query
+        required: false
+        description: From this time on.
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: false
+        description: Before this time.
+        schema:
+          type: string
+          format: date-time
+      - name: transfer_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^xfr_
+      - name: recipient_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^trcp_
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{3}$
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferEntryList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/transfer_totals:
+    get:
+      operationId: listTransferTotals
+      summary: Total what recipients received in a period
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        One row per recipient and currency with a movement in the period (at most 366 days), or with `group_by=currency` one row per currency for all recipients. Transfers count when they are processed and reversals when they are made, so a transfer of last month that is reversed this month lowers this month's `net`, which can be negative.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - name: starting_after
+        in: query
+        required: false
+        description: 'Cursor: the `next_cursor` of the previous page.'
+        schema:
+          type: string
+      - name: from
+        in: query
+        required: true
+        description: Start of the period (included).
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: true
+        description: End of the period (not included).
+        schema:
+          type: string
+          format: date-time
+      - name: group_by
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - recipient
+          - currency
+          default: recipient
+      - name: recipient_id
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^trcp_
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{3}$
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferTotalList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/transfers:
     get:
       operationId: listTransfers
@@ -27623,7 +27791,8 @@ components:
         objects:
           type: array
           description: '`invoices` has one row per invoice and credit note, for tax returns; the buyer''s name and tax
-            number are masked unless personal data is included.'
+            number are masked unless personal data is included. `transfers` has one row per transfer made in the period,
+            `transfer_entries` one per movement of a recipient''s money (a statement).'
           items:
             type: string
             enum:
@@ -27635,6 +27804,8 @@ components:
             - customers
             - reconciliation_items
             - invoices
+            - transfers
+            - transfer_entries
             - customer_data
         format:
           type: string
@@ -27693,6 +27864,10 @@ components:
               type: string
             currency:
               type: string
+            recipient_id:
+              type: string
+              pattern: '^trcp_[0-9A-Za-z]+$'
+              description: One recipient's `transfers` and `transfer_entries`.
             customer_id:
               type: string
               pattern: '^cus_[0-9A-Za-z]+$'
@@ -27711,7 +27886,8 @@ components:
         objects:
           type: array
           description: '`invoices` has one row per invoice and credit note, for tax returns; the buyer''s name and tax
-            number are masked unless personal data is included.'
+            number are masked unless personal data is included. `transfers` has one row per transfer made in the period,
+            `transfer_entries` one per movement of a recipient''s money (a statement).'
           items:
             type: string
             enum:
@@ -27723,6 +27899,8 @@ components:
             - customers
             - reconciliation_items
             - invoices
+            - transfers
+            - transfer_entries
           minItems: 1
           uniqueItems: true
         format:
@@ -27753,6 +27931,10 @@ components:
               type: string
             currency:
               type: string
+            recipient_id:
+              type: string
+              pattern: '^trcp_[0-9A-Za-z]+$'
+              description: One recipient's `transfers` and `transfer_entries`.
           additionalProperties: false
       additionalProperties: false
     RequestLog:
@@ -29192,6 +29374,161 @@ components:
           type:
           - string
           - 'null'
+    TransferEntry:
+      type: object
+      description: One movement of a recipient's money.
+      required:
+      - id
+      - object
+      - type
+      - recipient_id
+      - transfer_id
+      - payment_id
+      - amount
+      - currency
+      - livemode
+      - created_at
+      properties:
+        id:
+          type: string
+          pattern: ^xfe_[0-9A-Za-z]+$
+        object:
+          type: string
+          const: transfer_entry
+        type:
+          type: string
+          enum:
+          - transfer
+          - reversal
+        recipient_id:
+          type: string
+          pattern: ^trcp_[0-9A-Za-z]+$
+        transfer_id:
+          type: string
+          pattern: ^xfr_[0-9A-Za-z]+$
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+        order_id:
+          type: string
+          description: The payment's order id.
+        reversal_id:
+          type: string
+          pattern: ^xfrv_[0-9A-Za-z]+$
+          description: The reversal made through PayMesh; absent for one made in the provider's dashboard.
+        refund_id:
+          type: string
+          pattern: ^rfd_[0-9A-Za-z]+$
+          description: The refund that took the money back (`reverse_transfers`).
+        amount:
+          type: integer
+          format: int64
+          description: In minor units; positive for a transfer, negative for a reversal.
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        description:
+          type: string
+          description: The transfer's description.
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          description: When PayMesh recorded the movement.
+    TransferEntryList:
+      type: object
+      description: Cursor-paginated list of TransferEntry objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferEntry'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    TransferTotal:
+      type: object
+      description: What moved in a period, for one recipient and currency, or for a currency.
+      required:
+      - id
+      - object
+      - currency
+      - transferred
+      - transfer_count
+      - reversed
+      - reversal_count
+      - net
+      - livemode
+      properties:
+        id:
+          type: string
+          description: The recipient and currency, or the currency; the cursor of a list.
+        object:
+          type: string
+          const: transfer_total
+        recipient_id:
+          type: string
+          pattern: ^trcp_[0-9A-Za-z]+$
+          description: Absent with `group_by=currency`.
+        recipient_name:
+          type: string
+        recipient_reference:
+          type: string
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        transferred:
+          type: integer
+          format: int64
+          description: What reached the recipient in the period.
+        transfer_count:
+          type: integer
+        reversed:
+          type: integer
+          format: int64
+          description: What was taken back in the period.
+        reversal_count:
+          type: integer
+        net:
+          type: integer
+          format: int64
+          description: transferred less reversed; negative when more was taken back than sent.
+        livemode:
+          type: boolean
+    TransferTotalList:
+      type: object
+      description: Cursor-paginated list of TransferTotal objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferTotal'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
     TransferReversal:
       type: object
       description: Money taken back from a transfer's recipient.
@@ -30471,6 +30808,8 @@ components:
             - customers
             - reconciliation_items
             - invoices
+            - transfers
+            - transfer_entries
           minItems: 1
           description: Export only. What it holds.
         format:
@@ -30564,6 +30903,8 @@ components:
             - customers
             - reconciliation_items
             - invoices
+            - transfers
+            - transfer_entries
           minItems: 1
           description: Export only. What it holds.
         format:
@@ -30627,6 +30968,8 @@ components:
             - customers
             - reconciliation_items
             - invoices
+            - transfers
+            - transfer_entries
           minItems: 1
           description: Export only. What it holds.
         format:

@@ -325,6 +325,14 @@ const rev = await paymesh.refunds.transferReversal(refund.id);
 console.log(rev.status, rev.reversal_ids, rev.failure_message); // pending | reversing | done | failed | skipped
 ```
 
+What each recipient received in a period, and the lines of one recipient's statement:
+
+```ts
+const period = { from: "2026-12-01T00:00:00+05:30", to: "2027-01-01T00:00:00+05:30" }; // `to` is not included
+for await (const t of paymesh.transfers.listTotals(period)) console.log(t.recipient_name, t.currency, t.net);
+for await (const e of paymesh.transfers.listEntries({ ...period, recipient_id: "trcp_01J..." })) console.log(e.type, e.order_id, e.amount);
+```
+
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown
 response fields are kept, so new server values never break your code.
 

@@ -383,7 +383,7 @@ export function isCustomerData(x: Pick<DataExport, 'objects'>): boolean {
   return x.objects.length === 1 && x.objects[0] === 'customer_data';
 }
 
-const EXPORT_OBJECT_LABELS: Record<string, string> = { customer_data: 'Customer data' };
+const EXPORT_OBJECT_LABELS: Record<string, string> = { customer_data: 'Customer data', transfer_entries: 'Recipient statements' };
 const EXPORT_FORMAT_LABELS: Record<string, string> = { csv: 'CSV', jsonl: 'JSON Lines', json: 'JSON' };
 
 export function exportObjectsLabel(objects: string[]): string {
@@ -415,7 +415,7 @@ function ExportsTab() {
     <>
       <Section title="New export" id="exp-new">
         <form className="form" onSubmit={(e) => { e.preventDefault(); if (valid) create.mutate({ objects: form.objects, from: days.start(form.from)!, to: days.end(form.to)!, format: form.format }); }}>
-          <CheckboxGroup legend="Objects" options={['payments', 'refunds', 'attempts', 'events', { value: 'invoices', label: 'Invoices and credit notes' }]} hint={form.objects.includes('invoices') ? 'For GST returns. Buyer names and tax numbers are masked unless your role can see personal data.' : undefined} value={form.objects} onChange={(objects) => setForm({ ...form, objects })} />
+          <CheckboxGroup legend="Objects" options={['payments', 'refunds', 'attempts', 'events', { value: 'invoices', label: 'Invoices and credit notes' }, { value: 'transfers', label: 'Transfers' }, { value: 'transfer_entries', label: 'Recipient statements' }]} hint={form.objects.includes('invoices') ? 'For GST returns. Buyer names and tax numbers are masked unless your role can see personal data.' : undefined} value={form.objects} onChange={(objects) => setForm({ ...form, objects })} />
           <div className="grid-3">
             <TextField label="From" hint={days.hint} type="date" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} required />
             <TextField label="To" hint={days.hint} type="date" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} required />

@@ -66,11 +66,12 @@ func (s *Service) now() time.Time {
 }
 
 // Filters narrow an export. Each filter applies to the objects that have the column
-// (connection_id, status, currency) and is ignored for the others.
+// (connection_id, status, currency, recipient_id) and is ignored for the others.
 type Filters struct {
 	ConnectionID string `json:"connection_id,omitempty"`
 	Status       string `json:"status,omitempty"`
 	Currency     string `json:"currency,omitempty"`
+	RecipientID  string `json:"recipient_id,omitempty"` // transfers and transfer_entries
 	// CustomerID is set only on customer data exports (customerdata.go).
 	CustomerID string `json:"customer_id,omitempty"`
 }
@@ -209,6 +210,9 @@ func (s *Service) Create(ctx context.Context, sc db.Scope, p CreateParams) (*Exp
 	}
 	if p.Filters.ConnectionID != "" && !ids.Valid(p.Filters.ConnectionID, ids.Connection) {
 		return nil, apierr.Invalid("filters.connection_id", "connection_id must be a connection id")
+	}
+	if p.Filters.RecipientID != "" && !ids.Valid(p.Filters.RecipientID, ids.TransferRecipient) {
+		return nil, apierr.Invalid("filters.recipient_id", "recipient_id must be a transfer recipient id")
 	}
 	if len(p.Filters.Status) > 40 {
 		return nil, apierr.Invalid("filters.status", "unknown status")
@@ -450,7 +454,8 @@ func (s *Service) dump(ctx context.Context, sc db.Scope, e *Export, def *objectD
 	if def.where != "" {
 		where = append(where, def.where)
 	}
-	for key, val := range map[string]string{"connection_id": e.Filters.ConnectionID, "status": e.Filters.Status, "currency": e.Filters.Currency} {
+	for key, val := range map[string]string{"connection_id": e.Filters.ConnectionID, "status": e.Filters.Status, "currency": e.Filters.Currency,
+		"recipient_id": e.Filters.RecipientID} {
 		if expr, ok := def.filters[key]; ok && val != "" {
 			args = append(args, val)
 			where = append(where, fmt.Sprintf("%s = $%d", expr, len(args)))

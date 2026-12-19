@@ -997,6 +997,24 @@ describe("resource routes", () => {
     expect(origin).toBe("provider_report");
   });
 
+  it("transfers.listEntries and listTotals filter, auto-page and decode", async () => {
+    const entry = {"id":"xfe_1","object":"transfer_entry","type":"reversal","recipient_id":"trcp_1","transfer_id":"xfr_1","payment_id":"pay_1","order_id":"ORDER-1","reversal_id":"xfrv_1","refund_id":"rfd_1","amount":-15000,"currency":"INR","description":"Lamp","livemode":false,"created_at":"2026-12-14T00:01:00.000Z"};
+    const total = {"id":"trcp_1:INR","object":"transfer_total","recipient_id":"trcp_1","recipient_name":"Seller A","recipient_reference":"seller-a","currency":"INR","transferred":60000,"transfer_count":2,"reversed":15000,"reversal_count":1,"net":45000,"livemode":false};
+    const period = { from: "2026-12-01T00:00:00Z", to: "2027-01-01T00:00:00Z" };
+    const done = { status: 200, body: { object: "list", data: [], has_more: false, next_cursor: null } };
+    const { paymesh, calls } = client([
+      { status: 200, body: { object: "list", data: [entry], has_more: true, next_cursor: "xfe_1" } },
+      done,
+      { status: 200, body: { object: "list", data: [total], has_more: true, next_cursor: "trcp_1:INR" } },
+      done,
+    ]);
+    expect(await paymesh.transfers.listEntries({ ...period, recipient_id: "trcp_1" }).toArray()).toEqual([entry]);
+    expect(await paymesh.transfers.listTotals({ ...period, group_by: "recipient" }).toArray()).toEqual([total]);
+    expect(calls.map((c) => c.url.pathname)).toEqual(["/v1/transfer_entries", "/v1/transfer_entries", "/v1/transfer_totals", "/v1/transfer_totals"]);
+    expect(Object.fromEntries(calls[1]!.url.searchParams)).toEqual({ ...period, recipient_id: "trcp_1", starting_after: "xfe_1" });
+    expect(Object.fromEntries(calls[3]!.url.searchParams)).toEqual({ ...period, group_by: "recipient", starting_after: "trcp_1:INR" });
+  });
+
   it("admin.adapters.list accepts a bare array or a list envelope", async () => {
     const a = { code: "razorpay" };
     const one = client([{ status: 200, body: [a] }]);

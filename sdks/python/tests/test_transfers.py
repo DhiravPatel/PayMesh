@@ -499,3 +499,33 @@ def test_refund_transfer_reversal_failed_event() -> None:
     assert isinstance(rev, paymesh.RefundTransferReversal)
     assert rev.status == paymesh.RefundTransferReversalStatus.FAILED and rev.refund_id == "rfd_1"
     assert rev.failure_message == "Insufficient balance at the recipient" and rev.reversal_ids == ["xfrv_1"]
+
+
+ENTRY = {'id': 'xfe_1', 'object': 'transfer_entry', 'type': 'reversal', 'recipient_id': 'trcp_1', 'transfer_id': 'xfr_1', 'payment_id': 'pay_1', 'order_id': 'ORDER-1', 'reversal_id': 'xfrv_1', 'refund_id': 'rfd_1', 'amount': -15000, 'currency': 'INR', 'description': 'Lamp', 'livemode': False, 'created_at': '2026-12-14T00:01:00.000Z'}  # noqa: E501
+TOTAL = {'id': 'trcp_1:INR', 'object': 'transfer_total', 'recipient_id': 'trcp_1', 'recipient_name': 'Seller A', 'recipient_reference': 'seller-a', 'currency': 'INR', 'transferred': 60000, 'transfer_count': 2, 'reversed': 15000, 'reversal_count': 1, 'net': 45000, 'livemode': False}  # noqa: E501
+
+
+def _page(item: dict, cursor: str) -> dict:
+    return {"object": "list", "data": [item], "has_more": True, "next_cursor": cursor}
+
+
+def test_transfer_statements() -> None:
+    last = json_response(200, {"object": "list", "data": [], "has_more": False, "next_cursor": None})
+    client, server, _ = make_client([json_response(200, _page(ENTRY, "xfe_1")), last,
+                                     json_response(200, _page(TOTAL, "trcp_1:INR")), last])
+    entries = list(client.transfers.list_entries(from_="2026-12-01T00:00:00Z", recipient_id="trcp_1").auto_paging_iter())
+    assert len(entries) == 1 and isinstance(entries[0], paymesh.TransferEntry) and entries[0].to_dict() == ENTRY
+    totals = list(client.transfers.list_totals(from_="2026-12-01T00:00:00Z", to="2027-01-01T00:00:00Z",
+                                               group_by="recipient").auto_paging_iter())
+    assert len(totals) == 1 and isinstance(totals[0], paymesh.TransferTotal) and totals[0].net == 45000
+    assert [(x.url.path, x.url.params.get("from"), x.url.params.get("starting_after")) for x in server.requests] == [
+        ("/v1/transfer_entries", "2026-12-01T00:00:00Z", None), ("/v1/transfer_entries", "2026-12-01T00:00:00Z", "xfe_1"),
+        ("/v1/transfer_totals", "2026-12-01T00:00:00Z", None), ("/v1/transfer_totals", "2026-12-01T00:00:00Z", "trcp_1:INR"),
+    ]
+
+
+async def test_async_transfer_statements() -> None:
+    client, server, _ = make_async_client([json_response(200, _page(ENTRY, "xfe_1")), json_response(200, _page(TOTAL, "x"))])
+    async with client:
+        assert (await client.transfers.list_entries()).data[0].amount == -15000
+        assert (await client.transfers.list_totals(from_="a", to="b")).data[0].reversal_count == 1

@@ -631,6 +631,8 @@ export type ExportObject = Loose<
   | "customers"
   | "reconciliation_items"
   | "invoices"
+  | "transfers"
+  | "transfer_entries"
   | "customer_data"
 >;
 
@@ -649,7 +651,7 @@ export interface Export {
   file_id?: string;
   /** Personal data is unmasked: the caller had `customers:read_pii`. */
   pii_included?: boolean;
-  filters?: { connection_id?: string; status?: string; currency?: string; customer_id?: string };
+  filters?: { connection_id?: string; status?: string; currency?: string; recipient_id?: string; customer_id?: string };
   failure_message?: string;
   livemode?: boolean;
   created_at: Timestamp;
@@ -1488,6 +1490,71 @@ export interface TransferReversal {
   refund_id?: string;
   livemode: boolean;
   created_at: Timestamp;
+}
+
+/** One movement of a recipient's money: a line of their statement. */
+export interface TransferEntry {
+  id: string;
+  object: "transfer_entry";
+  /** `transfer` reached the recipient; `reversal` was taken back. */
+  type: Loose<"transfer" | "reversal">;
+  recipient_id: string;
+  transfer_id: string;
+  payment_id: string;
+  order_id?: string;
+  /** Absent for a reversal made in the provider's dashboard. */
+  reversal_id?: string;
+  /** The refund that took it back (`reverse_transfers`). */
+  refund_id?: string;
+  /** Minor units; negative when taken back. */
+  amount: number;
+  currency: string;
+  description?: string;
+  livemode: boolean;
+  /** When PayMesh recorded the movement. */
+  created_at: Timestamp;
+}
+
+export interface TransferEntryListParams {
+  limit?: number;
+  starting_after?: string;
+  /** Included. */
+  from?: Timestamp;
+  /** Not included. */
+  to?: Timestamp;
+  recipient_id?: string;
+  transfer_id?: string;
+  currency?: string;
+}
+
+/** What moved in a period, for one recipient and currency, or (by currency) for all recipients. Minor units. */
+export interface TransferTotal {
+  id: string;
+  object: "transfer_total";
+  recipient_id?: string;
+  recipient_name?: string;
+  recipient_reference?: string;
+  currency: string;
+  transferred: number;
+  transfer_count: number;
+  reversed: number;
+  reversal_count: number;
+  /** `transferred` less `reversed`; may be negative. */
+  net: number;
+  livemode: boolean;
+}
+
+export interface TransferTotalListParams {
+  limit?: number;
+  starting_after?: string;
+  /** Included. At most 366 days before `to`. */
+  from: Timestamp;
+  /** Not included. */
+  to: Timestamp;
+  /** Default `recipient`. */
+  group_by?: "recipient" | "currency";
+  recipient_id?: string;
+  currency?: string;
 }
 
 export interface TransferReversalCreateParams {
@@ -2509,7 +2576,9 @@ export type ReportExportObject =
   | "disputes"
   | "customers"
   | "reconciliation_items"
-  | "invoices";
+  | "invoices"
+  | "transfers"
+  | "transfer_entries";
 
 /**
  * A report e-mailed to members of the account for the last day, week or month in the account's time zone:

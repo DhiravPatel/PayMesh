@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import type { CouponInput, CouponUpdate, PaymentLinkInput } from '../api/endpoints';
-import type { CheckoutSession, CreateRefundRequest, PaymentLink, RefundTransferReversal, TransferPlan, TransferPlanItem } from '../api/types';
+import type { CheckoutSession, CreateRefundRequest, PaymentLink, RefundTransferReversal, TransferEntry, TransferPlan, TransferPlanItem, TransferTotal } from '../api/types';
 import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, Transfer, TransferCreateRequest, TransferHoldRequest, TransferInput, TransferRecipient, TransferRecipientCreateRequest, TransferRecipientUpdateRequest, TransferReversal, TransferReversalCreateRequest, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest, VirtualAccount, VirtualAccountCreateRequest, VirtualAccountTestTransferRequest } from '../api/types';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
 import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
@@ -475,4 +475,28 @@ it('reads how a refund takes transfers back as the API gives it, and asks for it
   // The event of a refund whose transfers could not all be taken back carries the same object.
   const event = openapi.split('\n  refund_transfer_reversal.failed:\n')[1]?.split(/\n {2}[a-z_]+\.[a-z_.]+:\n/)[0] ?? '';
   expect(event).toContain("$ref: '#/components/schemas/RefundTransferReversal'");
+});
+
+it('reads the statements of recipients as the API gives them', () => {
+  const entry = {
+    id: 1, object: 1, type: 1, recipient_id: 1, transfer_id: 1, payment_id: 1, order_id: '?', reversal_id: '?', refund_id: '?', amount: 1, currency: 1, description: '?',
+    livemode: 1, created_at: 1,
+  } satisfies Record<keyof TransferEntry, 1 | '?'>;
+  const total = {
+    id: 1, object: 1, recipient_id: '?', recipient_name: '?', recipient_reference: '?', currency: 1, transferred: 1, transfer_count: 1, reversed: 1, reversal_count: 1,
+    net: 1, livemode: 1,
+  } satisfies Record<keyof TransferTotal, 1 | '?'>;
+  for (const [schema, fields] of [['TransferEntry', entry], ['TransferTotal', total]] as const) {
+    expect(Object.keys(fields).sort()).toEqual(propertiesOf(schema));
+    expect(Object.entries(fields).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf(schema));
+  }
+  for (const [path, schema, params] of [
+    ['transfer_entries', 'TransferEntryList', ['from', 'to', 'recipient_id']],
+    ['transfer_totals', 'TransferTotalList', ['from', 'to', 'group_by', 'recipient_id']],
+  ] as const) {
+    const route = openapi.split(`\n  /v1/${path}:\n`)[1]?.split(/\n {2}\/v1\//)[0] ?? '';
+    for (const p of params) expect(route).toContain(`- name: ${p}\n`);
+    expect(route).toContain('- payments:read');
+    expect(route).toContain(`$ref: '#/components/schemas/${schema}'`);
+  }
 });

@@ -68,6 +68,8 @@ import type {
   VirtualAccountTestTransferParams,
   Transfer,
   TransferCreateParams,
+  TransferEntry,
+  TransferEntryListParams,
   TransferHoldParams,
   TransferList,
   TransferListParams,
@@ -78,6 +80,8 @@ import type {
   TransferRecipientUpdateParams,
   TransferReversal,
   TransferReversalCreateParams,
+  TransferTotal,
+  TransferTotalListParams,
   Refund,
   RefundCreateParams,
   RefundListParams,
@@ -477,6 +481,19 @@ export class Transfers extends APIResource {
    */
   retrievePlan(paymentId: string, options?: RequestOptions): Promise<WithResponse<TransferPlan>> {
     return this._get<TransferPlan>(`/v1/payments/${seg(paymentId)}/transfer_plan`, undefined, options);
+  }
+
+  /**
+   * What reached recipients and what was taken back, newest first: the lines of their statements. The
+   * entries of a period that is over do not change.
+   */
+  listEntries(params?: TransferEntryListParams, options?: RequestOptions): PagePromise<TransferEntry> {
+    return this._list<TransferEntry>("/v1/transfer_entries", params, options);
+  }
+
+  /** What each recipient received in a period (a row per currency), or with `group_by: "currency"` what all of them did. */
+  listTotals(params: TransferTotalListParams, options?: RequestOptions): PagePromise<TransferTotal> {
+    return this._list<TransferTotal>("/v1/transfer_totals", params, options);
   }
 }
 

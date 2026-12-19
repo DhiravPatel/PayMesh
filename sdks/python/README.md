@@ -384,6 +384,16 @@ rev = client.refunds.transfer_reversal(refund.id)
 print(rev.status, rev.reversal_ids, rev.failure_message)  # pending | reversing | done | failed | skipped
 ```
 
+What each recipient received in a period, and the lines of one recipient's statement (`to` is not included):
+
+```python
+period = {"from_": "2026-12-01T00:00:00+05:30", "to": "2027-01-01T00:00:00+05:30"}
+for t in client.transfers.list_totals(**period).auto_paging_iter():
+    print(t.recipient_name, t.currency, t.net)
+for e in client.transfers.list_entries(recipient_id="trcp_01J...", **period).auto_paging_iter():
+    print(e.type, e.order_id, e.amount)
+```
+
 Events: `transfer.processed`, `transfer.failed` and `transfer.reversed`, each with the `Transfer`,
 `transfer_plan.failed` with the `TransferPlan`, and `refund_transfer_reversal.failed` with the
 `RefundTransferReversal`.

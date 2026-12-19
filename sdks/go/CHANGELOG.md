@@ -61,6 +61,9 @@ semantic versioning independently of the PayMesh API version.
   refund's `RefundTransferReversal` (`Status` with the `RefundTransferReversalStatus` constants,
   `ReversalIDs`, `FailureMessage`); `TransferReversal.RefundID`; `Event.Data.RefundTransferReversal()` for
   the `refund_transfer_reversal.failed` event.
+- Statements of recipients: `Transfers.ListEntries`/`IterEntries` (`TransferEntry`, what reached recipients and what
+  was taken back) and `Transfers.ListTotals`/`IterTotals` (`TransferTotal`, what each received in a period);
+  `ExportTransfers`, `ExportTransferEntries` and `ExportFilters.RecipientID`.
 
 ## 0.1.0 — 2026-12-04
 

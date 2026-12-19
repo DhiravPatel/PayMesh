@@ -351,4 +351,21 @@ final class TransferTest extends TestCase
         self::assertSame(['xfrv_1'], $rev->reversal_ids);
         self::assertSame('Insufficient balance at the recipient', $rev->failure_message);
     }
+
+    public function testStatements(): void
+    {
+        $entry = json_decode('{"id":"xfe_1","object":"transfer_entry","type":"reversal","recipient_id":"trcp_1","transfer_id":"xfr_1","payment_id":"pay_1","order_id":"ORDER-1","reversal_id":"xfrv_1","refund_id":"rfd_1","amount":-15000,"currency":"INR","description":"Lamp","livemode":false,"created_at":"2026-12-14T00:01:00.000Z"}', true);
+        $total = json_decode('{"id":"trcp_1:INR","object":"transfer_total","recipient_id":"trcp_1","recipient_name":"Seller A","recipient_reference":"seller-a","currency":"INR","transferred":60000,"transfer_count":2,"reversed":15000,"reversal_count":1,"net":45000,"livemode":false}', true);
+        $client = $this->client();
+        $this->http->queueJson(200, self::oneOf($entry));
+        $this->http->queueJson(200, self::oneOf($total));
+        $entries = $client->transfers->listEntries(['from' => '2026-12-01T00:00:00Z', 'recipient_id' => 'trcp_1'])->getData();
+        self::assertSame(-15000, $entries[0]->amount);
+        self::assertSame('rfd_1', $entries[0]->refund_id);
+        $totals = $client->transfers->listTotals(['from' => '2026-12-01T00:00:00Z', 'to' => '2027-01-01T00:00:00Z'])->getData();
+        self::assertSame(45000, $totals[0]->net);
+        self::assertSame('GET', $this->http->requests[0]->getMethod());
+        self::assertSame('/v1/transfer_entries', $this->http->requests[0]->getUri()->getPath());
+        self::assertSame('/v1/transfer_totals', $this->http->requests[1]->getUri()->getPath());
+    }
 }

@@ -4027,6 +4027,30 @@
     },
     {
       "method": "GET",
+      "path": "/v1/transfer_entries",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "GET",
       "path": "/v1/transfer_recipients/{id}",
       "allowed": {
         "live": [
@@ -4100,6 +4124,30 @@
           "owner",
           "admin",
           "developer"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/transfer_totals",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
         ]
       }
     },

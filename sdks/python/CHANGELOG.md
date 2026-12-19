@@ -54,6 +54,9 @@ independently of the PayMesh API version.
   returns the `RefundTransferReversal` (`status`, `reversal_ids`, `failure_message`); constants
   `RefundTransferReversalStatus`, `TransferReversal.refund_id`, event `refund_transfer_reversal.failed`
   (`EventType.REFUND_TRANSFER_REVERSAL_FAILED`) decoded to a `RefundTransferReversal`.
+- Statements of recipients: `client.transfers.list_entries` (`TransferEntry`, what reached recipients and what was
+  taken back) and `client.transfers.list_totals` (`TransferTotal`, what each received in a period);
+  `ExportObject.TRANSFERS` and `TRANSFER_ENTRIES`.
 
 ## 0.1.0 — 2026-12-04
 

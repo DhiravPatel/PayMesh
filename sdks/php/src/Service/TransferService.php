@@ -86,4 +86,25 @@ final class TransferService extends AbstractService
     {
         return $this->request('GET', self::path('/v1/payments/%s/transfer_plan', $paymentId), null, $opts);
     }
+
+    /**
+     * GET /v1/transfer_entries: what reached recipients and what was taken back, newest first (the lines of their statements).
+     * Filters: from (included), to (not included), recipient_id, transfer_id and currency. An entry has id, type (transfer or
+     * reversal), recipient_id, transfer_id, payment_id, order_id, reversal_id (missing for one made in the provider's dashboard),
+     * refund_id, amount (negative when taken back), currency, description, livemode and created_at.
+     */
+    public function listEntries(array $params = [], array $opts = []): Collection
+    {
+        return $this->requestCollection('/v1/transfer_entries', $params, $opts);
+    }
+
+    /**
+     * GET /v1/transfer_totals: what each recipient received in a period, a row per currency. from (included) and to (not
+     * included) are required, at most 366 days apart; 'group_by' => 'currency' gives what all of them did. A row has
+     * recipient_id, recipient_name, recipient_reference, currency, transferred, transfer_count, reversed, reversal_count and net.
+     */
+    public function listTotals(array $params, array $opts = []): Collection
+    {
+        return $this->requestCollection('/v1/transfer_totals', $params, $opts);
+    }
 }

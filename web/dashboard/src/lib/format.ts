@@ -118,3 +118,8 @@ export function formatPeriod(from: string, to: string, tz: string): string {
 export function isoDaysAgo(days: number, now: Date = new Date()): string {
   return new Date(now.getTime() - days * 86_400_000).toISOString();
 }
+
+/** The date in a time zone, as YYYY-MM-DD. */
+export function isoDate(d: Date, tz: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}

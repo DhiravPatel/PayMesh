@@ -1535,6 +1535,45 @@ export interface TransferReversal {
   created_at: Timestamp;
 }
 
+export type TransferEntryType = 'transfer' | 'reversal';
+
+/** One movement of a recipient's money: a line of their statement (GET /v1/transfer_entries). */
+export interface TransferEntry {
+  id: Id;
+  object: 'transfer_entry';
+  type: Open<TransferEntryType>;
+  recipient_id: Id;
+  transfer_id: Id;
+  payment_id: Id;
+  order_id?: string;
+  /** Absent for a reversal made in the provider's dashboard. */
+  reversal_id?: Id;
+  refund_id?: Id;
+  /** Negative when taken back. */
+  amount: number;
+  currency: string;
+  description?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+}
+
+/** What moved in a period for one recipient and currency, or for a currency (GET /v1/transfer_totals). */
+export interface TransferTotal {
+  id: string;
+  object: 'transfer_total';
+  recipient_id?: Id;
+  recipient_name?: string;
+  recipient_reference?: string;
+  currency: string;
+  transferred: number;
+  transfer_count: number;
+  reversed: number;
+  reversal_count: number;
+  /** Negative when more was taken back than sent. */
+  net: number;
+  livemode: boolean;
+}
+
 export type RefundTransferReversalStatus = 'pending' | 'reversing' | 'done' | 'failed' | 'skipped';
 
 /** GET /v1/refunds/{id}/transfer_reversal: how a refund made with reverse_transfers took the transfers back. */
@@ -2401,7 +2440,7 @@ export interface DataExport {
   id: Id;
   object: 'export';
   /** `['customer_data']` for a customer data export (POST /v1/customers/{id}/data_export). */
-  objects: Open<'payments' | 'refunds' | 'attempts' | 'events' | 'disputes' | 'customers' | 'reconciliation_items' | 'invoices' | 'customer_data'>[];
+  objects: Open<'payments' | 'refunds' | 'attempts' | 'events' | 'disputes' | 'customers' | 'reconciliation_items' | 'invoices' | 'transfers' | 'transfer_entries' | 'customer_data'>[];
   /** `json` only for a customer data export. */
   format: Open<'csv' | 'jsonl' | 'json'>;
   from: Timestamp;
@@ -2412,7 +2451,7 @@ export interface DataExport {
   file_id?: Id;
   /** Personal data is in clear. */
   pii_included?: boolean;
-  filters?: { connection_id?: string; status?: string; currency?: string; customer_id?: Id };
+  filters?: { connection_id?: string; status?: string; currency?: string; recipient_id?: Id; customer_id?: Id };
   failure_message?: string;
   livemode?: boolean;
   created_at: Timestamp;
@@ -2435,7 +2474,7 @@ export interface License {
 // ---------------------------------------------------------------------------
 export type ReportKind = Open<'summary' | 'export'>;
 export type ReportFrequency = Open<'daily' | 'weekly' | 'monthly'>;
-export type ReportExportObject = Open<'payments' | 'refunds' | 'attempts' | 'events' | 'disputes' | 'customers' | 'reconciliation_items' | 'invoices'>;
+export type ReportExportObject = Open<'payments' | 'refunds' | 'attempts' | 'events' | 'disputes' | 'customers' | 'reconciliation_items' | 'invoices' | 'transfers' | 'transfer_entries'>;
 export type ReportFormat = Open<'csv' | 'jsonl'>;
 
 /** A report e-mailed to members of the account for the last day, week (Monday to Sunday) or month, in the account's time zone. */

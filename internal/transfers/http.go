@@ -37,6 +37,8 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/payments/{id}/transfers", s.handleCreate)
 	httpx.Route(m, "GET /v1/payments/{id}/transfer_plan", s.handleGetPlan)
 	httpx.Route(m, "GET /v1/refunds/{id}/transfer_reversal", s.handleGetRefundReversal)
+	httpx.Route(m, "GET /v1/transfer_entries", s.handleListEntries)
+	httpx.Route(m, "GET /v1/transfer_totals", s.handleTotals)
 	httpx.Route(m, "GET /v1/transfers", s.handleList)
 	httpx.Route(m, "GET /v1/transfers/{id}", s.handleGet)
 	httpx.Route(m, "POST /v1/transfers/{id}/reversals", s.handleReverse)

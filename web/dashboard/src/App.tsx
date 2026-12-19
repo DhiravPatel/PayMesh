@@ -37,6 +37,7 @@ const VirtualAccountDetail = lazy(() => import('./pages/vaccounts/VirtualAccount
 const TransfersList = lazy(() => import('./pages/transfers/TransfersList'));
 const TransferDetail = lazy(() => import('./pages/transfers/TransferDetail'));
 const RecipientsList = lazy(() => import('./pages/transfers/RecipientsList'));
+const TransferStatements = lazy(() => import('./pages/transfers/TransferStatements'));
 const NewRecipient = lazy(() => import('./pages/transfers/NewRecipient'));
 const RecipientDetail = lazy(() => import('./pages/transfers/RecipientDetail'));
 const BatchesList = lazy(() => import('./pages/batches/BatchesList'));
@@ -179,6 +180,7 @@ export function AppRoutes() {
           <Route path="transfers/recipients" element={<RecipientsList />} />
           <Route path="transfers/recipients/new" element={<NewRecipient />} />
           <Route path="transfers/recipients/:id" element={<RecipientDetail />} />
+          <Route path="transfers/statements" element={<TransferStatements />} />
           <Route path="transfers/:id" element={<TransferDetail />} />
           <Route path="batches" element={<BatchesList />} />
           <Route path="batches/new" element={<NewBatch />} />

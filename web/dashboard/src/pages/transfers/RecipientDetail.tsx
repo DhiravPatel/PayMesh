@@ -15,6 +15,7 @@ import { useConnections } from '../../lib/queries';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { MAX_NAME, RecipientStatusBadge, nameError, useCanManageRecipients } from './transfer';
+import { RecipientStatement } from './RecipientStatement';
 import { TransfersTable } from './TransfersTable';
 
 export default function RecipientDetail() {
@@ -80,6 +81,7 @@ export default function RecipientDetail() {
         />
         {Object.keys(r.metadata ?? {}).length > 0 && <JsonViewer value={r.metadata} label="Metadata" collapsed />}
       </Section>
+      <RecipientStatement recipient={r} />
       <Section title="Transfers" id="rcp-transfers">
         <QueryState
           query={list}

@@ -5,7 +5,7 @@ PayMesh can e-mail members of your account a report every day, week or month:
 - a **summary**: gross and net volume compared with the day, week or calendar month before, successful payments and the success rate,
   the average payment, refunds, disputes, paying customers (new and returning), the payment methods and the most
   common failures; or
-- an **export** of your records (payments, refunds, disputes, customers, invoices and others, as CSV or JSON
+- an **export** of your records (payments, refunds, disputes, customers, invoices, transfers, recipients' statements (`transfer_entries`) and others, as CSV or JSON
   Lines). The e-mail links to the report in the dashboard, where it is downloaded after signing in; the file is
   never attached.
 

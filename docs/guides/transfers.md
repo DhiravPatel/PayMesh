@@ -174,6 +174,49 @@ needs `payments:write` as well as `refunds:write`, and a payment with transfers 
 was never transferred, so it cannot take transfers back. Cashfree takes back at least ₹10 per reversal: a smaller
 share is refused, and the reversal is reported failed.
 
+## Statements
+
+Every movement of a recipient's money is an **entry**: a positive one when a transfer is processed, a negative one
+for each amount taken back, by a reversal, a refund with `reverse_transfers` or in the provider's own dashboard.
+
+```http
+GET /v1/transfer_totals?from=2026-12-01T00:00:00%2B05:30&to=2027-01-01T00:00:00%2B05:30
+```
+
+```json
+{
+  "object": "list",
+  "data": [{
+    "id": "trcp_01J...:INR", "object": "transfer_total",
+    "recipient_id": "trcp_01J...", "recipient_name": "Seller A", "recipient_reference": "seller-a",
+    "currency": "INR", "transferred": 6000000, "transfer_count": 41,
+    "reversed": 250000, "reversal_count": 2, "net": 5750000, "livemode": true
+  }],
+  "has_more": false, "next_cursor": null
+}
+```
+
+- `GET /v1/transfer_totals` has one row per recipient and currency that had a movement in the period (at most 366 days). With
+  `group_by=currency` it has one row per currency, for all recipients.
+- `GET /v1/transfer_entries` lists the entries, newest first, with the payment's `order_id`, and the `reversal_id` and
+  `refund_id` of what was taken back. Filters: `recipient_id`, `transfer_id`, `currency`, `from`, `to`.
+- `from` is included and `to` is not, so use the start of the next month as `to`: no entry is missed or counted twice.
+- An entry has the time PayMesh recorded the movement. Entries are only added and their amounts never change, so the statement of a
+  month that is over stays as you sent it: a transfer of November reversed in December lowers December's `net`, which can
+  be negative.
+- A reversal can have more than one entry, with the same `reversal_id`, when the provider's total shows its amount in
+  parts; add them up. `reversal_count` counts it once. A reversal made in the provider's dashboard has no `reversal_id`.
+- `net` is what reached the recipient's account at the provider, not what the provider paid out to their bank.
+- Transfers made before the upgrade to migration 0054 are entered at the time they were processed, and their
+  reversals at the time they were recorded.
+
+In the dashboard, **Transfers, Statements** shows every recipient for a month or other period, and a recipient's page
+its lines, to download as CSV or to print (or save as PDF) and send to the seller.
+
+For files, [data exports](reports.md) take the objects `transfers` and `transfer_entries`, with
+`"filters": {"recipient_id": "trcp_..."}` for one recipient; a scheduled report can e-mail your team a link to last
+month's `transfer_entries`.
+
 ## Events
 
 | Event | When |
@@ -192,6 +235,6 @@ share is refused, and the reversal is reported failed.
 | Disable or rename a recipient | `connections:write` |
 | Transfer, reverse, hold, release | `payments:write` |
 | Refund with `reverse_transfers` | `refunds:write` and `payments:write` |
-| Read recipients and transfers | `payments:read` |
+| Read recipients, transfers and statements | `payments:read` |
 
 Every recipient added or changed, transfer, reversal, hold and release is in the audit log.

@@ -273,6 +273,8 @@ func (s *Service) reversed(ctx context.Context, t *transfer, reversalID string, 
 			AND status = 'succeeded'`, t.ID, t.TenantID).Scan(&sum); err != nil {
 			return err
 		}
+		// The update also names the reversal on its ledger entries (trigger pm_transfer_entries), when a read
+		// had counted it before and when amount_reversed does not change.
 		return s.observe(ctx, tx, t, sdk.TransferObservation{State: cur.Status, AmountReversed: sum, OnHold: cur.OnHold,
 			HoldUntil: cur.HoldUntil, SettlementStatus: cur.SettlementStatus, ObservedAt: obs.ObservedAt})
 	})

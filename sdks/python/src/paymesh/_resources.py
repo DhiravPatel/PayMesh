@@ -72,7 +72,9 @@ from ._models import (
     Transfer,
     TransferPlan,
     TransferRecipient,
+    TransferEntry,
     TransferReversal,
+    TransferTotal,
     VirtualAccount,
     WebhookDelivery,
     WebhookEndpoint,
@@ -176,11 +178,13 @@ if TYPE_CHECKING:
         SettlementSummaryParams,
         TransferCreateParams,
         TransferHoldParams,
+        TransferEntryListParams,
         TransferListParams,
         TransferRecipientCreateParams,
         TransferRecipientListParams,
         TransferRecipientUpdateParams,
         TransferReversalCreateParams,
+        TransferTotalListParams,
         VirtualAccountCreateParams,
         VirtualAccountListParams,
         VirtualAccountTestTransferParams,
@@ -624,6 +628,16 @@ class Transfers(SyncResource):
     def release(self, id: str, **params: Unpack[RequestOptions]) -> Transfer:
         """Release a held transfer; the provider's settlement schedule still applies."""
         return self._request("POST", "/v1/transfers/%s/release" % _p(id), params, Transfer)
+
+    def list_entries(self, **params: Unpack[TransferEntryListParams]) -> Page[TransferEntry]:
+        """What reached recipients and what was taken back, newest first: the lines of their
+        statements (``from_=``/``to=``). The entries of a period that is over do not change."""
+        return self._list("/v1/transfer_entries", params, TransferEntry)
+
+    def list_totals(self, **params: Unpack[TransferTotalListParams]) -> Page[TransferTotal]:
+        """What each recipient received in a period (``from_=`` and ``to=``, a row per currency),
+        or with ``group_by="currency"`` what all of them did."""
+        return self._list("/v1/transfer_totals", params, TransferTotal)
 
     def retrieve_plan(self, payment_id: str, **params: Unpack[RequestOptions]) -> TransferPlan:
         """``GET /v1/payments/{id}/transfer_plan``: the split plan the payment was created with

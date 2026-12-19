@@ -69,12 +69,15 @@ const (
 	TransferRecipient = "trcp_"
 	Transfer          = "xfr_"
 	TransferReversal  = "xfrv_"
-	Invoice           = "inv_"
-	Alert             = "alr_"
-	AlertChannel      = "alc_"
-	Request           = "req_"
-	BlocklistEntry    = "ble_"
-	Session           = "ses_"
+	// TransferEntry is one movement of a recipient's money: a transfer that arrived, or part of one taken back.
+	// The database makes these ids (migration 0054).
+	TransferEntry  = "xfe_"
+	Invoice        = "inv_"
+	Alert          = "alr_"
+	AlertChannel   = "alc_"
+	Request        = "req_"
+	BlocklistEntry = "ble_"
+	Session        = "ses_"
 	// SecurityKey is a registered WebAuthn credential (security key or passkey).
 	SecurityKey = "wac_"
 )

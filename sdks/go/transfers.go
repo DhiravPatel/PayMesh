@@ -172,6 +172,49 @@ type TransferReversal struct {
 	CreatedAt      time.Time              `json:"created_at"`
 }
 
+// TransferEntryType is the type of a TransferEntry.
+type TransferEntryType string
+
+const (
+	TransferEntryTransfer TransferEntryType = "transfer" // money reached the recipient
+	TransferEntryReversal TransferEntryType = "reversal" // money was taken back
+)
+
+// TransferEntry is one movement of a recipient's money: a line of their statement.
+type TransferEntry struct {
+	ID          string            `json:"id"`
+	Object      string            `json:"object"`
+	Type        TransferEntryType `json:"type"`
+	RecipientID string            `json:"recipient_id"`
+	TransferID  string            `json:"transfer_id"`
+	PaymentID   string            `json:"payment_id"`
+	OrderID     string            `json:"order_id,omitempty"`
+	ReversalID  string            `json:"reversal_id,omitempty"` // empty for one made in the provider's dashboard
+	RefundID    string            `json:"refund_id,omitempty"`   // the refund that took it back (ReverseTransfers)
+	Amount      int64             `json:"amount"`                // minor units; negative when taken back
+	Currency    string            `json:"currency"`
+	Description string            `json:"description,omitempty"`
+	Livemode    bool              `json:"livemode"`
+	CreatedAt   time.Time         `json:"created_at"` // when PayMesh recorded the movement
+}
+
+// TransferTotal is what moved in a period for one recipient and currency, or (grouped by currency) for
+// all recipients. Amounts are in minor units.
+type TransferTotal struct {
+	ID                 string `json:"id"`
+	Object             string `json:"object"`
+	RecipientID        string `json:"recipient_id,omitempty"`
+	RecipientName      string `json:"recipient_name,omitempty"`
+	RecipientReference string `json:"recipient_reference,omitempty"`
+	Currency           string `json:"currency"`
+	Transferred        int64  `json:"transferred"`
+	TransferCount      int64  `json:"transfer_count"`
+	Reversed           int64  `json:"reversed"`
+	ReversalCount      int64  `json:"reversal_count"`
+	Net                int64  `json:"net"` // Transferred less Reversed; may be negative
+	Livemode           bool   `json:"livemode"`
+}
+
 // Transfer decodes data.object as a Transfer (transfer.processed, transfer.failed,
 // transfer.reversed).
 func (d EventData) Transfer() (*Transfer, error) {
@@ -257,6 +300,27 @@ type TransferListParams struct {
 	PaymentID   string         `query:"payment_id"`   // transfers of this payment
 	RecipientID string         `query:"recipient_id"` // transfers to this recipient
 	Status      TransferStatus `query:"status"`
+}
+
+// TransferEntryListParams filters GET /v1/transfer_entries. From is included, To is not.
+type TransferEntryListParams struct {
+	ListParams
+	From        *time.Time `query:"from"`
+	To          *time.Time `query:"to"`
+	RecipientID string     `query:"recipient_id"`
+	TransferID  string     `query:"transfer_id"`
+	Currency    string     `query:"currency"`
+}
+
+// TransferTotalListParams filters GET /v1/transfer_totals. From (included) and To (not included) are
+// required and at most 366 days apart.
+type TransferTotalListParams struct {
+	ListParams
+	From        *time.Time `query:"from"`
+	To          *time.Time `query:"to"`
+	GroupBy     string     `query:"group_by"` // "recipient" (default) or "currency"
+	RecipientID string     `query:"recipient_id"`
+	Currency    string     `query:"currency"`
 }
 
 // TransferReversalParams is the body of POST /v1/transfers/{id}/reversals.
@@ -356,4 +420,26 @@ func (s *TransfersService) Release(ctx context.Context, id string, opts ...Reque
 // (FailureMessage) or skipped.
 func (s *TransfersService) RetrievePlan(ctx context.Context, paymentID string, opts ...RequestOption) (*TransferPlan, error) {
 	return doObj[TransferPlan](ctx, s.c, http.MethodGet, pathf("/v1/payments/%s/transfer_plan", paymentID), nil, nil, opts)
+}
+
+// ListEntries returns one page of what reached recipients and what was taken back, newest first: the
+// lines of their statements. Entries of a period that is over do not change.
+func (s *TransfersService) ListEntries(ctx context.Context, params *TransferEntryListParams, opts ...RequestOption) (*List[TransferEntry], error) {
+	return getList[TransferEntry](ctx, s.c, "/v1/transfer_entries", encodeQuery(params), opts)
+}
+
+// IterEntries iterates over all entries.
+func (s *TransfersService) IterEntries(ctx context.Context, params *TransferEntryListParams, opts ...RequestOption) *Iter[TransferEntry] {
+	return iterList[TransferEntry](ctx, s.c, "/v1/transfer_entries", encodeQuery(params), opts)
+}
+
+// ListTotals returns one page of what each recipient received in a period, a row per currency, or with
+// GroupBy "currency" what all of them did.
+func (s *TransfersService) ListTotals(ctx context.Context, params *TransferTotalListParams, opts ...RequestOption) (*List[TransferTotal], error) {
+	return getList[TransferTotal](ctx, s.c, "/v1/transfer_totals", encodeQuery(params), opts)
+}
+
+// IterTotals iterates over all totals.
+func (s *TransfersService) IterTotals(ctx context.Context, params *TransferTotalListParams, opts ...RequestOption) *Iter[TransferTotal] {
+	return iterList[TransferTotal](ctx, s.c, "/v1/transfer_totals", encodeQuery(params), opts)
 }

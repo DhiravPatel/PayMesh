@@ -580,6 +580,27 @@ class TransferListParams(ListParams, total=False):
     status: str
 
 
+class TransferEntryListParams(ListParams, total=False):
+    #: Included.
+    from_: Timestamp
+    #: Not included.
+    to: Timestamp
+    recipient_id: str
+    transfer_id: str
+    currency: str
+
+
+class TransferTotalListParams(ListParams, total=False):
+    #: Required; included. At most 366 days before ``to``.
+    from_: Timestamp
+    #: Required; not included.
+    to: Timestamp
+    #: ``recipient`` (default) or ``currency``.
+    group_by: str
+    recipient_id: str
+    currency: str
+
+
 class TransferReversalCreateParams(RequestOptions, total=False):
     #: Minor units; by default all that is left of the transfer.
     amount: int

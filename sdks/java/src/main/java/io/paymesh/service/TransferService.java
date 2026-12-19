@@ -3,8 +3,10 @@ package io.paymesh.service;
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.model.Transfer;
+import io.paymesh.model.TransferEntry;
 import io.paymesh.model.TransferPlan;
 import io.paymesh.model.TransferReversal;
+import io.paymesh.model.TransferTotal;
 import io.paymesh.net.ApiRequestor;
 import java.util.Map;
 
@@ -104,5 +106,31 @@ public final class TransferService extends BaseService {
 
   public TransferPlan retrievePlan(String paymentId, RequestOptions opts) {
     return request("GET", path("/v1/payments/%s/transfer_plan", paymentId), null, opts, TransferPlan.class);
+  }
+
+  /**
+   * What reached recipients and what was taken back, newest first: the lines of their statements. Filters: {@code from}
+   * (included), {@code to} (not included), {@code recipient_id}, {@code transfer_id} and {@code currency}. {@code params} may be
+   * null. The entries of a period that is over do not change.
+   */
+  public PagedList<TransferEntry> listEntries(Map<String, Object> params) {
+    return listEntries(params, RequestOptions.NONE);
+  }
+
+  public PagedList<TransferEntry> listEntries(Map<String, Object> params, RequestOptions opts) {
+    return list("/v1/transfer_entries", params, opts, TransferEntry.class);
+  }
+
+  /**
+   * What each recipient received in a period, a row per currency: {@code from} (included) and {@code to} (not included) are
+   * required, at most 366 days apart. With {@code group_by} {@code currency}, what all of them did. Filters: {@code
+   * recipient_id} and {@code currency}.
+   */
+  public PagedList<TransferTotal> listTotals(Map<String, Object> params) {
+    return listTotals(params, RequestOptions.NONE);
+  }
+
+  public PagedList<TransferTotal> listTotals(Map<String, Object> params, RequestOptions opts) {
+    return list("/v1/transfer_totals", params, opts, TransferTotal.class);
   }
 }

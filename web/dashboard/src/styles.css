@@ -3231,3 +3231,45 @@ select.input {
   gap: 0.25rem 0.6rem;
   max-width: 22rem;
 }
+
+/* ---------- Recipient statement: on screen the totals and lines, on paper only the statement ---------- */
+.statement-print {
+  display: none;
+}
+@media print {
+  html.print-statement body > *:not(.statement-print) {
+    display: none;
+  }
+  html.print-statement,
+  html.print-statement body {
+    background: #fff;
+  }
+  html.print-statement body > .statement-print {
+    display: block;
+    color: #000;
+    background: #fff;
+    font-size: 10pt;
+  }
+  .statement-print table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0.5cm 0;
+  }
+  .statement-print thead {
+    display: table-header-group;
+  }
+  .statement-print tr {
+    break-inside: avoid;
+  }
+  .statement-print th,
+  .statement-print td {
+    padding: 4px 6px;
+    border-bottom: 1px solid #ccc;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .statement-print .num {
+    text-align: right;
+    white-space: nowrap;
+  }
+}

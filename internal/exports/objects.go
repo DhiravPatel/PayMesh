@@ -15,7 +15,8 @@ import (
 )
 
 // Objects are the exportable object types (04 §4.11.8, OpenAPI ExportCreateRequest).
-var Objects = []string{"payments", "refunds", "attempts", "events", "disputes", "customers", "reconciliation_items", "invoices"}
+var Objects = []string{"payments", "refunds", "attempts", "events", "disputes", "customers", "reconciliation_items", "invoices", "transfers",
+	"transfer_entries"}
 
 // PIIColumns are masked unless the downloader holds customers:read_pii (09 §9.6).
 var PIIColumns = []string{"name", "email", "phone", "buyer_name", "buyer_tax_id"}
@@ -97,6 +98,25 @@ var defs = map[string]*objectDef{
 		filters: map[string]string{"currency": "t.currency"}, post: decryptBuyer,
 		// A return counts documents by their date, and a draft is not one yet.
 		when: "t.issued_at", where: "t.status = 'issued'"},
+	"transfers": {name: "transfers", single: "transfer", prefix: ids.Transfer, table: "transfers",
+		cols: []column{{"id", "t.id"}, {"created_at", "t.created_at"}, {"processed_at", "t.processed_at"}, {"payment_id", "t.payment_id"},
+			{"recipient_id", "t.recipient_id"}, {"recipient_name", recipientOf("name")},
+			{"recipient_reference", recipientOf("reference")}, {"connection_id", "t.connection_id"},
+			{"provider_transfer_id", "t.provider_transfer_id"}, {"amount", "t.amount"}, {"amount_reversed", "t.amount_reversed"},
+			{"currency", "t.currency"}, {"status", "t.status"}, {"on_hold", "t.on_hold"}, {"hold_until", "t.hold_until"},
+			{"settlement_status", "t.settlement_status"}, {"failure_code", "t.failure_code"}, {"description", "t.description"},
+			{"metadata", "t.metadata"}},
+		filters: map[string]string{"connection_id": "t.connection_id", "status": "t.status", "currency": "t.currency",
+			"recipient_id": "t.recipient_id"}},
+	// Sellers' statements: what reached each recipient (positive) and what was taken back (negative).
+	"transfer_entries": {name: "transfer_entries", single: "transfer_entry", prefix: ids.TransferEntry, table: "transfer_entries",
+		cols: []column{{"id", "t.id"}, {"created_at", "t.created_at"}, {"type", "t.type"}, {"recipient_id", "t.recipient_id"},
+			{"recipient_name", recipientOf("name")}, {"recipient_reference", recipientOf("reference")},
+			{"transfer_id", "t.transfer_id"}, {"payment_id", "t.payment_id"}, {"reversal_id", "t.reversal_id"},
+			{"refund_id", "(SELECT v.refund_id FROM transfer_reversals v WHERE v.id = t.reversal_id)"}, {"amount", "t.amount"},
+			{"currency", "t.currency"}, {"description", "(SELECT x.description FROM transfers x WHERE x.id = t.transfer_id)"}},
+		filters: map[string]string{"currency": "t.currency", "recipient_id": "t.recipient_id",
+			"connection_id": "(SELECT x.connection_id FROM transfers x WHERE x.id = t.transfer_id)"}},
 	"reconciliation_items": {name: "reconciliation_items", single: "reconciliation_item", prefix: ids.ReconItem, table: "reconciliation_items",
 		cols: []column{{"id", "t.id"}, {"created_at", "t.created_at"}, {"run_id", "t.run_id"},
 			{"connection_id", "(SELECT r.connection_id FROM reconciliation_runs r WHERE r.id = t.run_id)"}, {"outcome", "t.outcome"},
@@ -105,6 +125,10 @@ var defs = map[string]*objectDef{
 			{"resolved_at", "t.resolved_at"}, {"note", "t.note"}, {"details", "t.details"}},
 		filters: map[string]string{"connection_id": "(SELECT r.connection_id FROM reconciliation_runs r WHERE r.id = t.run_id)",
 			"status": "t.status"}},
+}
+
+func recipientOf(col string) string {
+	return "(SELECT r." + col + " FROM transfer_recipients r WHERE r.id = t.recipient_id)"
 }
 
 // decryptCustomer replaces the encrypted name/email/phone columns (indexes 4–6) with plaintext,

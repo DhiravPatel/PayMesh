@@ -566,6 +566,8 @@ const (
 	ExportCustomers           = "customers"
 	ExportReconciliationItems = "reconciliation_items"
 	ExportInvoices            = "invoices"
+	ExportTransfers           = "transfers"
+	ExportTransferEntries     = "transfer_entries"
 	ExportCustomerData        = "customer_data"
 )
 
@@ -602,6 +604,7 @@ type ExportFilters struct {
 	ConnectionID string `json:"connection_id,omitempty"`
 	Status       string `json:"status,omitempty"`
 	Currency     string `json:"currency,omitempty"`
+	RecipientID  string `json:"recipient_id,omitempty"` // transfers and transfer_entries
 	CustomerID   string `json:"customer_id,omitempty"`
 }
 

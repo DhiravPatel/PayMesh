@@ -426,6 +426,12 @@ No migration.
   `GET /v1/refunds/{id}/transfer_reversal`, event `refund_transfer_reversal.failed`. Adds a nullable column to
   `transfer_reversals` (instant) and a table for the refunds' reversals.
 
+## Changes with migration 0054
+
+- **[Statements of recipients](transfers.md#statements):** `GET /v1/transfer_entries`, `GET /v1/transfer_totals`, and the
+  export objects `transfers` and `transfer_entries`. Adds a table filled from the transfers and reversals you already
+  have, and a trigger on `transfers` that keeps it. Changes to transfers wait while the migration runs; payments do not.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

@@ -12,10 +12,12 @@ import io.paymesh.model.PaymentLink;
 import io.paymesh.model.Refund;
 import io.paymesh.model.RefundTransferReversal;
 import io.paymesh.model.Transfer;
+import io.paymesh.model.TransferEntry;
 import io.paymesh.model.TransferPlan;
 import io.paymesh.model.TransferPlanItem;
 import io.paymesh.model.TransferRecipient;
 import io.paymesh.model.TransferReversal;
+import io.paymesh.model.TransferTotal;
 import io.paymesh.param.CheckoutSessionCreateParams;
 import io.paymesh.param.PaymentCreateParams;
 import io.paymesh.param.RefundCreateParams;
@@ -430,6 +432,34 @@ class TransferTest {
     assertNull(server.request(2).header("Idempotency-Key"));
     assertEquals("GET /v1/refunds/rfd_1/transfer_reversal", line(3));
     assertEquals("GET /v1/transfers/xfr_1/reversals", line(4));
+  }
+
+  @Test
+  void statements() {
+    String entry =
+        "{\"id\":\"xfe_1\",\"object\":\"transfer_entry\",\"type\":\"reversal\",\"recipient_id\":\"trcp_1\","
+        + "\"transfer_id\":\"xfr_1\",\"payment_id\":\"pay_1\",\"order_id\":\"ORDER-1\",\"reversal_id\":\"xfrv_1\","
+        + "\"refund_id\":\"rfd_1\",\"amount\":-15000,\"currency\":\"INR\",\"description\":\"Lamp\","
+        + "\"livemode\":false,\"created_at\":\"2026-12-14T00:01:00.000Z\"}";
+    String total =
+        "{\"id\":\"trcp_1:INR\",\"object\":\"transfer_total\",\"recipient_id\":\"trcp_1\","
+        + "\"recipient_name\":\"Seller A\",\"recipient_reference\":\"seller-a\",\"currency\":\"INR\","
+        + "\"transferred\":60000,\"transfer_count\":2,\"reversed\":15000,\"reversal_count\":1,\"net\":45000,"
+        + "\"livemode\":false}";
+    server.json(200, "{\"object\":\"list\",\"data\":[" + entry + "],\"has_more\":false,\"next_cursor\":null}")
+        .json(200, "{\"object\":\"list\",\"data\":[" + total + "],\"has_more\":false,\"next_cursor\":null}");
+    TransferEntry e = client.transfers().listEntries(Map.of("recipient_id", "trcp_1")).getData().get(0);
+    assertEquals("reversal", e.getType());
+    assertEquals(-15000, e.getAmount());
+    assertEquals("xfrv_1", e.getReversalId());
+    assertEquals("rfd_1", e.getRefundId());
+    assertEquals("ORDER-1", e.getOrderId());
+    TransferTotal t = client.transfers().listTotals(Map.of("group_by", "recipient")).getData().get(0);
+    assertEquals(45000, t.getNet());
+    assertEquals(2, t.getTransferCount());
+    assertEquals("seller-a", t.getRecipientReference());
+    assertEquals("GET /v1/transfer_entries?recipient_id=trcp_1", line(0));
+    assertEquals("GET /v1/transfer_totals?group_by=recipient", line(1));
   }
 
   @Test

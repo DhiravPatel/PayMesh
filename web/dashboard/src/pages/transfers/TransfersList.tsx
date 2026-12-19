@@ -36,9 +36,14 @@ export default function TransfersList() {
         title="Transfers"
         subtitle="Parts of captured payments sent on to sellers and partners: their recipient accounts at the provider."
         actions={
-          <Link to="/transfers/recipients" className="btn btn--secondary">
-            Recipients
-          </Link>
+          <>
+            <Link to="/transfers/statements" className="btn btn--secondary">
+              Statements
+            </Link>
+            <Link to="/transfers/recipients" className="btn btn--secondary">
+              Recipients
+            </Link>
+          </>
         }
       />
       <div className="filters__form filters__form--inline" role="search" aria-label="Transfer filters">

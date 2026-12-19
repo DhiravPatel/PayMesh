@@ -26,6 +26,8 @@ export const EXPORT_OBJECTS = [
   { value: 'customers', label: 'Customers' },
   { value: 'reconciliation_items', label: 'Reconciliation items' },
   { value: 'invoices', label: 'Invoices and credit notes' },
+  { value: 'transfers', label: 'Transfers' },
+  { value: 'transfer_entries', label: 'Recipient statements' },
 ] as const;
 
 export const FORMATS = [

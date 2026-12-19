@@ -9,7 +9,7 @@ import { LineChart } from '../../components/LineChart';
 import { Callout, Money, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
-import { formatCount, formatMs, formatPercent, formatRateWithCi, humanize, formatDateTime } from '../../lib/format';
+import { formatCount, formatDateTime, formatMs, formatPercent, formatRateWithCi, humanize, isoDate } from '../../lib/format';
 import { CURRENCIES, useConnections, useDays, useTenant } from '../../lib/queries';
 import { BreakdownSection, CustomersSection, FunnelSection, RevenueSections } from './Business';
 import type { BusinessFilter } from './Business';
@@ -23,11 +23,6 @@ const METRICS = [
   { value: 'latency_p95', label: 'Provider latency p95', format: (v: number) => formatMs(v) },
   { value: 'unknown_rate', label: 'Unknown outcome rate', format: (v: number) => formatPercent(v, 2), yMin: 0 },
 ];
-
-/** The date in a time zone, as YYYY-MM-DD. */
-function isoDate(d: Date, tz: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-}
 
 /** "x% (lo–hi)" with the 95% Wilson interval, or "Not enough data" (spec 14.3.2). */
 export function SuccessRateCell({ row }: { row: AnalyticsSummaryRow }) {

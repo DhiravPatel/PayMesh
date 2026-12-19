@@ -195,6 +195,19 @@ export const transfers = {
   plan: (paymentId: string) => api.get<T.TransferPlan>(`/v1/payments/${enc(paymentId)}/transfer_plan`),
 };
 
+/** A period: from is included, to is not. */
+export interface StatementFilters {
+  from: string;
+  to: string;
+  recipient_id?: string;
+}
+
+/** Statements of recipients: what reached them and what was taken back. */
+export const transferStatements = {
+  entries: (q: StatementFilters & ListQuery) => list<T.TransferEntry>('/v1/transfer_entries', q),
+  totals: (q: StatementFilters & { group_by?: 'recipient' | 'currency' } & ListQuery) => list<T.TransferTotal>('/v1/transfer_totals', q),
+};
+
 export const refunds = {
   list: (q: ListQuery & { payment_id?: string; status?: string }) => list<T.Refund>('/v1/refunds', q),
   get: (id: string) => api.get<T.Refund>(`/v1/refunds/${enc(id)}`),

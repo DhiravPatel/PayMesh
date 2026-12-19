@@ -145,7 +145,7 @@ func (d *DB) Migrate(ctx context.Context, fsys fs.FS, logf func(format string, a
 	for _, m := range pending {
 		start := time.Now()
 		err := applyMigration(ctx, conn.Conn(), m)
-		for try := 1; try < migrationTries && isLockTimeout(err); try++ {
+		for try := 1; try < migrationTries && isLockConflict(err); try++ {
 			logf("migration %s: a table it changes is in use; trying again", m.Version)
 			select {
 			case <-ctx.Done():
@@ -177,9 +177,11 @@ func applyMigration(ctx context.Context, conn *pgx.Conn, m Migration) error {
 	})
 }
 
-func isLockTimeout(err error) bool {
+// isLockConflict: the migration lost a lock to running requests (a timeout, or a deadlock it was chosen to
+// end). Its transaction was rolled back, so it can be applied again.
+func isLockConflict(err error) bool {
 	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "55P03" // lock_not_available
+	return errors.As(err, &pg) && (pg.Code == "55P03" || pg.Code == "40P01") // lock_not_available, deadlock_detected
 }
 
 // EnsurePartitions creates the missing monthly partitions of payments, from this month to

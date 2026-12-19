@@ -341,6 +341,15 @@ fmt.Println(rev.Status, rev.ReversalIDs, rev.FailureMessage) // pending, reversi
 // refund_transfer_reversal.failed follows reversals that could not be made; ev.Data.RefundTransferReversal() decodes it
 ```
 
+What each recipient received in a period (`IterEntries` gives the lines of one recipient's statement):
+
+```go
+totals, err := client.Transfers.IterTotals(ctx, &paymesh.TransferTotalListParams{From: &from, To: &to}).All() // To is not included
+for _, t := range totals {
+	fmt.Println(t.RecipientName, t.Currency, t.Net)
+}
+```
+
 ## Pagination
 
 ```go

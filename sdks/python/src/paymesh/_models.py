@@ -54,6 +54,8 @@ __all__ = [
     "TransferRecipient",
     "Transfer",
     "TransferReversal",
+    "TransferEntry",
+    "TransferTotal",
     "TransferPlanItem",
     "TransferPlan",
     "RefundTransferReversal",
@@ -1019,6 +1021,51 @@ class Transfer(PayMeshObject):
     livemode: bool
     created_at: str
     processed_at: Optional[str]
+
+
+class TransferEntry(PayMeshObject):
+    """One movement of a recipient's money: a line of their statement.
+
+    ``type`` is ``transfer`` (it reached the recipient) or ``reversal`` (it was taken back, with a
+    negative ``amount``). ``reversal_id`` is missing for one made in the provider's dashboard.
+    """
+
+    OBJECT_NAME = "transfer_entry"
+    id: str
+    object: str
+    type: str
+    recipient_id: str
+    transfer_id: str
+    payment_id: str
+    order_id: Optional[str]
+    reversal_id: Optional[str]
+    refund_id: Optional[str]
+    amount: int
+    currency: str
+    description: Optional[str]
+    livemode: bool
+    created_at: str
+
+
+class TransferTotal(PayMeshObject):
+    """What moved in a period for one recipient and currency, or (by currency) for all recipients.
+
+    ``net`` is ``transferred`` less ``reversed`` and may be negative.
+    """
+
+    OBJECT_NAME = "transfer_total"
+    id: str
+    object: str
+    recipient_id: Optional[str]
+    recipient_name: Optional[str]
+    recipient_reference: Optional[str]
+    currency: str
+    transferred: int
+    transfer_count: int
+    reversed: int
+    reversal_count: int
+    net: int
+    livemode: bool
 
 
 class TransferReversal(PayMeshObject):
@@ -2260,6 +2307,8 @@ class ExportObject:
     CUSTOMERS = "customers"
     RECONCILIATION_ITEMS = "reconciliation_items"
     INVOICES = "invoices"
+    TRANSFERS = "transfers"
+    TRANSFER_ENTRIES = "transfer_entries"
     CUSTOMER_DATA = "customer_data"
     """The only object of a customer data export (``customers.export_data``)."""
 

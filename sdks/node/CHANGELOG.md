@@ -45,6 +45,9 @@ the PayMesh API version.
   proportion to the refund once it has succeeded. `refunds.transferReversal(id)` returns the refund's
   `RefundTransferReversal` (`status` `pending`, `reversing`, `done`, `failed` or `skipped`, `reversal_ids`,
   `failure_message`); `TransferReversal.refund_id`; event type `refund_transfer_reversal.failed`.
+- Statements of recipients: `transfers.listEntries` (`TransferEntry`, what reached recipients and what was taken back)
+  and `transfers.listTotals` (`TransferTotal`, what each received in a period); export objects `transfers` and
+  `transfer_entries`.
 
 ## 0.1.0 (2026-12-04)
 
