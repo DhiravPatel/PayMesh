@@ -200,6 +200,8 @@ export const refunds = {
   get: (id: string) => api.get<T.Refund>(`/v1/refunds/${enc(id)}`),
   sync: (id: string, key?: string) => api.post<T.Refund>(`/v1/refunds/${enc(id)}/sync`, {}, k(key)),
   cancel: (id: string, key?: string) => api.post<T.Refund>(`/v1/refunds/${enc(id)}/cancel`, {}, k(key)),
+  /** 404 for a refund made without reverse_transfers. */
+  transferReversal: (id: string) => api.get<T.RefundTransferReversal>(`/v1/refunds/${enc(id)}/transfer_reversal`),
 };
 
 /** Unmasked personal data (customers:read_pii); every such read is audited. */

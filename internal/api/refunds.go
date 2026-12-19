@@ -27,16 +27,19 @@ type refundRequest struct {
 	Speed           string            `json:"speed"`
 	RefundReference string            `json:"refund_reference"`
 	Metadata        map[string]string `json:"metadata"`
+	// ReverseTransfers takes the payment's transfers back in proportion once the refund succeeded.
+	ReverseTransfers bool `json:"reverse_transfers"`
 }
 
 // paymentRefundRequest is the body of POST /v1/payments/{id}/refunds (payment in the path).
 type paymentRefundRequest struct {
-	ProviderPayment string            `json:"provider_payment_id"`
-	Amount          *int64            `json:"amount"`
-	Reason          string            `json:"reason"`
-	Speed           string            `json:"speed"`
-	RefundReference string            `json:"refund_reference"`
-	Metadata        map[string]string `json:"metadata"`
+	ProviderPayment  string            `json:"provider_payment_id"`
+	Amount           *int64            `json:"amount"`
+	Reason           string            `json:"reason"`
+	Speed            string            `json:"speed"`
+	RefundReference  string            `json:"refund_reference"`
+	Metadata         map[string]string `json:"metadata"`
+	ReverseTransfers bool              `json:"reverse_transfers"`
 }
 
 func (s *Server) createRefund(w http.ResponseWriter, r *http.Request) error {
@@ -65,12 +68,18 @@ func (s *Server) createPaymentRefund(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	return s.refund(w, r, refundRequest{PaymentID: id, ProviderPayment: req.ProviderPayment, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
-		RefundReference: req.RefundReference, Metadata: req.Metadata})
+		RefundReference: req.RefundReference, Metadata: req.Metadata, ReverseTransfers: req.ReverseTransfers})
 }
 
 func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundRequest) error {
 	if err := httpx.Require(r, auth.ScopeRefundsWrite); err != nil {
 		return err
+	}
+	if req.ReverseTransfers {
+		// Taking money back from recipients is a transfer operation: it needs what reversing one needs.
+		if err := httpx.Require(r, auth.ScopePaymentsWrite); err != nil {
+			return err
+		}
 	}
 	p, err := requireMerchant(r)
 	if err != nil {
@@ -84,7 +93,7 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 	// The engine enforces both limits below over the actor's refunds of the last 24 hours.
 	rp := payments.RefundParams{PaymentID: req.PaymentID, ProviderPaymentID: req.ProviderPayment, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
 		RefundReference: req.RefundReference, Metadata: req.Metadata, IdempotencyKey: IdempotencyKey(r.Context()),
-		ActorID: p.ActorID(), RefundLimit: p.RefundLimit}
+		ActorID: p.ActorID(), RefundLimit: p.RefundLimit, ReverseTransfers: req.ReverseTransfers}
 	if p.Kind == auth.KindAPIKey && s.cfg.Keys != nil {
 		// 09 §9.3 "refund limits per day per key".
 		if rp.RefundLimit, err = s.cfg.Keys.DailyRefundLimit(r.Context(), p.KeyID); err != nil {
@@ -98,7 +107,7 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 		return err
 	}
 	s.audit(r, "refund.created", "refund", o.ID, map[string]any{"payment_id": o.PaymentID, "amount": o.Amount,
-		"currency": o.Currency, "reason": o.Reason, "status": o.Status})
+		"currency": o.Currency, "reason": o.Reason, "status": o.Status, "reverse_transfers": req.ReverseTransfers})
 	httpx.Created(w, o)
 	return nil
 }

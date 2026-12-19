@@ -375,8 +375,18 @@ plan = client.transfers.retrieve_plan("pay_01J...")  # a payment made with the l
 print(plan.status, plan.transfer_ids, plan.failure_message)  # pending | done | failed | skipped
 ```
 
-Events: `transfer.processed`, `transfer.failed` and `transfer.reversed`, each with the `Transfer`, and
-`transfer_plan.failed` with the `TransferPlan`.
+A refund with `reverse_transfers=True` takes the payment's transfers back in proportion to it once it has
+succeeded (all that is left of them when it completes the payment's refunds and every one asked for it):
+
+```python
+refund = client.refunds.create(payment_id="pay_01J...", amount=25000, reverse_transfers=True)
+rev = client.refunds.transfer_reversal(refund.id)
+print(rev.status, rev.reversal_ids, rev.failure_message)  # pending | reversing | done | failed | skipped
+```
+
+Events: `transfer.processed`, `transfer.failed` and `transfer.reversed`, each with the `Transfer`,
+`transfer_plan.failed` with the `TransferPlan`, and `refund_transfer_reversal.failed` with the
+`RefundTransferReversal`.
 
 ### Models
 

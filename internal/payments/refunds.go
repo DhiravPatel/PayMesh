@@ -216,6 +216,9 @@ type RefundParams struct {
 	// (09 §9.4 "refunds above threshold"), so splitting a refund does not avoid re-authentication.
 	ReauthThreshold int64
 	Reauthenticated bool
+	// ReverseTransfers takes the payment's transfers back in proportion to the refund once it has
+	// succeeded (internal/transfers). The payment must have transfers; a duplicate charge has none.
+	ReverseTransfers bool
 	// Within, when set, runs in the transaction that creates the refund, before anything is sent:
 	// the refund exists only if it succeeds (internal/batches).
 	Within func(ctx context.Context, tx db.Tx, refundID string) error
@@ -270,6 +273,17 @@ func (e *Engine) CreateRefund(ctx context.Context, s db.Scope, rp RefundParams) 
 			return err
 		}
 		refundID = r.ID
+		if rp.ReverseTransfers {
+			if e.Plans == nil {
+				return apierr.Invalid("reverse_transfers", "this server does not make transfers")
+			}
+			if r.DuplicatePaymentID != "" || att != nil && att.DuplicateCapture {
+				return apierr.Invalid("reverse_transfers", "a duplicate charge was never transferred: refund it without reverse_transfers")
+			}
+			if err := e.Plans.SaveRefundReversal(ctx, tx, s, p.ID, r.ID); err != nil {
+				return err
+			}
+		}
 		if rp.Within != nil {
 			if err := rp.Within(ctx, tx, r.ID); err != nil {
 				return err
@@ -285,6 +299,9 @@ func (e *Engine) CreateRefund(ctx context.Context, s db.Scope, rp RefundParams) 
 	}
 	if err := e.sendRefund(ctx, s, refundID); err != nil {
 		return nil, err
+	}
+	if rp.ReverseTransfers {
+		e.Plans.CarryOutRefundReversal(ctx, s, refundID)
 	}
 	return e.GetRefund(ctx, s, refundID)
 }
@@ -788,6 +805,11 @@ func (e *Engine) applyRefund(ctx context.Context, tx db.Tx, p *Payment, r *Refun
 	}
 	if err := e.emitRefund(ctx, tx, r, ev); err != nil {
 		return err
+	}
+	if sm.RefundTerminal(r.Status) && e.Plans != nil {
+		if err := e.Plans.RefundSettled(ctx, tx, p.Scope(), r.ID); err != nil {
+			return err
+		}
 	}
 	if r.Status == sdk.RefundSucceeded && !att.DuplicateCapture && r.DuplicatePaymentID == "" {
 		if err := e.queueInvoice(ctx, tx, p, r.ID); err != nil {

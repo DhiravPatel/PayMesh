@@ -490,6 +490,11 @@ export interface CreateRefundRequest {
   speed?: 'normal' | 'instant';
   refund_reference?: string;
   metadata?: Metadata;
+  /**
+   * Take the payment's transfers back in proportion to the refund once it succeeds. Needs payments:write
+   * too, and a payment with transfers left to reverse; not for a duplicate charge.
+   */
+  reverse_transfers?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -1524,8 +1529,26 @@ export interface TransferReversal {
   amount: number;
   status: Open<TransferReversalStatus>;
   failure_message?: string;
+  /** The refund that took this back (reverse_transfers). */
+  refund_id?: Id;
   livemode: boolean;
   created_at: Timestamp;
+}
+
+export type RefundTransferReversalStatus = 'pending' | 'reversing' | 'done' | 'failed' | 'skipped';
+
+/** GET /v1/refunds/{id}/transfer_reversal: how a refund made with reverse_transfers took the transfers back. */
+export interface RefundTransferReversal {
+  object: 'refund_transfer_reversal';
+  refund_id: Id;
+  payment_id: Id;
+  /** pending until the refund succeeds; reversing, then done or failed (failure_message); skipped when the refund did not succeed. */
+  status: Open<RefundTransferReversalStatus>;
+  reversal_ids: Id[];
+  failure_message?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
 }
 
 /** POST /v1/transfers/{id}/reversals. */

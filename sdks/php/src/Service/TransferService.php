@@ -55,7 +55,7 @@ final class TransferService extends AbstractService
         return $this->request('POST', self::path('/v1/transfers/%s/reversals', $id), $params, $opts);
     }
 
-    /** The reversals of a transfer, oldest first (one list, no pages). */
+    /** The reversals of a transfer, oldest first (one list, no pages); refund_id names the refund that made one, if any. */
     public function listReversals(string $id, array $opts = []): Collection
     {
         return $this->requestCollection(self::path('/v1/transfers/%s/reversals', $id), null, $opts);

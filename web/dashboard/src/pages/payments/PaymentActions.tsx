@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { payments } from '../../api/endpoints';
 import type { CreateRefundRequest, Payment, Refund } from '../../api/types';
 import { Button } from '../../components/Button';
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
-import { SelectField, TextField } from '../../components/Field';
+import { CheckboxField, SelectField, TextField } from '../../components/Field';
 import { Callout } from '../../components/Misc';
 import { describeError } from '../../api/errors';
 import { humanize } from '../../lib/format';
@@ -11,6 +12,7 @@ import { amountHelp, formatMoney, minorToDecimalString, parseMajorToMinor } from
 import { isUnclear, useApiMutation } from '../../lib/useApiMutation';
 import { useCan } from '../../lib/permissions';
 import { REFUND_REASONS, useConnections } from '../../lib/queries';
+import { hasShareToTakeBack, transfersOfPayment, useCanTransfer } from '../transfers/transfer';
 
 const REASON_OPTIONS = REFUND_REASONS.map((value) => ({ value, label: humanize(value) }));
 
@@ -221,7 +223,13 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
   const [amountInput, setAmountInput] = useState(minorToDecimalString(refundable, payment.currency));
   const [reason, setReason] = useState('requested_by_customer');
   const [speed, setSpeed] = useState<'normal' | 'instant'>('normal');
+  const [takeBack, setTakeBack] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Taking the transfers back needs payments:write too, and a transfer with something left to give back.
+  const canTransfer = useCanTransfer();
+  const xfrs = useQuery({ ...transfersOfPayment(payment.id), enabled: open && canTransfer && payment.amount_captured > 0 });
+  const offerTakeBack = canTransfer && !charge && (xfrs.data ?? []).some(hasShareToTakeBack);
+  const reverseTransfers = offerTakeBack && takeBack;
   // A refund without an answer may exist. The form keeps it: sent again unchanged, it has the same
   // Idempotency-Key and is made only once.
   const [unclear, setUnclear] = useState(false);
@@ -255,6 +263,7 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
       setStep('form');
       setCharge('');
       setReason('requested_by_customer');
+      setTakeBack(false);
       setError(null);
     }
     onClose();
@@ -268,6 +277,7 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
         reason: reason as CreateRefundRequest['reason'],
         speed,
         ...(charge ? { provider_payment_id: charge } : {}),
+        ...(reverseTransfers ? { reverse_transfers: true } : {}),
       });
       close(true);
     } catch (e) {
@@ -347,6 +357,14 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
               { value: 'instant', label: 'Instant (only if the provider supports it; may incur a fee)' },
             ]}
           />
+          {offerTakeBack && (
+            <CheckboxField
+              label="Take the sellers’ shares back"
+              hint="Each recipient gives back their share of this refund once it succeeds."
+              checked={takeBack}
+              onChange={(e) => setTakeBack(e.target.checked)}
+            />
+          )}
         </div>
       ) : (
         <div className="confirm__effect">
@@ -356,6 +374,11 @@ export function RefundDialog({ open, onClose, payment }: { open: boolean; onClos
             {payment.order_id}) through <strong>{payment.connection_id ? conns.name(payment.connection_id) : payment.provider}</strong>
             {speed === 'instant' ? ' as an instant refund' : ''}.
           </p>
+          {reverseTransfers && (
+            <p>
+              Once the refund succeeds, each recipient gives back their share of it.
+            </p>
+          )}
           {!unclear && (
             <p>
               After this refund, <strong>{fmt(refundable - (amount ?? 0))}</strong> remains refundable.{' '}

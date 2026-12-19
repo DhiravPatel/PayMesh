@@ -421,3 +421,81 @@ def test_transfer_plan_failed_event() -> None:
     assert isinstance(plan, paymesh.TransferPlan) and plan.status == paymesh.TransferPlanStatus.FAILED
     assert plan.failure_message == "The recipient trcp_2 is disabled" and plan.payment_id == "pay_1"
     assert isinstance(plan.transfers[1], paymesh.TransferPlanItem) and plan.transfers[1].hold_days == 7
+
+
+def refund_reversal_body(**extra: Any) -> Dict[str, Any]:
+    body: Dict[str, Any] = {
+        "object": "refund_transfer_reversal",
+        "refund_id": "rfd_1",
+        "payment_id": "pay_1",
+        "status": "done",
+        "reversal_ids": ["xfrv_1", "xfrv_2"],
+        "livemode": False,
+        "created_at": "2026-12-14T00:00:00.000Z",
+        "updated_at": "2026-12-14T00:01:00.000Z",
+    }
+    body.update(extra)
+    return body
+
+
+def test_refund_reverse_transfers_and_transfer_reversal() -> None:
+    refund = {"id": "rfd_1", "object": "refund", "payment_id": "pay_1", "amount": 25000, "currency": "INR",
+              "status": "pending"}
+    reversals = {"object": "list", "has_more": False, "next_cursor": None, "data": [
+        {"id": "xfrv_1", "object": "transfer_reversal", "transfer_id": "xfr_1", "amount": 15000,
+         "status": "succeeded", "refund_id": "rfd_1", "livemode": False, "created_at": "2026-12-14T00:01:00.000Z"},
+    ]}
+    client, server, _ = make_client(
+        [json_response(201, refund), json_response(200, refund_reversal_body()),
+         json_response(200, refund_reversal_body(status="failed", reversal_ids=["xfrv_1"],
+                                                 failure_message="Insufficient balance at the recipient")),
+         json_response(200, reversals)]
+    )
+    r = client.refunds.create(payment_id="pay_1", amount=25000, reverse_transfers=True)
+    assert isinstance(r, paymesh.Refund)
+    assert server.body(0) == {"payment_id": "pay_1", "amount": 25000, "reverse_transfers": True}
+
+    rev = client.refunds.transfer_reversal("rfd_1")
+    assert isinstance(rev, paymesh.RefundTransferReversal)
+    assert (rev.object, rev.refund_id, rev.payment_id, rev.status) == (
+        "refund_transfer_reversal", "rfd_1", "pay_1", paymesh.RefundTransferReversalStatus.DONE)
+    assert rev.reversal_ids == ["xfrv_1", "xfrv_2"] and rev.failure_message is None and rev.livemode is False
+    assert (rev.created_at, rev.updated_at) == ("2026-12-14T00:00:00.000Z", "2026-12-14T00:01:00.000Z")
+    assert rev.to_dict() == refund_reversal_body()
+
+    failed = client.refunds.transfer_reversal("rfd_1")
+    assert failed.status == paymesh.RefundTransferReversalStatus.FAILED and failed.reversal_ids == ["xfrv_1"]
+    assert failed.failure_message == "Insufficient balance at the recipient"
+
+    page = client.transfers.list_reversals("xfr_1")
+    assert isinstance(page.data[0], paymesh.TransferReversal) and page.data[0].refund_id == "rfd_1"
+    assert [(x.method, x.url.path) for x in server.requests] == [
+        ("POST", "/v1/refunds"), ("GET", "/v1/refunds/rfd_1/transfer_reversal"),
+        ("GET", "/v1/refunds/rfd_1/transfer_reversal"), ("GET", "/v1/transfers/xfr_1/reversals"),
+    ]
+    assert server.requests[1].content == b"" and "idempotency-key" not in server.requests[1].headers
+
+
+async def test_async_refund_transfer_reversal() -> None:
+    client, server, _ = make_async_client([json_response(200, refund_reversal_body(status="reversing",
+                                                                                    reversal_ids=[]))])
+    async with client:
+        rev = await client.refunds.transfer_reversal("rfd_1")
+    assert isinstance(rev, paymesh.RefundTransferReversal)
+    assert rev.status == paymesh.RefundTransferReversalStatus.REVERSING and rev.reversal_ids == []
+    assert [(x.method, x.url.path) for x in server.requests] == [("GET", "/v1/refunds/rfd_1/transfer_reversal")]
+
+
+def test_refund_transfer_reversal_failed_event() -> None:
+    assert paymesh.EventType.REFUND_TRANSFER_REVERSAL_FAILED == "refund_transfer_reversal.failed"
+    obj = refund_reversal_body(status="failed", reversal_ids=["xfrv_1"],
+                               failure_message="Insufficient balance at the recipient")
+    raw = json.dumps({"id": "evt_1", "object": "event", "type": "refund_transfer_reversal.failed",
+                      "data": {"object": obj}})
+    h = paymesh.Webhook.generate_test_headers(raw, "whsec_x", int(time.time()))
+    ev = paymesh.Webhook.construct_event(raw, h["PayMesh-Signature"], h["PayMesh-Timestamp"], "whsec_x")
+    assert ev.type == paymesh.EventType.REFUND_TRANSFER_REVERSAL_FAILED
+    rev = ev.data.object
+    assert isinstance(rev, paymesh.RefundTransferReversal)
+    assert rev.status == paymesh.RefundTransferReversalStatus.FAILED and rev.refund_id == "rfd_1"
+    assert rev.failure_message == "Insufficient balance at the recipient" and rev.reversal_ids == ["xfrv_1"]

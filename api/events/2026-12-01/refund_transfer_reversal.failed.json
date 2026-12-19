@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/refund_transfer_reversal.failed.json",
+  "title": "refund_transfer_reversal.failed",
+  "description": "Some transfers of a refunded payment could not be taken back. Envelope per spec 07 §7.2.1; `data.object` is a RefundTransferReversal rendered in API version 2026-12-01. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "refund_transfer_reversal.failed"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/RefundTransferReversal"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "RefundTransferReversal": {
+      "type": "object",
+      "description": "How a refund created with `reverse_transfers` took the payment's transfers back.",
+      "required": [
+        "object",
+        "refund_id",
+        "payment_id",
+        "status",
+        "reversal_ids",
+        "livemode",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "object": {
+          "type": "string",
+          "const": "refund_transfer_reversal"
+        },
+        "refund_id": {
+          "type": "string",
+          "pattern": "^rfd_[0-9A-Za-z]+$"
+        },
+        "payment_id": {
+          "type": "string",
+          "pattern": "^pay_[0-9A-Za-z]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "reversing",
+            "done",
+            "failed",
+            "skipped"
+          ],
+          "description": "`pending` until the refund succeeds (nothing is taken back before); `reversing` while its reversals are being made; `done` once every one succeeded (or nothing was left to take back); `failed` when one could not be made (failure_message; reverse the rest yourself); `skipped` when the refund did not succeed (`pending` again if the provider later reports it succeeded)."
+        },
+        "reversal_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^xfrv_[0-9A-Za-z]+$"
+          },
+          "description": "The reversals made, one per transfer with something to give back (`GET /v1/transfers/{id}/reversals`)."
+        },
+        "failure_message": {
+          "type": "string"
+        },
+        "livemode": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

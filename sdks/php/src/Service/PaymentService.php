@@ -61,7 +61,7 @@ final class PaymentService extends AbstractService
         return $this->request('POST', self::path('/v1/payments/%s/review', $id), $params, $opts);
     }
 
-    /** POST /v1/payments/{id}/refunds */
+    /** POST /v1/payments/{id}/refunds ('reverse_transfers' => true takes the payment's transfers back, see RefundService::create). */
     public function createRefund(string $id, array $params = [], array $opts = []): PayMeshObject
     {
         return $this->request('POST', self::path('/v1/payments/%s/refunds', $id), $params, $opts);

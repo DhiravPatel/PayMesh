@@ -411,6 +411,7 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `batch.completed` | Every row of a [batch](bulk-operations.md) was tried | batch |
 | `transfer.processed`, `transfer.failed`, `transfer.reversed` | A [transfer](transfers.md) reached its recipient, failed, or had money taken back | transfer |
 | `transfer_plan.failed` | The [split plan](transfers.md#split-automatically-split-plans) of a captured payment could not be carried out | transfer_plan |
+| `refund_transfer_reversal.failed` | A [refund that takes transfers back](transfers.md#refunds) could not take every share back | refund_transfer_reversal |
 | `virtual_account.created`, `virtual_account.closed` | A [virtual account](virtual-accounts.md) was opened at the provider, or closed (by you, at its expiry, or by the provider unused) | virtual_account |
 | `qr_code.created`, `qr_code.closed` | A [UPI QR code](qr-codes.md) was made at the provider, or closed (paid, closed by you, or expired) | qr_code |
 | `payment_method.attached`, `payment_method.detached` | A [saved method](saved-methods.md) was saved for a customer, or removed (by you, by the customer in the [portal](customer-portal.md), or with the customer's erasure) | payment_method |

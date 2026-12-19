@@ -49,6 +49,11 @@ independently of the PayMesh API version.
   `client.transfers.retrieve_plan(payment_id)` returns the `TransferPlan` (`status`, `transfer_ids`,
   `failure_message`); constants `TransferPlanStatus`, event `transfer_plan.failed` (`EventType.TRANSFER_PLAN_FAILED`)
   decoded to a `TransferPlan`.
+- Refunds that take transfers back: `reverse_transfers=True` on `refunds.create` reverses the payment's
+  transfers in proportion to the refund once it has succeeded. `client.refunds.transfer_reversal(refund_id)`
+  returns the `RefundTransferReversal` (`status`, `reversal_ids`, `failure_message`); constants
+  `RefundTransferReversalStatus`, `TransferReversal.refund_id`, event `refund_transfer_reversal.failed`
+  (`EventType.REFUND_TRANSFER_REVERSAL_FAILED`) decoded to a `RefundTransferReversal`.
 
 ## 0.1.0 — 2026-12-04
 

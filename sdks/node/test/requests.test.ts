@@ -185,6 +185,8 @@ describe("resource routes", () => {
     ["refunds.retrieve", (p) => p.refunds.retrieve("rfd_1"), "GET", "/v1/refunds/rfd_1"],
     ["refunds.sync", (p) => p.refunds.sync("rfd_1"), "POST", "/v1/refunds/rfd_1/sync"],
     ["refunds.cancel", (p) => p.refunds.cancel("rfd_1"), "POST", "/v1/refunds/rfd_1/cancel"],
+    ["refunds.create taking transfers back", (p) => p.refunds.create({ payment_id: "pay_1", amount: 25000, reverse_transfers: true }), "POST", "/v1/refunds", { payment_id: "pay_1", amount: 25000, reverse_transfers: true }],
+    ["refunds.transferReversal", (p) => p.refunds.transferReversal("rfd_1"), "GET", "/v1/refunds/rfd_1/transfer_reversal"],
     ["customers.create", (p) => p.customers.create({ email: "a@b.c" }), "POST", "/v1/customers"],
     ["customers.deletePaymentMethod", (p) => p.customers.deletePaymentMethod("cus_1", "pmt_1"), "DELETE", "/v1/customers/cus_1/payment_methods/pmt_1"],
     ["paymentLinks.create", (p) => p.paymentLinks.create({ amount: 1, currency: "INR" }), "POST", "/v1/payment_links"],
@@ -731,6 +733,24 @@ describe("resource routes", () => {
     expect(session.transfers).toEqual([{ recipient_id: "trcp_1", percent: 12.5 }]);
     const link = await paymesh.paymentLinks.retrieve("plink_1");
     expect(link.transfers).toEqual([{ recipient_id: "trcp_1", amount: 40000 }]);
+  });
+
+  it("refunds.transferReversal decodes how a refund took transfers back; reversals carry refund_id", async () => {
+    const rtr = { object: "refund_transfer_reversal", refund_id: "rfd_1", payment_id: "pay_1", status: "done", reversal_ids: ["xfrv_1", "xfrv_2"], livemode: false, created_at: "2026-12-14T00:00:00.000Z", updated_at: "2026-12-14T00:01:00.000Z" };
+    const { paymesh, calls } = client([
+      { status: 200, body: rtr },
+      { status: 200, body: { ...rtr, status: "failed", reversal_ids: ["xfrv_1"], failure_message: "Insufficient balance at the recipient" } },
+      { status: 200, body: { object: "list", data: [{ id: "xfrv_1", object: "transfer_reversal", transfer_id: "xfr_1", amount: 15000, status: "succeeded", refund_id: "rfd_1", livemode: false, created_at: "2026-12-14T00:01:00.000Z" }], has_more: false, next_cursor: null } },
+    ]);
+    const done = await paymesh.refunds.transferReversal("rfd_1");
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.url.pathname).toBe("/v1/refunds/rfd_1/transfer_reversal");
+    expect(calls[0]!.headers["idempotency-key"]).toBeUndefined();
+    expect([done.object, done.refund_id, done.payment_id, done.status, done.reversal_ids, done.failure_message, done.livemode, done.created_at, done.updated_at]).toEqual(["refund_transfer_reversal", "rfd_1", "pay_1", "done", ["xfrv_1", "xfrv_2"], undefined, false, "2026-12-14T00:00:00.000Z", "2026-12-14T00:01:00.000Z"]);
+    const failed = await paymesh.refunds.transferReversal("rfd_1");
+    expect([failed.status, failed.reversal_ids, failed.failure_message]).toEqual(["failed", ["xfrv_1"], "Insufficient balance at the recipient"]);
+    const reversals = await paymesh.transfers.listReversals("xfr_1");
+    expect(reversals.data.map((r) => [r.id, r.refund_id])).toEqual([["xfrv_1", "rfd_1"]]);
   });
 
   it("transfer recipients and transfers send an Idempotency-Key on every write", async () => {

@@ -56,6 +56,11 @@ semantic versioning independently of the PayMesh API version.
   the payment is captured. `Transfers.RetrievePlan(ctx, paymentID)` returns the payment's `TransferPlan`
   (`Status` with the `TransferPlanStatus` constants, `TransferIDs`, `FailureMessage`);
   `Event.Data.TransferPlan()` for the `transfer_plan.failed` event.
+- Refunds that take transfers back: `RefundCreateParams.ReverseTransfers` reverses the payment's transfers
+  in proportion to the refund once it has succeeded. `Refunds.TransferReversal(ctx, refundID)` returns the
+  refund's `RefundTransferReversal` (`Status` with the `RefundTransferReversalStatus` constants,
+  `ReversalIDs`, `FailureMessage`); `TransferReversal.RefundID`; `Event.Data.RefundTransferReversal()` for
+  the `refund_transfer_reversal.failed` event.
 
 ## 0.1.0 — 2026-12-04
 

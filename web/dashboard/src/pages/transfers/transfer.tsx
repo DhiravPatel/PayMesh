@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { transferRecipients } from '../../api/endpoints';
+import { transferRecipients, transfers } from '../../api/endpoints';
 import { fetchAllPages } from '../../api/pagination';
 import type {
   Payment,
+  RefundTransferReversalStatus,
   Transfer,
   TransferInput,
   TransferRecipient,
@@ -21,6 +22,7 @@ import { useCan } from '../../lib/permissions';
 export const TRANSFER_STATUSES: readonly TransferStatus[] = ['creating', 'pending', 'processed', 'failed', 'partially_reversed', 'reversed'];
 export const RECIPIENT_STATUSES: readonly TransferRecipientStatus[] = ['active', 'disabled'];
 export const REVERSAL_STATUSES: readonly TransferReversalStatus[] = ['creating', 'succeeded', 'failed'];
+export const REFUND_REVERSAL_STATUSES: readonly RefundTransferReversalStatus[] = ['pending', 'reversing', 'done', 'failed', 'skipped'];
 
 const TRANSFER_TONES: Record<string, Tone> = {
   creating: 'warning',
@@ -44,6 +46,12 @@ export function ReversalStatusBadge({ status }: { status: string }) {
   return <Badge tone={REVERSAL_TONES[status] ?? 'neutral'}>{REVERSAL_LABELS[status] ?? humanize(status)}</Badge>;
 }
 
+const REFUND_REVERSAL_TONES: Record<string, Tone> = { pending: 'warning', reversing: 'warning', done: 'success', failed: 'danger', skipped: 'neutral' };
+/** What became of the transfers a refund takes back (reverse_transfers). */
+export function RefundReversalStatusBadge({ status }: { status: string }) {
+  return <Badge tone={REFUND_REVERSAL_TONES[status] ?? 'neutral'}>{humanize(status)}</Badge>;
+}
+
 export function RecipientStatusBadge({ status }: { status: string }) {
   return <Badge tone={status === 'active' ? 'success' : 'neutral'}>{humanize(status)}</Badge>;
 }
@@ -65,6 +73,15 @@ export function useRecipients(enabled = true) {
   const byId = new Map((q.data ?? []).map((r) => [r.id, r]));
   return { ...q, list: q.data ?? [], get: (id: string) => byId.get(id), name: (id: string) => byId.get(id)?.name ?? id };
 }
+
+/** The transfers of a payment (bounded): its Transfers section, its refund form and its refunds share them. */
+export const transfersOfPayment = (paymentId: string) => ({
+  queryKey: ['transfers', 'of_payment', paymentId],
+  queryFn: () => fetchAllPages<Transfer>((c) => transfers.list({ ...c, payment_id: paymentId })),
+});
+
+/** A refund can take back a share of a transfer that did not fail and is not reversed in full. */
+export const hasShareToTakeBack = (t: Pick<Transfer, 'status'>) => t.status !== 'failed' && t.status !== 'reversed';
 
 /** What a transfer still holds at the recipient: its amount less what was taken back. */
 export const keptOf = (t: Pick<Transfer, 'amount' | 'amount_reversed'>) => Math.max(t.amount - t.amount_reversed, 0);

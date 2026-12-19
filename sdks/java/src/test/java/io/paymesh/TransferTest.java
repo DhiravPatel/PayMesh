@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.paymesh.model.CheckoutSession;
 import io.paymesh.model.Event;
 import io.paymesh.model.PaymentLink;
+import io.paymesh.model.Refund;
+import io.paymesh.model.RefundTransferReversal;
 import io.paymesh.model.Transfer;
 import io.paymesh.model.TransferPlan;
 import io.paymesh.model.TransferPlanItem;
@@ -16,6 +18,7 @@ import io.paymesh.model.TransferRecipient;
 import io.paymesh.model.TransferReversal;
 import io.paymesh.param.CheckoutSessionCreateParams;
 import io.paymesh.param.PaymentCreateParams;
+import io.paymesh.param.RefundCreateParams;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -65,6 +68,19 @@ class TransferTest {
       "{\"object\":\"transfer_plan\",\"payment_id\":\"pay_1\",\"status\":\"failed\",\"transfers\":["
         + "{\"recipient_id\":\"trcp_2\",\"percent\":12.5}],\"transfer_ids\":[],"
         + "\"failure_message\":\"The recipient trcp_2 is disabled\",\"livemode\":true,"
+        + "\"created_at\":\"2026-12-15T00:00:00.000Z\",\"updated_at\":\"2026-12-15T00:01:00.000Z\"}";
+
+  private static final String REFUND =
+      "{\"id\":\"rfd_1\",\"object\":\"refund\",\"payment_id\":\"pay_1\",\"amount\":25000,\"currency\":\"INR\","
+        + "\"status\":\"pending\",\"origin\":\"api\",\"metadata\":{},\"created_at\":\"2026-12-15T00:00:00.000Z\","
+        + "\"updated_at\":\"2026-12-15T00:00:00.000Z\"}";
+  private static final String REFUND_REVERSAL =
+      "{\"object\":\"refund_transfer_reversal\",\"refund_id\":\"rfd_1\",\"payment_id\":\"pay_1\",\"status\":\"done\","
+        + "\"reversal_ids\":[\"xfrv_1\",\"xfrv_2\"],\"livemode\":false,"
+        + "\"created_at\":\"2026-12-15T00:00:00.000Z\",\"updated_at\":\"2026-12-15T00:01:00.000Z\"}";
+  private static final String REFUND_REVERSAL_FAILED =
+      "{\"object\":\"refund_transfer_reversal\",\"refund_id\":\"rfd_1\",\"payment_id\":\"pay_1\",\"status\":\"failed\","
+        + "\"reversal_ids\":[\"xfrv_1\"],\"failure_message\":\"Insufficient balance at the recipient\",\"livemode\":true,"
         + "\"created_at\":\"2026-12-15T00:00:00.000Z\",\"updated_at\":\"2026-12-15T00:01:00.000Z\"}";
 
   private TestServer server;
@@ -374,6 +390,59 @@ class TransferTest {
     assertEquals("The recipient trcp_2 is disabled", p.getFailureMessage());
     assertEquals(12.5, p.getTransfers().get(0).getPercent());
     assertNotNull(p.getRawJson());
+  }
+
+  @Test
+  void refundsThatReverseTransfers() {
+    server.json(201, REFUND).json(201, REFUND)
+        .json(200, REFUND_REVERSAL).json(200, REFUND_REVERSAL_FAILED)
+        .json(200, "{\"object\":\"list\",\"data\":[{\"id\":\"xfrv_1\",\"object\":\"transfer_reversal\",\"transfer_id\":\"xfr_1\","
+            + "\"amount\":15000,\"status\":\"succeeded\",\"refund_id\":\"rfd_1\",\"livemode\":false,"
+            + "\"created_at\":\"2026-12-15T00:01:00.000Z\"}],\"has_more\":false,\"next_cursor\":null}");
+    Refund refund = client.refunds().create(RefundCreateParams.builder().paymentId("pay_1").amount(25000L).reverseTransfers(true).build());
+    assertEquals("rfd_1", refund.getId());
+    client.payments().createRefund("pay_1", RefundCreateParams.builder().amount(25000L).reverseTransfers(true).build());
+
+    RefundTransferReversal r = client.refunds().transferReversal("rfd_1");
+    assertEquals("refund_transfer_reversal", r.getObject());
+    assertEquals("rfd_1", r.getRefundId());
+    assertEquals("pay_1", r.getPaymentId());
+    assertEquals("done", r.getStatus());
+    assertEquals(List.of("xfrv_1", "xfrv_2"), r.getReversalIds());
+    assertNull(r.getFailureMessage());
+    assertFalse(r.isLivemode());
+    assertEquals("2026-12-15T00:00:00.000Z", r.getCreatedAt());
+    assertEquals("2026-12-15T00:01:00.000Z", r.getUpdatedAt());
+    assertEquals("req_hdr", r.getLastResponse().getRequestId());
+    RefundTransferReversal failed = client.refunds().transferReversal("rfd_1", RequestOptions.NONE);
+    assertEquals("failed", failed.getStatus());
+    assertEquals(List.of("xfrv_1"), failed.getReversalIds());
+    assertEquals("Insufficient balance at the recipient", failed.getFailureMessage());
+    assertTrue(failed.isLivemode());
+    PagedList<TransferReversal> list = client.transfers().listReversals("xfr_1");
+    assertEquals("rfd_1", list.getData().get(0).getRefundId());
+
+    assertEquals("POST /v1/refunds", line(0));
+    assertEquals("{\"payment_id\":\"pay_1\",\"amount\":25000,\"reverse_transfers\":true}", server.request(0).body);
+    assertEquals("POST /v1/payments/pay_1/refunds", line(1));
+    assertEquals("{\"amount\":25000,\"reverse_transfers\":true}", server.request(1).body);
+    assertEquals("GET /v1/refunds/rfd_1/transfer_reversal", line(2));
+    assertNull(server.request(2).header("Idempotency-Key"));
+    assertEquals("GET /v1/refunds/rfd_1/transfer_reversal", line(3));
+    assertEquals("GET /v1/transfers/xfr_1/reversals", line(4));
+  }
+
+  @Test
+  void refundTransferReversalFailedEvent() {
+    Event ev = event("refund_transfer_reversal.failed", REFUND_REVERSAL_FAILED);
+    assertEquals("refund_transfer_reversal.failed", ev.getType());
+    RefundTransferReversal r = ev.getDataObjectAsRefundTransferReversal();
+    assertEquals("failed", r.getStatus());
+    assertEquals("rfd_1", r.getRefundId());
+    assertEquals("pay_1", r.getPaymentId());
+    assertEquals(List.of("xfrv_1"), r.getReversalIds());
+    assertEquals("Insufficient balance at the recipient", r.getFailureMessage());
+    assertNotNull(r.getRawJson());
   }
 
   private static Event event(String type, String object) {

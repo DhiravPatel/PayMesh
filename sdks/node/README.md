@@ -315,6 +315,16 @@ const plan = await paymesh.transfers.retrievePlan("pay_01J..."); // a payment ma
 console.log(plan.status, plan.transfer_ids, plan.failure_message); // pending | done | failed | skipped
 ```
 
+A refund with `reverse_transfers` takes the payment's transfers back in proportion to it once it has succeeded (all
+that is left of them when it completes the payment's refunds and every one asked for it). Reversals that cannot be made send
+`refund_transfer_reversal.failed`:
+
+```ts
+const refund = await paymesh.refunds.create({ payment_id: "pay_01J...", amount: 25000, reverse_transfers: true });
+const rev = await paymesh.refunds.transferReversal(refund.id);
+console.log(rev.status, rev.reversal_ids, rev.failure_message); // pending | reversing | done | failed | skipped
+```
+
 Models use the wire field names (`snake_case`). Enum-typed fields accept unknown strings, and unknown
 response fields are kept, so new server values never break your code.
 

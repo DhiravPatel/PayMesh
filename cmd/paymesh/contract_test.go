@@ -468,9 +468,10 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 
 // notCalled lists operations TestMerchantOperationsMatchTheContract does not call, and why.
 var notCalled = map[string]string{
-	"POST /v1/checkout/sessions/{id}/otp": "always refused: no adapter takes one-time passwords yet",
-	"POST /v1/payment_links/{id}/send":    "live links only; internal/checkout",
-	"POST /v1/payments/{id}/transfers":    "needs recipients; checked by the contract client in TestTransfersSplitAPayment (transfers_test.go)",
-	"GET /v1/payments/{id}/transfer_plan": "needs recipients; checked by the contract client in TestSplitPlanOfAPayment (transferplans_test.go)",
-	"POST /v1/refunds/{id}/cancel":        "only refunds waiting for approval; internal/api",
+	"POST /v1/checkout/sessions/{id}/otp":    "always refused: no adapter takes one-time passwords yet",
+	"POST /v1/payment_links/{id}/send":       "live links only; internal/checkout",
+	"POST /v1/payments/{id}/transfers":       "needs recipients; checked by the contract client in TestTransfersSplitAPayment (transfers_test.go)",
+	"GET /v1/payments/{id}/transfer_plan":    "needs recipients; checked by the contract client in TestSplitPlanOfAPayment (transferplans_test.go)",
+	"GET /v1/refunds/{id}/transfer_reversal": "needs transfers; checked by the contract client in TestRefundTakesTransfersBack (refund_reversals_test.go)",
+	"POST /v1/refunds/{id}/cancel":           "only refunds waiting for approval; internal/api",
 }

@@ -72,6 +72,12 @@ type RefundCreateParams struct {
 	Speed           string            `json:"speed,omitempty"`
 	RefundReference string            `json:"refund_reference,omitempty"`
 	Metadata        map[string]string `json:"metadata,omitempty"`
+	// ReverseTransfers takes the payment's transfers back in proportion to this refund once it has
+	// succeeded (each transfer's amount × refund ÷ captured, rounded down; all that is left of them
+	// when this refund completes the payment's refunds and every one asked for it). Needs payments:write as well as refunds:write, and a
+	// payment with transfers left to reverse; not for a duplicate charge. Follow it with
+	// Refunds.TransferReversal.
+	ReverseTransfers bool `json:"reverse_transfers,omitempty"`
 }
 
 // RefundListParams filters GET /v1/refunds.
@@ -110,6 +116,13 @@ func (s *RefundsService) Sync(ctx context.Context, id string, opts ...RequestOpt
 // Cancel cancels a refund that has not been dispatched yet.
 func (s *RefundsService) Cancel(ctx context.Context, id string, opts ...RequestOption) (*Refund, error) {
 	return doObj[Refund](ctx, s.c, http.MethodPost, pathf("/v1/refunds/%s/cancel", id), nil, nil, opts)
+}
+
+// TransferReversal returns how a refund created with ReverseTransfers took the payment's transfers
+// back: pending, reversing, done (ReversalIDs), failed (FailureMessage) or skipped. A refund without
+// ReverseTransfers is 404.
+func (s *RefundsService) TransferReversal(ctx context.Context, id string, opts ...RequestOption) (*RefundTransferReversal, error) {
+	return doObj[RefundTransferReversal](ctx, s.c, http.MethodGet, pathf("/v1/refunds/%s/transfer_reversal", id), nil, nil, opts)
 }
 
 // ===================== Customers =====================

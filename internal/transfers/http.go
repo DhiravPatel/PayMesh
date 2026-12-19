@@ -36,6 +36,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "PATCH /v1/transfer_recipients/{id}", s.handleUpdateRecipient)
 	httpx.Route(m, "POST /v1/payments/{id}/transfers", s.handleCreate)
 	httpx.Route(m, "GET /v1/payments/{id}/transfer_plan", s.handleGetPlan)
+	httpx.Route(m, "GET /v1/refunds/{id}/transfer_reversal", s.handleGetRefundReversal)
 	httpx.Route(m, "GET /v1/transfers", s.handleList)
 	httpx.Route(m, "GET /v1/transfers/{id}", s.handleGet)
 	httpx.Route(m, "POST /v1/transfers/{id}/reversals", s.handleReverse)
@@ -637,9 +638,9 @@ func (s *Service) reversal(ctx context.Context, sc db.Scope, id string) (*Revers
 	var rv Reversal
 	var created time.Time
 	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id, transfer_id, amount, status, coalesce(failure_message,''), created_at FROM transfer_reversals
-			WHERE id = $1 AND tenant_id = $2 AND environment = $3`, id, sc.TenantID, sc.Environment).
-			Scan(&rv.ID, &rv.TransferID, &rv.Amount, &rv.Status, &rv.FailureMessage, &created)
+		return tx.QueryRow(ctx, `SELECT id, transfer_id, amount, status, coalesce(failure_message,''), coalesce(refund_id,''), created_at
+			FROM transfer_reversals WHERE id = $1 AND tenant_id = $2 AND environment = $3`, id, sc.TenantID, sc.Environment).
+			Scan(&rv.ID, &rv.TransferID, &rv.Amount, &rv.Status, &rv.FailureMessage, &rv.RefundID, &created)
 	})
 	if err != nil {
 		return nil, err
@@ -674,8 +675,9 @@ func (s *Service) handleListReversals(w http.ResponseWriter, r *http.Request) er
 		for _, rid := range ids {
 			var rv Reversal
 			var created time.Time
-			if err := tx.QueryRow(ctx, `SELECT id, transfer_id, amount, status, coalesce(failure_message,''), created_at FROM transfer_reversals
-				WHERE id = $1 AND tenant_id = $2`, rid, sc.TenantID).Scan(&rv.ID, &rv.TransferID, &rv.Amount, &rv.Status, &rv.FailureMessage, &created); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT id, transfer_id, amount, status, coalesce(failure_message,''), coalesce(refund_id,''), created_at
+				FROM transfer_reversals WHERE id = $1 AND tenant_id = $2`, rid, sc.TenantID).
+				Scan(&rv.ID, &rv.TransferID, &rv.Amount, &rv.Status, &rv.FailureMessage, &rv.RefundID, &created); err != nil {
 				return err
 			}
 			rv.Object, rv.Livemode, rv.CreatedAt = "transfer_reversal", sc.Environment == "live", stamp.At(created)

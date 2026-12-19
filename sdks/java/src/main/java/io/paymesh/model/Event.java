@@ -112,6 +112,11 @@ public final class Event extends ApiResource {
     return getDataObject(TransferPlan.class);
   }
 
+  /** {@code refund_transfer_reversal.failed}. */
+  public RefundTransferReversal getDataObjectAsRefundTransferReversal() {
+    return getDataObject(RefundTransferReversal.class);
+  }
+
   /** {@code payment_method.attached} and {@code payment_method.detached}. */
   public PaymentMethodToken getDataObjectAsPaymentMethodToken() {
     return getDataObject(PaymentMethodToken.class);

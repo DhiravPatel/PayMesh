@@ -232,3 +232,52 @@ func TestTransferPlans(t *testing.T) {
 		t.Fatalf("%+v %v", x, err)
 	}
 }
+
+const refundReversalJSON = `{"object":"refund_transfer_reversal","refund_id":"rfd_1","payment_id":"pay_1","status":"done","reversal_ids":["xfrv_1","xfrv_2"],"livemode":false,"created_at":"2026-12-14T00:00:00.000Z","updated_at":"2026-12-14T00:01:00.000Z"}`
+
+const refundReversalFailedJSON = `{"object":"refund_transfer_reversal","refund_id":"rfd_1","payment_id":"pay_1","status":"failed","reversal_ids":["xfrv_1"],"failure_message":"Insufficient balance at the recipient","livemode":true,"created_at":"2026-12-14T00:00:00.000Z","updated_at":"2026-12-14T00:01:00.000Z"}`
+
+func TestRefundTransferReversals(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 201, body: `{"id":"rfd_1","object":"refund","payment_id":"pay_1","amount":25000,"currency":"INR","status":"pending","origin":"api","metadata":{},"created_at":"2026-12-14T00:00:00.000Z","updated_at":"2026-12-14T00:00:00.000Z"}`},
+		fakeResponse{status: 200, body: refundReversalJSON},
+		fakeResponse{status: 200, body: refundReversalFailedJSON},
+		fakeResponse{status: 200, body: `{"object":"list","data":[{"id":"xfrv_1","object":"transfer_reversal","transfer_id":"xfr_1","amount":15000,"status":"succeeded","refund_id":"rfd_1","livemode":false,"created_at":"2026-12-14T00:01:00.000Z"}],"has_more":false,"next_cursor":null}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	amount := int64(25000)
+	if r, err := c.Refunds.Create(ctx, &RefundCreateParams{PaymentID: "pay_1", Amount: &amount, ReverseTransfers: true}); err != nil || r.ID != "rfd_1" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r, err := c.Refunds.TransferReversal(ctx, "rfd_1")
+	if err != nil || r.Object != "refund_transfer_reversal" || r.RefundID != "rfd_1" || r.PaymentID != "pay_1" || r.Status != RefundTransferReversalDone ||
+		len(r.ReversalIDs) != 2 || r.ReversalIDs[1] != "xfrv_2" || r.FailureMessage != "" || r.Livemode ||
+		!r.CreatedAt.Equal(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)) || !r.UpdatedAt.Equal(time.Date(2026, 12, 14, 0, 1, 0, 0, time.UTC)) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r, err = c.Refunds.TransferReversal(ctx, "rfd_1")
+	if err != nil || r.Status != RefundTransferReversalFailed || len(r.ReversalIDs) != 1 || r.FailureMessage != "Insufficient balance at the recipient" || !r.Livemode {
+		t.Fatalf("%+v %v", r, err)
+	}
+	rl, err := c.Transfers.ListReversals(ctx, "xfr_1")
+	if err != nil || len(rl.Data) != 1 || rl.Data[0].RefundID != "rfd_1" {
+		t.Fatalf("%+v %v", rl, err)
+	}
+	checkRequests(t, f, []wantRequest{
+		{"POST", "/v1/refunds", "", `{"payment_id":"pay_1","amount":25000,"reverse_transfers":true}`},
+		{"GET", "/v1/refunds/rfd_1/transfer_reversal", "", ""},
+		{"GET", "/v1/refunds/rfd_1/transfer_reversal", "", ""},
+		{"GET", "/v1/transfers/xfr_1/reversals", "", ""},
+	})
+	if key := f.reqs()[1].Header.Get("Idempotency-Key"); key != "" {
+		t.Fatalf("GET sent Idempotency-Key %q", key)
+	}
+
+	var ev Event
+	if err := json.Unmarshal([]byte(`{"id":"evt_1","object":"event","type":"refund_transfer_reversal.failed","data":{"object":`+refundReversalFailedJSON+`}}`), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if x, err := ev.Data.RefundTransferReversal(); err != nil || ev.Type != "refund_transfer_reversal.failed" || x.Status != RefundTransferReversalFailed ||
+		x.RefundID != "rfd_1" || x.PaymentID != "pay_1" || x.FailureMessage != "Insufficient balance at the recipient" || len(x.ReversalIDs) != 1 {
+		t.Fatalf("%+v %v", x, err)
+	}
+}

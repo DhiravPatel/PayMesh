@@ -55,6 +55,21 @@ const (
 	TransferPlanSkipped TransferPlanStatus = "skipped"
 )
 
+// RefundTransferReversalStatus is the state of a refund's transfer reversal (RefundCreateParams.ReverseTransfers).
+type RefundTransferReversalStatus string
+
+// Refund transfer reversal statuses: pending until the refund succeeds (nothing is taken back before);
+// reversing while its reversals are being made; done once every one succeeded (or nothing was left to
+// take back); failed when one could not be made (FailureMessage; reverse the rest yourself); skipped
+// when the refund did not succeed.
+const (
+	RefundTransferReversalPending   RefundTransferReversalStatus = "pending"
+	RefundTransferReversalReversing RefundTransferReversalStatus = "reversing"
+	RefundTransferReversalDone      RefundTransferReversalStatus = "done"
+	RefundTransferReversalFailed    RefundTransferReversalStatus = "failed"
+	RefundTransferReversalSkipped   RefundTransferReversalStatus = "skipped"
+)
+
 // TransferPlanItem is one transfer of a split plan, made once the payment is captured: the
 // Transfers of PaymentCreateParams, CheckoutSessionCreateParams and PaymentLinkCreateParams. Give
 // either Amount or Percent.
@@ -83,6 +98,22 @@ type TransferPlan struct {
 	Livemode       bool               `json:"livemode"`
 	CreatedAt      time.Time          `json:"created_at"`
 	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+// RefundTransferReversal is how a refund created with ReverseTransfers took the payment's transfers
+// back.
+type RefundTransferReversal struct {
+	Object    string                       `json:"object"` // refund_transfer_reversal
+	RefundID  string                       `json:"refund_id"`
+	PaymentID string                       `json:"payment_id"`
+	Status    RefundTransferReversalStatus `json:"status"`
+	// ReversalIDs are the reversals made, one per transfer with something to give back
+	// (Transfers.ListReversals).
+	ReversalIDs    []string  `json:"reversal_ids"`
+	FailureMessage string    `json:"failure_message,omitempty"`
+	Livemode       bool      `json:"livemode"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // TransferRecipient is an account at the provider that payments can be transferred to: a Razorpay
@@ -136,6 +167,7 @@ type TransferReversal struct {
 	Amount         int64                  `json:"amount"` // minor units
 	Status         TransferReversalStatus `json:"status"`
 	FailureMessage string                 `json:"failure_message,omitempty"` // why the provider refused it
+	RefundID       string                 `json:"refund_id,omitempty"`       // the refund that took this back (ReverseTransfers)
 	Livemode       bool                   `json:"livemode"`
 	CreatedAt      time.Time              `json:"created_at"`
 }
@@ -149,6 +181,12 @@ func (d EventData) Transfer() (*Transfer, error) {
 // TransferPlan decodes data.object as a TransferPlan (transfer_plan.failed).
 func (d EventData) TransferPlan() (*TransferPlan, error) {
 	return decodeAs[TransferPlan](d.Object)
+}
+
+// RefundTransferReversal decodes data.object as a RefundTransferReversal
+// (refund_transfer_reversal.failed).
+func (d EventData) RefundTransferReversal() (*RefundTransferReversal, error) {
+	return decodeAs[RefundTransferReversal](d.Object)
 }
 
 // TransferRecipientCreateParams is the body of POST /v1/transfer_recipients.

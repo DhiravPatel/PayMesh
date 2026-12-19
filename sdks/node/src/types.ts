@@ -167,6 +167,7 @@ export type EventType = Loose<
   | "transfer.failed"
   | "transfer.reversed"
   | "transfer_plan.failed"
+  | "refund_transfer_reversal.failed"
   | "payment_method.attached"
   | "payment_method.detached"
   | "connection.health_changed"
@@ -541,6 +542,13 @@ export interface RefundCreateParams {
   speed?: RefundSpeed;
   refund_reference?: string;
   metadata?: Metadata;
+  /**
+   * Take the payment's transfers back in proportion to this refund once it has succeeded (each
+   * transfer's amount × refund ÷ captured, rounded down; all that is left of them when it completes the
+   * payment's refunds and every one asked for it). Needs `payments:write` as well as `refunds:write`, and a payment with transfers
+   * left to reverse; not for a duplicate charge. Follow it with `refunds.transferReversal(id)`.
+   */
+  reverse_transfers?: boolean;
 }
 
 export interface RefundListParams {
@@ -1476,6 +1484,8 @@ export interface TransferReversal {
   amount: number;
   status: TransferReversalStatus;
   failure_message?: string;
+  /** The refund that took this back (`reverse_transfers`). */
+  refund_id?: string;
   livemode: boolean;
   created_at: Timestamp;
 }
@@ -1523,6 +1533,27 @@ export interface TransferPlan {
   transfers: TransferPlanItem[];
   /** The transfers made, once `done`. */
   transfer_ids: string[];
+  failure_message?: string;
+  livemode: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/**
+ * `pending` until the refund succeeds (nothing is taken back before); `reversing` while its reversals
+ * are being made; `done` once every one succeeded (or nothing was left to take back); `failed` when one
+ * could not be made (`failure_message`; reverse the rest yourself); `skipped` when the refund did not succeed.
+ */
+export type RefundTransferReversalStatus = Loose<"pending" | "reversing" | "done" | "failed" | "skipped">;
+
+/** How a refund created with `reverse_transfers` took the payment's transfers back. */
+export interface RefundTransferReversal {
+  object: "refund_transfer_reversal";
+  refund_id: string;
+  payment_id: string;
+  status: RefundTransferReversalStatus;
+  /** The reversals made, one per transfer with something to give back (`transfers.listReversals`). */
+  reversal_ids: string[];
   failure_message?: string;
   livemode: boolean;
   created_at: Timestamp;

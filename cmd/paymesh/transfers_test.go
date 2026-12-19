@@ -198,6 +198,11 @@ func TestTransferPermissions(t *testing.T) {
 	rc := &contractClient{t: t, h: b.h, key: refunds.Secret}
 	rc.call(403, "POST", "/v1/payments/"+pay+"/transfers", fmt.Sprintf(`{"transfers":[{"recipient_id":%q,"amount":100}]}`, r))
 	rc.call(403, "GET", "/v1/transfers", "")
+	// A refund may take transfers back only for a key that could reverse them itself.
+	rc.call(403, "POST", "/v1/payments/"+pay+"/refunds", `{"amount":100,"reverse_transfers":true}`)
+	rc.call(201, "POST", "/v1/payments/"+pay+"/refunds", `{"amount":100}`)
+	both := b.newKey("restricted", nil, auth.ScopeRefundsWrite, auth.ScopePaymentsWrite)
+	(&contractClient{t: t, h: b.h, key: both.Secret}).call(201, "POST", "/v1/payments/"+pay+"/refunds", `{"amount":100,"reverse_transfers":true}`)
 }
 
 // A transfer PayMesh gave up on is shown made by the provider later: the provider wins (the money moved),

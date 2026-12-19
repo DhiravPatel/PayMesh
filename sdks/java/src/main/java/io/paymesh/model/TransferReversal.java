@@ -8,6 +8,7 @@ public class TransferReversal extends ApiResource {
   private long amount;
   private String status;
   private String failureMessage;
+  private String refundId;
   private boolean livemode;
   private String createdAt;
 
@@ -36,6 +37,11 @@ public class TransferReversal extends ApiResource {
   /** Why a failed reversal failed, e.g. the recipient's balance is too low. */
   public String getFailureMessage() {
     return failureMessage;
+  }
+
+  /** The refund that took this back ({@code reverse_transfers}), if any. */
+  public String getRefundId() {
+    return refundId;
   }
 
   public boolean isLivemode() {

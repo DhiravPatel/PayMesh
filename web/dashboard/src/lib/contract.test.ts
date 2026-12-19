@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import type { CouponInput, CouponUpdate, PaymentLinkInput } from '../api/endpoints';
-import type { CheckoutSession, PaymentLink, TransferPlan, TransferPlanItem } from '../api/types';
+import type { CheckoutSession, CreateRefundRequest, PaymentLink, RefundTransferReversal, TransferPlan, TransferPlanItem } from '../api/types';
 import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, Transfer, TransferCreateRequest, TransferHoldRequest, TransferInput, TransferRecipient, TransferRecipientCreateRequest, TransferRecipientUpdateRequest, TransferReversal, TransferReversalCreateRequest, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest, VirtualAccount, VirtualAccountCreateRequest, VirtualAccountTestTransferRequest } from '../api/types';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
 import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
@@ -15,7 +15,7 @@ import { MRR_KINDS } from '../pages/subscriptions/Revenue';
 import { CLOSE_REASONS, FORM_FIELDS, QR_STATUSES, QR_USAGES, emptyQR, readQR } from '../pages/qrcodes/qrCode';
 import { CLOSE_REASONS as VA_CLOSE_REASONS, FORM_FIELDS as VA_FORM_FIELDS, TRANSFER_MODES, VA_RECEIVERS, VA_STATUSES, emptyVA, readVA } from '../pages/vaccounts/virtualAccount';
 import { EXPORT_OBJECTS, FORMATS, FREQUENCIES, KINDS, RUN_STATUSES, SCHEDULE_STATUSES, createBody as reportCreateBody, draftOf as reportDraftOf, emptyDraft as emptyReport, updateBody as reportUpdateBody } from '../pages/reports/schedule';
-import { RECIPIENT_FIELDS, RECIPIENT_STATUSES, REVERSAL_STATUSES, ROW_FIELDS, TRANSFER_STATUSES, emptyRecipient, emptyRow, readRecipient, readRows } from '../pages/transfers/transfer';
+import { RECIPIENT_FIELDS, RECIPIENT_STATUSES, REFUND_REVERSAL_STATUSES, REVERSAL_STATUSES, ROW_FIELDS, TRANSFER_STATUSES, emptyRecipient, emptyRow, readRecipient, readRows } from '../pages/transfers/transfer';
 import { MAX_HOLD_DAYS, MAX_PLAN_ROWS, PLAN_FIELDS, PLAN_STATUSES, emptyPlanRow, readPlan } from '../pages/transfers/plan';
 import { COUPON_USES } from './coupons';
 import { ALL_EVENT_TYPES } from '../pages/webhooks/EventPicker';
@@ -350,7 +350,9 @@ it('reads transfers and recipients as the API gives them, and sends what it take
   expect(Object.keys(transfer).sort()).toEqual(propertiesOf('Transfer'));
   expect(Object.entries(transfer).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('Transfer'));
   expect([...TRANSFER_STATUSES].sort()).toEqual(enumOfProperty('Transfer', 'status'));
-  const reversal = { id: 1, object: 1, transfer_id: 1, amount: 1, status: 1, failure_message: '?', livemode: 1, created_at: 1 } satisfies Record<keyof TransferReversal, 1 | '?'>;
+  const reversal = {
+    id: 1, object: 1, transfer_id: 1, amount: 1, status: 1, failure_message: '?', refund_id: '?', livemode: 1, created_at: 1,
+  } satisfies Record<keyof TransferReversal, 1 | '?'>;
   expect(Object.keys(reversal).sort()).toEqual(propertiesOf('TransferReversal'));
   expect(Object.entries(reversal).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('TransferReversal'));
   expect([...REVERSAL_STATUSES].sort()).toEqual(enumOfProperty('TransferReversal', 'status'));
@@ -451,4 +453,26 @@ it('reads split plans as the API gives them, and sends what it takes', () => {
   // The event of a plan that failed carries the plan.
   const event = openapi.split('\n  transfer_plan.failed:\n')[1]?.split(/\n {2}[a-z_]+\.[a-z_.]+:\n/)[0] ?? '';
   expect(event).toContain("$ref: '#/components/schemas/TransferPlan'");
+});
+
+it('reads how a refund takes transfers back as the API gives it, and asks for it as the API takes it', () => {
+  const tr = {
+    object: 1, refund_id: 1, payment_id: 1, status: 1, reversal_ids: 1, failure_message: '?', livemode: 1, created_at: 1, updated_at: 1,
+  } satisfies Record<keyof RefundTransferReversal, 1 | '?'>;
+  expect(Object.keys(tr).sort()).toEqual(propertiesOf('RefundTransferReversal'));
+  expect(Object.entries(tr).filter(([, v]) => v === 1).map(([k]) => k).sort()).toEqual(requiredOf('RefundTransferReversal'));
+  expect([...REFUND_REVERSAL_STATUSES].sort()).toEqual(enumOfProperty('RefundTransferReversal', 'status'));
+  // The refund form sends reverse_transfers, which both refund requests take.
+  const flag = ['reverse_transfers'] satisfies (keyof CreateRefundRequest)[];
+  for (const schema of ['RefundCreateRequest', 'PaymentRefundCreateRequest']) expect([schema, propertiesOf(schema)]).toEqual([schema, expect.arrayContaining(flag)]);
+  // Read as the payment; 404 for a refund made without reverse_transfers.
+  const endpoints = readFileSync('src/api/endpoints.ts', 'utf8');
+  expect(endpoints).toContain('`/v1/refunds/${enc(id)}/transfer_reversal`');
+  const route = openapi.split('\n  /v1/refunds/{id}/transfer_reversal:\n')[1]?.split(/\n {2}\/v1\//)[0] ?? '';
+  expect(route).toContain('- payments:read');
+  expect(route).toContain("\n        '404':\n");
+  expect(route).toContain("$ref: '#/components/schemas/RefundTransferReversal'");
+  // The event of a refund whose transfers could not all be taken back carries the same object.
+  const event = openapi.split('\n  refund_transfer_reversal.failed:\n')[1]?.split(/\n {2}[a-z_]+\.[a-z_.]+:\n/)[0] ?? '';
+  expect(event).toContain("$ref: '#/components/schemas/RefundTransferReversal'");
 });

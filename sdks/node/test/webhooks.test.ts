@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
-import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, Transfer, TransferPlan, VirtualAccount } from "../src/index.js";
+import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, RefundTransferReversal, Transfer, TransferPlan, VirtualAccount } from "../src/index.js";
 
 const secret = "whsec_test_secret";
 const now = 1764399600;
@@ -107,6 +107,14 @@ describe("webhooks.constructEvent", () => {
     expect([ev.data.object.object, ev.data.object.payment_id, ev.data.object.status, ev.data.object.failure_message]).toEqual(["transfer_plan", "pay_1", "failed", "The recipient trcp_2 is disabled"]);
     expect(ev.data.object.transfers[0]!.percent).toBe(87.5);
     expect(ev.data.object.transfers[1]!.hold_days).toBe(7);
+  });
+
+  it("returns refund_transfer_reversal.failed events with the refund's reversal", () => {
+    const raw = JSON.stringify({ ...event, type: "refund_transfer_reversal.failed", data: { object: { object: "refund_transfer_reversal", refund_id: "rfd_1", payment_id: "pay_1", status: "failed", reversal_ids: ["xfrv_1"], failure_message: "Insufficient balance at the recipient", livemode: false, created_at: "2026-12-14T00:00:00.000Z", updated_at: "2026-12-14T00:01:00.000Z" } } });
+    const ev: Event<RefundTransferReversal> = paymesh.webhooks.constructEvent(raw, `v1=${sign(raw, secret, now)}`, String(now), secret, 300, now);
+    const type: EventType = ev.type;
+    expect(type).toBe("refund_transfer_reversal.failed");
+    expect([ev.data.object.object, ev.data.object.refund_id, ev.data.object.payment_id, ev.data.object.status, ev.data.object.reversal_ids, ev.data.object.failure_message]).toEqual(["refund_transfer_reversal", "rfd_1", "pay_1", "failed", ["xfrv_1"], "Insufficient balance at the recipient"]);
   });
 
   it("verifies a valid signature (string body) and returns the parsed event", () => {

@@ -4,8 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { transfers } from '../../api/endpoints';
 import { describeError, isApiError } from '../../api/errors';
-import { fetchAllPages } from '../../api/pagination';
-import type { Payment, Transfer, TransferInput, TransferPlan } from '../../api/types';
+import type { Payment, TransferInput, TransferPlan } from '../../api/types';
 import { Button } from '../../components/Button';
 import { CheckboxField, SelectField, TextField } from '../../components/Field';
 import { Callout, Money, Section } from '../../components/Misc';
@@ -15,7 +14,19 @@ import { formatMoney } from '../../lib/money';
 import { useLeaveWarning } from '../../lib/leave';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { PaymentPlan } from './PlanViews';
-import { MAX_DESCRIPTION, MAX_ROWS, emptyRow, leftToTransfer, readRows, rowFieldOf, transferable, useCanManageRecipients, useCanTransfer, useRecipients } from './transfer';
+import {
+  MAX_DESCRIPTION,
+  MAX_ROWS,
+  emptyRow,
+  leftToTransfer,
+  readRows,
+  rowFieldOf,
+  transferable,
+  transfersOfPayment,
+  useCanManageRecipients,
+  useCanTransfer,
+  useRecipients,
+} from './transfer';
 import type { RowDraft, RowErrors } from './transfer';
 import { TransfersTable } from './TransfersTable';
 
@@ -48,8 +59,7 @@ export function PaymentTransfers({ payment: p }: { payment: Payment }) {
   const plan = usePaymentPlan(p);
   const recipients = useRecipients(captured || Boolean(plan.data));
   const list = useQuery({
-    queryKey: ['transfers', 'of_payment', p.id],
-    queryFn: () => fetchAllPages<Transfer>((c) => transfers.list({ ...c, payment_id: p.id })),
+    ...transfersOfPayment(p.id),
     refetchInterval: (query) => (query.state.data?.some((t) => t.status === 'creating') ? 10_000 : false),
     enabled: captured,
   });

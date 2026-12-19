@@ -31,6 +31,7 @@ Idempotency-Key: 5b0e...
 | `speed` | no | `normal` or `instant` (only if the connection declares `refund.instant`; providers may charge) **[Unverified per provider]** |
 | `refund_reference` | no | Your reference, unique per tenant |
 | `provider_payment_id` | no | Refund a duplicate charge instead of the payment, see [below](#duplicate-charges) |
+| `reverse_transfers` | no | Take the payment's [transfers](transfers.md#refunds) back in proportion once the refund succeeded; also needs `payments:write` |
 | `metadata` | no | |
 
 Response `201`:

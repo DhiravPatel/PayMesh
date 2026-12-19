@@ -24,6 +24,12 @@ public final class RefundCreateParams extends ApiParams {
     /** normal or instant. */
     public Builder speed(String v) { return set("speed", v); }
     public Builder refundReference(String v) { return set("refund_reference", v); }
+    /**
+     * Take the payment's transfers back in proportion to this refund once it has succeeded (all that is left of them when the
+     * payment is refunded in full). Needs {@code payments:write} as well as {@code refunds:write}; follow it with
+     * {@code refunds().transferReversal(id)}.
+     */
+    public Builder reverseTransfers(boolean v) { return set("reverse_transfers", v); }
 
     public RefundCreateParams build() {
       return new RefundCreateParams(values);

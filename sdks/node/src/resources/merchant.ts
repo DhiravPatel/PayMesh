@@ -81,6 +81,7 @@ import type {
   Refund,
   RefundCreateParams,
   RefundListParams,
+  RefundTransferReversal,
 } from "../types.js";
 import { APIResource, seg } from "./base.js";
 
@@ -130,6 +131,14 @@ export class Refunds extends APIResource {
   /** Cancel a refund that has not been dispatched yet. */
   cancel(id: string, options?: RequestOptions): Promise<WithResponse<Refund>> {
     return this._post<Refund>(`/v1/refunds/${seg(id)}/cancel`, undefined, options);
+  }
+
+  /**
+   * How a refund created with `reverse_transfers` took the payment's transfers back: `pending`,
+   * `reversing`, `done` (`reversal_ids`), `failed` or `skipped`. 404 for a refund without `reverse_transfers`.
+   */
+  transferReversal(id: string, options?: RequestOptions): Promise<WithResponse<RefundTransferReversal>> {
+    return this._get<RefundTransferReversal>(`/v1/refunds/${seg(id)}/transfer_reversal`, undefined, options);
   }
 }
 

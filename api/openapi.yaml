@@ -4247,6 +4247,61 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/refunds/{id}/transfer_reversal:
+    get:
+      operationId: getRefundTransferReversal
+      summary: Retrieve how a refund took transfers back
+      tags:
+      - Transfers
+      x-paymesh-scopes:
+      - payments:read
+      description: |-
+        For a refund created with `reverse_transfers`: the reversals it made once it succeeded and what became of them. 404 for a refund without `reverse_transfers`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^rfd_
+        description: Refund ID.
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundTransferReversal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/transfers:
     get:
       operationId: listTransfers
@@ -17889,6 +17944,48 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  refund_transfer_reversal.failed:
+    post:
+      operationId: event_refund_transfer_reversal_failed
+      summary: '`refund_transfer_reversal.failed` — Some transfers of a refunded payment could not be taken back'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: refund_transfer_reversal.failed
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/RefundTransferReversal'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   payment_method.attached:
     post:
       operationId: event_payment_method_attached
@@ -18953,6 +19050,7 @@ components:
       - transfer.failed
       - transfer.reversed
       - transfer_plan.failed
+      - refund_transfer_reversal.failed
       - payment_method.attached
       - payment_method.detached
       - connection.health_changed
@@ -20289,6 +20387,13 @@ components:
           maxLength: 64
         metadata:
           $ref: '#/components/schemas/Metadata'
+        reverse_transfers:
+          type: boolean
+          default: false
+          description: Take the payment's transfers back in proportion to this refund once it has succeeded (each
+            transfer's amount × refund ÷ captured, rounded down; all that is left of them when this refund completes
+            the payment's refunds and every one of them asked for this). Needs `payments:write` as well as `refunds:write`, and a payment with transfers left to reverse;
+            not for a duplicate charge. Follow it with `GET /v1/refunds/{id}/transfer_reversal`.
       additionalProperties: false
     PaymentRefundCreateRequest:
       type: object
@@ -20322,6 +20427,13 @@ components:
           maxLength: 64
         metadata:
           $ref: '#/components/schemas/Metadata'
+        reverse_transfers:
+          type: boolean
+          default: false
+          description: Take the payment's transfers back in proportion to this refund once it has succeeded (each
+            transfer's amount × refund ÷ captured, rounded down; all that is left of them when this refund completes
+            the payment's refunds and every one of them asked for this). Needs `payments:write` as well as `refunds:write`, and a payment with transfers left to reverse;
+            not for a duplicate charge. Follow it with `GET /v1/refunds/{id}/transfer_reversal`.
       additionalProperties: false
     CheckoutUi:
       type: object
@@ -29113,6 +29225,10 @@ components:
           - failed
         failure_message:
           type: string
+        refund_id:
+          type: string
+          pattern: ^rfd_[0-9A-Za-z]+$
+          description: The refund that took this back (`reverse_transfers`).
         livemode:
           type: boolean
         created_at:
@@ -29228,6 +29344,56 @@ components:
           items:
             type: string
             pattern: ^xfr_[0-9A-Za-z]+$
+        failure_message:
+          type: string
+        livemode:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RefundTransferReversal:
+      type: object
+      description: How a refund created with `reverse_transfers` took the payment's transfers back.
+      required:
+      - object
+      - refund_id
+      - payment_id
+      - status
+      - reversal_ids
+      - livemode
+      - created_at
+      - updated_at
+      properties:
+        object:
+          type: string
+          const: refund_transfer_reversal
+        refund_id:
+          type: string
+          pattern: ^rfd_[0-9A-Za-z]+$
+        payment_id:
+          type: string
+          pattern: ^pay_[0-9A-Za-z]+$
+        status:
+          type: string
+          enum:
+          - pending
+          - reversing
+          - done
+          - failed
+          - skipped
+          description: '`pending` until the refund succeeds (nothing is taken back before); `reversing` while its
+            reversals are being made; `done` once every one succeeded (or nothing was left to take back); `failed`
+            when one could not be made (failure_message; reverse the rest yourself); `skipped` when the refund did not
+            succeed (`pending` again if the provider later reports it succeeded).'
+        reversal_ids:
+          type: array
+          items:
+            type: string
+            pattern: ^xfrv_[0-9A-Za-z]+$
+          description: The reversals made, one per transfer with something to give back (`GET /v1/transfers/{id}/reversals`).
         failure_message:
           type: string
         livemode:

@@ -57,6 +57,7 @@ from ._models import (
     ReconciliationItem,
     ReconciliationRun,
     Refund,
+    RefundTransferReversal,
     ReportRecipient,
     ReportRun,
     ReportSchedule,
@@ -262,6 +263,15 @@ class AsyncRefunds(AsyncResource):
 
     async def cancel(self, id: str, **params: Unpack[RequestOptions]) -> Refund:
         return await self._request("POST", "/v1/refunds/%s/cancel" % _p(id), params, Refund)
+
+    async def transfer_reversal(self, id: str, **params: Unpack[RequestOptions]) -> RefundTransferReversal:
+        """``GET /v1/refunds/{id}/transfer_reversal``: how a refund created with ``reverse_transfers``
+        took the payment's transfers back: ``pending``, ``reversing``, ``done`` (``reversal_ids``),
+        ``failed`` (``failure_message``) or ``skipped``. 404 for a refund without ``reverse_transfers``.
+        """
+        return await self._request(
+            "GET", "/v1/refunds/%s/transfer_reversal" % _p(id), params, RefundTransferReversal
+        )
 
 
 class AsyncCustomers(AsyncResource):

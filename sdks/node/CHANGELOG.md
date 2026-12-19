@@ -41,6 +41,10 @@ the PayMesh API version.
   `CheckoutSession` and `PaymentLink` objects; PayMesh makes the transfers once the payment is captured.
   `transfers.retrievePlan(paymentId)` returns the payment's `TransferPlan` (`status` `pending`, `done`, `failed` or
   `skipped`, `transfer_ids`, `failure_message`); event type `transfer_plan.failed`.
+- Refunds that take transfers back: `reverse_transfers` on `refunds.create` reverses the payment's transfers in
+  proportion to the refund once it has succeeded. `refunds.transferReversal(id)` returns the refund's
+  `RefundTransferReversal` (`status` `pending`, `reversing`, `done`, `failed` or `skipped`, `reversal_ids`,
+  `failure_message`); `TransferReversal.refund_id`; event type `refund_transfer_reversal.failed`.
 
 ## 0.1.0 (2026-12-04)
 

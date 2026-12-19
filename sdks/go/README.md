@@ -331,6 +331,16 @@ fmt.Println(plan.Status, plan.TransferIDs, plan.FailureMessage) // pending, done
 // transfer_plan.failed follows a plan that could not be carried out; ev.Data.TransferPlan() decodes it
 ```
 
+A refund with `ReverseTransfers` takes the payment's transfers back in proportion to it once it has succeeded
+(all that is left of them when it completes the payment's refunds and every one asked for it):
+
+```go
+refund, err := client.Refunds.Create(ctx, &paymesh.RefundCreateParams{PaymentID: "pay_01J...", Amount: paymesh.Int64(25000), ReverseTransfers: true})
+rev, err := client.Refunds.TransferReversal(ctx, refund.ID)
+fmt.Println(rev.Status, rev.ReversalIDs, rev.FailureMessage) // pending, reversing, done, failed or skipped
+// refund_transfer_reversal.failed follows reversals that could not be made; ev.Data.RefundTransferReversal() decodes it
+```
+
 ## Pagination
 
 ```go

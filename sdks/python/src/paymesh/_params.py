@@ -197,6 +197,10 @@ class RefundCreateParams(_RefundCreateRequired, RequestOptions, total=False):
     speed: str
     refund_reference: str
     metadata: Mapping[str, str]
+    #: Take the payment's transfers back in proportion to this refund once it has succeeded (all
+    #: that is left of them when it completes the payment's refunds and every one asked for it). Needs ``payments:write`` as well
+    #: as ``refunds:write``. Follow it with ``refunds.transfer_reversal(id)``.
+    reverse_transfers: bool
 
 
 class RefundListParams(ListParams, total=False):

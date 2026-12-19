@@ -34,6 +34,14 @@ type Plans interface {
 	// ReopenPlan makes a plan skipped while its payment looked failed (or was not captured in time) due again,
 	// in the transaction that records the payment's success: a late success is split too.
 	ReopenPlan(ctx context.Context, tx db.Tx, sc db.Scope, paymentID string) error
+	// SaveRefundReversal keeps, in the transaction creating a refund, that the refund takes the payment's
+	// transfers back in proportion once it has succeeded; it refuses a payment without transfers to reverse.
+	SaveRefundReversal(ctx context.Context, tx db.Tx, sc db.Scope, paymentID, refundID string) error
+	// RefundSettled makes a refund's pending reversal due, in the transaction recording the refund's end.
+	RefundSettled(ctx context.Context, tx db.Tx, sc db.Scope, refundID string) error
+	// CarryOutRefundReversal reverses a refund's transfers now if it has succeeded (best effort; the job
+	// does it otherwise).
+	CarryOutRefundReversal(ctx context.Context, sc db.Scope, refundID string)
 }
 
 // pinPlan checks a payment's split plan and routes the payment to its recipients' connection: transfers

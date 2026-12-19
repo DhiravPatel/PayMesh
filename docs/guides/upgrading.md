@@ -420,6 +420,12 @@ No migration.
 - **[Transfers at Cashfree](transfers.md):** Easy Split vendors as recipients. Adapter contract 2.14 adds
   `TransferCaps.Idempotent` and `TransferCaps.MinDelay`; adapters built against 2.13 load unchanged.
 
+## Changes with migration 0053
+
+- **[Refunds that take transfers back](transfers.md#refunds):** `reverse_transfers` on refunds,
+  `GET /v1/refunds/{id}/transfer_reversal`, event `refund_transfer_reversal.failed`. Adds a nullable column to
+  `transfer_reversals` (instant) and a table for the refunds' reversals.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

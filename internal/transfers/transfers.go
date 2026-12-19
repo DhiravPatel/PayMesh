@@ -195,6 +195,7 @@ type Reversal struct {
 	Amount         int64      `json:"amount"`
 	Status         string     `json:"status"` // creating, succeeded or failed
 	FailureMessage string     `json:"failure_message,omitempty"`
+	RefundID       string     `json:"refund_id,omitempty"` // the refund that took it back (reverse_transfers)
 	Livemode       bool       `json:"livemode"`
 	CreatedAt      stamp.Time `json:"created_at"`
 }

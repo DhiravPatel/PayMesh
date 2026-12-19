@@ -56,6 +56,7 @@ __all__ = [
     "TransferReversal",
     "TransferPlanItem",
     "TransferPlan",
+    "RefundTransferReversal",
     "Mandate",
     "Plan",
     "Coupon",
@@ -149,6 +150,7 @@ __all__ = [
     "TransferStatus",
     "TransferReversalStatus",
     "TransferPlanStatus",
+    "RefundTransferReversalStatus",
     "ReportScheduleKind",
     "ReportScheduleFrequency",
     "ReportScheduleStatus",
@@ -1030,6 +1032,8 @@ class TransferReversal(PayMeshObject):
     status: str
     """``creating``, ``succeeded`` or ``failed`` (see :class:`TransferReversalStatus`)."""
     failure_message: Optional[str]
+    refund_id: Optional[str]
+    """The refund that took this back (``reverse_transfers``)."""
     livemode: bool
     created_at: str
 
@@ -1054,6 +1058,28 @@ class TransferPlan(PayMeshObject):
     updated_at: str
 
     _nested = {"transfers": TransferPlanItem}
+
+
+class RefundTransferReversal(PayMeshObject):
+    """How a refund created with ``reverse_transfers`` took the payment's transfers back.
+
+    ``status`` is ``pending`` until the refund succeeds, ``reversing`` while its reversals are being
+    made, ``done`` once every one succeeded (``reversal_ids``), ``failed`` when one could not be made
+    (``failure_message``; reverse the rest yourself) and ``skipped`` when the refund did not succeed
+    (see :class:`RefundTransferReversalStatus`).
+    """
+
+    OBJECT_NAME = "refund_transfer_reversal"
+    object: str
+    refund_id: str
+    payment_id: str
+    status: str
+    reversal_ids: List[str]
+    """The reversals made, one per transfer with something to give back."""
+    failure_message: Optional[str]
+    livemode: bool
+    created_at: str
+    updated_at: str
 
 
 class Mandate(PayMeshObject):
@@ -2393,6 +2419,19 @@ class TransferPlanStatus:
     """The payment was not captured (failed, expired, cancelled, or not captured within 30 days)."""
 
 
+class RefundTransferReversalStatus:
+    PENDING = "pending"
+    """The refund has not succeeded yet; nothing is taken back before."""
+    REVERSING = "reversing"
+    """Its reversals are being made."""
+    DONE = "done"
+    """Every reversal succeeded (``reversal_ids``), or nothing was left to take back."""
+    FAILED = "failed"
+    """One could not be made (``failure_message``); reverse the rest yourself."""
+    SKIPPED = "skipped"
+    """The refund did not succeed."""
+
+
 class ReportScheduleKind:
     SUMMARY = "summary"
     """Sales, refunds, disputes, customers, payment methods and failures."""
@@ -2566,6 +2605,7 @@ class EventType:
     TRANSFER_FAILED = "transfer.failed"
     TRANSFER_REVERSED = "transfer.reversed"
     TRANSFER_PLAN_FAILED = "transfer_plan.failed"
+    REFUND_TRANSFER_REVERSAL_FAILED = "refund_transfer_reversal.failed"
     PAYMENT_METHOD_ATTACHED = "payment_method.attached"
     PAYMENT_METHOD_DETACHED = "payment_method.detached"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"

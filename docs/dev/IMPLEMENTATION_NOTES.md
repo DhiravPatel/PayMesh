@@ -2398,3 +2398,38 @@ Adapter contract 2.14 (`TransferCaps.Idempotent`, `TransferCaps.MinDelay`), `ada
   settings). The sandbox's `sandbox_profile` gains `transfer_idempotent` and `transfer_delay` to test both paths.
 - **Not done:** vendors created through PayMesh (KYC would pass through it), Cashfree's settlement-eligibility date as a
   hold, `VENDOR_SETTLEMENT_*` events (per settlement batch, not per split), refunds with `refund_splits`.
+
+### 10.58 Refunds that take transfers back
+
+Migration 0053, `internal/transfers/refunds.go`, `RefundParams.ReverseTransfers`, guide `docs/guides/transfers.md#refunds`.
+
+- **After the refund, never before.** `reverse_transfers` stores a `refund_transfer_reversals` row in the transaction
+  that creates the refund (`Plans.SaveRefundReversal`, which refuses a payment with no transfer left to reverse). The
+  transfers job reverses only once the refund has succeeded: a refund that fails or is cancelled ends the row
+  `skipped` and took nothing from the recipients. The transaction recording a refund's end makes the row due
+  (`Plans.RefundSettled`), and `CreateRefund` tries at once for a refund that succeeded synchronously.
+  `TestRefundTakesTransfersBack` fails if the reversal does not wait for the refund.
+- **How much.** Each transfer gives back `amount × refund ÷ captured`, rounded down (big integers: both factors may be
+  up to 10^15), capped at what is left of it (less reversals still being made); when the payment is refunded in full
+  by this refund and every refund up to it asked for `reverse_transfers`, all that is left (the rounding of earlier
+  shares). A refund without it is the merchant's alone, so a final refund with it takes only its own share
+  (`TestReview49FinalRefundTakesOnlyItsShare`). "In full" counts the own-charge refunds that succeeded up to this one in
+  `(completed_at, id)` order, not `amount_refunded` when the job runs: a later refund without `reverse_transfers` would
+  otherwise make an earlier partial one take everything back, depending on the job's timing
+  (`TestReview49FullRefundIsCountedUpToTheRefund`). The refund is read again under `FOR SHARE` once the transfers
+  are locked, so one reversed by the bank meanwhile takes nothing (`TestReview49RefundReversedMeanwhileTakesNothing`);
+  a `skipped` row is `pending` again when a refund given up as `not_found_at_provider` is reported made after all
+  (`RefundSettled`, `TestReview49RefundFoundLaterTakesTransfersBack`). Transfers still `creating` or `pending` are waited for
+  (no transfer can be added after a refund started, so the set is final). Reversals of a duplicate charge's refund
+  are refused: it was never transferred.
+- **Once.** The transfers are locked (`FOR UPDATE`, in id order, as `POST /v1/transfers/{id}/reversals` locks one), and
+  the reversal rows are stored in the transaction that moves the row from `pending` to `reversing`; a second run finds
+  it taken and rolls back. The reversals then follow the ordinary path (stored before the provider is asked, looked
+  for after a lost answer, never sent twice; `refund_id` on each). The row ends `done` when none failed, `failed` with
+  `refund_transfer_reversal.failed` when one did (the refund stands; the merchant settles it with the recipient).
+- **Permission.** `reverse_transfers` also needs `payments:write`, which reversing a transfer needs
+  (`TestTransferPermissions`).
+- **Not done:** the provider's own refund-with-reversal (Razorpay `reverse_all`, Cashfree `refund_splits`): PayMesh's
+  reversals work at every provider with transfers and keep one path for lost answers. Explicit amounts per transfer
+  (use `POST /v1/transfers/{id}/reversals`), `reverse_transfers` in batch refunds, giving shares back to recipients
+  when a succeeded refund is later reversed by the bank.

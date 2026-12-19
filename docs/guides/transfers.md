@@ -64,8 +64,8 @@ Rules:
 - The recipients belong to the connection that captured the payment.
 - The payment's transfers, less what was reversed, never exceed what was captured, also when requests arrive at the
   same moment.
-- A payment with a refund cannot be transferred (providers refuse it). Transfer first, refund later if you must, and
-  reverse the transfers you want back.
+- A payment with a refund cannot be transferred (providers refuse it). Transfer first, and refund with
+  [`reverse_transfers`](#refunds) if the recipients should give their share back.
 
 A good moment to transfer is when you receive `payment.succeeded`, or when the order is delivered.
 
@@ -144,8 +144,35 @@ transfers, a reversal whose answer was lost is looked for at the provider and ne
 
 ## Refunds
 
-Refunding a payment with transfers takes the money from your own balance; the recipients keep theirs. Reverse the
-transfers first if they should pay for the refund.
+A refund is paid from your own balance; by default the recipients keep what was transferred to them. To have them
+give their share back, refund with `reverse_transfers`:
+
+```http
+POST /v1/payments/pay_01J.../refunds
+{ "amount": 50000, "reverse_transfers": true }
+```
+
+Once the refund has **succeeded**, PayMesh reverses each transfer of the payment in proportion to the refund: a
+transfer of ₹600 on a ₹1,000 payment gives back ₹300 for a ₹500 refund (rounded down to the paisa). When this refund
+completes the payment's refunds (counting the refunds that succeeded before it, not those that succeed later) and
+every one of them asked for `reverse_transfers`, all that is left of every transfer comes back, rounding included. A
+refund without it is paid by you alone: a later refund with it takes back only its own share. Nothing is taken back before the refund
+succeeds, and nothing at all when it fails. Transfers still being made are waited for.
+
+Follow it with `GET /v1/refunds/{id}/transfer_reversal`:
+
+| Status | Meaning |
+|---|---|
+| `pending` | The refund has not succeeded yet. |
+| `reversing` | The reversals (`reversal_ids`) were stored and are being made. |
+| `done` | Every reversal succeeded, or nothing was left to take back. |
+| `failed` | A reversal could not be made (`failure_message`), for example a recipient's balance was too low; you receive `refund_transfer_reversal.failed`. The refund stands: reverse the rest yourself or settle it with the recipient. |
+| `skipped` | The refund did not succeed. Should the provider report it succeeded after all, it is `pending` again. |
+
+Each reversal carries the refund's id (`refund_id`) and is listed with the transfer's other reversals. The refund
+needs `payments:write` as well as `refunds:write`, and a payment with transfers left to reverse; a duplicate charge
+was never transferred, so it cannot take transfers back. Cashfree takes back at least ₹10 per reversal: a smaller
+share is refused, and the reversal is reported failed.
 
 ## Events
 
@@ -155,6 +182,7 @@ transfers first if they should pay for the refund.
 | `transfer.failed` | A transfer failed, or the provider never confirmed it. |
 | `transfer.reversed` | Money was taken back from a transfer (all or part). |
 | `transfer_plan.failed` | The split plan of a captured payment could not be carried out (`data.object` is the plan). |
+| `refund_transfer_reversal.failed` | A refund with `reverse_transfers` could not take every share back (`data.object` is its transfer reversal). |
 
 ## Permissions
 
@@ -163,6 +191,7 @@ transfers first if they should pay for the refund.
 | Add, enable a recipient | `connections:write` (and the password again for dashboard users in live mode) |
 | Disable or rename a recipient | `connections:write` |
 | Transfer, reverse, hold, release | `payments:write` |
+| Refund with `reverse_transfers` | `refunds:write` and `payments:write` |
 | Read recipients and transfers | `payments:read` |
 
 Every recipient added or changed, transfer, reversal, hold and release is in the audit log.

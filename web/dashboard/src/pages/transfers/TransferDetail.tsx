@@ -145,7 +145,22 @@ export default function TransferDetail() {
             rows={reversalList}
             rowKey={(r) => r.id}
             columns={[
-              { header: 'Reversal', cell: (r) => <Mono>{r.id}</Mono> },
+              {
+                header: 'Reversal',
+                cell: (r) => (
+                  <>
+                    <Mono>{r.id}</Mono>
+                    {r.refund_id && (
+                      <div className="small">
+                        From refund{' '}
+                        <Link to={`/refunds/${r.refund_id}`} className="mono">
+                          {r.refund_id}
+                        </Link>
+                      </div>
+                    )}
+                  </>
+                ),
+              },
               { header: 'Amount', align: 'right', cell: (r) => <Money amount={r.amount} currency={t.currency} /> },
               { header: 'Status', cell: (r) => <ReversalStatusBadge status={r.status} /> },
               { header: 'Provider’s answer', cell: (r) => r.failure_message || '—' },

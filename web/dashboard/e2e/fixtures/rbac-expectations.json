@@ -3704,6 +3704,30 @@
     },
     {
       "method": "GET",
+      "path": "/v1/refunds/{id}/transfer_reversal",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
+      "method": "GET",
       "path": "/v1/refunds/{id}",
       "allowed": {
         "live": [

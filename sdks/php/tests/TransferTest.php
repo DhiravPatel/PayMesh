@@ -292,4 +292,63 @@ final class TransferTest extends TestCase
         self::assertSame('The recipient trcp_2 is disabled', $plan->failure_message);
         self::assertSame(87.5, $plan->transfers[0]->percent);
     }
+
+    private static function refundReversal(): array
+    {
+        return ['object' => 'refund_transfer_reversal', 'refund_id' => 'rfd_1', 'payment_id' => 'pay_1', 'status' => 'done',
+            'reversal_ids' => ['xfrv_1', 'xfrv_2'], 'livemode' => false, 'created_at' => '2026-12-14T00:00:00.000Z',
+            'updated_at' => '2026-12-14T00:01:00.000Z'];
+    }
+
+    public function testRefundsThatReverseTransfers(): void
+    {
+        $client = $this->client();
+        $refund = ['id' => 'rfd_1', 'object' => 'refund', 'payment_id' => 'pay_1', 'amount' => 25000, 'currency' => 'INR', 'status' => 'pending'];
+        $this->http->queueJson(201, $refund);
+        $this->http->queueJson(201, $refund);
+        $this->http->queueJson(200, self::refundReversal());
+        $this->http->queueJson(200, ['status' => 'failed', 'reversal_ids' => ['xfrv_1'], 'failure_message' => 'Insufficient balance at the recipient']
+            + self::refundReversal());
+        $this->http->queueJson(200, ['object' => 'list', 'data' => [['refund_id' => 'rfd_1'] + self::reversal()], 'has_more' => false, 'next_cursor' => null]);
+
+        $client->refunds->create(['payment_id' => 'pay_1', 'amount' => 25000, 'reverse_transfers' => true]);
+        $client->payments->createRefund('pay_1', ['amount' => 25000, 'reverse_transfers' => true]);
+        $rev = $client->refunds->transferReversal('rfd_1');
+        foreach (self::refundReversal() as $field => $value) {
+            self::assertSame($value, $rev->{$field}, $field);
+        }
+        self::assertNull($rev->failure_message);
+        $failed = $client->refunds->transferReversal('rfd_1');
+        self::assertSame('failed', $failed->status);
+        self::assertSame(['xfrv_1'], $failed->reversal_ids);
+        self::assertSame('Insufficient balance at the recipient', $failed->failure_message);
+        $reversals = $client->transfers->listReversals('xfr_1');
+        self::assertSame('rfd_1', $reversals->getData()[0]->refund_id);
+
+        self::assertSame([
+            'POST /v1/refunds',
+            'POST /v1/payments/pay_1/refunds',
+            'GET /v1/refunds/rfd_1/transfer_reversal',
+            'GET /v1/refunds/rfd_1/transfer_reversal',
+            'GET /v1/transfers/xfr_1/reversals',
+        ], $this->lines());
+        self::assertSame('{"payment_id":"pay_1","amount":25000,"reverse_transfers":true}', $this->body(0));
+        self::assertSame('{"amount":25000,"reverse_transfers":true}', $this->body(1));
+        self::assertFalse($this->http->requests[2]->hasHeader('Idempotency-Key'));
+    }
+
+    public function testRefundTransferReversalFailedEvent(): void
+    {
+        $object = ['status' => 'failed', 'reversal_ids' => ['xfrv_1'], 'failure_message' => 'Insufficient balance at the recipient'] + self::refundReversal();
+        $payload = json_encode(['id' => 'evt_1', 'object' => 'event', 'type' => 'refund_transfer_reversal.failed', 'data' => ['object' => $object]], JSON_THROW_ON_ERROR);
+        $headers = Webhook::generateTestHeaders($payload, 'whsec_x', 1764399600);
+        $event = Webhook::constructEvent($payload, $headers['PayMesh-Signature'], $headers['PayMesh-Timestamp'], 'whsec_x', 300, 1764399600);
+        self::assertSame('refund_transfer_reversal.failed', $event->getType());
+        $rev = $event->getDataObject();
+        self::assertSame('refund_transfer_reversal', $rev->object);
+        self::assertSame('rfd_1', $rev->refund_id);
+        self::assertSame('failed', $rev->status);
+        self::assertSame(['xfrv_1'], $rev->reversal_ids);
+        self::assertSame('Insufficient balance at the recipient', $rev->failure_message);
+    }
 }

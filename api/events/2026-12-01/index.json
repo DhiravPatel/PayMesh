@@ -332,6 +332,12 @@
       "schema": "transfer_plan.failed.json"
     },
     {
+      "type": "refund_transfer_reversal.failed",
+      "object": "RefundTransferReversal",
+      "when": "Some transfers of a refunded payment could not be taken back",
+      "schema": "refund_transfer_reversal.failed.json"
+    },
+    {
       "type": "payment_method.attached",
       "object": "PaymentMethodToken",
       "when": "A payment method was saved for a customer",

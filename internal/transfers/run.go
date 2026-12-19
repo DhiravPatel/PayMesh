@@ -285,6 +285,10 @@ func (s *Service) Check(ctx context.Context) error {
 	if err := s.checkPlans(ctx, deadline.Add(-checkBudget/2)); err != nil {
 		s.log().Warn("transfer plans not checked", "error", err)
 	}
+	// Then refunds that take transfers back: their reversals are looked at below.
+	if err := s.checkRefundReversals(ctx, deadline.Add(-checkBudget/3)); err != nil {
+		s.log().Warn("refund reversals not checked", "error", err)
+	}
 	for time.Now().Before(deadline) {
 		var due []*transfer
 		var revs []struct{ id, transferID, tenant, env string }
