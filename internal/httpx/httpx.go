@@ -180,6 +180,21 @@ func DecodeBytes(body []byte, v any) error {
 	return nil
 }
 
+// DecodeField decodes the raw value of one field (json.RawMessage, kept to tell null from absent) as strictly as
+// the rest of the body: an unknown field inside it is refused, not dropped. param names the field in the error.
+func DecodeField(raw json.RawMessage, param string, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err == nil {
+		return nil
+	}
+	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		return apierr.Param("unknown_field", param, "unknown field %s in %s", name, param)
+	}
+	return apierr.Invalid(param, "%s has the wrong type", param)
+}
+
 // checkText applies the allowed-character rule of API strings (ASVS V5.1.3, V5.1.4, V5.2.2) to a
 // JSON text: valid UTF-8 without control characters (tab, line feed and carriage return are
 // fine), Unicode noncharacters or bidirectional embeddings and overrides, which can make a

@@ -17,6 +17,7 @@ import { formatDateTime, humanize } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { SplitPlanSection } from '../transfers/SplitPlanSection';
 import { ChangePlan, Lines } from './ChangePlan';
 
 type Action = 'pause' | 'resume' | 'cancel' | 'cancel_later';
@@ -91,6 +92,9 @@ export default function SubscriptionDetail() {
   });
   const couponId = q.data?.coupon_id;
   const cq = useQuery({ queryKey: ['coupons', 'detail', couponId], queryFn: () => coupons.get(couponId!), enabled: Boolean(couponId) });
+  // The debits are captured where the mandate is, so a split plan takes recipients of that connection.
+  const mandateId = q.data?.mandate_id;
+  const mq = useQuery({ queryKey: ['mandates', 'detail', mandateId], queryFn: () => mandates.get(mandateId!), enabled: Boolean(mandateId) && canManage });
   const charges = useCursorList<SubscriptionCharge>(['subscriptions', 'charges', id], (c) => subscriptions.charges(id, c), { enabled: q.isSuccess, refetchInterval: refresh(q.data) });
   const invalidate = [['subscriptions'], ['payments'], ['mandates']];
   const act = useApiMutation({
@@ -213,6 +217,19 @@ export default function SubscriptionDetail() {
           <Loading label="Loading coupon…" />
         )}
       </Section>
+      <SplitPlanSection
+        id="subscription-split"
+        plan={s.transfers ?? []}
+        currency={s.currency}
+        canEdit={canManage && !ended}
+        amount={s.amount}
+        connectionId={mq.data?.connection_id}
+        save={(plan, key) => subscriptions.setTransfers(s.id, plan, key)}
+        invalidate={[['subscriptions']]}
+        about="PayMesh makes these transfers once each payment is captured. The rest stays with you. A payment uses the plan in place when it starts."
+        none="Payments are not split. Split them to send parts of every payment on to recipients, such as sellers or partners."
+        effect="Payments that start from now on stay with you in full. A payment already started is still split."
+      />
       <Section title="Charges" id="subscription-charges">
         <QueryState query={charges} isEmpty={charges.items.length === 0} empty={<EmptyState title="Nothing billed yet" />}>
           <Table

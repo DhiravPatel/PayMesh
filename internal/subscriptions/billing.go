@@ -126,7 +126,8 @@ type debit struct {
 	subID, chargeID    string
 	planName           string
 	amount             int64
-	find               bool // only look for the payment: the subscription takes no new debits
+	plan               []payments.PlanItem // the subscription's split plan
+	find               bool                // only look for the payment: the subscription takes no new debits
 }
 
 // Bill does what is due for a subscription: retries, the next period, its end.
@@ -416,7 +417,7 @@ func (s *Service) newDebit(ctx context.Context, tx db.Tx, x *sub, c *Charge) err
 func orderID(c *Charge) string { return fmt.Sprintf("%s-%d", c.ID, c.Attempts) }
 
 func (x *sub) debit(c *Charge, find bool) debit {
-	return debit{orderID: orderID(c), mandateID: x.MandateID, subID: x.ID, chargeID: c.ID, planName: x.PlanName, amount: c.Amount, find: find}
+	return debit{orderID: orderID(c), mandateID: x.MandateID, subID: x.ID, chargeID: c.ID, planName: x.PlanName, amount: c.Amount, plan: x.TransferPlan, find: find}
 }
 
 // send creates the payment of a debit, or finds the one an earlier send created: the order id is
@@ -425,7 +426,8 @@ func (s *Service) send(ctx context.Context, sc db.Scope, d debit) error {
 	var sendErr error
 	if !d.find {
 		o, err := s.Engine.ExecuteMandate(ctx, sc, d.mandateID, payments.ExecuteParams{Amount: d.amount, OrderID: d.orderID, Description: shorten(d.planName),
-			Metadata: map[string]string{"subscription_id": d.subID, "subscription_charge_id": d.chargeID}, OrderOnce: true})
+			Metadata: map[string]string{"subscription_id": d.subID, "subscription_charge_id": d.chargeID}, OrderOnce: true,
+			TransferPlan: d.plan, PlanChecked: true})
 		if err == nil {
 			return s.Engine.ReplayDebit(ctx, sc, o.ID)
 		}

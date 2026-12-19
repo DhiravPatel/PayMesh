@@ -10,6 +10,7 @@ use PayMesh\PayMeshObject;
 /** Customers billed for a plan on a schedule. */
 final class SubscriptionService extends AbstractService
 {
+    /** 'transfers' (each with recipient_id and percent) splits every payment once it is captured. */
     public function create(array $params, array $opts = []): PayMeshObject
     {
         return $this->request('POST', '/v1/subscriptions', $params, $opts);
@@ -23,7 +24,8 @@ final class SubscriptionService extends AbstractService
     /**
      * A new plan applies from the next billing date. With ['proration' => 'next_payment'] (only with plan_id),
      * the price difference for the rest of the period is added to the next payment. 'coupon' (id or code) replaces
-     * the coupon from the next payment; ['coupon' => null] takes it away.
+     * the coupon from the next payment; ['coupon' => null] takes it away. 'transfers' replaces the split plan for
+     * payments that start from now on; ['transfers' => null] ends it.
      */
     public function update(string $id, array $params, array $opts = []): PayMeshObject
     {

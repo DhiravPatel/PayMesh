@@ -375,6 +375,14 @@ plan = client.transfers.retrieve_plan("pay_01J...")  # a payment made with the l
 print(plan.status, plan.transfer_ids, plan.failure_message)  # pending | done | failed | skipped
 ```
 
+Subscriptions and payment pages carry a plan too (`percent` only), which splits every payment; `None` ends it.
+`transfers` on `mandates.create_execution` splits a single debit:
+
+```python
+client.subscriptions.update("sub_01J...", transfers=[{"recipient_id": seller.id, "percent": 80}])  # payments that start from now on
+client.subscriptions.update("sub_01J...", transfers=None)
+```
+
 A refund with `reverse_transfers=True` takes the payment's transfers back in proportion to it once it has
 succeeded (all that is left of them when it completes the payment's refunds and every one asked for it):
 

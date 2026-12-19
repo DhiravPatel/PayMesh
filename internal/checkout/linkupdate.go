@@ -45,8 +45,8 @@ func nullable[T any](raw json.RawMessage, param string) (v *T, set bool, err err
 		return nil, true, nil
 	}
 	v = new(T)
-	if err := json.Unmarshal(raw, v); err != nil {
-		return nil, true, apierr.Invalid(param, "%s has the wrong type", param)
+	if err := httpx.DecodeField(raw, param, v); err != nil {
+		return nil, true, err
 	}
 	return v, true, nil
 }

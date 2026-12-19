@@ -315,6 +315,14 @@ const plan = await paymesh.transfers.retrievePlan("pay_01J..."); // a payment ma
 console.log(plan.status, plan.transfer_ids, plan.failure_message); // pending | done | failed | skipped
 ```
 
+Subscriptions and payment pages carry a plan too (`percent` only), which splits every payment; `null` ends it.
+`transfers` on `mandates.createExecution` splits a single debit:
+
+```ts
+await paymesh.subscriptions.update("sub_01J...", { transfers: [{ recipient_id: seller.id, percent: 80 }] }); // payments that start from now on
+await paymesh.subscriptions.update("sub_01J...", { transfers: null });
+```
+
 A refund with `reverse_transfers` takes the payment's transfers back in proportion to it once it has succeeded (all
 that is left of them when it completes the payment's refunds and every one asked for it). Reversals that cannot be made send
 `refund_transfer_reversal.failed`:

@@ -394,6 +394,35 @@ def test_retrieve_plan() -> None:
     assert server.requests[0].content == b""
 
 
+def test_split_plans_of_subscriptions_pages_and_mandate_debits() -> None:
+    split = [{"recipient_id": "trcp_1", "percent": 87.5}]
+    sub = {"id": "sub_1", "object": "subscription"}
+    page = {"id": "ppage_1", "object": "payment_page"}
+    client, server, _ = make_client(
+        [json_response(201, {**sub, "transfers": split}), json_response(200, sub),
+         json_response(201, {"id": "pay_1", "object": "payment"}),
+         json_response(201, {**page, "transfers": split}), json_response(200, page)]
+    )
+    s = client.subscriptions.create(customer_id="cus_1", plan_id="plan_1", mandate_id="mdt_1", transfers=split)
+    assert isinstance(s.transfers[0], paymesh.TransferPlanItem) and s.transfers[0].percent == 87.5
+    assert client.subscriptions.update("sub_1", transfers=None).transfers is None
+    client.mandates.create_execution(
+        "mdt_1", amount=50000, order_id="o", transfers=[{"recipient_id": "trcp_1", "amount": 2000}]
+    )
+    p = client.payment_pages.create(
+        title="T", currency="INR", items=[{"name": "A", "amount": 100}], transfers=split
+    )
+    assert isinstance(p.transfers[0], paymesh.TransferPlanItem) and p.transfers[0].percent == 87.5
+    assert client.payment_pages.update("ppage_1", transfers=None).transfers is None
+    assert [(x.method, x.url.path, server.body(i)["transfers"]) for i, x in enumerate(server.requests)] == [
+        ("POST", "/v1/subscriptions", split),
+        ("PATCH", "/v1/subscriptions/sub_1", None),
+        ("POST", "/v1/mandates/mdt_1/executions", [{"recipient_id": "trcp_1", "amount": 2000}]),
+        ("POST", "/v1/payment_pages", split),
+        ("PATCH", "/v1/payment_pages/ppage_1", None),
+    ]
+
+
 async def test_async_split_plans() -> None:
     client, server, _ = make_async_client(
         [json_response(201, {"id": "pay_1", "object": "payment"}), json_response(200, plan_body(status="pending",

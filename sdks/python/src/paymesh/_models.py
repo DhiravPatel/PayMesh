@@ -756,6 +756,8 @@ class PaymentPage(PayMeshObject):
     expires_at: Optional[str]
     orders_paid: int
     amount_paid: int
+    #: Splits every order's payment; ``None`` without a plan.
+    transfers: Optional[List[TransferPlanItem]]
     qr_code: Optional[str]
     livemode: bool
     created_at: str
@@ -765,6 +767,7 @@ class PaymentPage(PayMeshObject):
         "items": PaymentPageItem,
         "customer_fields": PaymentPageCustomerFields,
         "fields": PaymentPageField,
+        "transfers": TransferPlanItem,
     }
 
 
@@ -1249,12 +1252,14 @@ class Subscription(PayMeshObject):
     pending_lines: List[SubscriptionLine]
     coupon_id: Optional[str]
     coupon_periods_left: Optional[int]
+    #: Splits every payment; ``None`` without a plan.
+    transfers: Optional[List[TransferPlanItem]]
     metadata: PayMeshObject
     livemode: bool
     created_at: str
     updated_at: str
 
-    _nested = {"pending_lines": SubscriptionLine}
+    _nested = {"pending_lines": SubscriptionLine, "transfers": TransferPlanItem}
 
 
 class SubscriptionCharge(PayMeshObject):

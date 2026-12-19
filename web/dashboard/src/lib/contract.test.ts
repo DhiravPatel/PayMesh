@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import type { CouponInput, CouponUpdate, PaymentLinkInput } from '../api/endpoints';
-import type { CheckoutSession, CreateRefundRequest, PaymentLink, RefundTransferReversal, TransferEntry, TransferPlan, TransferPlanItem, TransferTotal } from '../api/types';
+import type { CouponInput, CouponUpdate, PaymentLinkInput, SubscriptionInput } from '../api/endpoints';
+import type { CheckoutSession, CreateRefundRequest, PaymentLink, PaymentPage, RefundTransferReversal, Subscription, TransferEntry, TransferPlan, TransferPlanItem, TransferTotal } from '../api/types';
 import type { PaymentListFilters, PaymentPageOrderDiscount, QRCode, Transfer, TransferCreateRequest, TransferHoldRequest, TransferInput, TransferRecipient, TransferRecipientCreateRequest, TransferRecipientUpdateRequest, TransferReversal, TransferReversalCreateRequest, QRCodeCreateRequest, QRCodeTestPaymentRequest, ReportRecipient, ReportRun, ReportSchedule, ReportScheduleCreateRequest, ReportScheduleUpdateRequest, VirtualAccount, VirtualAccountCreateRequest, VirtualAccountTestTransferRequest } from '../api/types';
 import { SCOPES } from '../pages/developers/ApiKeysTab';
 import { BREAKDOWN_DIMENSIONS } from '../pages/analytics/labels';
@@ -433,6 +433,17 @@ it('reads split plans as the API gives them, and sends what it takes', () => {
     expect([schema, schemaBlock(schema)]).toEqual([schema, expect.stringContaining("\n        transfers:\n          $ref: '#/components/schemas/TransferPlanItems'\n")]);
   }
   expect(propertiesOf('PaymentLinkUpdateRequest')).not.toContain('transfers');
+  // Subscriptions and payment pages: replaced by a list, ended by null.
+  for (const schema of ['Subscription', 'SubscriptionCreateRequest', 'PaymentPage', 'PaymentPageCreateRequest', 'MandateExecutionCreateRequest']) {
+    expect([schema, propertiesOf(schema)]).toEqual([schema, expect.arrayContaining(['transfers'])]);
+  }
+  for (const schema of ['SubscriptionUpdateRequest', 'PaymentPageUpdateRequest']) {
+    const prop = schemaBlock(schema).split('\n        transfers:\n')[1]?.split(/\n {8}[a-z]/)[0] ?? '';
+    expect([schema, prop]).toEqual([schema, expect.stringContaining("$ref: '#/components/schemas/TransferPlanItems'")]);
+    expect([schema, prop]).toEqual([schema, expect.stringMatching(/type: ['"]?null/)]);
+  }
+  const recurring = ['transfers'] satisfies (keyof Subscription & keyof PaymentPage & keyof SubscriptionInput)[];
+  expect(recurring).toEqual(['transfers']);
   const typed = ['transfers'] satisfies (keyof PaymentLink & keyof CheckoutSession & keyof PaymentLinkInput)[];
   expect(typed).toEqual(['transfers']);
 

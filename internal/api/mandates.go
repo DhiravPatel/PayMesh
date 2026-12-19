@@ -119,6 +119,8 @@ type executionRequest struct {
 	OrderID     string            `json:"order_id"`
 	Description string            `json:"description"`
 	Metadata    map[string]string `json:"metadata"`
+	// Transfers splits the debit once it is captured (a split plan).
+	Transfers []payments.PlanItem `json:"transfers"`
 }
 
 func (s *Server) executeMandate(w http.ResponseWriter, r *http.Request) error {
@@ -137,13 +139,22 @@ func (s *Server) executeMandate(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
 	}
+	if len(req.Transfers) > 0 { // sends money on, as POST /v1/payments/{id}/transfers does
+		if err := httpx.Require(r, auth.ScopePaymentsWrite); err != nil {
+			return err
+		}
+	}
 	o, err := s.cfg.Payments.ExecuteMandate(r.Context(), httpx.Scope(r), id, payments.ExecuteParams{Amount: req.Amount,
 		DebitAt: req.DebitAt, OrderID: req.OrderID, Description: req.Description, Metadata: req.Metadata,
-		IdempotencyKey: IdempotencyKey(r.Context()), ActorID: p.ActorID()})
+		IdempotencyKey: IdempotencyKey(r.Context()), ActorID: p.ActorID(), TransferPlan: req.Transfers})
 	if err != nil {
 		return err
 	}
-	s.audit(r, "mandate.debit_requested", "mandate", id, map[string]any{"payment_id": o.ID, "amount": o.Amount, "currency": o.Currency})
+	d := map[string]any{"payment_id": o.ID, "amount": o.Amount, "currency": o.Currency}
+	if len(req.Transfers) > 0 {
+		d["transfers"] = req.Transfers
+	}
+	s.audit(r, "mandate.debit_requested", "mandate", id, d)
 	httpx.Created(w, o)
 	return nil
 }

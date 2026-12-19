@@ -33,6 +33,7 @@ public class Subscription extends ApiResource {
   private List<SubscriptionLine> pendingLines;
   private String couponId;
   private Integer couponPeriodsLeft;
+  private List<TransferPlanItem> transfers;
   private Map<String, String> metadata;
   private boolean livemode;
   private String createdAt;
@@ -153,6 +154,11 @@ public class Subscription extends ApiResource {
   /** Payments the coupon still reduces; null with a coupon: all of them. */
   public Integer getCouponPeriodsLeft() {
     return couponPeriodsLeft;
+  }
+
+  /** Splits every payment; null without a plan. */
+  public List<TransferPlanItem> getTransfers() {
+    return transfers;
   }
 
   public Map<String, String> getMetadata() {

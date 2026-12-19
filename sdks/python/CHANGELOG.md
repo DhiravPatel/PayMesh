@@ -57,6 +57,9 @@ independently of the PayMesh API version.
 - Statements of recipients: `client.transfers.list_entries` (`TransferEntry`, what reached recipients and what was
   taken back) and `client.transfers.list_totals` (`TransferTotal`, what each received in a period);
   `ExportObject.TRANSFERS` and `TRANSFER_ENTRIES`.
+- Split plans of recurring payments and payment pages: `transfers=[...]` on `subscriptions.create` and
+  `update`, `payment_pages.create` and `update` (`None` ends the plan) and `mandates.create_execution`, and on
+  `Subscription` and `PaymentPage`.
 
 ## 0.1.0 — 2026-12-04
 

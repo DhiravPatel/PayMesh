@@ -124,6 +124,7 @@ type payPage struct {
 	ReturnURL                    string
 	Metadata                     map[string]string
 	ExpiresAt                    *time.Time
+	TransferPlan                 []payments.PlanItem // split plan passed on to each order's payment
 	OrdersPaid, AmountPaid       int64
 	CreatedAt, UpdatedAt         time.Time
 	Items                        []*PageItem
@@ -150,19 +151,24 @@ func (p *payPage) effectiveStatus(now time.Time) string {
 
 const pageCols = `id, tenant_id, environment, slug, status, title, coalesce(description,''), currency, collect, fields, coalesce(button_text,''),
 	coalesce(success_message,''), coalesce(theme_color,''), allowed_methods, coalesce(return_url,''), metadata, expires_at, orders_paid, amount_paid,
-	created_at, updated_at, allow_coupons`
+	created_at, updated_at, allow_coupons, transfer_plan`
 
 func scanPage(row pgx.Row) (*payPage, error) {
 	var p payPage
-	var collect, fields, meta []byte
+	var collect, fields, meta, plan []byte
 	if err := row.Scan(&p.ID, &p.TenantID, &p.Environment, &p.Slug, &p.Status, &p.Title, &p.Description, &p.Currency, &collect, &fields,
 		&p.ButtonText, &p.SuccessMessage, &p.ThemeColor, &p.AllowedMethods, &p.ReturnURL, &meta, &p.ExpiresAt, &p.OrdersPaid, &p.AmountPaid,
-		&p.CreatedAt, &p.UpdatedAt, &p.AllowCoupons); err != nil {
+		&p.CreatedAt, &p.UpdatedAt, &p.AllowCoupons, &plan); err != nil {
 		return nil, db.NotFound(err)
 	}
 	p.Currency = strings.TrimSpace(p.Currency)
 	for raw, into := range map[*[]byte]any{&collect: &p.Collect, &fields: &p.Fields, &meta: &p.Metadata} {
 		if err := json.Unmarshal(*raw, into); err != nil {
+			return nil, fmt.Errorf("payment page %s: %w", p.ID, err)
+		}
+	}
+	if len(plan) > 0 {
+		if err := json.Unmarshal(plan, &p.TransferPlan); err != nil {
 			return nil, fmt.Errorf("payment page %s: %w", p.ID, err)
 		}
 	}
@@ -249,6 +255,8 @@ type PageObject struct {
 	Livemode       bool              `json:"livemode"`
 	CreatedAt      stamp.Time        `json:"created_at"`
 	UpdatedAt      stamp.Time        `json:"updated_at"`
+	// Transfers splits the payment of each order once it is captured (a split plan), by percent.
+	Transfers []payments.PlanItem `json:"transfers,omitempty"`
 }
 
 func (s *Service) renderPayPage(p *payPage) *PageObject {
@@ -256,7 +264,7 @@ func (s *Service) renderPayPage(p *payPage) *PageObject {
 		Title: p.Title, Description: p.Description, Currency: p.Currency, Items: p.Items, CustomerFields: p.Collect, Fields: p.Fields,
 		ButtonText: p.ButtonText, SuccessMessage: p.SuccessMessage, ThemeColor: p.ThemeColor, AllowCoupons: p.AllowCoupons, AllowedMethods: p.AllowedMethods,
 		ReturnURL: p.ReturnURL, Metadata: p.Metadata, OrdersPaid: p.OrdersPaid, AmountPaid: p.AmountPaid, Livemode: p.Environment == "live",
-		CreatedAt: stamp.At(ms(p.CreatedAt)), UpdatedAt: stamp.At(ms(p.UpdatedAt))}
+		CreatedAt: stamp.At(ms(p.CreatedAt)), UpdatedAt: stamp.At(ms(p.UpdatedAt)), Transfers: p.TransferPlan}
 	if o.Items == nil {
 		o.Items = []*PageItem{}
 	}
@@ -287,6 +295,8 @@ type CreatePageParams struct {
 	ReturnURL      string            `json:"return_url,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
 	ExpiresAt      *time.Time        `json:"expires_at,omitempty"`
+	// Transfers splits the payment of each order once it is captured (a split plan), by percent.
+	Transfers []payments.PlanItem `json:"transfers,omitempty"`
 }
 
 // checkText validates text shown to customers.
@@ -456,6 +466,15 @@ func (s *Service) checkPage(ctx context.Context, sc db.Scope, p *payPage) error 
 	return checkFields(p.Fields)
 }
 
+// checkPagePlan checks a page's split plan. The totals of its orders vary, so it is by percent only.
+func (s *Service) checkPagePlan(ctx context.Context, sc db.Scope, items []payments.PlanItem, currency string) error {
+	if s.engine.Plans == nil {
+		return apierr.Invalid("transfers", "this server does not make transfers")
+	}
+	_, err := s.engine.Plans.CheckPlan(ctx, sc, items, payments.PlanCheck{Currency: currency, PercentOnly: true})
+	return err
+}
+
 // checkPageExpiry validates a new expires_at.
 func checkPageExpiry(at *time.Time, now time.Time) (*time.Time, error) {
 	if at == nil {
@@ -478,7 +497,7 @@ func (s *Service) CreatePage(ctx context.Context, sc db.Scope, in CreatePagePara
 	p := &payPage{ID: ids.New(ids.PaymentPage), TenantID: sc.TenantID, Environment: sc.Environment, Slug: in.Slug, Status: PageActive,
 		Title: in.Title, Description: in.Description, Currency: in.Currency, Fields: in.Fields, ButtonText: strings.TrimSpace(in.ButtonText),
 		SuccessMessage: strings.TrimSpace(in.SuccessMessage), ThemeColor: in.ThemeColor, AllowCoupons: in.AllowCoupons, AllowedMethods: in.AllowedMethods, ReturnURL: in.ReturnURL,
-		Metadata: in.Metadata, CreatedAt: now, UpdatedAt: now, Collect: CustomerFields{Name: askRequired, Email: askRequired, Phone: askOptional}}
+		Metadata: in.Metadata, CreatedAt: now, UpdatedAt: now, TransferPlan: in.Transfers, Collect: CustomerFields{Name: askRequired, Email: askRequired, Phone: askOptional}}
 	if in.CustomerFields != nil {
 		p.Collect = *in.CustomerFields
 	}
@@ -490,6 +509,11 @@ func (s *Service) CreatePage(ctx context.Context, sc db.Scope, in CreatePagePara
 	}
 	if err := s.checkPage(ctx, sc, p); err != nil {
 		return nil, err
+	}
+	if len(p.TransferPlan) > 0 {
+		if err := s.checkPagePlan(ctx, sc, p.TransferPlan, p.Currency); err != nil {
+			return nil, err
+		}
 	}
 	var err error
 	if p.Items, err = checkItems(in.Items); err != nil {
@@ -506,10 +530,10 @@ func (s *Service) CreatePage(ctx context.Context, sc db.Scope, in CreatePagePara
 	}
 	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO payment_pages (id, tenant_id, environment, slug, status, title, description, currency, collect, fields,
-			button_text, success_message, theme_color, allowed_methods, return_url, metadata, expires_at, created_at, updated_at, allow_coupons)
-			VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,NULLIF($11,''),NULLIF($12,''),NULLIF($13,''),$14,NULLIF($15,''),$16,$17,$18,$18,$19)`,
+			button_text, success_message, theme_color, allowed_methods, return_url, metadata, expires_at, created_at, updated_at, allow_coupons, transfer_plan)
+			VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,NULLIF($11,''),NULLIF($12,''),NULLIF($13,''),$14,NULLIF($15,''),$16,$17,$18,$18,$19,$20)`,
 			p.ID, sc.TenantID, sc.Environment, p.Slug, p.Status, p.Title, p.Description, p.Currency, mustJSON(p.Collect), mustJSON(fieldsOf(p)),
-			p.ButtonText, p.SuccessMessage, p.ThemeColor, nilIfEmpty(p.AllowedMethods), p.ReturnURL, mustJSON(p.Metadata), p.ExpiresAt, now, p.AllowCoupons); err != nil {
+			p.ButtonText, p.SuccessMessage, p.ThemeColor, nilIfEmpty(p.AllowedMethods), p.ReturnURL, mustJSON(p.Metadata), p.ExpiresAt, now, p.AllowCoupons, planJSON(p.TransferPlan)); err != nil {
 			if db.IsUniqueViolation(err, "payment_pages_slug_key") {
 				return slugTaken(p.Slug)
 			}
@@ -523,7 +547,11 @@ func (s *Service) CreatePage(ctx context.Context, sc db.Scope, in CreatePagePara
 		if err := idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), p.ID); err != nil {
 			return err
 		}
-		return writePageAudit(ctx, tx, actor, "payment_page.create", p.ID, map[string]any{"slug": p.Slug, "items": len(p.Items)})
+		d := map[string]any{"slug": p.Slug, "items": len(p.Items)}
+		if len(p.TransferPlan) > 0 {
+			d["transfers"] = p.TransferPlan
+		}
+		return writePageAudit(ctx, tx, actor, "payment_page.create", p.ID, d)
 	})
 	if err != nil {
 		return nil, err
@@ -581,6 +609,7 @@ type UpdatePageParams struct {
 	ReturnURL      *string           `json:"return_url,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
 	ExpiresAt      json.RawMessage   `json:"expires_at,omitempty"` // null: never
+	Transfers      json.RawMessage   `json:"transfers,omitempty"`  // null: orders are not split
 }
 
 // UpdatePage changes a payment page. Customers who already continued to the payment keep what they
@@ -589,6 +618,19 @@ func (s *Service) UpdatePage(ctx context.Context, sc db.Scope, id string, in Upd
 	expires, expSet, err := nullable[time.Time](in.ExpiresAt, "expires_at")
 	if err != nil {
 		return nil, err
+	}
+	plan, planSet, err := nullable[[]payments.PlanItem](in.Transfers, "transfers")
+	if err != nil {
+		return nil, err
+	}
+	if plan != nil {
+		o, err := s.GetPage(ctx, sc, id) // the currency never changes
+		if err != nil {
+			return nil, err
+		}
+		if err := s.checkPagePlan(ctx, sc, *plan, o.Currency); err != nil {
+			return nil, err
+		}
 	}
 	var items []*PageItem
 	if in.Items != nil {
@@ -628,14 +670,20 @@ func (s *Service) UpdatePage(ctx context.Context, sc db.Scope, id string, in Upd
 		if expSet {
 			p.ExpiresAt = expires
 		}
+		if planSet {
+			p.TransferPlan = nil
+			if plan != nil {
+				p.TransferPlan = *plan
+			}
+		}
 		if err := s.checkPage(ctx, sc, p); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE payment_pages SET slug=$4, title=$5, description=NULLIF($6,''), collect=$7, fields=$8, button_text=NULLIF($9,''),
-			success_message=NULLIF($10,''), theme_color=NULLIF($11,''), allowed_methods=$12, return_url=NULLIF($13,''), metadata=$14, expires_at=$15, allow_coupons=$16
+			success_message=NULLIF($10,''), theme_color=NULLIF($11,''), allowed_methods=$12, return_url=NULLIF($13,''), metadata=$14, expires_at=$15, allow_coupons=$16, transfer_plan=$17
 			WHERE id=$1 AND tenant_id=$2 AND environment=$3`, p.ID, sc.TenantID, sc.Environment, p.Slug, p.Title, p.Description, mustJSON(p.Collect),
 			mustJSON(fieldsOf(p)), p.ButtonText, p.SuccessMessage, p.ThemeColor, nilIfEmpty(p.AllowedMethods), p.ReturnURL, mustJSON(p.Metadata),
-			p.ExpiresAt, p.AllowCoupons); err != nil {
+			p.ExpiresAt, p.AllowCoupons, planJSON(p.TransferPlan)); err != nil {
 			if db.IsUniqueViolation(err, "payment_pages_slug_key") {
 				return slugTaken(p.Slug)
 			}
@@ -646,7 +694,11 @@ func (s *Service) UpdatePage(ctx context.Context, sc db.Scope, id string, in Upd
 				return err
 			}
 		}
-		if err := writePageAudit(ctx, tx, actor, "payment_page.update", p.ID, nil); err != nil {
+		var details map[string]any
+		if planSet {
+			details = map[string]any{"transfers": p.TransferPlan}
+		}
+		if err := writePageAudit(ctx, tx, actor, "payment_page.update", p.ID, details); err != nil {
 			return err
 		}
 		p, err = loadPage(ctx, tx, sc, id, false)
@@ -841,6 +893,9 @@ func (s *Service) handleCreatePage(w http.ResponseWriter, r *http.Request) error
 	if err := httpx.Decode(w, r, &p); err != nil {
 		return err
 	}
+	if err := requireSplit(r, len(p.Transfers) > 0); err != nil {
+		return err
+	}
 	o, err := s.CreatePage(r.Context(), httpx.Scope(r), p, actorOf(r))
 	if err != nil {
 		return err
@@ -909,6 +964,9 @@ func (s *Service) handleUpdatePage(w http.ResponseWriter, r *http.Request) error
 	}
 	var p UpdatePageParams
 	if err := httpx.Decode(w, r, &p); err != nil {
+		return err
+	}
+	if err := requireSplit(r, len(p.Transfers) > 0); err != nil {
 		return err
 	}
 	o, err := s.UpdatePage(r.Context(), httpx.Scope(r), id, p, actorOf(r))

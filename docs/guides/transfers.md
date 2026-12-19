@@ -26,7 +26,7 @@ At a provider that takes transfers only a while after the capture (Cashfree), a 
 refused with the time to try again (`409` with `Retry-After`), and nothing is stored: send the same request, with the
 same `Idempotency-Key`, again then. A split plan waits for that time by itself. In test
 mode the sandbox connection's `sandbox_profile` can behave the same way: `{"transfer_delay": "3m",
-"transfer_idempotent": true}`.
+"transfer_idempotent": true}`; `{"transfer_no_mandates": true}` refuses split plans on mandates and subscriptions.
 
 ## Add a recipient
 
@@ -72,7 +72,7 @@ A good moment to transfer is when you receive `payment.succeeded`, or when the o
 ## Split automatically (split plans)
 
 Instead of calling the API after each payment, give the split when the payment is made: on a payment, a checkout
-session or a payment link. PayMesh makes the transfers once the payment is captured.
+session, a payment link, a [payment page or a subscription](#payment-pages-and-subscriptions), or a mandate debit. PayMesh makes the transfers once the payment is captured.
 
 ```http
 POST /v1/payment_links
@@ -87,15 +87,16 @@ POST /v1/payment_links
 
 | Field | Meaning |
 |---|---|
-| `amount` or `percent` | A fixed amount, or a percentage of the captured amount (at most two decimals, rounded down to the paisa). Links whose amount varies (paid in parts, or at the customer's choice) take percentages only. |
+| `amount` or `percent` | A fixed amount, or a percentage of the captured amount (at most two decimals, rounded down to the paisa). Where the amount varies only percentages are taken: payment pages, subscriptions, and links paid in parts or at the customer's choice. |
 | `on_hold`, `hold_days` | Hold the transfer; with `hold_days` it is released by itself that many days later. |
 | `description` | Copied to the transfer. |
 
 - The `transfers` field works the same on `POST /v1/payments`, `POST /v1/checkout/sessions` and
-  `POST /v1/payment_links`. A link passes its plan to every payment made with it.
+  `POST /v1/payment_links`. A link passes its plan to every payment made with it. A payment that sets up a mandate
+  cannot be split.
 - A split payment is captured at its recipients' connection: PayMesh routes it there, and refuses a `routing` that
-  points elsewhere. Keep that connection active while links and sessions with plans are open: if it is disabled, their
-  customers cannot pay.
+  points elsewhere. Keep that connection active while links, pages and sessions with plans are open: if it is disabled,
+  their customers cannot pay.
 - The plan is checked when you create the payment, session or link. A recipient disabled later never stops a
   customer from paying: the plan then fails, and you receive `transfer_plan.failed`.
 - Within about a minute of the capture, PayMesh makes the transfers once, by the rules of the next section, and
@@ -103,7 +104,38 @@ POST /v1/payment_links
   `transfer_ids`), `failed` (`failure_message`), or `skipped` (the payment failed, expired or was cancelled, or was not
   captured within 30 days). Should a skipped payment still succeed later (a late success), its plan is carried out
   then.
-- The checkout page of a split session or link offers only the methods of the recipients' connection.
+- The checkout page of a split session, link or page offers only the methods of the recipients' connection.
+
+### Payment pages and subscriptions
+
+A payment page and a subscription keep a plan that splits every payment they make. Percentages only: discount codes,
+coupons, prorated changes and credits change what is paid.
+
+```http
+PATCH /v1/subscriptions/sub_01J...
+{ "transfers": [{ "recipient_id": "trcp_01J...", "percent": 80 }] }
+```
+
+- Give `transfers` when you create a page or a subscription, or later with `PATCH`, which replaces the whole plan;
+  `{"transfers": null}` ends it. In the dashboard: **Split plan** on the page or subscription.
+- A subscription payment takes the plan in effect when it starts (the first debit, each retry, and the payment a
+  customer makes for a failed one); an order takes the plan of when its customer continues to the payment. A change
+  never reaches payments already started.
+- A new subscription's mandate is made at the recipients' connection. With `mandate_id`, and for a change later, the
+  recipients must be of the mandate's connection: a mandate cannot move to another provider.
+- A debit is never held back for its plan. If a recipient was disabled meanwhile the customer is still debited, the
+  plan fails, and you receive `transfer_plan.failed` (transfer that payment yourself with the API).
+- The link a customer gets for a failed charge uses the recipients' connection when it can take the payment, and
+  another one when it cannot: the customer can always pay. Paid elsewhere, the payment cannot be split and the plan
+  fails.
+- A subscription payment covered by a credit moves no money and transfers nothing.
+
+A single [mandate debit](recurring-payments.md#3-debit) can be split as well, by amount or percent: `transfers` in
+`POST /v1/mandates/{id}/executions`.
+
+The connection must transfer mandate debits (capability `transfers.mandate_debits`): Razorpay and the sandbox do.
+Cashfree does not: it splits an order, and PayMesh's mandate debits there have none. PayMesh refuses the plan when
+you save it, so you find out before a customer pays. Payment pages can be split at every provider in the table above.
 
 ## Statuses
 
@@ -234,6 +266,7 @@ month's `transfer_entries`.
 | Add, enable a recipient | `connections:write` (and the password again for dashboard users in live mode) |
 | Disable or rename a recipient | `connections:write` |
 | Transfer, reverse, hold, release | `payments:write` |
+| Set, replace or end a split plan | `payments:write`, besides the scope of the request (such as `mandates:write` for a subscription or `payment_links:write` for a link or page) |
 | Refund with `reverse_transfers` | `refunds:write` and `payments:write` |
 | Read recipients, transfers and statements | `payments:read` |
 

@@ -9,8 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.paymesh.model.CheckoutSession;
 import io.paymesh.model.Event;
 import io.paymesh.model.PaymentLink;
+import io.paymesh.model.PaymentPage;
 import io.paymesh.model.Refund;
 import io.paymesh.model.RefundTransferReversal;
+import io.paymesh.model.Subscription;
 import io.paymesh.model.Transfer;
 import io.paymesh.model.TransferEntry;
 import io.paymesh.model.TransferPlan;
@@ -26,6 +28,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -481,5 +484,32 @@ class TransferTest {
         .getBytes(StandardCharsets.UTF_8);
     return Webhook.constructEvent(payload, Webhook.generateTestSignatureHeader(payload, "whsec_x", ts), Long.toString(ts), "whsec_x",
         300, Clock.fixed(Instant.ofEpochSecond(ts), ZoneOffset.UTC));
+  }
+
+  @Test
+  void recurringAndPageSplitPlans() {
+    String split = "\"transfers\":[{\"recipient_id\":\"trcp_1\",\"percent\":87.5}]";
+    server.enqueue(201, "{\"id\":\"sub_1\",\"object\":\"subscription\"," + split + "}");
+    server.enqueue(200, "{\"id\":\"sub_1\",\"object\":\"subscription\"}");
+    server.enqueue(201, "{\"id\":\"pay_1\",\"object\":\"payment\"}");
+    server.enqueue(201, "{\"id\":\"ppage_1\",\"object\":\"payment_page\"," + split + "}");
+    server.enqueue(200, "{\"id\":\"ppage_1\",\"object\":\"payment_page\"}");
+    Object plan = Arrays.asList(TransferPlanItem.ofPercent("trcp_1", 87.5));
+    Subscription sub = client.subscriptions().create(map("customer_id", "cus_1", "plan_id", "plan_1", "transfers", plan));
+    assertEquals(87.5, sub.getTransfers().get(0).getPercent());
+    assertNull(client.subscriptions().update("sub_1", map("transfers", null)).getTransfers());
+    client.mandates().createExecution(
+        "mdt_1", map("amount", 50000, "order_id", "o", "transfers", Arrays.asList(TransferPlanItem.ofAmount("trcp_1", 2000))));
+    PaymentPage page = client.paymentPages().create(map("title", "T", "transfers", plan));
+    assertEquals("trcp_1", page.getTransfers().get(0).getRecipientId());
+    assertNull(client.paymentPages().update("ppage_1", map("transfers", null)).getTransfers());
+
+    assertEquals("{\"customer_id\":\"cus_1\",\"plan_id\":\"plan_1\"," + split + "}", server.request(0).body);
+    assertEquals("{\"transfers\":null}", server.request(1).body);
+    assertEquals("POST /v1/mandates/mdt_1/executions", line(2));
+    assertEquals(
+        "{\"amount\":50000,\"order_id\":\"o\",\"transfers\":[{\"recipient_id\":\"trcp_1\",\"amount\":2000}]}", server.request(2).body);
+    assertEquals("{\"title\":\"T\"," + split + "}", server.request(3).body);
+    assertEquals("{\"transfers\":null}", server.request(4).body);
   }
 }

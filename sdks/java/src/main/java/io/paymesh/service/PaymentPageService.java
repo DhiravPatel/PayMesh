@@ -1,11 +1,9 @@
 package io.paymesh.service;
 
-import com.fasterxml.jackson.databind.node.NullNode;
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.model.PaymentPage;
 import io.paymesh.net.ApiRequestor;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Payment pages ({@code /v1/payment_pages}): public pages with one or more things to pay for. */
@@ -16,7 +14,8 @@ public final class PaymentPageService extends BaseService {
 
   /**
    * {@code {title, currency, items, description, slug, customer_fields, fields, button_text, success_message, theme_color,
-   * allow_coupons, allowed_methods, return_url, metadata, expires_at}}; the first three are required. {@code allow_coupons}
+   * allow_coupons, allowed_methods, return_url, metadata, expires_at, transfers}}; the first three are required. {@code transfers}, a list of
+   * {@link io.paymesh.model.TransferPlanItem#ofPercent}, splits every order's payment once it is captured (percentages only). {@code allow_coupons}
    * {@code true} asks for a discount code: one of the account's coupons whose {@code applies_to} lists
    * {@code payment_pages}. Each of {@code items} is
    * {@code {name, amount, description, amount_type, min_amount, max_amount, required, max_quantity, stock}} (no
@@ -52,7 +51,8 @@ public final class PaymentPageService extends BaseService {
 
   /**
    * Takes what {@link #create} takes, except {@code currency}. Absent keys are kept, an empty text clears an optional one
-   * and {@code expires_at} mapped to {@code null} removes the expiry. {@code items} and {@code fields} replace the whole
+   * and {@code expires_at} mapped to {@code null} removes the expiry. {@code transfers} replaces the split plan for orders
+   * that continue to the payment from now on; {@code null} ends it. {@code items} and {@code fields} replace the whole
    * list (an empty {@code fields} removes every question): an item sent with its {@code id} keeps its sales, one without
    * is new, and one left out is no longer offered. {@code allow_coupons} {@code false} stops asking for a discount code.
    * Customers who already continued to the payment keep what they chose.
@@ -62,11 +62,7 @@ public final class PaymentPageService extends BaseService {
   }
 
   public PaymentPage update(String id, Map<String, Object> params, RequestOptions opts) {
-    if (params != null && params.containsKey("expires_at") && params.get("expires_at") == null) {
-      params = new LinkedHashMap<>(params);
-      params.put("expires_at", NullNode.getInstance()); // null values are left out
-    }
-    return request("PATCH", path("/v1/payment_pages/%s", id), params, opts, PaymentPage.class);
+    return request("PATCH", path("/v1/payment_pages/%s", id), keepNulls(params, "expires_at", "transfers"), opts, PaymentPage.class);
   }
 
   /** Opens a deactivated page again. */

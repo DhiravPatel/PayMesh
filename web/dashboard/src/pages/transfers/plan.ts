@@ -2,8 +2,8 @@ import type { TransferPlanItem, TransferPlanStatus } from '../../api/types';
 import { formatMoney, parseMajorToMinor } from '../../lib/money';
 import { MAX_DESCRIPTION, textError } from './transfer';
 
-// Split plans: transfers PayMesh makes by itself once a payment is captured. Given on a payment link
-// (or a payment or checkout session made through the API) and checked here as the server checks them.
+// Split plans: transfers PayMesh makes by itself once a payment is captured. Given on a payment link, a
+// payment page or a subscription (or a payment or checkout session made through the API) and checked here as the server checks them.
 
 export const PLAN_STATUSES: readonly TransferPlanStatus[] = ['pending', 'done', 'failed', 'skipped'];
 export const MAX_PLAN_ROWS = 10;
@@ -36,6 +36,16 @@ export const emptyPlanRow = (): PlanRowDraft => ({
   description: '',
 });
 
+/** A row with a saved transfer, to change it. */
+export const planRowOf = (it: TransferPlanItem): PlanRowDraft => ({
+  ...emptyPlanRow(),
+  recipient: it.recipient_id,
+  percent: it.percent ? String(it.percent) : '',
+  onHold: Boolean(it.on_hold),
+  holdDays: it.hold_days ? String(it.hold_days) : '',
+  description: it.description ?? '',
+});
+
 export const PLAN_FIELDS = ['recipient_id', 'amount', 'percent', 'on_hold', 'hold_days', 'description'] as const;
 export type PlanField = (typeof PLAN_FIELDS)[number];
 export type PlanRowErrors = Partial<Record<PlanField, string>>;
@@ -59,7 +69,7 @@ export const shareOf = (amount: number, bps: number) => Math.floor((amount * bps
 
 export interface PlanOptions {
   currency: string;
-  /** Links whose amount varies (paid in parts, or at the customer's choice) take percentages only. */
+  /** Payments whose amount varies (subscriptions, payment pages, links paid in parts or at the customer's choice) take percentages only. */
   percentOnly?: boolean;
   /** The amount of each payment, when known: the transfers may not add up to more. */
   amount?: number | null;

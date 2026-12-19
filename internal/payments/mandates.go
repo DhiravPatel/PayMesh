@@ -1040,6 +1040,9 @@ type ExecuteParams struct {
 	IdempotencyKey string
 	ActorID        string
 	OrderOnce      bool // see CreateParams
+	// TransferPlan splits the debit once it is captured; PlanChecked: see CreateParams.
+	TransferPlan []PlanItem
+	PlanChecked  bool
 }
 
 // ExecuteMandate creates and sends a mandate execution payment. Executions never fail over
@@ -1113,7 +1116,8 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 	cp := CreateParams{Amount: xp.Amount, Currency: m.Currency, OrderID: xp.OrderID, Method: &method,
 		CaptureMethod: sdk.CaptureAutomatic, Customer: &CustomerParams{ID: m.CustomerID}, Description: xp.Description,
 		Confirm: true, Metadata: xp.Metadata, IdempotencyKey: xp.IdempotencyKey, MandateID: m.ID,
-		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: ChannelRecurring, OrderOnce: xp.OrderOnce}
+		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: ChannelRecurring, OrderOnce: xp.OrderOnce,
+		TransferPlan: xp.TransferPlan, PlanChecked: xp.PlanChecked}
 	// Pre-debit notifications are the provider's: the payment stays open until its result is due.
 	cp.ExpiresAt, cp.DebitWindow = now.Add(window), window
 	if xp.DebitAt != nil {

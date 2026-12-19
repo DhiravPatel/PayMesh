@@ -34,6 +34,7 @@ export function SplitPlanEditor({
   percentOnly = false,
   showMissing,
   error,
+  connectionId,
 }: {
   rows: PlanRowDraft[];
   onChange: (rows: PlanRowDraft[]) => void;
@@ -45,16 +46,26 @@ export function SplitPlanEditor({
   showMissing: boolean;
   /** The refusal of the server, if any. */
   error?: unknown;
+  /** Offers only the recipients of this connection. */
+  connectionId?: string;
 }) {
   const canManage = useCanManageRecipients();
   const recipients = useRecipients();
   const conns = useConnections();
-  const active = recipients.list.filter((r) => r.status === 'active');
+  const active = recipients.list.filter((r) => r.status === 'active' && (!connectionId || r.connection_id === connectionId));
   const manyConnections = new Set(active.map((r) => r.connection_id)).size > 1;
   const choices = active.map((r) => ({
     value: r.id,
     label: `${r.name}${r.reference ? ` (${r.reference})` : ''}${manyConnections ? ` · ${conns.name(r.connection_id)}` : ''}`,
   }));
+
+  // A saved plan may name a recipient that was disabled since: it is shown, and has to be replaced.
+  for (const id of new Set(rows.map((r) => r.recipient))) {
+    if (id && !choices.some((c) => c.value === id)) {
+      const r = recipients.get(id);
+      choices.push({ value: id, label: `${r?.name ?? id} (${r && r.status !== 'active' ? 'disabled' : 'not available'})` });
+    }
+  }
 
   const refused = isApiError(error) ? planErrorOf(error.param) : null;
   const refusedText = refused && isApiError(error) ? sentence(error.message) : null;
@@ -67,7 +78,7 @@ export function SplitPlanEditor({
   if (choices.length === 0) {
     return (
       <Callout>
-        No active recipient to split payments with.{' '}
+        No active recipient to split payments with{connectionId ? ' at the connection these payments are captured at' : ''}.{' '}
         {canManage ? <Link to="/transfers/recipients/new">Add a recipient</Link> : 'Ask an administrator to add one'}, then come back.
       </Callout>
     );

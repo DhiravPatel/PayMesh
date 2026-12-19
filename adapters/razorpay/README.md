@@ -135,6 +135,10 @@ and verified at Razorpay.
 
 Subscribe the connection's webhook to `transfer.processed` and `transfer.failed`.
 
+Debits of mandates (recurring payments) are transferred like any captured payment (`TransferCaps.MandateDebits`). The
+[Route documentation](https://razorpay.com/docs/payments/route/) names no exception for them, but does not confirm it
+either; not tried against a Razorpay account.
+
 ## Virtual accounts
 
 Smart Collect, which Razorpay now calls Customer Identifiers (`/v1/virtual_accounts`). Razorpay turns it on for an

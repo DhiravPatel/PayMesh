@@ -934,6 +934,8 @@ export interface PaymentPage {
   orders_paid: number;
   /** What paid orders add up to, refunds not deducted. */
   amount_paid: number;
+  /** Splits every order's payment; absent when there is no plan. */
+  transfers?: TransferPlanItem[];
   /** A QR code of `url` as an SVG image; only with `expand: ["qr_code"]` on one page. */
   qr_code?: string;
   livemode: boolean;
@@ -968,10 +970,12 @@ export interface PaymentPageCreateParams {
   metadata?: Metadata;
   /** After this the page takes no payments. */
   expires_at?: Timestamp;
+  /** Splits every order's payment once it is captured. Percentages only. */
+  transfers?: TransferPlanItem[];
 }
 
 /**
- * Absent fields are kept; an empty text clears an optional one and `null` clears `expires_at`.
+ * Absent fields are kept; an empty text clears an optional one and `null` clears `expires_at` or `transfers`.
  * The currency never changes.
  */
 export interface PaymentPageUpdateParams {
@@ -997,6 +1001,8 @@ export interface PaymentPageUpdateParams {
   return_url?: string;
   metadata?: Metadata;
   expires_at?: Timestamp | null;
+  /** Replaces the split plan for orders that continue to the payment from now on; `null` ends it. */
+  transfers?: TransferPlanItem[] | null;
 }
 
 export interface PaymentPageListParams {
@@ -1686,6 +1692,8 @@ export interface MandateExecutionParams {
   amount: number;
   debit_at?: Timestamp;
   order_id: string;
+  /** Splits this debit once it is captured. */
+  transfers?: TransferPlanItem[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1777,6 +1785,8 @@ export interface Subscription {
   coupon_id?: string;
   /** Payments the coupon still reduces; absent with `coupon_id`: all. */
   coupon_periods_left?: number;
+  /** Splits every payment; absent when there is no plan. */
+  transfers?: TransferPlanItem[];
   metadata: Metadata;
   livemode: boolean;
   created_at: Timestamp;
@@ -1904,6 +1914,8 @@ export interface SubscriptionCreateParams {
   metadata?: Metadata;
   /** Id or code of a coupon. */
   coupon?: string;
+  /** Splits every payment once it is captured. Percentages only. */
+  transfers?: TransferPlanItem[];
 }
 
 /** A new plan applies from the next billing date. */
@@ -1917,6 +1929,8 @@ export interface SubscriptionUpdateParams {
   metadata?: Metadata;
   /** Id or code of a coupon, which replaces the current one from the next payment; `null` takes it away. */
   coupon?: string | null;
+  /** Replaces the split plan for payments that start from now on; `null` ends it. */
+  transfers?: TransferPlanItem[] | null;
 }
 
 export interface SubscriptionListParams {

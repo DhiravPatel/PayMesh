@@ -413,14 +413,16 @@ class PaymentPages(SyncResource):
         return self._list("/v1/payment_pages", params, PaymentPage)
 
     def update(self, id: str, **params: Unpack[PaymentPageUpdateParams]) -> PaymentPage:
-        """Absent fields are kept, ``""`` clears an optional text and ``None`` clears ``expires_at``.
+        """Absent fields are kept, ``""`` clears an optional text and ``None`` clears ``expires_at``
+        or ends the split plan (``transfers``).
 
         ``items`` and ``fields`` replace the whole list. The currency never changes, and customers
         who already continued to the payment keep what they chose.
         """
         body: Any = dict(params)
-        if "expires_at" in body and body["expires_at"] is None:
-            body["expires_at"] = _NULL
+        for key in ("expires_at", "transfers"):
+            if key in body and body[key] is None:
+                body[key] = _NULL
         return self._request("PATCH", "/v1/payment_pages/%s" % _p(id), body, PaymentPage)
 
     def activate(self, id: str, **params: Unpack[RequestOptions]) -> PaymentPage:
@@ -723,10 +725,12 @@ class Subscriptions(SyncResource):
         With ``proration="next_payment"``, the price difference for the rest of the period is
         added to the next payment (a credit when the plan is cheaper). ``coupon`` (id or code)
         replaces the coupon from the next payment; ``coupon=None`` takes it away.
+        ``transfers`` replaces the split plan for payments that start from now on; ``transfers=None`` ends it.
         """
         body: Any = dict(params)
-        if "coupon" in body and body["coupon"] is None:
-            body["coupon"] = _NULL
+        for key in ("coupon", "transfers"):
+            if key in body and body[key] is None:
+                body[key] = _NULL
         return self._request("PATCH", "/v1/subscriptions/%s" % _p(id), body, Subscription)
 
     def preview_plan_change(

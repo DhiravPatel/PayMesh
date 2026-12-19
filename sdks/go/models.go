@@ -974,6 +974,8 @@ type Subscription struct {
 	// CouponID reduces the next payments: CouponPeriodsLeft of them, or all when it is nil.
 	CouponID          string `json:"coupon_id,omitempty"`
 	CouponPeriodsLeft *int   `json:"coupon_periods_left,omitempty"`
+	// Transfers split every payment; nil when there is no plan.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
 // SubscriptionCharge: one billed period of a subscription. Amount 0: a credit paid it (paid, no

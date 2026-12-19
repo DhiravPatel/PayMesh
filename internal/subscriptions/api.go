@@ -69,6 +69,9 @@ func allow(r *http.Request, scope string) error {
 	return nil
 }
 
+// allowSplit: a split plan sends money on, so setting or ending one also needs what making transfers does.
+func allowSplit(r *http.Request) error { return allow(r, auth.ScopePaymentsWrite) }
+
 func writeAudit(ctx context.Context, tx db.Tx, r *http.Request, action, typ, id string, details map[string]any) error {
 	p, sc := httpx.Principal(r), httpx.Scope(r)
 	e := audit.Event{TenantID: sc.TenantID, Environment: sc.Environment, ActorType: p.ActorType(), ActorID: p.ActorID(),
@@ -330,6 +333,8 @@ type createRequest struct {
 	Metadata       map[string]string  `json:"metadata"`
 	// Coupon is the id or code of a coupon (coupons.go).
 	Coupon string `json:"coupon"`
+	// Transfers splits each payment of the subscription once it is captured (a split plan).
+	Transfers []payments.PlanItem `json:"transfers"`
 }
 
 func (q *createRequest) validate(now time.Time) error {
@@ -407,6 +412,14 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 	if !plan.Active {
 		return apierr.Invalid("plan_id", "plan %s takes no new subscriptions", plan.ID)
 	}
+	if len(req.Transfers) > 0 {
+		if err := allowSplit(r); err != nil {
+			return err
+		}
+		if err := s.createPlanCheck(ctx, sc, &req, plan.Currency); err != nil {
+			return err
+		}
+	}
 	id := ids.New(ids.Subscription)
 	insert := func(ctx context.Context, tx db.Tx, m *payments.Mandate, caps *sdk.MandateCaps) error {
 		if err := checkMandate(m, caps, plan.Amount, plan.Currency, plan.Frequency); err != nil {
@@ -421,11 +434,11 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 			zone = "Asia/Kolkata" // the bank counts its cycles there
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO subscriptions (id, tenant_id, environment, customer_id, plan_id, mandate_id, owns_mandate, bank_cycles, status,
-			amount, currency, frequency, timezone, start_at, trial_days, total_cycles, notify_customer, next_run_at, metadata, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'incomplete',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+			amount, currency, frequency, timezone, start_at, trial_days, total_cycles, notify_customer, next_run_at, metadata, created_at, transfer_plan)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'incomplete',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 			id, sc.TenantID, sc.Environment, req.CustomerID, plan.ID, m.ID, req.MandateID == "", cycleRule(m.MethodType, m.Frequency),
 			plan.Amount, plan.Currency, plan.Frequency, zone, req.StartAt, plan.TrialDays, req.TotalCycles, req.NotifyCustomer,
-			now.Add(approvalWindow), mustJSON(meta), now)
+			now.Add(approvalWindow), mustJSON(meta), now, planJSON(req.Transfers))
 		if err == nil {
 			err = idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), id)
 		}
@@ -448,8 +461,11 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		if err := s.emit(ctx, tx, x, "subscription.created"); err != nil {
 			return err
 		}
-		if err := writeAudit(ctx, tx, r, "subscription.created", "subscription", id, map[string]any{"customer_id": x.CustomerID, "plan_id": x.PlanID,
-			"amount": x.Amount, "currency": x.Currency, "mandate_id": m.ID}); err != nil {
+		d := map[string]any{"customer_id": x.CustomerID, "plan_id": x.PlanID, "amount": x.Amount, "currency": x.Currency, "mandate_id": m.ID}
+		if len(req.Transfers) > 0 {
+			d["transfers"] = req.Transfers
+		}
+		if err := writeAudit(ctx, tx, r, "subscription.created", "subscription", id, d); err != nil {
 			return err
 		}
 		if m.Status == sdk.MandateActive {
@@ -584,9 +600,58 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// createPlanCheck checks the split plan of a new subscription. Its debits are captured where the mandate is, so
+// a new mandate is set up at the recipients' connection.
+func (s *Service) createPlanCheck(ctx context.Context, sc db.Scope, req *createRequest, currency string) error {
+	c := payments.PlanCheck{Currency: currency, PercentOnly: true, Mandate: true}
+	if req.MandateID != "" {
+		m, err := s.Engine.GetMandate(ctx, sc, req.MandateID)
+		if err != nil {
+			return err
+		}
+		return s.Engine.CheckMandatePlan(ctx, sc, req.Transfers, m.ConnectionID, c)
+	}
+	if s.Engine.Plans == nil {
+		return apierr.Invalid("transfers", "this server does not make transfers")
+	}
+	connID, err := s.Engine.Plans.CheckPlan(ctx, sc, req.Transfers, c)
+	if err != nil {
+		return err
+	}
+	if req.ConnectionID != "" && req.ConnectionID != connID {
+		return apierr.Invalid("connection_id", "a split subscription is debited at its recipients' connection (%s)", connID)
+	}
+	req.ConnectionID = connID
+	return nil
+}
+
+// updatePlanCheck checks a new split plan of subscription id, before its rows are locked: neither its mandate
+// nor its currency ever changes.
+func (s *Service) updatePlanCheck(ctx context.Context, sc db.Scope, id string, items []payments.PlanItem) error {
+	var x *sub
+	if err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) (err error) {
+		x, err = readSub(ctx, tx, sc, id)
+		return err
+	}); err != nil {
+		return missing(err, "subscription", id)
+	}
+	m, err := s.Engine.GetMandate(ctx, sc, x.MandateID)
+	if err != nil {
+		return err
+	}
+	return s.Engine.CheckMandatePlan(ctx, sc, items, m.ConnectionID, payments.PlanCheck{Currency: strings.TrimSpace(x.Currency), PercentOnly: true})
+}
+
 // change runs a change of one subscription and responds with the result.
 func (s *Service) change(w http.ResponseWriter, r *http.Request, body any, action string,
 	fn func(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate) error) error {
+	return s.changeChecked(w, r, body, action, nil, nil, fn)
+}
+
+// changeChecked is change with a check of the request before the subscription is locked, and more details
+// for the audit log.
+func (s *Service) changeChecked(w http.ResponseWriter, r *http.Request, body any, action string,
+	check func(ctx context.Context, sc db.Scope, id string) error, details func(d map[string]any), fn func(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate) error) error {
 	if err := allow(r, auth.ScopeMandatesWrite); err != nil {
 		return err
 	}
@@ -598,11 +663,20 @@ func (s *Service) change(w http.ResponseWriter, r *http.Request, body any, actio
 		return err
 	}
 	ctx := r.Context()
+	if check != nil {
+		if err := check(ctx, httpx.Scope(r), id); err != nil {
+			return err
+		}
+	}
 	if err := s.locked(ctx, httpx.Scope(r), id, func(tx db.Tx, x *sub, m *payments.Mandate) error {
 		if err := fn(ctx, tx, x, m); err != nil {
 			return err
 		}
-		return writeAudit(ctx, tx, r, "subscription."+action, "subscription", id, map[string]any{"status": x.Status, "plan_id": x.PlanID})
+		d := map[string]any{"status": x.Status, "plan_id": x.PlanID}
+		if details != nil {
+			details(d)
+		}
+		return writeAudit(ctx, tx, r, "subscription."+action, "subscription", id, d)
 	}); err != nil {
 		return missing(err, "subscription", id)
 	}
@@ -670,8 +744,31 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 		CancelAtPeriodEnd *bool `json:"cancel_at_period_end"`
 		// Coupon gives a coupon (its id or code); null takes the current one away.
 		Coupon json.RawMessage `json:"coupon"`
+		// Transfers replaces the split plan; null ends it. Payments already started keep theirs.
+		Transfers json.RawMessage `json:"transfers"`
 	}
-	return s.change(w, r, &req, "updated", func(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate) error {
+	var split []payments.PlanItem
+	check := func(ctx context.Context, sc db.Scope, id string) error {
+		if len(req.Transfers) == 0 {
+			return nil
+		}
+		if err := allowSplit(r); err != nil {
+			return err
+		}
+		if strings.TrimSpace(string(req.Transfers)) == "null" {
+			return nil
+		}
+		if err := httpx.DecodeField(req.Transfers, "transfers", &split); err != nil {
+			return err
+		}
+		return s.updatePlanCheck(ctx, sc, id, split)
+	}
+	details := func(d map[string]any) {
+		if len(req.Transfers) > 0 {
+			d["transfers"] = split // null: the plan was ended
+		}
+	}
+	return s.changeChecked(w, r, &req, "updated", check, details, func(ctx context.Context, tx db.Tx, x *sub, m *payments.Mandate) error {
 		if x.ended() {
 			return apierr.Transition("subscription %s is %s", x.ID, x.Status)
 		}
@@ -751,6 +848,9 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			x.Metadata = req.Metadata
+		}
+		if len(req.Transfers) > 0 {
+			x.TransferPlan = split
 		}
 		if err := s.emit(ctx, tx, x, "subscription.updated"); err != nil {
 			return err

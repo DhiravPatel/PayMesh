@@ -73,6 +73,8 @@ type PaymentPage struct {
 	OrdersPaid     int64                     `json:"orders_paid"`
 	// AmountPaid is what paid orders add up to, refunds not deducted.
 	AmountPaid int64 `json:"amount_paid"`
+	// Transfers split every order's payment; nil when there is no plan.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 	// QRCode is a QR code of URL as an SVG image; only with Expand "qr_code" on one page.
 	QRCode    string    `json:"qr_code,omitempty"`
 	Livemode  bool      `json:"livemode"`
@@ -156,6 +158,8 @@ type PaymentPageCreateParams struct {
 	ReturnURL      string                     `json:"return_url,omitempty"`
 	Metadata       map[string]string          `json:"metadata,omitempty"`
 	ExpiresAt      *time.Time                 `json:"expires_at,omitempty"` // after this the page takes no payments
+	// Transfers split every order's payment once it is captured. Percentages only.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
 // PaymentPageUpdateParams is the body of PATCH /v1/payment_pages/{id}. Nil fields are kept. A
@@ -181,14 +185,21 @@ type PaymentPageUpdateParams struct {
 	Metadata       map[string]string          `json:"metadata,omitempty"` // replaces all metadata
 	ExpiresAt      *time.Time                 `json:"expires_at,omitempty"`
 
-	ClearExpiresAt bool `json:"-"` // sends null: no expiry
+	// Transfers replaces the split plan for orders that continue to the payment from now on.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
+
+	ClearExpiresAt  bool `json:"-"` // sends null: no expiry
+	RemoveTransfers bool `json:"-"` // sends null: payments are no longer split
 }
 
-// MarshalJSON sends null for ClearExpiresAt and keeps lists and maps that are empty but not nil.
+// MarshalJSON sends null for ClearExpiresAt and RemoveTransfers, and keeps lists and maps that are empty but not nil.
 func (p PaymentPageUpdateParams) MarshalJSON() ([]byte, error) {
 	type plain PaymentPageUpdateParams
 	if p.ClearExpiresAt && p.ExpiresAt != nil {
 		return nil, errors.New("paymesh: give expires_at or clear it, not both")
+	}
+	if p.RemoveTransfers && len(p.Transfers) > 0 {
+		return nil, errors.New("paymesh: give Transfers or RemoveTransfers, not both")
 	}
 	set := map[string]string{}
 	if p.ClearExpiresAt {
@@ -206,7 +217,17 @@ func (p PaymentPageUpdateParams) MarshalJSON() ([]byte, error) {
 	if p.Metadata != nil && len(p.Metadata) == 0 {
 		set["metadata"] = "{}"
 	}
-	b, err := json.Marshal(plain(p))
+	if p.RemoveTransfers {
+		set["transfers"] = "null"
+	} else if p.Transfers != nil && len(p.Transfers) == 0 {
+		set["transfers"] = "[]"
+	}
+	return marshalWith(plain(p), set)
+}
+
+// marshalWith encodes v (a type without its own MarshalJSON) and puts the raw JSON values of set in it.
+func marshalWith(v any, set map[string]string) ([]byte, error) {
+	b, err := json.Marshal(v)
 	if err != nil || len(set) == 0 {
 		return b, err
 	}

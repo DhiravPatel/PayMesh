@@ -1,7 +1,7 @@
 code: sandbox
 display_name: PayMesh Sandbox
 version: 1.2.0
-contract: "2.13"
+contract: "2.15"
 # The sandbox simulates a provider in-process (spec 12.2). It is verified by its own test
 # suite; it can never be used on a live connection (REQ-SBX-002, live_allowed: false).
 maturity: sandbox_verified
@@ -42,6 +42,7 @@ settings_schema:
         latency_p99: { type: string }
         transfer_idempotent: { type: boolean, description: "Transfers and reversals are idempotent by PayMesh's id, as Cashfree's are." }
         transfer_delay: { type: string, description: "Transfers of a payment are taken only this long after its capture (e.g. 3m), as at Cashfree." }
+        transfer_no_mandates: { type: boolean, description: "Mandate debits are not transferred, as at Cashfree." }
 deadlines:
   create_payment: 10s
   get_payment: 5s

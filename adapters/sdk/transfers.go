@@ -31,6 +31,9 @@ type TransferCaps struct {
 	Idempotent bool `json:"idempotent,omitempty"`
 	// MinDelay: the provider takes transfers of a payment only this long after its capture. Contract 2.14.
 	MinDelay time.Duration `json:"min_delay,omitempty"`
+	// MandateDebits: CreateTransfers also takes payments made by ExecuteMandate. Without it the core refuses
+	// split plans on mandates and subscriptions of the connection. Contract 2.15.
+	MandateDebits bool `json:"mandate_debits,omitempty"`
 }
 
 // TransferSpec is one transfer to make.

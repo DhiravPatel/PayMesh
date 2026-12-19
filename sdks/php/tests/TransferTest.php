@@ -368,4 +368,30 @@ final class TransferTest extends TestCase
         self::assertSame('/v1/transfer_entries', $this->http->requests[0]->getUri()->getPath());
         self::assertSame('/v1/transfer_totals', $this->http->requests[1]->getUri()->getPath());
     }
+
+    public function testRecurringAndPageSplitPlans(): void
+    {
+        $client = $this->client();
+        $split = [['recipient_id' => 'trcp_1', 'percent' => 87.5]];
+        $this->http->queueJson(201, ['id' => 'sub_1', 'object' => 'subscription', 'transfers' => $split]);
+        $this->http->queueJson(200, ['id' => 'sub_1', 'object' => 'subscription']);
+        $this->http->queueJson(201, ['id' => 'pay_1', 'object' => 'payment']);
+        $this->http->queueJson(201, ['id' => 'ppage_1', 'object' => 'payment_page', 'transfers' => $split]);
+        $this->http->queueJson(200, ['id' => 'ppage_1', 'object' => 'payment_page']);
+
+        self::assertSame(87.5, $client->subscriptions->create(['customer_id' => 'cus_1', 'plan_id' => 'plan_1', 'transfers' => $split])->transfers[0]->percent);
+        self::assertNull($client->subscriptions->update('sub_1', ['transfers' => null])->transfers);
+        $client->mandates->createExecution('mdt_1', ['amount' => 50000, 'order_id' => 'o', 'transfers' => [['recipient_id' => 'trcp_1', 'amount' => 2000]]]);
+        self::assertSame('trcp_1', $client->paymentPages->create(['title' => 'T', 'transfers' => $split])->transfers[0]->recipient_id);
+        self::assertNull($client->paymentPages->update('ppage_1', ['transfers' => null])->transfers);
+
+        self::assertSame(['POST /v1/subscriptions', 'PATCH /v1/subscriptions/sub_1', 'POST /v1/mandates/mdt_1/executions',
+            'POST /v1/payment_pages', 'PATCH /v1/payment_pages/ppage_1'], $this->lines());
+        $plan = '"transfers":[{"recipient_id":"trcp_1","percent":87.5}]';
+        self::assertSame('{"customer_id":"cus_1","plan_id":"plan_1",' . $plan . '}', $this->body(0));
+        self::assertSame('{"transfers":null}', $this->body(1));
+        self::assertSame('{"amount":50000,"order_id":"o","transfers":[{"recipient_id":"trcp_1","amount":2000}]}', $this->body(2));
+        self::assertSame('{"title":"T",' . $plan . '}', $this->body(3));
+        self::assertSame('{"transfers":null}', $this->body(4));
+    }
 }

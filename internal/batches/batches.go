@@ -201,6 +201,7 @@ type rowError struct {
 type newRow struct {
 	input   []byte
 	summary Summary
+	split   bool // a payment link with a split plan
 }
 
 // check validates every row, so that mistakes are found before anything is made.
@@ -263,7 +264,7 @@ func (s *Service) checkLink(ctx context.Context, sc db.Scope, x *newRow, seen ma
 	if err := once(seen, "reference", p.Reference, n); err != nil {
 		return err
 	}
-	x.summary = Summary{Amount: &p.Amount, Currency: p.Currency, Reference: p.Reference}
+	x.summary, x.split = Summary{Amount: &p.Amount, Currency: p.Currency, Reference: p.Reference}, len(p.Transfers) > 0
 	return nil
 }
 
@@ -341,6 +342,11 @@ func (s *Service) Create(ctx context.Context, sc db.Scope, p CreateParams, pr *a
 	rows, err := s.check(ctx, sc, &p)
 	if err != nil {
 		return nil, err
+	}
+	for i := range rows { // as for one link: a split plan sends money on
+		if rows[i].split && !pr.Can(auth.ScopePaymentsWrite) {
+			return nil, apierr.New("permission_denied", "row %d has transfers, and this key or role lacks the %s scope", i+1, auth.ScopePaymentsWrite)
+		}
 	}
 	reauthenticated := true
 	if p.Type == TypeRefunds {

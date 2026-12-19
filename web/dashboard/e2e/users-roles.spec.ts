@@ -70,7 +70,7 @@ test.describe('invitation', () => {
     await invitee.getByRole('link', { name: 'Go to sign in' }).click();
     await invitee.getByLabel(/^Email/).fill(email);
     await invitee.getByLabel(/^Password/).fill(LOCAL_PASSWORD);
-    await invitee.getByRole('button', { name: 'Sign in' }).click();
+    await invitee.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(invitee.getByRole('navigation', { name: 'Main' })).toBeVisible();
 
     // Finance: no connection, routing, webhook, key or user management controls…

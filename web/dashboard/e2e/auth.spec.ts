@@ -27,7 +27,7 @@ test('sign in with the keyboard only; sign-in page meets WCAG 2.2 AA', async ({ 
   await expect(toggle).toBeFocused();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
 
   // Returns to the page that asked for sign-in.
@@ -69,7 +69,7 @@ test('a user with TOTP enabled must enter the authenticator code', async ({ page
   await page.goto('/dashboard/');
   await page.getByLabel(/^Email/).fill(email);
   await page.getByLabel(/^Password/).fill(LOCAL_PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   const code = page.getByLabel(/Authenticator code/);
   await expect(code).toBeVisible();
   await expectAccessible(page, 'sign-in MFA step');

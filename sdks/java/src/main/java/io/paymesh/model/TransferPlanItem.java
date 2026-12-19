@@ -2,7 +2,7 @@ package io.paymesh.model;
 
 /**
  * One transfer of a split plan, made once the payment is captured; used both in requests ({@code transfers} of a payment,
- * checkout session or payment link) and responses. Give either an amount or a percent:
+ * checkout session, payment link, payment page, subscription or mandate execution) and responses. Give either an amount or a percent:
  *
  * <pre>{@code TransferPlanItem.ofPercent("trcp_...", 87.5)  TransferPlanItem.ofAmount("trcp_...", 2000).hold(7)}</pre>
  */

@@ -151,7 +151,7 @@ test('an expired session: the user signs in over the page, keeps what they typed
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await dialog.getByLabel(/^Password/).fill(LOCAL_PASSWORD);
-  await dialog.getByRole('button', { name: 'Sign in' }).click();
+  await dialog.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByText('Settings saved.')).toBeVisible();
   await name.fill(before);
   await page.getByRole('button', { name: 'Save settings' }).click();

@@ -14,6 +14,7 @@ import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { choiceRange } from '../links/linkForm';
+import { SplitPlanSection } from '../transfers/SplitPlanSection';
 import { PageOrders } from './PageOrders';
 import { CONTACTS } from './pageDraft';
 import { DEFAULT_BUTTON_TEXT, PAY_BUTTON_STYLE, payButtonHtml } from './payButton';
@@ -186,6 +187,17 @@ export default function PaymentPageDetail() {
           ]}
         />
       </Section>
+      <SplitPlanSection
+        id="page-split"
+        plan={p.transfers ?? []}
+        currency={p.currency}
+        canEdit={canManage}
+        save={(plan, key) => paymentPages.setTransfers(p.id, plan, key)}
+        invalidate={[['payment_pages']]}
+        about="Orders are paid at the recipients’ connection, and PayMesh makes these transfers once each payment is captured. The rest stays with you. Customers who already continued to the payment keep the plan they started with."
+        none="Orders are not split. Split them to send parts of every order on to recipients, such as sellers or partners."
+        effect="New orders stay with you in full. Customers who already continued to the payment are still split."
+      />
       <PageOrders page={p} />
       <ConfirmDialog
         open={deactivating}

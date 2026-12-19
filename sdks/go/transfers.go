@@ -71,14 +71,15 @@ const (
 )
 
 // TransferPlanItem is one transfer of a split plan, made once the payment is captured: the
-// Transfers of PaymentCreateParams, CheckoutSessionCreateParams and PaymentLinkCreateParams. Give
-// either Amount or Percent.
+// Transfers of PaymentCreateParams, CheckoutSessionCreateParams, PaymentLinkCreateParams,
+// PaymentPageCreateParams, SubscriptionCreateParams and MandateExecutionParams. Give either Amount
+// or Percent.
 type TransferPlanItem struct {
 	RecipientID string `json:"recipient_id"`
 	Amount      int64  `json:"amount,omitempty"` // minor units
 	// Percent is a share of the captured amount (0.01 to 100, at most two decimals), rounded down to
-	// the minor unit; sent as a JSON number. The only choice for payments whose amount varies (links
-	// paid in parts or at the customer's choice).
+	// the minor unit; sent as a JSON number. The only choice for payments whose amount varies
+	// (subscriptions, payment pages, and links paid in parts or at the customer's choice).
 	Percent float64 `json:"percent,omitempty"`
 	OnHold  bool    `json:"on_hold,omitempty"`
 	// HoldDays, with OnHold, releases the transfer this many days after it is made (0 to 365); 0

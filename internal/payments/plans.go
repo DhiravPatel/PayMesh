@@ -22,13 +22,22 @@ type PlanItem struct {
 	Description string `json:"description,omitempty"`
 }
 
+// PlanCheck describes the payments a plan is for.
+type PlanCheck struct {
+	Amount      int64 // the least a payment can be; 0 when unknown
+	Currency    string
+	PercentOnly bool // the amount varies: fixed amounts are refused
+	Mandate     bool // they are debits of a mandate
+	// Lenient only finds the connection: a customer's payment is never refused for its plan, which fails
+	// later instead.
+	Lenient bool
+}
+
 // Plans checks and keeps split plans. Implemented by internal/transfers.
 type Plans interface {
-	// CheckPlan validates a plan for payments of amount (the least a payment can be; 0 when unknown) in a
-	// currency and returns the connection its recipients belong to, where such payments must be captured.
-	// percentOnly refuses fixed amounts (payments whose amount varies). strict also refuses disabled
-	// recipients: a customer's payment is never refused for its plan, which fails later instead.
-	CheckPlan(ctx context.Context, sc db.Scope, items []PlanItem, amount int64, currency string, percentOnly, strict bool) (connectionID string, err error)
+	// CheckPlan validates a plan for the payments c describes and returns the connection its recipients
+	// belong to, where such payments must be captured.
+	CheckPlan(ctx context.Context, sc db.Scope, items []PlanItem, c PlanCheck) (connectionID string, err error)
 	// SavePlan keeps the plan of a new payment, in its transaction.
 	SavePlan(ctx context.Context, tx db.Tx, sc db.Scope, paymentID string, items []PlanItem) error
 	// ReopenPlan makes a plan skipped while its payment looked failed (or was not captured in time) due again,
@@ -54,10 +63,16 @@ func (e *Engine) pinPlan(ctx context.Context, s db.Scope, p *CreateParams) error
 	if e.Plans == nil {
 		return apierr.Invalid("transfers", "this server does not make transfers")
 	}
-	if p.MandateID != "" || p.Mandate != nil {
-		return apierr.Invalid("transfers", "a mandate payment cannot be split")
+	if p.PlanChecked {
+		return nil // what changed since it was set fails the plan, never the payment
 	}
-	connID, err := e.Plans.CheckPlan(ctx, s, p.TransferPlan, p.Amount, p.Currency, false, p.CheckoutSessionID == "")
+	if p.MandateID != "" { // bound to the mandate's connection already
+		return e.CheckMandatePlan(ctx, s, p.TransferPlan, p.MandateConnection, PlanCheck{Amount: p.Amount, Currency: p.Currency})
+	}
+	if p.Mandate != nil {
+		return apierr.Invalid("transfers", "a payment that sets up a mandate cannot be split")
+	}
+	connID, err := e.Plans.CheckPlan(ctx, s, p.TransferPlan, PlanCheck{Amount: p.Amount, Currency: p.Currency, Lenient: p.CheckoutSessionID != ""})
 	if err != nil {
 		return err
 	}
@@ -74,5 +89,25 @@ func (e *Engine) pinPlan(ctx context.Context, s db.Scope, p *CreateParams) error
 		return nil
 	}
 	p.Routing = &RoutingOverride{ConnectionID: connID}
+	return nil
+}
+
+// CheckMandatePlan checks the split plan of debits of a mandate at connection connID: they are captured
+// there, so the plan's recipients must belong to it.
+func (e *Engine) CheckMandatePlan(ctx context.Context, s db.Scope, items []PlanItem, connID string, c PlanCheck) error {
+	if e.Plans == nil {
+		return apierr.Invalid("transfers", "this server does not make transfers")
+	}
+	if connID == "" {
+		return apierr.Invalid("transfers", "the mandate is not set up at a provider connection yet")
+	}
+	c.Mandate = true
+	at, err := e.Plans.CheckPlan(ctx, s, items, c)
+	if err != nil {
+		return err
+	}
+	if at != connID {
+		return apierr.Invalid("transfers", "the mandate is debited at connection %s, but the recipients belong to %s", connID, at)
+	}
 	return nil
 }

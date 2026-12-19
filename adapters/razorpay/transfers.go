@@ -28,7 +28,9 @@ const (
 var _ sdk.Transferrer = (*Adapter)(nil)
 
 func transferCaps() *sdk.TransferCaps {
-	return &sdk.TransferCaps{Currencies: []string{"INR"}, Hold: true}
+	// A recurring debit is an ordinary payment (pay_...) here. The Route documentation names no exception
+	// for it, and no confirmation either: not tested on an account.
+	return &sdk.TransferCaps{Currencies: []string{"INR"}, Hold: true, MandateDebits: true}
 }
 
 // rzpTransfer is the transfer entity.

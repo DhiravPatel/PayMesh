@@ -134,6 +134,11 @@ Easy Split is enabled per account by Cashfree (and only payments made after it w
 vendors per payment, from about 2 minutes after the payment (PayMesh waits 3) until the split window ends (default 1
 to 2 days). `VENDOR_SETTLEMENT_*` events are per vendor settlement, not per split, and are not used.
 
+Mandate debits are not split (`TransferCaps.MandateDebits` is not declared): a split names a Cashfree order, and the
+subscription payments PayMesh creates have none. Cashfree splits those by a
+[static split configuration](https://www.cashfree.com/docs/api-reference/payments/latest/split/configuration/static-split.md)
+of the account, which PayMesh does not manage.
+
 Unverified: that the idempotency key returns the original split (the header is documented for Easy Split, the replay
 behaviour only in general terms); that an ADJUSTMENT from the vendor returns the money to the merchant; the shape of
 `settlement_id` (number or string). No split has been made against a Cashfree account.

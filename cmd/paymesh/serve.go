@@ -342,7 +342,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.qr = &qrcodes.Service{DB: d, Registry: s.reg, Payments: s.eng, Log: log.With("component", "qr_codes")}
 	s.va = &vaccounts.Service{DB: d, Registry: s.reg, Payments: s.eng, Log: log.With("component", "virtual_accounts")}
 	s.xfr = &transfers.Service{DB: d, Registry: s.reg, Log: log.With("component", "transfers")}
-	s.eng.Plans = s.xfr // split plans of payments, checkout sessions and payment links
+	s.eng.Plans = s.xfr // split plans
 	if s.sbx != nil {
 		s.qr.Simulator = s.sbx
 		s.va.Simulator = s.sbx

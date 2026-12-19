@@ -2364,7 +2364,7 @@ event `transfer_plan.failed`.
   before the plan runs fails the plan for good (providers do not transfer a payment with refunds); an authorized
   payment's plan is looked at every 5 minutes for up to 30 days. A connection that cannot be read for a moment makes
   the plan wait, not fail.
-- **Not done:** split plans on payment pages and subscriptions, editing a link's plan, rules per item.
+- **Not done:** editing a link's plan, rules per item. Payment pages and subscriptions: §10.60.
 
 ### 10.57 Transfers at Cashfree (Easy Split)
 
@@ -2461,3 +2461,41 @@ Migration 0054 (`transfer_entries`, trigger `pm_transfer_entries`), `internal/tr
   partitions it needs. Exports leave them out for that reason and carry `payment_id`.
 - **Not done:** e-mailing statements to sellers (a recipient has no contact details), the commission the merchant kept,
   and the provider's payouts to a recipient's bank.
+
+### 10.60 Split plans on subscriptions, mandate debits and payment pages
+
+Migration 0055 (`transfer_plan` on `subscriptions` and `payment_pages`), adapter contract 2.15
+(`TransferCaps.MandateDebits`), `internal/payments/plans.go` (`CheckPlan`, `CheckMandatePlan`), guide
+`docs/guides/transfers.md#payment-pages-and-subscriptions`.
+
+- **Percent only** on pages and subscriptions: coupons, proration, credits and the cart change the amount, so a fixed share
+  could exceed a payment long after the plan was accepted. A debit through `POST /v1/mandates/{id}/executions` has its
+  amount, and takes both.
+- **On the subscription, not on the billing plan.** The seller differs by subscription more often than by price; a
+  default on the billing plan can be added without changing this.
+- **The plan of when a payment starts.** Debits, retries and the customer's payment link of a failed charge read the
+  subscription's plan then, and the payment keeps its own copy (`transfer_plans`). An open checkout session of a page
+  or a failed charge keeps its plan.
+- **Checked when saved, never at the debit.** A debit passes `PlanChecked`: a recipient disabled since must not stop a
+  customer's payment, so the plan fails afterwards with `transfer_plan.failed`
+  (`TestSplitSubscriptionDebitsWithADisabledRecipient`). The check runs before the subscription is locked, since it
+  reads through its own connection.
+- **The mandate fixes the connection.** A new subscription's mandate is created at the recipients' connection; an
+  existing mandate must be there already.
+- **A failed charge can always be paid.** Its link prefers the recipients' connection; when that offers no method
+  (disabled, too large an amount), the session falls back to every connection and the payment is created with
+  `PlanChecked`, so it is not pinned: the plan fails, not the customer
+  (`TestSplitChargeIsPaidWithoutTheRecipientsConnection`). Links, pages and sessions stay pinned: nothing is owed there
+  yet, and an unsplit payment would be a surprise to the merchant.
+- **`payments:write` for every plan.** A key with only `mandates:write` could otherwise send the money of debits to a
+  recipient; links, batches of links and sessions had the same gap since 0052 and are closed too
+  (`TestSplitPlanPermissions`).
+- **Strict on PATCH.** `transfers` is kept raw to tell `null` from absent; `httpx.DecodeField` refuses unknown fields inside
+  it, or a misspelled `hold_days` would release money at once. `nullable` uses it for every field.
+- **`MandateDebits` is declared, not assumed.** Cashfree splits an order, which its subscription payments lack
+  (its [static split configuration](https://www.cashfree.com/docs/api-reference/payments/latest/split/configuration/static-split.md)
+  covers them, per account); a plan there would fail at every debit, so it is refused when saved. Razorpay's
+  [Route documentation](https://razorpay.com/docs/payments/route/) names no exception for recurring payments; untested
+  against a real account.
+- **Not done:** rules per item of a page, editing a payment link's plan, a default split on a billing plan, splitting the
+  payment that sets up a mandate, plans at creation in the dashboard's page editor (added on the page's detail).

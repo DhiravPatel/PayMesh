@@ -12,6 +12,9 @@ import { MANDATE_METHODS } from '../../lib/mandateMethods';
 import { formatMoney } from '../../lib/money';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { SplitPlanEditor, useSplitPlan } from '../transfers/SplitPlanEditor';
+import { emptyPlanRow } from '../transfers/plan';
+import type { PlanRowDraft } from '../transfers/plan';
 
 const EMPTY = { customer: '', plan: '', method: '', cycles: '', coupon: '' };
 
@@ -21,6 +24,9 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
   const { environment } = useSession();
   const [f, setF] = useState(EMPTY);
   const [notify, setNotify] = useState(false);
+  const [split, setSplit] = useState(false);
+  const [rows, setRows] = useState<PlanRowDraft[]>(() => [emptyPlanRow()]);
+  const [tried, setTried] = useState(false);
   const set = (key: keyof typeof EMPTY) => (e: { target: { value: string } }) => setF({ ...f, [key]: e.target.value });
   const q = useQuery({ queryKey: ['plans', 'active'], queryFn: () => plans.list({ active: true, limit: 100 }), enabled: open });
   const list = q.data?.data ?? [];
@@ -34,6 +40,7 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
   const cycles = f.cycles === '' ? undefined : Number(f.cycles);
   const cyclesError = cycles === undefined || (Number.isInteger(cycles) && cycles >= 1 && cycles <= 1200) ? null : 'Enter 1 to 1200';
 
+  const transfers = useSplitPlan(rows, { currency: plan?.currency ?? 'INR', percentOnly: true }, open && split);
   const create = useApiMutation({
     fn: (body: SubscriptionInput, key) => subscriptions.create(body, key),
     invalidate: [['subscriptions'], ['mandates']],
@@ -41,6 +48,9 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
     successMessage: 'Subscription created.',
     onSuccess: (s) => {
       setF(EMPTY);
+      setSplit(false);
+      setRows([emptyPlanRow()]);
+      setTried(false);
       onClose();
       navigate(`/subscriptions/${s.id}`);
     },
@@ -49,6 +59,10 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || !plan) return;
+    if (split && transfers.invalid) {
+      setTried(true);
+      return;
+    }
     create.mutate({
       customer_id: customer,
       plan_id: plan.id,
@@ -56,11 +70,12 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
       ...(cycles ? { total_cycles: cycles } : {}),
       ...(f.coupon.trim() ? { coupon: f.coupon.trim() } : {}),
       ...(notify ? { notify_customer: true } : {}),
+      ...(split ? { transfers: transfers.body } : {}),
     });
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title="Create subscription" busy={create.isPending} error={create.error ?? (list.length ? null : q.error)}>
+    <Dialog open={open} onClose={onClose} title="Create subscription" size={split ? 'lg' : 'md'} busy={create.isPending} error={create.error ?? (list.length ? null : q.error)}>
       {q.isSuccess && list.length === 0 ? (
         <p>
           You need a plan first. <Link to="/subscriptions/plans">Create a plan</Link>
@@ -85,6 +100,29 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
               hint="The approval link, and a note when a payment fails."
               checked={notify}
               onChange={(e) => setNotify(e.target.checked)}
+            />
+          )}
+          <CheckboxField
+            label="Split each payment"
+            hint="Send parts of every payment on to recipients, such as sellers or partners, once it is captured. The customer then approves at the recipients’ connection."
+            checked={split}
+            onChange={(e) => {
+              setSplit(e.target.checked);
+              if (create.isError) create.reset();
+            }}
+          />
+          {split && (
+            <SplitPlanEditor
+              rows={rows}
+              onChange={(r) => {
+                setRows(r);
+                if (create.isError) create.reset();
+              }}
+              check={transfers}
+              currency={plan?.currency ?? 'INR'}
+              percentOnly
+              showMissing={tried}
+              error={create.error}
             />
           )}
           <div className="form-actions">

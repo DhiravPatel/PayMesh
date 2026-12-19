@@ -735,6 +735,28 @@ describe("resource routes", () => {
     expect(link.transfers).toEqual([{ recipient_id: "trcp_1", amount: 40000 }]);
   });
 
+  it("subscriptions, payment pages and mandate debits carry split plans; null ends one", async () => {
+    const transfers = [{ recipient_id: "trcp_1", percent: 87.5 }];
+    const sub = { id: "sub_1", object: "subscription", transfers };
+    const page = { id: "ppage_1", object: "payment_page", transfers };
+    const { paymesh, calls } = client([
+      { status: 201, body: sub }, { status: 200, body: { ...sub, transfers: undefined } }, { status: 201, body: payment },
+      { status: 201, body: page }, { status: 200, body: { ...page, transfers: undefined } },
+    ]);
+    expect((await paymesh.subscriptions.create({ customer_id: "cus_1", plan_id: "plan_1", mandate_id: "mdt_1", transfers })).transfers).toEqual(transfers);
+    expect((await paymesh.subscriptions.update("sub_1", { transfers: null })).transfers).toBeUndefined();
+    await paymesh.mandates.createExecution("mdt_1", { amount: 50000, order_id: "o", transfers: [{ recipient_id: "trcp_1", amount: 2000 }] });
+    expect((await paymesh.paymentPages.create({ title: "T", currency: "INR", items: [{ name: "A", amount: 100 }], transfers })).transfers).toEqual(transfers);
+    expect((await paymesh.paymentPages.update("ppage_1", { transfers: null })).transfers).toBeUndefined();
+    expect(calls.map((c) => [c.method, c.url.pathname, JSON.parse(c.body!).transfers])).toEqual([
+      ["POST", "/v1/subscriptions", transfers],
+      ["PATCH", "/v1/subscriptions/sub_1", null],
+      ["POST", "/v1/mandates/mdt_1/executions", [{ recipient_id: "trcp_1", amount: 2000 }]],
+      ["POST", "/v1/payment_pages", transfers],
+      ["PATCH", "/v1/payment_pages/ppage_1", null],
+    ]);
+  });
+
   it("refunds.transferReversal decodes how a refund took transfers back; reversals carry refund_id", async () => {
     const rtr = { object: "refund_transfer_reversal", refund_id: "rfd_1", payment_id: "pay_1", status: "done", reversal_ids: ["xfrv_1", "xfrv_2"], livemode: false, created_at: "2026-12-14T00:00:00.000Z", updated_at: "2026-12-14T00:01:00.000Z" };
     const { paymesh, calls } = client([

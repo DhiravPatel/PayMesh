@@ -432,6 +432,18 @@ No migration.
   export objects `transfers` and `transfer_entries`. Adds a table filled from the transfers and reversals you already
   have, and a trigger on `transfers` that keeps it. Changes to transfers wait while the migration runs; payments do not.
 
+## Changes with migration 0055
+
+- **[Split plans on subscriptions, payment pages and mandate debits](transfers.md#payment-pages-and-subscriptions):**
+  `transfers` when they are created and, for the first two, on `PATCH`. Adds a nullable column to `subscriptions` and
+  `payment_pages` (instant).
+- **Scopes:** `transfers` now needs `payments:write` everywhere it can be given. A restricted key with only
+  `payment_links:write` or `checkout:write` gets `403` when it creates a split payment link, batch of links or checkout
+  session; add `payments:write` to such keys before the upgrade.
+- A split plan for a connection that is disabled is refused when it is saved.
+- Adapters: contract 2.15 adds `TransferCaps.MandateDebits`; adapters built against 2.14 load unchanged, and take no split
+  plans on mandate debits until they declare it.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

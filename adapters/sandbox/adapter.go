@@ -139,6 +139,8 @@ type Profile struct {
 	// (TransferCaps.Idempotent); TransferDelay takes transfers only that long after the capture.
 	TransferIdempotent bool          `json:"transfer_idempotent,omitempty"`
 	TransferDelay      time.Duration `json:"-"`
+	// TransferNoMandates takes no transfers of mandate debits, as Cashfree (TransferCaps.MandateDebits).
+	TransferNoMandates bool `json:"transfer_no_mandates,omitempty"`
 	// visibilityLag: visibility_delay was set explicitly, so new payments really stay
 	// invisible to status inquiry for that long (the default only declares the window).
 	visibilityLag bool

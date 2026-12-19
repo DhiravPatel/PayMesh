@@ -29,6 +29,7 @@ type Charge struct {
 	Currency    string
 	Description string
 	Metadata    map[string]string
+	Transfers   []payments.PlanItem // the subscription's split plan
 }
 
 // Charges is implemented by the subscriptions package.
@@ -81,7 +82,7 @@ func (s *Service) startCharge(ctx context.Context, token string) (*SessionObject
 	}
 	// One order id for all sessions of the charge: only one of them can have a payment.
 	o, err := s.CreateSession(ctx, c.Scope, CreateSessionParams{Amount: c.Amount, Currency: c.Currency, OrderID: c.ID + "-pay",
-		Description: c.Description, Customer: &CustomerInput{ID: c.CustomerID}, Metadata: c.Metadata, chargeID: c.ID})
+		Description: c.Description, Customer: &CustomerInput{ID: c.CustomerID}, Metadata: c.Metadata, Transfers: c.Transfers, chargeID: c.ID})
 	if ae, ok := apierr.As(err); ok && ae.Status() < http.StatusInternalServerError {
 		// A second tab started paying just now, or the customer or currency was removed.
 		s.log.Warn("subscription charge cannot be paid", "charge_id", c.ID, "error", err)

@@ -35,6 +35,15 @@ func requireWrite(r *http.Request) error {
 	return requireAny(r, auth.ScopePaymentsWrite, auth.ScopeCheckoutWrite)
 }
 
+// requireSplit: a split plan sends money on, so setting or ending one needs payments:write, which making
+// transfers needs, whatever else the key may do.
+func requireSplit(r *http.Request, given bool) error {
+	if !given {
+		return nil
+	}
+	return httpx.Require(r, auth.ScopePaymentsWrite)
+}
+
 func requireRead(r *http.Request) error {
 	return requireAny(r, auth.ScopePaymentsRead, auth.ScopeCheckoutWrite)
 }
@@ -53,6 +62,9 @@ func (s *Service) handleCreateSession(w http.ResponseWriter, r *http.Request) er
 	}
 	var p CreateSessionParams
 	if err := httpx.Decode(w, r, &p); err != nil {
+		return err
+	}
+	if err := requireSplit(r, len(p.Transfers) > 0); err != nil {
 		return err
 	}
 	o, err := s.CreateSession(r.Context(), httpx.Scope(r), p)

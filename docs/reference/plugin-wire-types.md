@@ -1045,6 +1045,7 @@ An empty object: `{}`.
 | `max_per_request` | integer |
 | `idempotent` | boolean |
 | `min_delay_ms` | integer (milliseconds) |
+| `mandate_debits` | boolean |
 
 ## TransferObservation
 

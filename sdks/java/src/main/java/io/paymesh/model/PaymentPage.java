@@ -29,6 +29,7 @@ public class PaymentPage extends ApiResource {
   private String expiresAt;
   private long ordersPaid;
   private long amountPaid;
+  private List<TransferPlanItem> transfers;
   private String qrCode;
   private boolean livemode;
   private String createdAt;
@@ -130,6 +131,11 @@ public class PaymentPage extends ApiResource {
   /** What paid orders add up to, refunds not deducted. */
   public long getAmountPaid() {
     return amountPaid;
+  }
+
+  /** Splits every order's payment; null without a plan. */
+  public List<TransferPlanItem> getTransfers() {
+    return transfers;
   }
 
   /** A QR code of the URL as an SVG image; only with {@code expand("qr_code")} on one page. */

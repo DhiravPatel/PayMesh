@@ -376,7 +376,7 @@ func (s *Service) CheckLink(ctx context.Context, sc db.Scope, p *CreateLinkParam
 		}
 		// A link whose payments vary in amount splits them by percent only.
 		varies := p.AcceptPartial || p.AmountType == AmountCustomerChoice
-		if _, err := s.engine.Plans.CheckPlan(ctx, sc, p.Transfers, p.Amount, p.Currency, varies, true); err != nil {
+		if _, err := s.engine.Plans.CheckPlan(ctx, sc, p.Transfers, payments.PlanCheck{Amount: p.Amount, Currency: p.Currency, PercentOnly: varies}); err != nil {
 			return err
 		}
 	}
@@ -890,6 +890,9 @@ func (s *Service) handleCreateLink(w http.ResponseWriter, r *http.Request) error
 	}
 	var p CreateLinkParams
 	if err := httpx.Decode(w, r, &p); err != nil {
+		return err
+	}
+	if err := requireSplit(r, len(p.Transfers) > 0); err != nil {
 		return err
 	}
 	o, err := s.CreateLink(r.Context(), httpx.Scope(r), p, actorOf(r))

@@ -2,6 +2,7 @@ package io.paymesh.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.NullNode;
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.exception.ApiException;
@@ -100,6 +101,20 @@ public abstract class BaseService {
       enc[i] = QueryEncoder.encodeComponent(ids[i]);
     }
     return String.format(format, enc);
+  }
+
+  /** {@code params} with an explicit JSON null for each of {@code keys} mapped to null, which would be left out otherwise. */
+  protected static Map<String, Object> keepNulls(Map<String, Object> params, String... keys) {
+    Map<String, Object> out = params;
+    for (String key : keys) {
+      if (params != null && params.containsKey(key) && params.get(key) == null) {
+        if (out == params) {
+          out = new LinkedHashMap<>(params);
+        }
+        out.put(key, NullNode.getInstance());
+      }
+    }
+    return out;
   }
 
   protected static Map<String, Object> map(String key, Object value) {

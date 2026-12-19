@@ -142,7 +142,7 @@
           "type": "number",
           "minimum": 0.01,
           "maximum": 100,
-          "description": "Of the captured amount, at most two decimals; rounded down to the minor unit. The only choice for payments whose amount varies (links paid in parts or at the customer's choice)."
+          "description": "Of the captured amount, at most two decimals; rounded down to the minor unit. The only choice for payments whose amount varies (subscriptions, payment pages, and links paid in parts or at the customer's choice)."
         },
         "on_hold": {
           "type": "boolean"
@@ -161,7 +161,7 @@
     },
     "TransferPlanItems": {
       "type": "array",
-      "description": "A split plan. The payment is then captured at the recipients' connection, and PayMesh makes these transfers once it is captured (see `GET /v1/payments/{id}/transfer_plan`).",
+      "description": "A split plan. The payment is then captured at the recipients' connection, and PayMesh makes these transfers once it is captured (see `GET /v1/payments/{id}/transfer_plan`). Setting or ending a plan needs `payments:write`, besides what the request itself needs.",
       "minItems": 1,
       "maxItems": 10,
       "items": {

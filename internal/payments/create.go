@@ -59,6 +59,9 @@ type CreateParams struct {
 	// TransferPlan splits the payment once it is captured; the payment is then captured at the
 	// recipients' connection.
 	TransferPlan []PlanItem
+	// PlanChecked: the plan was checked when it was set, and does not choose the connection (debits of a
+	// mandate, and a customer's payment the recipients' connection cannot take); it fails if it does not fit.
+	PlanChecked bool
 
 	// Set by the API layer.
 	IdempotencyKey string

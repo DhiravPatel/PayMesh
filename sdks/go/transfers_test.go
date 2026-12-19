@@ -311,3 +311,57 @@ func TestTransferStatements(t *testing.T) {
 		}
 	}
 }
+
+func TestRecurringAndPageSplitPlans(t *testing.T) {
+	sub := `{"id":"sub_1","object":"subscription","transfers":[{"recipient_id":"trcp_1","percent":87.5}]}`
+	page := `{"id":"ppage_1","object":"payment_page","transfers":[{"recipient_id":"trcp_1","percent":87.5}]}`
+	f := newFake(t, fakeResponse{status: 201, body: sub}, fakeResponse{status: 200, body: sub},
+		fakeResponse{status: 200, body: `{"id":"sub_1","object":"subscription"}`},
+		fakeResponse{status: 201, body: `{"id":"pay_1","object":"payment"}`},
+		fakeResponse{status: 201, body: page}, fakeResponse{status: 200, body: page},
+		fakeResponse{status: 200, body: `{"id":"ppage_1","object":"payment_page"}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	plan := []TransferPlanItem{{RecipientID: "trcp_1", Percent: 87.5}}
+	s, err := c.Subscriptions.Create(ctx, &SubscriptionCreateParams{CustomerID: "cus_1", PlanID: "plan_1", MandateID: "mdt_1", Transfers: plan})
+	if err != nil || len(s.Transfers) != 1 || s.Transfers[0] != plan[0] {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if _, err := c.Subscriptions.Update(ctx, "sub_1", &SubscriptionUpdateParams{Transfers: plan}); err != nil {
+		t.Fatal(err)
+	}
+	s, err = c.Subscriptions.Update(ctx, "sub_1", &SubscriptionUpdateParams{RemoveTransfers: true, RemoveCoupon: true, TotalCycles: 3})
+	if err != nil || s.Transfers != nil {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if _, err := c.Mandates.CreateExecution(ctx, "mdt_1", &MandateExecutionParams{Amount: 50000, OrderID: "o", Transfers: []TransferPlanItem{{RecipientID: "trcp_1", Amount: 2000}}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.PaymentPages.Create(ctx, &PaymentPageCreateParams{Title: "T", Currency: "INR", Transfers: plan,
+		Items: []PaymentPageItemInput{{Name: "A", Amount: 100}}})
+	if err != nil || len(p.Transfers) != 1 || p.Transfers[0] != plan[0] {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err := c.PaymentPages.Update(ctx, "ppage_1", &PaymentPageUpdateParams{Transfers: plan}); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = c.PaymentPages.Update(ctx, "ppage_1", &PaymentPageUpdateParams{RemoveTransfers: true}); err != nil || p.Transfers != nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	split := `"transfers":[{"recipient_id":"trcp_1","percent":87.5}]`
+	checkRequests(t, f, []wantRequest{
+		{"POST", "/v1/subscriptions", "", `{"customer_id":"cus_1","plan_id":"plan_1","mandate_id":"mdt_1",` + split + `}`},
+		{"PATCH", "/v1/subscriptions/sub_1", "", `{` + split + `}`},
+		{"PATCH", "/v1/subscriptions/sub_1", "", `{"coupon":null,"total_cycles":3,"transfers":null}`},
+		{"POST", "/v1/mandates/mdt_1/executions", "", `{"amount":50000,"order_id":"o","transfers":[{"recipient_id":"trcp_1","amount":2000}]}`},
+		{"POST", "/v1/payment_pages", "", `{"title":"T","currency":"INR","items":[{"name":"A","amount":100}],` + split + `}`},
+		{"PATCH", "/v1/payment_pages/ppage_1", "", `{` + split + `}`},
+		{"PATCH", "/v1/payment_pages/ppage_1", "", `{"transfers":null}`},
+	})
+	if _, err := c.Subscriptions.Update(ctx, "sub_1", &SubscriptionUpdateParams{Transfers: plan, RemoveTransfers: true}); err == nil {
+		t.Fatal("a plan and its removal were both accepted")
+	}
+	if _, err := c.PaymentPages.Update(ctx, "ppage_1", &PaymentPageUpdateParams{Transfers: plan, RemoveTransfers: true}); err == nil {
+		t.Fatal("a plan and its removal were both accepted")
+	}
+}

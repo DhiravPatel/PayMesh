@@ -26,7 +26,8 @@ var _ sdk.Transferrer = (*Adapter)(nil)
 const slowTransfer = time.Minute
 
 func transferCaps(p Profile) *sdk.TransferCaps {
-	return &sdk.TransferCaps{Currencies: []string{"INR"}, Hold: true, Idempotent: p.TransferIdempotent, MinDelay: p.TransferDelay}
+	return &sdk.TransferCaps{Currencies: []string{"INR"}, Hold: true, Idempotent: p.TransferIdempotent, MinDelay: p.TransferDelay,
+		MandateDebits: !p.TransferNoMandates}
 }
 
 func (o *object) transferObs(now time.Time) sdk.TransferObservation {

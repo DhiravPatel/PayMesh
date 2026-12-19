@@ -28,7 +28,7 @@ func TestPaySessionWithALostLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := h.session(id).PaymentID
-	err = h.svc.newPayment(h.ctx, h.s, stalled.cs, upiMethod("intent", ""), PayOptions{})
+	err = h.svc.newPayment(h.ctx, h.s, stalled.cs, upiMethod("intent", ""), false, PayOptions{})
 	if ae, ok := apierr.As(err); !ok || ae.Code != "idempotency_request_in_progress" {
 		t.Errorf("the stalled request: %v, want in progress", err)
 	}

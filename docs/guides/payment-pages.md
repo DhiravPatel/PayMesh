@@ -132,6 +132,13 @@ When [invoicing](invoices.md) is on, the invoice of a paid order lists its items
 list: send an item with its `id` to keep it and its sales, without one to add it, and leave it out to stop offering
 it. After a change of `slug` the old address stops working. Customers who already continued to the payment keep what they chose.
 
+## Split the payments
+
+`transfers` sends a share of every order's payment on to recipients, such as the artist whose work you sell, by
+percent. Give it when you create the page, or with `PATCH`; `{"transfers": null}` ends it. The plan is for the whole
+order, not for single items. Orders are then paid at the recipients' connection. See
+[split plans](transfers.md#payment-pages-and-subscriptions).
+
 `POST /v1/payment_pages/{id}/deactivate` closes the page, and `/activate` opens it again. A payment already waiting
 for the customer may still complete.
 
@@ -146,10 +153,10 @@ The payment also has its own `payment.*` events. See [webhooks](webhooks.md).
 ## Permissions
 
 API keys need `payment_links:write` (or `payments:write`) to create and change pages, and `payment_links:read` (or
-`payments:read`) to read pages and orders. In the dashboard, owners, administrators and finance users manage pages;
+`payments:read`) to read pages and orders. A [split plan](transfers.md#permissions) needs `payments:write`. In the dashboard, owners, administrators and finance users manage pages;
 developers only in test mode.
 
 ## Not included
 
-Pictures, shipping costs, tax added at checkout, and discounts on single items. Prices are what the customer
+Pictures, shipping costs, tax added at checkout, discounts on single items, and a split per item. Prices are what the customer
 pays, less a discount code.

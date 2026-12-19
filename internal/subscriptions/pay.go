@@ -100,7 +100,7 @@ func (s *Service) ChargeByToken(ctx context.Context, token string) (*checkout.Ch
 			return err
 		}
 		out = &checkout.Charge{ID: id, Scope: sc, CustomerID: x.CustomerID, Amount: c.Amount, Currency: c.Currency, Description: shorten(x.PlanName),
-			Metadata: map[string]string{"subscription_id": x.ID, "subscription_charge_id": c.ID}}
+			Metadata: map[string]string{"subscription_id": x.ID, "subscription_charge_id": c.ID}, Transfers: x.TransferPlan}
 		pending, uncertain, err := customerPayment(ctx, tx, sc, id)
 		switch {
 		case err != nil:

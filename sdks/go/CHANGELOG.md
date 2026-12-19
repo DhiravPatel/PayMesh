@@ -64,6 +64,10 @@ semantic versioning independently of the PayMesh API version.
 - Statements of recipients: `Transfers.ListEntries`/`IterEntries` (`TransferEntry`, what reached recipients and what
   was taken back) and `Transfers.ListTotals`/`IterTotals` (`TransferTotal`, what each received in a period);
   `ExportTransfers`, `ExportTransferEntries` and `ExportFilters.RecipientID`.
+- Split plans of recurring payments and payment pages: `Transfers` on `SubscriptionCreateParams`,
+  `SubscriptionUpdateParams` (`RemoveTransfers` ends the plan), `MandateExecutionParams`,
+  `PaymentPageCreateParams` and `PaymentPageUpdateParams` (`RemoveTransfers`), and on `Subscription` and
+  `PaymentPage`.
 
 ## 0.1.0 — 2026-12-04
 

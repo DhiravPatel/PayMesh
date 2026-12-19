@@ -24,7 +24,7 @@ import (
 )
 
 // Split plans: transfers made automatically once a payment is captured. A payment created with a plan
-// (directly, or through a checkout session or payment link that has one) keeps it in
+// (directly, or through a checkout session, payment link, payment page or subscription that has one) keeps it in
 // payment_transfer_plans; the minute job carries it out after the capture, with the same rules as
 // POST /v1/payments/{id}/transfers, marking the plan done in the transaction that stores the transfers, so
 // it is carried out once.
@@ -57,7 +57,7 @@ func shareOf(amount, bps int64) int64 {
 }
 
 // CheckPlan implements payments.Plans.
-func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.PlanItem, amount int64, currency string, percentOnly, strict bool) (string, error) {
+func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.PlanItem, c payments.PlanCheck) (string, error) {
 	if len(items) == 0 || len(items) > maxPlanItems {
 		return "", apierr.Invalid("transfers", "transfers holds 1 to %d transfers", maxPlanItems)
 	}
@@ -85,7 +85,7 @@ func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.P
 		} else if rc.ConnectionID != connID {
 			return "", apierr.Invalid(param+".recipient_id", "the recipients of a payment belong to one connection, where it is captured")
 		}
-		if !strict {
+		if c.Lenient {
 			continue // a customer's payment: only where it must be captured
 		}
 		if rc.Status != "active" {
@@ -93,10 +93,10 @@ func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.P
 		}
 		switch {
 		case it.Amount > 0 && it.Percent == 0:
-			if percentOnly {
+			if c.PercentOnly {
 				return "", apierr.Invalid(param+".amount", "the amount of these payments varies: give a percent")
 			}
-			if amount > 0 && it.Amount > amount-fixed { // also keeps the sum from overflowing
+			if c.Amount > 0 && it.Amount > c.Amount-fixed { // also keeps the sum from overflowing
 				return "", apierr.Invalid("transfers", "the transfers add up to more than the payment")
 			}
 			fixed += it.Amount
@@ -116,19 +116,26 @@ func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.P
 			return "", err
 		}
 	}
-	if !strict {
+	if c.Lenient {
 		return connID, nil
 	}
 	conn, err := s.Registry.Get(ctx, sc, connID)
 	if err != nil {
 		return "", apierr.Invalid("transfers", "the recipients' connection is gone")
 	}
+	if conn.Status != "active" {
+		// Payments are captured there: customers would find no way to pay.
+		return "", apierr.Invalid("transfers", "the recipients' connection is %s", conn.Status)
+	}
 	_, caps, err := s.transferrer(ctx, conn)
 	if err != nil {
 		return "", apierr.Invalid("transfers", "the recipients' connection does not make transfers")
 	}
-	if currency != "" && !containsFold(caps.Currencies, currency) {
+	if c.Currency != "" && !containsFold(caps.Currencies, c.Currency) {
 		return "", apierr.Invalid("transfers", "the recipients' connection makes transfers only in %v", caps.Currencies)
+	}
+	if c.Mandate && !caps.MandateDebits {
+		return "", apierr.Invalid("transfers", "the recipients' connection does not transfer mandate debits")
 	}
 	if caps.MaxPerRequest > 0 && len(items) > caps.MaxPerRequest {
 		return "", apierr.Invalid("transfers", "the recipients' connection takes at most %d transfers at once", caps.MaxPerRequest)
@@ -141,7 +148,7 @@ func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.P
 	if share > 10000 {
 		return "", apierr.Invalid("transfers", "the percents add up to more than 100")
 	}
-	if amount > 0 && fixed+shareOf(amount, share) > amount {
+	if c.Amount > 0 && fixed+shareOf(c.Amount, share) > c.Amount {
 		return "", apierr.Invalid("transfers", "the transfers add up to more than the payment")
 	}
 	return connID, nil

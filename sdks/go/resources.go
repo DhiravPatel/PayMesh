@@ -456,6 +456,8 @@ type MandateExecutionParams struct {
 	Amount  int64      `json:"amount"`
 	DebitAt *time.Time `json:"debit_at,omitempty"`
 	OrderID string     `json:"order_id"`
+	// Transfers split this debit once it is captured.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
 // Create creates a mandate.
@@ -743,6 +745,8 @@ type SubscriptionCreateParams struct {
 	NotifyCustomer bool              `json:"notify_customer,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
 	Coupon         string            `json:"coupon,omitempty"` // id or code
+	// Transfers split every payment once it is captured. Percentages only.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
 // SubscriptionUpdateParams is the body of PATCH /v1/subscriptions/{id}. A new plan applies from
@@ -759,21 +763,30 @@ type SubscriptionUpdateParams struct {
 	// Coupon (id or code) replaces the coupon from the next payment; RemoveCoupon takes it away.
 	Coupon       string `json:"coupon,omitempty"`
 	RemoveCoupon bool   `json:"-"`
+	// Transfers replaces the split plan for payments that start from now on; RemoveTransfers ends it.
+	Transfers       []TransferPlanItem `json:"transfers,omitempty"`
+	RemoveTransfers bool               `json:"-"`
 }
 
-// MarshalJSON sends "coupon": null for RemoveCoupon.
+// MarshalJSON sends null for RemoveCoupon and RemoveTransfers.
 func (p SubscriptionUpdateParams) MarshalJSON() ([]byte, error) {
 	type plain SubscriptionUpdateParams
-	if !p.RemoveCoupon {
-		return json.Marshal(plain(p))
-	}
-	if p.Coupon != "" {
+	if p.RemoveCoupon && p.Coupon != "" {
 		return nil, errors.New("paymesh: give Coupon or RemoveCoupon, not both")
 	}
-	return json.Marshal(struct {
-		plain
-		Coupon *string `json:"coupon"`
-	}{plain: plain(p)})
+	if p.RemoveTransfers && len(p.Transfers) > 0 {
+		return nil, errors.New("paymesh: give Transfers or RemoveTransfers, not both")
+	}
+	set := map[string]string{}
+	if p.RemoveCoupon {
+		set["coupon"] = "null"
+	}
+	if p.RemoveTransfers {
+		set["transfers"] = "null"
+	} else if p.Transfers != nil && len(p.Transfers) == 0 {
+		set["transfers"] = "[]"
+	}
+	return marshalWith(plain(p), set)
 }
 
 // Proration says what a change of plan does to the running period.

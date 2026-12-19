@@ -50,14 +50,15 @@ class _TransferPlanItemParamRequired(TypedDict):
 
 
 class TransferPlanItemParam(_TransferPlanItemParamRequired, total=False):
-    """One transfer of a split plan (``transfers`` on payments, checkout sessions and payment
-    links), made once the payment is captured. Give either ``amount`` or ``percent``."""
+    """One transfer of a split plan (``transfers`` on payments, checkout sessions, payment links,
+    payment pages, subscriptions and mandate executions), made once the payment is captured. Give
+    either ``amount`` or ``percent``."""
 
     #: Minor units.
     amount: int
     #: Of the captured amount (0.01 to 100, at most two decimals), rounded down to the minor unit.
-    #: The only choice for payments whose amount varies (links paid in parts or at the customer's
-    #: choice). Sent as a JSON number.
+    #: The only choice for payments whose amount varies (subscriptions, payment pages, and links
+    #: paid in parts or at the customer's choice). Sent as a JSON number.
     percent: float
     on_hold: bool
     #: With ``on_hold``, the transfer is released this many days after it is made (0 to 365);
@@ -358,10 +359,13 @@ class PaymentPageCreateParams(_PaymentPageCreateRequired, RequestOptions, total=
     metadata: Mapping[str, str]
     #: After this the page takes no payments.
     expires_at: Timestamp
+    #: Splits every order's payment once it is captured. Percentages only.
+    transfers: Sequence[TransferPlanItemParam]
 
 
 class PaymentPageUpdateParams(RequestOptions, total=False):
-    """Absent fields are kept, ``""`` clears an optional text and ``None`` clears ``expires_at``."""
+    """Absent fields are kept, ``""`` clears an optional text and ``None`` clears ``expires_at`` or
+    ``transfers``."""
 
     title: str
     description: str
@@ -384,6 +388,8 @@ class PaymentPageUpdateParams(RequestOptions, total=False):
     metadata: Mapping[str, str]
     #: ``None`` removes the expiry.
     expires_at: Optional[Timestamp]
+    #: Replaces the split plan for orders that continue to the payment from now on; ``None`` ends it.
+    transfers: Optional[Sequence[TransferPlanItemParam]]
 
 
 class PaymentPageListParams(ListParams, total=False):
@@ -645,6 +651,8 @@ class MandateExecutionCreateParams(_MandateExecutionRequired, RequestOptions, to
     debit_at: Timestamp
     order_id: str
     metadata: Mapping[str, str]
+    #: Splits this debit once it is captured.
+    transfers: Sequence[TransferPlanItemParam]
 
 
 # ---------------------------------------------------------------------------- plans / subscriptions
@@ -725,6 +733,8 @@ class SubscriptionCreateParams(_SubscriptionCreateRequired, RequestOptions, tota
     metadata: Mapping[str, str]
     #: Id or code of a coupon.
     coupon: str
+    #: Splits every payment once it is captured. Percentages only.
+    transfers: Sequence[TransferPlanItemParam]
 
 
 class SubscriptionUpdateParams(RequestOptions, total=False):
@@ -736,6 +746,8 @@ class SubscriptionUpdateParams(RequestOptions, total=False):
     metadata: Mapping[str, str]
     #: Id or code of a coupon; ``None`` takes the current one away.
     coupon: Optional[str]
+    #: Replaces the split plan for payments that start from now on; ``None`` ends it.
+    transfers: Optional[Sequence[TransferPlanItemParam]]
 
 
 class _PlanChangePreviewRequired(TypedDict):

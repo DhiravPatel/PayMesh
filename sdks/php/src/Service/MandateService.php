@@ -25,7 +25,7 @@ final class MandateService extends AbstractService
         return $this->requestCollection('/v1/mandates', $params, $opts);
     }
 
-    /** ['amount' => …, 'debit_at' => …, 'order_id' => …] — creates a mandate payment. */
+    /** ['amount' => …, 'debit_at' => …, 'order_id' => …, 'transfers' => …] — creates a mandate payment; transfers split it. */
     public function createExecution(string $id, array $params, array $opts = []): PayMeshObject
     {
         return $this->request('POST', self::path('/v1/mandates/%s/executions', $id), $params, $opts);

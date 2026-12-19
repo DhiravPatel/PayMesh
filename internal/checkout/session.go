@@ -484,15 +484,16 @@ func (s *Service) CreateSession(ctx context.Context, sc db.Scope, p CreateSessio
 			return nil, err
 		}
 	}
-	// A split plan is checked here; one a payment link passes on was checked when the link was made.
-	if len(p.Transfers) > 0 && p.paymentLinkID == "" {
-		if p.paymentPageID != "" || p.chargeID != "" || p.connectionID != "" {
+	// A split plan is checked here; one a payment link, page or subscription passes on was checked when it
+	// was set.
+	if len(p.Transfers) > 0 && p.paymentLinkID == "" && p.paymentPageID == "" && p.chargeID == "" {
+		if p.connectionID != "" {
 			return nil, apierr.Invalid("transfers", "this session cannot be split")
 		}
 		if s.engine.Plans == nil {
 			return nil, apierr.Invalid("transfers", "this server does not make transfers")
 		}
-		if _, err := s.engine.Plans.CheckPlan(ctx, sc, p.Transfers, p.Amount, p.Currency, false, true); err != nil {
+		if _, err := s.engine.Plans.CheckPlan(ctx, sc, p.Transfers, payments.PlanCheck{Amount: p.Amount, Currency: p.Currency}); err != nil {
 			return nil, err
 		}
 	}

@@ -51,7 +51,19 @@ public final class MandateService extends BaseService {
       body.put("debit_at", debitAt);
     }
     body.put("order_id", orderId);
-    return request("POST", path("/v1/mandates/%s/executions", id), body, opts, Payment.class);
+    return createExecution(id, body, opts);
+  }
+
+  /**
+   * {@code {amount, order_id, debit_at, transfers}}; the first two are required. {@code transfers}, a list of
+   * {@link io.paymesh.model.TransferPlanItem}, splits this debit once it is captured.
+   */
+  public Payment createExecution(String id, Map<String, Object> params) {
+    return createExecution(id, params, RequestOptions.NONE);
+  }
+
+  public Payment createExecution(String id, Map<String, Object> params, RequestOptions opts) {
+    return request("POST", path("/v1/mandates/%s/executions", id), params, opts, Payment.class);
   }
 
   public Mandate pause(String id) {

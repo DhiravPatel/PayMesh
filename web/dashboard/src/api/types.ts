@@ -790,6 +790,8 @@ export interface Subscription {
   /** The coupon that reduces the next payments: `coupon_periods_left` of them, or all when absent. */
   coupon_id?: Id;
   coupon_periods_left?: number;
+  /** The split plan of each payment, by percent. */
+  transfers?: TransferPlanItem[];
   livemode: boolean;
   created_at: Timestamp;
 }
@@ -1693,6 +1695,8 @@ export interface PaymentPage {
   orders_paid: number;
   /** What paid orders add up to, refunds not deducted. */
   amount_paid: number;
+  /** The split plan of each order's payment, by percent. */
+  transfers?: TransferPlanItem[];
   /** SVG image, only on a single page with expand[]=qr_code. */
   qr_code?: string;
   livemode: boolean;

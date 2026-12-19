@@ -2807,6 +2807,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -4201,7 +4203,7 @@ paths:
       x-paymesh-scopes:
       - payments:read
       description: |-
-        The plan the payment was created with (directly, or through its checkout session or payment link) and what became of it.
+        The plan the payment was created with (directly, or through its checkout session, payment link, payment page or subscription) and what became of it.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -21311,6 +21313,9 @@ components:
       - created_at
       - updated_at
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
+          description: Splits the payment of each order once it is captured.
         id:
           type: string
           pattern: ^ppg_[0-9A-Za-z]+$
@@ -21564,6 +21569,9 @@ components:
       - currency
       - items
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
+          description: Splits the payment of each order once it is captured, by `percent` only. Orders are then paid at the recipients' connection.
         title:
           type: string
           minLength: 1
@@ -21624,6 +21632,11 @@ components:
     PaymentPageUpdateRequest:
       type: object
       properties:
+        transfers:
+          oneOf:
+          - $ref: '#/components/schemas/TransferPlanItems'
+          - type: 'null'
+          description: Replaces the split plan, by `percent` only. `null` ends it. Customers who already continued to the payment keep the plan they started with.
         title:
           type: string
           minLength: 1
@@ -22330,6 +22343,9 @@ components:
       - amount
       - order_id
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
+          description: Splits the debit once it is captured. The recipients must belong to the mandate's connection, whose provider must transfer mandate debits (`transfers.mandate_debits` of the connection's capabilities).
         amount:
           $ref: '#/components/schemas/Amount'
         debit_at:
@@ -22648,6 +22664,9 @@ components:
       - created_at
       - updated_at
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
+          description: Splits each payment once it is captured. A payment takes the plan in effect when it starts.
         id:
           type: string
           pattern: ^sub_[0-9A-Za-z]+$
@@ -22772,6 +22791,9 @@ components:
       - customer_id
       - plan_id
       properties:
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
+          description: Splits each payment of the subscription once it is captured, by `percent` only. A new mandate is set up at the recipients' connection; an existing one must belong to it. Its provider must transfer mandate debits (`transfers.mandate_debits` of the connection's capabilities).
         customer_id:
           type: string
           pattern: ^cus_[0-9A-Za-z]+$
@@ -22818,6 +22840,11 @@ components:
     SubscriptionUpdateRequest:
       type: object
       properties:
+        transfers:
+          oneOf:
+          - $ref: '#/components/schemas/TransferPlanItems'
+          - type: 'null'
+          description: Replaces the split plan, by `percent` only, from the next payment that starts (a new try of a failed charge too). `null` ends it. The recipients must belong to the mandate's connection.
         plan_id:
           type: string
           pattern: ^plan_[0-9A-Za-z]+$
@@ -24903,6 +24930,9 @@ components:
               type: integer
               format: int64
               description: Transfers of a payment are taken only this long after its capture, in nanoseconds (contract 2.14).
+            mandate_debits:
+              type: boolean
+              description: Mandate debits can be transferred, so mandate executions and subscriptions can be split (contract 2.15).
         limits:
           type: array
           items:
@@ -29629,7 +29659,7 @@ components:
           type: number
           minimum: 0.01
           maximum: 100
-          description: Of the captured amount, at most two decimals; rounded down to the minor unit. The only choice for payments whose amount varies (links paid in parts or at the customer's choice).
+          description: Of the captured amount, at most two decimals; rounded down to the minor unit. The only choice for payments whose amount varies (subscriptions, payment pages, and links paid in parts or at the customer's choice).
         on_hold:
           type: boolean
         hold_days:
@@ -29642,7 +29672,7 @@ components:
           maxLength: 255
     TransferPlanItems:
       type: array
-      description: A split plan. The payment is then captured at the recipients' connection, and PayMesh makes these transfers once it is captured (see `GET /v1/payments/{id}/transfer_plan`).
+      description: A split plan. The payment is then captured at the recipients' connection, and PayMesh makes these transfers once it is captured (see `GET /v1/payments/{id}/transfer_plan`). Setting or ending a plan needs `payments:write`, besides what the request itself needs.
       minItems: 1
       maxItems: 10
       items:

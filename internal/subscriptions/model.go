@@ -154,6 +154,9 @@ type sub struct {
 	mrrMove string
 	mrrBase int64
 
+	// TransferPlan splits each payment once it is captured; a payment takes the plan of when it starts.
+	TransferPlan []payments.PlanItem
+
 	hold *time.Time // the billing job does not look at it earlier (not stored)
 }
 
@@ -168,21 +171,26 @@ const subCols = `s.id, s.tenant_id, s.environment, s.customer_id, s.plan_id, s.m
 	s.frequency, s.timezone, s.start_at, s.trial_days, s.anchor_at, s.next_period, s.next_billing_at, s.current_period_start, s.current_period_end,
 	s.total_cycles, s.cycles, s.cancel_at_period_end, s.cancelled_at, coalesce(s.cancellation_reason,''), coalesce(s.pause_reason,''),
 	s.notify_customer, s.emailed_at, s.next_run_at, s.metadata, s.version, s.created_at, s.updated_at, p.name, s.pending_amount, s.pending_lines, s.period_amount, coalesce(s.period_plan,''),
-	coalesce(s.coupon_id,''), s.coupon_periods_left, s.mrr`
+	coalesce(s.coupon_id,''), s.coupon_periods_left, s.mrr, s.transfer_plan`
 
 const subFrom = ` FROM subscriptions s JOIN plans p ON p.id = s.plan_id AND p.tenant_id = s.tenant_id `
 
 func scanSub(row pgx.Row) (*sub, error) {
 	var x sub
-	var meta, pending []byte
+	var meta, pending, plan []byte
 	if err := row.Scan(&x.ID, &x.TenantID, &x.Environment, &x.CustomerID, &x.PlanID, &x.MandateID, &x.OwnsMandate, &x.BankCycles, &x.Status, &x.Amount, &x.Currency,
 		&x.Frequency, &x.Timezone, &x.StartAt, &x.TrialDays, &x.AnchorAt, &x.NextPeriod, &x.NextBillingAt, &x.PeriodStart, &x.PeriodEnd,
 		&x.TotalCycles, &x.Cycles, &x.CancelAtPeriodEnd, &x.CancelledAt, &x.CancelReason, &x.PauseReason,
-		&x.Notify, &x.EmailedAt, &x.NextRunAt, &meta, &x.Version, &x.CreatedAt, &x.UpdatedAt, &x.PlanName, &x.PendingAmount, &pending, &x.PeriodAmount, &x.PeriodPlan, &x.CouponID, &x.CouponLeft, &x.MRR); err != nil {
+		&x.Notify, &x.EmailedAt, &x.NextRunAt, &meta, &x.Version, &x.CreatedAt, &x.UpdatedAt, &x.PlanName, &x.PendingAmount, &pending, &x.PeriodAmount, &x.PeriodPlan, &x.CouponID, &x.CouponLeft, &x.MRR, &plan); err != nil {
 		return nil, db.NotFound(err)
 	}
 	if err := json.Unmarshal(pending, &x.PendingLines); err != nil {
 		return nil, err
+	}
+	if len(plan) > 0 {
+		if err := json.Unmarshal(plan, &x.TransferPlan); err != nil {
+			return nil, err
+		}
 	}
 	x.Metadata = metadata(meta)
 	return &x, nil
@@ -233,11 +241,11 @@ func (s *Service) save(ctx context.Context, tx db.Tx, x *sub) error {
 	tag, err := tx.Exec(ctx, `UPDATE subscriptions SET plan_id=$3, status=$4, amount=$5, anchor_at=$6, next_period=$7, next_billing_at=$8,
 		current_period_start=$9, current_period_end=$10, cycles=$11, cancel_at_period_end=$12, cancelled_at=$13, cancellation_reason=NULLIF($14,''),
 		pause_reason=NULLIF($15,''), emailed_at=$16, next_run_at=$17, metadata=$18, version=$19, total_cycles=$20, pending_amount=$21, pending_lines=$22, period_amount=$23,
-		period_plan=NULLIF($24,''), coupon_id=NULLIF($25,''), coupon_periods_left=$26, mrr=$27
+		period_plan=NULLIF($24,''), coupon_id=NULLIF($25,''), coupon_periods_left=$26, mrr=$27, transfer_plan=$28
 		WHERE id=$1 AND tenant_id=$2`, x.ID, x.TenantID, x.PlanID, x.Status, x.Amount, x.AnchorAt, x.NextPeriod, x.NextBillingAt, x.PeriodStart,
 		x.PeriodEnd, x.Cycles, x.CancelAtPeriodEnd, x.CancelledAt, x.CancelReason, x.PauseReason, x.EmailedAt, x.NextRunAt,
 		mustJSON(x.Metadata), x.Version, x.TotalCycles, x.PendingAmount, mustJSON(nonNilLines(x.PendingLines)), x.PeriodAmount, x.PeriodPlan,
-		x.CouponID, x.CouponLeft, x.MRR)
+		x.CouponID, x.CouponLeft, x.MRR, planJSON(x.TransferPlan))
 	if err == nil && tag.RowsAffected() != 1 {
 		err = errors.New("subscription row not found")
 	}
@@ -308,6 +316,8 @@ type Object struct {
 	Livemode          bool       `json:"livemode"`
 	CreatedAt         stamp.Time `json:"created_at"`
 	UpdatedAt         stamp.Time `json:"updated_at"`
+	// Transfers splits each payment once it is captured (a split plan), by percent.
+	Transfers []payments.PlanItem `json:"transfers,omitempty"`
 }
 
 func nonNilLines(l []Line) []Line {
@@ -324,7 +334,7 @@ func (x *sub) object(checkoutURL string) Object {
 		TotalCycles: x.TotalCycles, Cycles: x.Cycles, CancelAtPeriodEnd: x.CancelAtPeriodEnd, CancelledAt: stamp.Ptr(x.CancelledAt),
 		CancellationReason: x.CancelReason, PauseReason: x.PauseReason, NotifyCustomer: x.Notify, CheckoutURL: checkoutURL,
 		Metadata: x.Metadata, PendingAmount: x.PendingAmount, PendingLines: nonNilLines(x.PendingLines), CouponID: x.CouponID, CouponPeriodsLeft: x.CouponLeft, Livemode: x.Environment == "live",
-		CreatedAt: stamp.At(x.CreatedAt), UpdatedAt: stamp.At(x.UpdatedAt)}
+		CreatedAt: stamp.At(x.CreatedAt), UpdatedAt: stamp.At(x.UpdatedAt), Transfers: x.TransferPlan}
 	if x.billing() && !x.CancelAtPeriodEnd {
 		o.NextBillingAt = stamp.Ptr(x.NextBillingAt)
 	}
@@ -426,6 +436,14 @@ func charges(ctx context.Context, tx db.Tx, x *sub, cond string, args ...any) ([
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// planJSON stores a split plan, NULL without one.
+func planJSON(p []payments.PlanItem) any {
+	if len(p) == 0 {
+		return nil
+	}
+	return mustJSON(p)
 }
 
 func mustJSON(v any) []byte {

@@ -267,6 +267,9 @@ export const paymentPages = {
   get: (id: string) => api.get<T.PaymentPage>(`/v1/payment_pages/${enc(id)}`, { query: { 'expand[]': ['qr_code'] } }),
   create: (body: PaymentPageInput, key?: string) => api.post<T.PaymentPage>('/v1/payment_pages', body, k(key)),
   update: (id: string, body: PaymentPageUpdate, key?: string) => api.patch<T.PaymentPage>(`/v1/payment_pages/${enc(id)}`, body, k(key)),
+  /** Replaces the split plan of the page's orders; null ends it. */
+  setTransfers: (id: string, transfers: T.TransferPlanItem[] | null, key?: string) =>
+    api.patch<T.PaymentPage>(`/v1/payment_pages/${enc(id)}`, { transfers }, k(key)),
   deactivate: (id: string, key?: string) => api.post<T.PaymentPage>(`/v1/payment_pages/${enc(id)}/deactivate`, {}, k(key)),
   activate: (id: string, key?: string) => api.post<T.PaymentPage>(`/v1/payment_pages/${enc(id)}/activate`, {}, k(key)),
   orders: (q: ListQuery & { payment_page_id?: string; status?: string }, showPii = false) =>
@@ -417,6 +420,8 @@ export interface SubscriptionInput {
   notify_customer?: boolean;
   /** The id or code of a coupon. */
   coupon?: string;
+  /** Splits each payment once it is captured, by percent. */
+  transfers?: T.TransferPlanItem[];
 }
 
 export const subscriptions = {
@@ -431,6 +436,9 @@ export const subscriptions = {
     api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, body, k(key)),
   /** A coupon's id or code replaces the coupon from the next payment; null takes it away. */
   setCoupon: (id: string, coupon: string | null, key?: string) => api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, { coupon }, k(key)),
+  /** Replaces the split plan from the next payment that starts; null ends it. */
+  setTransfers: (id: string, transfers: T.TransferPlanItem[] | null, key?: string) =>
+    api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, { transfers }, k(key)),
   previewChange: (id: string, planId: string) =>
     api.get<T.PlanChangePreview>(`/v1/subscriptions/${enc(id)}/plan_change_preview`, { query: { plan_id: planId } }),
   charges: (id: string, q: ListQuery) => list<T.SubscriptionCharge>(`/v1/subscriptions/${enc(id)}/charges`, q),

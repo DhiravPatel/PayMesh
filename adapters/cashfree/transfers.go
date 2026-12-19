@@ -37,6 +37,8 @@ const (
 var _ sdk.Transferrer = (*Adapter)(nil)
 
 func transferCaps() *sdk.TransferCaps {
+	// No MandateDebits: a split names a Cashfree order, which a subscription payment created by PayMesh does
+	// not have. Cashfree splits those by a static configuration of the subscription instead.
 	return &sdk.TransferCaps{Currencies: []string{"INR"}, Idempotent: true, MinDelay: splitMinDelay, MaxPerRequest: splitMaxVendors}
 }
 

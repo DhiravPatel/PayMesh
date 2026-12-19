@@ -331,6 +331,16 @@ fmt.Println(plan.Status, plan.TransferIDs, plan.FailureMessage) // pending, done
 // transfer_plan.failed follows a plan that could not be carried out; ev.Data.TransferPlan() decodes it
 ```
 
+Subscriptions and payment pages carry a plan too (`Percent` only), which splits every payment; `RemoveTransfers`
+ends it. `MandateExecutionParams.Transfers` splits a single debit:
+
+```go
+sub, err := client.Subscriptions.Update(ctx, "sub_01J...", &paymesh.SubscriptionUpdateParams{
+	Transfers: []paymesh.TransferPlanItem{{RecipientID: seller.ID, Percent: 80}}, // payments that start from now on
+})
+sub, err = client.Subscriptions.Update(ctx, sub.ID, &paymesh.SubscriptionUpdateParams{RemoveTransfers: true})
+```
+
 A refund with `ReverseTransfers` takes the payment's transfers back in proportion to it once it has succeeded
 (all that is left of them when it completes the payment's refunds and every one asked for it):
 

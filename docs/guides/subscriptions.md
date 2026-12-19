@@ -44,6 +44,8 @@ mistake, or comes back after the provider's page has ended, can start again.
   dearer plan later.
 - `start_at` is the first billing date. Without it, billing starts on approval, after the trial days.
 - `total_cycles` ends the subscription after that many periods.
+- `transfers` sends a share of every payment on to [recipients](transfers.md#payment-pages-and-subscriptions), such as
+  the seller whose product the customer subscribed to.
 - `notify_customer` e-mails the customer the approval link, the start, failed payments and their cancellation. Live mode only, with
   [e-mail configured](../reference/configuration.md), and at most 500 an hour for each account. With a [message endpoint](customer-messages.md) these
   notices also go to the customer's phone by SMS or WhatsApp, for the kinds the endpoint asks for.
@@ -131,6 +133,8 @@ a cancellation.
 - **Change** (`PATCH /v1/subscriptions/{id}`): a new plan applies from the next billing date. It needs the
   same currency and frequency, and a price the mandate allows. To charge or credit the rest of the running
   period too, see [Change with proration](#change-with-proration).
+- **Split** (`PATCH` with `transfers`): replaces the [split plan](transfers.md#payment-pages-and-subscriptions) for
+  payments that start from now on; `null` ends it.
 - **Pause** and **resume** (`POST .../pause`, `POST .../resume`): periods that start while you paused are not
   billed later. If the customer paused in their UPI app, only they can resume; the running period is
   then billed.

@@ -67,6 +67,9 @@ type sessionState struct {
 	// (completed, deactivated or expired) or a payment page that is closed, or the subscription charge it pays is not open any more.
 	// No new payment may start in it.
 	linkClosed bool
+	// unpinned: the recipients' connection of the split plan cannot take this payment of a subscription
+	// charge, so any connection may; the plan then fails.
+	unpinned bool
 }
 
 // loadState reads a session, its current payment and (while open) its eligible methods.
@@ -106,7 +109,7 @@ func (s *Service) loadState(ctx context.Context, sc db.Scope, id string) (*sessi
 		q := eligQuery{Amount: st.cs.Amount, Currency: st.cs.Currency, ConnectionID: st.cs.ConnectionID}
 		if len(st.cs.TransferPlan) > 0 && s.engine.Plans != nil {
 			// A split payment is captured at its recipients' connection only: offer what that one takes.
-			if q.Pinned, err = s.engine.Plans.CheckPlan(ctx, sc, st.cs.TransferPlan, 0, "", false, false); err != nil {
+			if q.Pinned, err = s.engine.Plans.CheckPlan(ctx, sc, st.cs.TransferPlan, payments.PlanCheck{Lenient: true}); err != nil {
 				return nil, err
 			}
 		}
@@ -115,6 +118,15 @@ func (s *Service) loadState(ctx context.Context, sc db.Scope, id string) (*sessi
 			return nil, err
 		}
 		st.eligible = filterAllowed(all, st.cs.AllowedMethods, st.cs.MethodOrder)
+		if q.Pinned != "" && len(st.eligible) == 0 && st.cs.ChargeID != "" {
+			// The customer owes this payment, and its link is the way to pay when the mandate's provider cannot
+			// debit: the split must not take that away.
+			q.Pinned, st.unpinned = "", true
+			if all, err = s.eligibleMethods(ctx, sc, q); err != nil {
+				return nil, err
+			}
+			st.eligible = filterAllowed(all, st.cs.AllowedMethods, st.cs.MethodOrder)
+		}
 	}
 	return st, nil
 }
@@ -231,7 +243,7 @@ func (s *Service) Pay(ctx context.Context, sc db.Scope, id string, pm *sdk.Payme
 		if err := s.reserve(ctx, sc, cs); err != nil {
 			return nil, err
 		}
-		if err := s.newPayment(ctx, sc, cs, pm, o); err != nil {
+		if err := s.newPayment(ctx, sc, cs, pm, st.unpinned, o); err != nil {
 			s.releaseUnstarted(ctx, sc, cs)
 			return nil, err
 		}
@@ -277,8 +289,9 @@ func (s *Service) earlierCheckout(ctx context.Context, sc db.Scope, orderID stri
 	return id, err
 }
 
-// newPayment creates the session's next payment, links it, then confirms it.
-func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *sdk.PaymentMethod, o PayOptions) error {
+// newPayment creates the session's next payment, links it, then confirms it. unpinned: not necessarily at the
+// connection of the split plan's recipients (sessionState).
+func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *sdk.PaymentMethod, unpinned bool, o PayOptions) error {
 	t, err := s.tenants.Get(ctx, sc.TenantID)
 	if err != nil {
 		return err
@@ -313,7 +326,7 @@ func (s *Service) newPayment(ctx context.Context, sc db.Scope, cs *session, pm *
 	obj, err := s.engine.Create(ctx, sc, payments.CreateParams{Routing: route, Amount: cs.Amount, Currency: cs.Currency, OrderID: cs.OrderID,
 		Method: pm, Customer: cust, Description: cs.Description, ReturnURL: cs.ReturnURL, Metadata: meta,
 		CheckoutSessionID: cs.ID, OrderOnce: cs.ChargeID != "", Channel: "web", ClientIP: o.ClientIP, BrowserInfo: o.BrowserInfo,
-		TransferPlan: cs.TransferPlan})
+		TransferPlan: cs.TransferPlan, PlanChecked: unpinned})
 	if err != nil {
 		return err
 	}

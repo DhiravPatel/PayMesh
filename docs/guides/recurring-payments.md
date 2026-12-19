@@ -89,6 +89,9 @@ Idempotency-Key: ...
 The answer is a payment, usually `processing`. Ship after `payment.succeeded`. Refunds and disputes
 work as for any payment. A failed debit is not repeated: create a new one with a new `order_id`.
 
+`transfers` splits the debit between [recipients](transfers.md#payment-pages-and-subscriptions) of the mandate's
+connection once it is captured.
+
 A debit is refused with [`mandate_not_active`](../reference/errors/mandate_not_active.md) outside
 `start_at` and `end_at`, and with
 [`mandate_amount_exceeds_limit`](../reference/errors/mandate_amount_exceeds_limit.md) above the limit.
