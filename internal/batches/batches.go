@@ -103,6 +103,8 @@ type RefundRow struct {
 	Speed           string            `json:"speed,omitempty"`
 	RefundReference string            `json:"refund_reference,omitempty"`
 	Metadata        map[string]string `json:"metadata,omitempty"`
+	// ReverseTransfers takes the payment's transfers back in proportion, as on a single refund.
+	ReverseTransfers bool `json:"reverse_transfers,omitempty"`
 }
 
 // Summary is what a row is about, without personal data.
@@ -201,7 +203,7 @@ type rowError struct {
 type newRow struct {
 	input   []byte
 	summary Summary
-	split   bool // a payment link with a split plan
+	split   string // the field that moves recipients' money (transfers, reverse_transfers), if the row has one
 }
 
 // check validates every row, so that mistakes are found before anything is made.
@@ -264,7 +266,10 @@ func (s *Service) checkLink(ctx context.Context, sc db.Scope, x *newRow, seen ma
 	if err := once(seen, "reference", p.Reference, n); err != nil {
 		return err
 	}
-	x.summary, x.split = Summary{Amount: &p.Amount, Currency: p.Currency, Reference: p.Reference}, len(p.Transfers) > 0
+	x.summary = Summary{Amount: &p.Amount, Currency: p.Currency, Reference: p.Reference}
+	if len(p.Transfers) > 0 {
+		x.split = "transfers"
+	}
 	return nil
 }
 
@@ -298,6 +303,9 @@ func checkRefund(x *newRow, seen map[string]int, whole map[string]bool, n int) e
 	}
 	seen[key], whole[key] = n, whole[key] || p.Amount == nil
 	x.summary = Summary{Amount: p.Amount, Currency: p.Currency, Reference: p.RefundReference, PaymentID: p.PaymentID, OrderID: p.OrderID}
+	if p.ReverseTransfers {
+		x.split = "reverse_transfers"
+	}
 	return nil
 }
 
@@ -343,9 +351,9 @@ func (s *Service) Create(ctx context.Context, sc db.Scope, p CreateParams, pr *a
 	if err != nil {
 		return nil, err
 	}
-	for i := range rows { // as for one link: a split plan sends money on
-		if rows[i].split && !pr.Can(auth.ScopePaymentsWrite) {
-			return nil, apierr.New("permission_denied", "row %d has transfers, and this key or role lacks the %s scope", i+1, auth.ScopePaymentsWrite)
+	for i := range rows { // as for one link or refund
+		if rows[i].split != "" && !pr.Can(auth.ScopePaymentsWrite) {
+			return nil, apierr.New("permission_denied", "row %d has %s, and this key or role lacks the %s scope", i+1, rows[i].split, auth.ScopePaymentsWrite)
 		}
 	}
 	reauthenticated := true

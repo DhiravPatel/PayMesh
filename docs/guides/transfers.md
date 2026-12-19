@@ -92,8 +92,9 @@ POST /v1/payment_links
 | `description` | Copied to the transfer. |
 
 - The `transfers` field works the same on `POST /v1/payments`, `POST /v1/checkout/sessions` and
-  `POST /v1/payment_links`. A link passes its plan to every payment made with it. A payment that sets up a mandate
-  cannot be split.
+  `POST /v1/payment_links`. A link passes its plan to every payment made with it, and `PATCH /v1/payment_links/{id}`
+  replaces the plan or ends it (`{"transfers": null}`) for customers who continue to the payment from then on. A payment
+  that sets up a mandate cannot be split.
 - A split payment is captured at its recipients' connection: PayMesh routes it there, and refuses a `routing` that
   points elsewhere. Keep that connection active while links, pages and sessions with plans are open: if it is disabled,
   their customers cannot pay.
@@ -117,7 +118,7 @@ PATCH /v1/subscriptions/sub_01J...
 ```
 
 - Give `transfers` when you create a page or a subscription, or later with `PATCH`, which replaces the whole plan;
-  `{"transfers": null}` ends it. In the dashboard: **Split plan** on the page or subscription.
+  `{"transfers": null}` ends it. In the dashboard: **Split plan** on the page or subscription (and on a payment link).
 - A subscription payment takes the plan in effect when it starts (the first debit, each retry, and the payment a
   customer makes for a failed one); an order takes the plan of when its customer continues to the payment. A change
   never reaches payments already started.
@@ -136,6 +137,41 @@ A single [mandate debit](recurring-payments.md#3-debit) can be split as well, by
 The connection must transfer mandate debits (capability `transfers.mandate_debits`): Razorpay and the sandbox do.
 Cashfree does not: it splits an order, and PayMesh's mandate debits there have none. PayMesh refuses the plan when
 you save it, so you find out before a customer pays. Payment pages can be split at every provider in the table above.
+
+### A split per item of a page
+
+A page that sells the work of several people can pay each of them for their own: give the item `transfers`, by
+percent, in `items` of `POST` or `PATCH /v1/payment_pages`.
+
+```http
+POST /v1/payment_pages
+{
+  "title": "Craft fair", "currency": "INR",
+  "items": [
+    { "name": "Pot", "amount": 10000, "max_quantity": 5, "transfers": [{ "recipient_id": "trcp_01J...", "percent": 90 }] },
+    { "name": "Shawl", "amount": 30000, "transfers": [{ "recipient_id": "trcp_01K...", "percent": 80 }] },
+    { "name": "Entry", "amount": 20000 }
+  ],
+  "transfers": [{ "recipient_id": "trcp_01L...", "percent": 50 }]
+}
+```
+
+- An item's plan splits what is paid for that item **in place of** the page's plan, which splits the rest of the order. With no
+  plan on the page, what is paid for the other items stays with you. Two pots, a shawl and an entry here send ₹180 to
+  the potter, ₹240 to the weaver and ₹100 to the venue.
+- A discount code is shared by all items of the order, by their amounts.
+- An order has one payment: the parts are added up into its plan, as amounts, when the customer continues to the payment.
+  A recipient named by several items on the same terms (hold, days and description) gets one transfer. Each share is
+  rounded down.
+- All recipients of a page and its items belong to one connection, and they name at most 10 different transfers (fewer
+  where the provider takes fewer, such as 5 at Cashfree), so that any order can be carried out.
+- On an update an item sent without `transfers` keeps its plan, and `"transfers": null` ends it; an item you leave out of
+  `items` is gone with its plan. A key without `payments:write` can change pages only if every plan stays; otherwise it gets
+  `403`.
+- Providers can have a least amount for a transfer (such as ₹1), and refuse a smaller share; the order's plan then fails
+  and you receive `transfer_plan.failed`. Mind it for very cheap items.
+
+In the dashboard: **Split this item its own way** when you create or edit the page.
 
 ## Statuses
 
@@ -202,7 +238,8 @@ Follow it with `GET /v1/refunds/{id}/transfer_reversal`:
 | `skipped` | The refund did not succeed. Should the provider report it succeeded after all, it is `pending` again. |
 
 Each reversal carries the refund's id (`refund_id`) and is listed with the transfer's other reversals. The refund
-needs `payments:write` as well as `refunds:write`, and a payment with transfers left to reverse; a duplicate charge
+needs `payments:write` as well as `refunds:write`, and a payment with transfers left to reverse; in a
+[batch of refunds](bulk-operations.md) each row can have `reverse_transfers`. A duplicate charge
 was never transferred, so it cannot take transfers back. Cashfree takes back at least ₹10 per reversal: a smaller
 share is refused, and the reversal is reported failed.
 

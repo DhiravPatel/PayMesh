@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -43,19 +42,6 @@ const (
 
 var _ payments.Plans = (*Service)(nil)
 
-// bps is a percentage in hundredths of a percent; ok when it has at most two decimals.
-func bps(percent float64) (int64, bool) {
-	v := percent * 100
-	r := math.Round(v)
-	return int64(r), math.Abs(v-r) < 1e-6 && r > 0 && r <= 10000
-}
-
-// shareOf is bps hundredths of a percent of amount, rounded down; amount * bps would overflow for the
-// largest amounts (10^15 minor units).
-func shareOf(amount, bps int64) int64 {
-	return amount/10000*bps + amount%10000*bps/10000
-}
-
 // CheckPlan implements payments.Plans.
 func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.PlanItem, c payments.PlanCheck) (string, error) {
 	if len(items) == 0 || len(items) > maxPlanItems {
@@ -88,7 +74,7 @@ func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.P
 		if c.Lenient {
 			continue // a customer's payment: only where it must be captured
 		}
-		if rc.Status != "active" {
+		if rc.Status != "active" && !c.InUse {
 			return "", apierr.Invalid(param+".recipient_id", "the recipient is disabled")
 		}
 		switch {
@@ -101,7 +87,7 @@ func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.P
 			}
 			fixed += it.Amount
 		case it.Amount == 0 && it.Percent != 0:
-			b, ok := bps(it.Percent)
+			b, ok := payments.Bps(it.Percent)
 			if !ok {
 				return "", apierr.Invalid(param+".percent", "percent is above 0, at most 100, with at most two decimals")
 			}
@@ -123,7 +109,7 @@ func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.P
 	if err != nil {
 		return "", apierr.Invalid("transfers", "the recipients' connection is gone")
 	}
-	if conn.Status != "active" {
+	if conn.Status != "active" && !c.InUse {
 		// Payments are captured there: customers would find no way to pay.
 		return "", apierr.Invalid("transfers", "the recipients' connection is %s", conn.Status)
 	}
@@ -148,7 +134,7 @@ func (s *Service) CheckPlan(ctx context.Context, sc db.Scope, items []payments.P
 	if share > 10000 {
 		return "", apierr.Invalid("transfers", "the percents add up to more than 100")
 	}
-	if c.Amount > 0 && fixed+shareOf(c.Amount, share) > c.Amount {
+	if c.Amount > 0 && fixed+payments.ShareOf(c.Amount, share) > c.Amount {
 		return "", apierr.Invalid("transfers", "the transfers add up to more than the payment")
 	}
 	return connID, nil
@@ -296,11 +282,7 @@ func (s *Service) carryOut(ctx context.Context, p *planRow) error {
 	inputs := make([]TransferInput, 0, len(p.Transfers))
 	var total int64
 	for _, it := range p.Transfers {
-		amount := it.Amount
-		if it.Percent != 0 {
-			b, _ := bps(it.Percent)
-			amount = shareOf(captured, b)
-		}
+		amount := it.Of(captured)
 		if amount <= 0 {
 			continue // a share too small to transfer
 		}

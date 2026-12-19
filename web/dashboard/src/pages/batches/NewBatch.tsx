@@ -19,7 +19,7 @@ import { useCan } from '../../lib/permissions';
 import { useDays, useTenant } from '../../lib/queries';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
-import { COLUMNS, MAX_BYTES, MAX_ROWS, bytesOf, countOf, readSheet, serverProblems, totals } from './rows';
+import { COLUMNS, MAX_BYTES, MAX_ROWS, bytesOf, countOf, readSheet, serverProblems, takesBack, totals } from './rows';
 import type { SheetRow } from './rows';
 import { usePaymentLookups } from './usePaymentLookups';
 
@@ -143,6 +143,7 @@ function Upload({ type, tenant }: { type: BatchType; tenant: Tenant }) {
     .filter(Boolean)
     .join(' and ');
   const withoutReference = refunds ? rows.filter((r) => r.cells.amount && !r.cells.refund_reference).length : 0;
+  const takingBack = refunds ? rows.filter(takesBack).length : 0;
   const emails = refunds ? 0 : rows.filter((r) => r.cells.email).length;
 
   return (
@@ -265,6 +266,13 @@ function Upload({ type, tenant }: { type: BatchType; tenant: Tenant }) {
               {live ? 'Customers get back ' : 'Test customers get back '}
               <strong>{returned}</strong>.
             </p>
+            {takingBack > 0 && (
+              <p>
+                {takingBack === rows.length
+                  ? 'The recipients of the split payments give their share back.'
+                  : `In ${countOf(takingBack, 'row')} the recipients of the split payment give their share back.`}
+              </p>
+            )}
             <p>{live ? 'Money is returned through the providers. A refund that was made cannot be undone.' : 'This is test mode: no real money moves.'}</p>
           </>
         }
@@ -360,6 +368,7 @@ function PreviewTable({ type, rows, wrong }: { type: BatchType; rows: SheetRow[]
           { header: 'Amount', align: 'right', cell: (r) => (r.amount ? <Money amount={r.amount} currency={r.currency} /> : r.cells.amount || 'Everything left') },
           { header: 'Reason', cell: (r) => (r.cells.reason ? humanize(r.cells.reason.toLowerCase()) : '—'), priority: 'low' },
           { header: 'Refund reference', cell: (r) => dash(r.cells.refund_reference) },
+          ...(rows.some(takesBack) ? [{ header: 'Transfers', cell: (r: SheetRow) => (takesBack(r) ? 'Taken back' : '—') }] : []),
         ]
       : [
           { header: 'Amount', align: 'right', cell: (r) => (r.amount ? <Money amount={r.amount} currency={r.currency} /> : dash(r.cells.amount)) },

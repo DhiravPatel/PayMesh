@@ -34,7 +34,8 @@ final class PaymentLinkService extends AbstractService
     /**
      * Changes a link that is not completed (409 otherwise): description, expires_at, max_uses, metadata,
      * customer_notify, reference, min_partial_amount, reminder_days, remind_before_expiry, min_amount, max_amount,
-     * presets. Absent keys are kept; null clears expires_at, max_uses, customer_notify, reference,
+     * presets, transfers (replaces the split plan for customers who continue to the payment from now on; null ends it).
+     * Absent keys are kept; null clears expires_at, max_uses, customer_notify, reference,
      * min_partial_amount, reminder_days, min_amount, max_amount and presets, e.g.
      * ['expires_at' => null, 'presets' => null]. Amount, currency, methods and return_url never change.
      */

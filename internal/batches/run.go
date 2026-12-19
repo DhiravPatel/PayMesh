@@ -77,6 +77,12 @@ func (s *Service) sweep(ctx context.Context) error {
 type grant struct {
 	refundLimit *int64
 	limitHolder string
+	split       bool // set or reverse transfers
+}
+
+// errSplitGone: the creator of a batch has lost the right to move recipients' money since.
+func errSplitGone(field string) error {
+	return apierr.New("permission_denied", "the creator of the batch may no longer use %s: it needs the %s scope", field, auth.ScopePaymentsWrite)
 }
 
 // permission looks up the creator of b again: the key may have been revoked or the member removed
@@ -126,6 +132,7 @@ func (s *Service) permission(ctx context.Context, b *batch) (grant, error) {
 	if b.Type == TypeRefunds && pr.Role == auth.RoleSupport && g.refundLimit == nil {
 		return g, errNoRefundLimit()
 	}
+	g.split = pr.Can(auth.ScopePaymentsWrite)
 	return g, nil
 }
 
@@ -381,12 +388,18 @@ func (s *Service) make(ctx context.Context, b *batch, g grant, r pendingRow) err
 		if err := httpx.DecodeBytes(r.Input, &p); err != nil {
 			return err
 		}
+		if len(p.Transfers) > 0 && !g.split {
+			return errSplitGone("transfers")
+		}
 		_, err := s.Checkout.CreateLinkWithin(ctx, b.sc, p, &ev, done)
 		return err
 	}
 	var p RefundRow
 	if err := json.Unmarshal(r.Input, &p); err != nil {
 		return err
+	}
+	if p.ReverseTransfers && !g.split {
+		return errSplitGone("reverse_transfers")
 	}
 	if p.PaymentID == "" {
 		var err error
@@ -412,7 +425,7 @@ func (s *Service) make(ctx context.Context, b *batch, g grant, r pendingRow) err
 		return err
 	}
 	rp := payments.RefundParams{PaymentID: p.PaymentID, Amount: p.Amount, Reason: p.Reason, Speed: p.Speed, RefundReference: p.RefundReference,
-		Metadata: p.Metadata, ActorID: b.ActorID, RefundLimit: g.refundLimit, RefundLimitHolder: g.limitHolder}
+		Metadata: p.Metadata, ActorID: b.ActorID, RefundLimit: g.refundLimit, RefundLimitHolder: g.limitHolder, ReverseTransfers: p.ReverseTransfers}
 	if b.ActorType == "user" && b.sc.Environment == "live" {
 		rp.ReauthThreshold, rp.Reauthenticated = t.Settings.RefundApprovalThreshold, b.Reauthenticated
 	}
@@ -429,7 +442,7 @@ func (s *Service) make(ctx context.Context, b *batch, g grant, r pendingRow) err
 		}
 		e := ev
 		e.Action, e.ObjectType, e.ObjectID = "refund.created", "refund", refundID
-		e.Details = map[string]any{"payment_id": p.PaymentID, "reason": p.Reason, "batch_id": b.ID}
+		e.Details = map[string]any{"payment_id": p.PaymentID, "reason": p.Reason, "batch_id": b.ID, "reverse_transfers": p.ReverseTransfers}
 		_, err := audit.Write(ctx, tx, e)
 		return err
 	}

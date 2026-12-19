@@ -315,7 +315,10 @@ const plan = await paymesh.transfers.retrievePlan("pay_01J..."); // a payment ma
 console.log(plan.status, plan.transfer_ids, plan.failure_message); // pending | done | failed | skipped
 ```
 
-Subscriptions and payment pages carry a plan too (`percent` only), which splits every payment; `null` ends it.
+Subscriptions and payment pages carry a plan too (`percent` only), which splits every payment. An update of either, or
+of a payment link, replaces the plan, and `null` ends it. An item of a page can have `transfers` of its own, which split
+what is paid for that item in place of the page's; in an update, an item
+sent without keeps its plan and `null` ends it.
 `transfers` on `mandates.createExecution` splits a single debit:
 
 ```ts

@@ -21455,6 +21455,9 @@ components:
           type: integer
           format: int64
           minimum: 0
+        transfers:
+          $ref: '#/components/schemas/TransferPlanItems'
+          description: The item's own split plan; without one, the page's applies.
     PaymentPageItemInput:
       type: object
       required:
@@ -21500,6 +21503,16 @@ components:
           minimum: 0
           maximum: 1000000000
           description: How many can be sold in all, including those already sold.
+        transfers:
+          oneOf:
+          - $ref: '#/components/schemas/TransferPlanItems'
+          - type: 'null'
+          description: >-
+            Splits what is paid for this item, by `percent` only, in place of the page's `transfers`. A discount is
+            spread over the items of the order by their amounts. Each share is rounded down, and the order's payment
+            makes one transfer for each recipient with the same hold and description. All recipients of a page and
+            its items belong to one connection, with at most 10 different transfers. Needs `payments:write`. On an
+            update, an item sent without `transfers` keeps its plan, and `null` ends it.
       additionalProperties: false
     PaymentPageCustomerFields:
       type: object
@@ -21955,6 +21968,10 @@ components:
           description: Your own reference, unique among your refunds. With one in every row, sending the same rows again refunds nothing twice.
         metadata:
           $ref: '#/components/schemas/Metadata'
+        reverse_transfers:
+          type: boolean
+          default: false
+          description: Take the payment's transfers back in proportion to this refund once it has succeeded, as on a single refund. Needs `payments:write` as well; the row fails if the payment has no transfers left to reverse.
       additionalProperties: false
     BatchRow:
       type: object
@@ -22170,6 +22187,11 @@ components:
             minimum: 1
           maxItems: 4
           uniqueItems: true
+        transfers:
+          oneOf:
+          - $ref: '#/components/schemas/TransferPlanItems'
+          - type: 'null'
+          description: Replaces the split plan; `null` ends it. By `percent` only for a link paid in parts or at the customer's choice. Customers who already continued to the payment keep the plan they started with. Needs `payments:write`.
       additionalProperties: false
     Mandate:
       type: object

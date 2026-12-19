@@ -237,11 +237,11 @@ describe('payment links with a split plan', () => {
     );
   });
 
-  it('shows the split plan of a link, read-only', async () => {
+  it('shows the split plan of a link', async () => {
     mockFetch(base);
     renderApp('/payment-links/plink_1');
     const section = await screen.findByRole('region', { name: 'Split plan' });
-    expect(section).toHaveTextContent('The plan cannot be changed');
+    expect(section).toHaveTextContent('Customers who already continued to the payment keep the plan they started with');
     const a = (await within(section).findByRole('link', { name: 'Seller A' })).closest('tr')!;
     expect(within(a).getByRole('link', { name: 'Seller A' })).toHaveAttribute('href', '/transfers/recipients/trcp_A');
     expect(a).toHaveTextContent(/87\.5% \(.*437\.50\)/);
@@ -252,15 +252,54 @@ describe('payment links with a split plan', () => {
     expect(b).toHaveTextContent('Released 7 days after the transfer');
   });
 
-  it('marks split links in the list, and shows no plan on a link without one', async () => {
+  it('marks split links in the list, and says when a link is not split', async () => {
     mockFetch({ ...base, 'GET /v1/payment_links': page(LINK, { ...LINK, id: 'plink_2', reference: 'PLAIN', transfers: undefined }), 'GET /v1/payment_links/plink_2': { body: { ...LINK, id: 'plink_2', transfers: undefined } } });
     const view = renderApp('/payment-links');
     expect((await screen.findByText('LAMP-1')).closest('tr')).toHaveTextContent('Split among 2 recipients');
     expect(screen.getByText('PLAIN').closest('tr')).not.toHaveTextContent('Split');
     view.unmount();
     renderApp('/payment-links/plink_2');
-    expect(await screen.findByRole('region', { name: 'Details' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Split plan' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Split plan' })).toHaveTextContent('Payments of this link are not split');
+  });
+
+  it('changes the plan of a link, fixed amounts too, and ends it', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({ ...base, 'PATCH /v1/payment_links/plink_1': { body: LINK } });
+    renderApp('/payment-links/plink_1');
+    await user.click(await screen.findByRole('button', { name: 'Edit split plan' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit split plan' });
+    const second = await within(dialog).findByRole('group', { name: 'Transfer 2' });
+    const amount = within(second).getByLabelText(/^Amount/);
+    expect(amount).toHaveValue('20.00');
+    await user.clear(amount);
+    await user.type(amount, '600');
+    expect(dialog).toHaveTextContent(/more than the .*500\.00 of the payment/);
+    await user.clear(amount);
+    await user.type(amount, '25');
+    await user.click(within(dialog).getByRole('button', { name: 'Save split plan' }));
+    await waitFor(() =>
+      expect(sent(calls, 'PATCH', '/v1/payment_links/plink_1')).toEqual({
+        transfers: [expect.objectContaining({ recipient_id: 'trcp_A', percent: 87.5 }), expect.objectContaining({ recipient_id: 'trcp_B', amount: 2500, on_hold: true, hold_days: 7 })],
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Stop splitting' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop splitting' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toContainEqual({ transfers: null }));
+  });
+
+  it('splits a link whose amount varies by percent only, and a completed one no more', async () => {
+    const user = userEvent.setup();
+    mockFetch({ ...base, 'GET /v1/payment_links/plink_1': { body: { ...LINK, accept_partial: true, transfers: undefined } }, 'GET /v1/payment_links/plink_2': { body: { ...LINK, id: 'plink_2', status: 'completed' } } });
+    const view = renderApp('/payment-links/plink_1');
+    await user.click(await screen.findByRole('button', { name: 'Split payments' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Split payments' });
+    await within(dialog).findByLabelText(/^Percent/);
+    expect(within(dialog).queryByLabelText('Split by')).not.toBeInTheDocument();
+    view.unmount();
+    renderApp('/payment-links/plink_2');
+    expect(await screen.findByRole('region', { name: 'Split plan' })).toHaveTextContent('87.5%');
+    expect(screen.queryByRole('button', { name: 'Edit split plan' })).not.toBeInTheDocument();
   });
 
   it('offers the split only to those who may create links', async () => {

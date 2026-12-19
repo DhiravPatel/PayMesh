@@ -314,6 +314,8 @@ class PaymentLinkUpdateParams(RequestOptions, total=False):
     min_amount: Optional[int]
     max_amount: Optional[int]
     presets: Optional[Sequence[int]]
+    #: Replaces the split plan for customers who continue to the payment from now on; ``None`` ends it.
+    transfers: Optional[Sequence[TransferPlanItemParam]]
 
 
 class PaymentLinkListParams(ListParams, total=False):
@@ -333,6 +335,8 @@ class _PaymentPageCreateRequired(TypedDict):
     #: 1 to 20 items, such as ``{"name": "Ticket", "amount": 50000, "max_quantity": 5, "stock": 200}``.
     #: Also ``description``, ``required`` and, for ``"amount_type": "customer_choice"``,
     #: ``min_amount`` and ``max_amount``. Without a ``stock`` there is no limit.
+    #: ``transfers`` (percentages only) split what is paid for the item in place of the page's; on an
+    #: update, an item sent without them keeps its plan and ``None`` ends it.
     items: Sequence[Mapping[str, Any]]
 
 
@@ -414,7 +418,7 @@ class _BatchCreateRequired(TypedDict):
     type: str
     #: Up to 1,000, 256 KiB in all. For ``payment_links`` what ``payment_links.create`` takes; for ``refunds``
     #: ``payment_id`` or ``order_id``, and optionally ``amount``, ``reason``, ``speed``,
-    #: ``currency``, ``refund_reference`` and ``metadata``.
+    #: ``currency``, ``refund_reference``, ``metadata`` and ``reverse_transfers``.
     rows: Sequence[Mapping[str, Any]]
 
 

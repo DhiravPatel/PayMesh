@@ -444,6 +444,18 @@ No migration.
 - Adapters: contract 2.15 adds `TransferCaps.MandateDebits`; adapters built against 2.14 load unchanged, and take no split
   plans on mandate debits until they declare it.
 
+## Changes with migration 0056
+
+- **[A split per item of a payment page](transfers.md#a-split-per-item-of-a-page):** `transfers` on `items`. Adds a nullable
+  column to `payment_page_items` (instant). During a rolling upgrade, replicas of the previous version do not know
+  these plans: an order they take is split by the page's plan only. Give items their plans once every replica is upgraded.
+- **Payment links:** `PATCH /v1/payment_links/{id}` takes `transfers`, to replace or end the [split
+  plan](transfers.md#split-automatically-split-plans).
+- **[Bulk refunds](bulk-operations.md):** rows take `reverse_transfers`, and the dashboard's CSV a column of that name. It
+  needs `payments:write`, when the batch is made and when it runs; so do links with `transfers`.
+  During a rolling upgrade a replica of the previous version can run the batch and would make the refund without taking
+  the transfers back: use it once every replica is upgraded.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

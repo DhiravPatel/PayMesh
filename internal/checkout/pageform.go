@@ -397,7 +397,7 @@ func (s *Service) startPageSession(ctx context.Context, p *payPage, f *pageForm)
 	}
 	cp := CreateSessionParams{Amount: f.total - f.off, Currency: p.Currency, OrderID: p.ID + "_" + ids.Random(10), AllowedMethods: p.AllowedMethods,
 		ReturnURL: p.ReturnURL, Description: strings.ToValidUTF8(truncate(p.Title, maxDescription), ""), ExpiresIn: int(ttl / time.Second),
-		Metadata: p.sessionMetadata(), Transfers: p.TransferPlan, paymentPageID: p.ID,
+		Metadata: p.sessionMetadata(), Transfers: p.orderPlan(f.lines, f.total, f.off), paymentPageID: p.ID,
 		withSession: func(ctx context.Context, tx db.Tx, cs *session) error {
 			return s.insertOrder(ctx, tx, p, cs, f.lines, f.details, disc)
 		}}

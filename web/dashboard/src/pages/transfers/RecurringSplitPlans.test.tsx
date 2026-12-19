@@ -145,3 +145,57 @@ it('shows a plan without offering to change it to a viewer, or once the subscrip
   expect(await screen.findByText(/80% \(.*400\.00\)/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Edit split plan' })).not.toBeInTheDocument();
 });
+
+const SOLD_FOR = {
+  ...PAGE,
+  items: [
+    { ...PAGE.items[0], transfers: [{ recipient_id: 'trcp_C', percent: 90 }] }, // disabled since
+    { id: 'ppi_2', name: 'Apron', amount_type: 'fixed', amount: 40_000, required: false, max_quantity: 1, stock: null, sold: 0 },
+  ],
+};
+
+it('shows how the items of a page are split, next to the plan of the page', async () => {
+  mockFetch({ ...base, 'GET /v1/payment_pages/ppg_1': { body: { ...SOLD_FOR, transfers: [{ recipient_id: 'trcp_A', percent: 25 }] } } });
+  renderApp('/payment-pages/ppg_1');
+  const items = await screen.findByRole('region', { name: 'Items' });
+  expect((await within(items).findByRole('link', { name: 'Old seller' })).closest('tr')).toHaveTextContent('90% to Old seller');
+  expect(within(items).getByText('Apron').closest('tr')).toHaveTextContent('As the page');
+  expect(screen.getByRole('region', { name: 'Split plan' })).toHaveTextContent('For the items without a split of their own');
+});
+
+it('does not send the plans of items when something else of them changes', async () => {
+  const user = userEvent.setup();
+  const { calls } = mockFetch({ ...base, 'GET /v1/payment_pages/ppg_1': { body: SOLD_FOR }, 'PATCH /v1/payment_pages/ppg_1': { body: SOLD_FOR } });
+  renderApp('/payment-pages/ppg_1/edit');
+  const item = await screen.findByRole('group', { name: 'Item 1' });
+  await user.type(within(item).getByLabelText(/^Name/), 's');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() =>
+    expect(sent(calls, 'PATCH', '/v1/payment_pages/ppg_1')).toEqual({
+      items: [expect.objectContaining({ id: 'ppi_1', name: 'Places' }), expect.objectContaining({ id: 'ppi_2' })],
+    }),
+  );
+  expect(JSON.stringify(sent(calls, 'PATCH', '/v1/payment_pages/ppg_1'))).not.toContain('transfers');
+});
+
+it('gives an item a split of its own, marks what is missing, and shows a refusal on its row', async () => {
+  const user = userEvent.setup();
+  const refusal = { status: 400, body: { error: { type: 'invalid_request_error', code: 'invalid_request', message: 'the recipient is disabled', param: 'items[1].transfers[0].recipient_id' } } };
+  const { calls } = mockFetch({ ...base, 'GET /v1/payment_pages/ppg_1': { body: SOLD_FOR }, 'PATCH /v1/payment_pages/ppg_1': refusal });
+  renderApp('/payment-pages/ppg_1/edit');
+  const [first, second] = [await screen.findByRole('group', { name: 'Item 1' }), screen.getByRole('group', { name: 'Item 2' })];
+  await user.click(within(first).getByLabelText(/^Split this item/)); // ends this one
+  await user.click(within(second).getByLabelText(/^Split this item/));
+  const row = await within(second).findByRole('group', { name: 'Transfer 1' });
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(within(row).getByText('Choose who receives this transfer')).toBeInTheDocument();
+  expect(screen.getByText(/One field has a problem/)).toBeInTheDocument();
+  expect(sent(calls, 'PATCH', '/v1/payment_pages/ppg_1')).toBeUndefined();
+  await user.selectOptions(within(row).getByLabelText(/^Recipient/), 'trcp_A');
+  await user.type(within(row).getByLabelText(/^Percent/), '62.5');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await within(row).findByText('The recipient is disabled')).toBeInTheDocument();
+  expect(sent(calls, 'PATCH', '/v1/payment_pages/ppg_1')).toEqual({
+    items: [expect.objectContaining({ id: 'ppi_1', transfers: null }), expect.objectContaining({ id: 'ppi_2', transfers: [{ recipient_id: 'trcp_A', percent: 62.5 }] })],
+  });
+});

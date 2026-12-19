@@ -692,6 +692,7 @@ class PaymentPageItem(PayMeshObject):
 
     ``stock`` is how many can be sold in all (``None`` for no limit) and ``sold`` how many were.
     ``min_amount`` and ``max_amount`` are there when ``amount_type`` is ``customer_choice``.
+    ``transfers`` is the item's own split plan; without one the page's applies.
     """
 
     id: str
@@ -705,6 +706,9 @@ class PaymentPageItem(PayMeshObject):
     max_quantity: int
     stock: Optional[int]
     sold: int
+    transfers: Optional[List[TransferPlanItem]]
+
+    _nested = {"transfers": TransferPlanItem}
 
 
 class PaymentPageCustomerFields(PayMeshObject):

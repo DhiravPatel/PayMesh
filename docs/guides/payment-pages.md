@@ -135,9 +135,9 @@ it. After a change of `slug` the old address stops working. Customers who alread
 ## Split the payments
 
 `transfers` sends a share of every order's payment on to recipients, such as the artist whose work you sell, by
-percent. Give it when you create the page, or with `PATCH`; `{"transfers": null}` ends it. The plan is for the whole
-order, not for single items. Orders are then paid at the recipients' connection. See
-[split plans](transfers.md#payment-pages-and-subscriptions).
+percent. Give it when you create the page, or with `PATCH`; `{"transfers": null}` ends it. An item can have `transfers` of
+[its own](transfers.md#a-split-per-item-of-a-page), so that a page can sell for several artists and pay each for their work.
+Orders are then paid at the recipients' connection. See [split plans](transfers.md#payment-pages-and-subscriptions).
 
 `POST /v1/payment_pages/{id}/deactivate` closes the page, and `/activate` opens it again. A payment already waiting
 for the customer may still complete.
@@ -158,5 +158,5 @@ developers only in test mode.
 
 ## Not included
 
-Pictures, shipping costs, tax added at checkout, discounts on single items, and a split per item. Prices are what the customer
+Pictures, shipping costs, tax added at checkout, and discounts on single items. Prices are what the customer
 pays, less a discount code.

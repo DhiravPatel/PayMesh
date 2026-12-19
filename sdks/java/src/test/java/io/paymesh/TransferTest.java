@@ -512,4 +512,22 @@ class TransferTest {
     assertEquals("{\"title\":\"T\"," + split + "}", server.request(3).body);
     assertEquals("{\"transfers\":null}", server.request(4).body);
   }
+
+  @Test
+  void splitPlansOfLinksItemsAndBatchRefunds() {
+    String split = "\"transfers\":[{\"recipient_id\":\"trcp_1\",\"percent\":87.5}]";
+    server.enqueue(200, "{\"id\":\"plink_1\",\"object\":\"payment_link\"}");
+    server.enqueue(200, "{\"id\":\"ppage_1\",\"object\":\"payment_page\",\"items\":[{\"id\":\"ppi_1\"," + split + "},{\"id\":\"ppi_2\"}]}");
+    server.enqueue(201, "{\"id\":\"batch_1\",\"object\":\"batch\"}");
+    assertNull(client.paymentLinks().update("plink_1", map("transfers", null)).getTransfers());
+    PaymentPage page = client.paymentPages().update("ppage_1", map("items", Arrays.asList(
+        map("id", "ppi_1", "name", "Pot", "amount", 100, "transfers", Arrays.asList(TransferPlanItem.ofPercent("trcp_1", 87.5))), map("id", "ppi_2", "transfers", null))));
+    assertEquals(87.5, page.getItems().get(0).getTransfers().get(0).getPercent());
+    assertNull(page.getItems().get(1).getTransfers());
+    client.batches().create(map("type", "refunds", "rows", Arrays.asList(map("payment_id", "pay_1", "reverse_transfers", true))));
+
+    assertEquals("{\"transfers\":null}", server.request(0).body);
+    assertEquals("{\"items\":[{\"id\":\"ppi_1\",\"name\":\"Pot\",\"amount\":100," + split + "},{\"id\":\"ppi_2\",\"transfers\":null}]}", server.request(1).body);
+    assertEquals("{\"type\":\"refunds\",\"rows\":[{\"payment_id\":\"pay_1\",\"reverse_transfers\":true}]}", server.request(2).body);
+  }
 }

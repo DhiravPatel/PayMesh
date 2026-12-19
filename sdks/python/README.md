@@ -244,7 +244,7 @@ client.payment_links.update(tip.id, max_amount=None, presets=None)
 
 In `update`, absent arguments are kept and `None` clears `expires_at`, `max_uses`,
 `customer_notify`, `reference`, `min_partial_amount`, `reminder_days`, `min_amount`,
-`max_amount` and `presets` (sent as JSON `null`).
+`max_amount`, `presets` and the split plan, `transfers` (sent as JSON `null`).
 The amount, currency, methods and `return_url` cannot change.
 
 ### Payment pages
@@ -375,7 +375,10 @@ plan = client.transfers.retrieve_plan("pay_01J...")  # a payment made with the l
 print(plan.status, plan.transfer_ids, plan.failure_message)  # pending | done | failed | skipped
 ```
 
-Subscriptions and payment pages carry a plan too (`percent` only), which splits every payment; `None` ends it.
+Subscriptions and payment pages carry a plan too (`percent` only), which splits every payment. An update of either, or
+of a payment link, replaces the plan, and `None` ends it. An item of a page can have `transfers` of its own, which split
+what is paid for that item in place of the page's; in an update, an item
+sent without keeps its plan and `None` ends it.
 `transfers` on `mandates.create_execution` splits a single debit:
 
 ```python

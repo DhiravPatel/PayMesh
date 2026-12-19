@@ -13,8 +13,8 @@ final class BatchService extends AbstractService
     /**
      * ['type' => 'payment_links', 'rows' => [...], 'name' => '...']: up to 1,000 rows in a request of at most 256 KiB,
      * made one after the other in the background. A payment_links row is what paymentLinks->create takes; a refunds row
-     * has payment_id or order_id, and optionally amount, currency, reason, speed, refund_reference and metadata. Every row is
-     * checked first: if any has a mistake, nothing is made and getDetails()['rows'] of the exception lists them.
+     * has payment_id or order_id, and optionally amount, currency, reason, speed, refund_reference, metadata and
+     * reverse_transfers. Every row is checked first: if any has a mistake, nothing is made and getDetails()['rows'] of the exception lists them.
      */
     public function create(array $params, array $opts = []): PayMeshObject
     {

@@ -98,6 +98,12 @@ describe('readSheet', () => {
     ]);
   });
 
+  it('reads whether a refund takes the transfers back', () => {
+    const { rows } = read('refunds', 'payment_id,reverse_transfers\npay_1,yes\npay_2,FALSE\npay_3,\npay_4,perhaps');
+    expect(rows.map((r) => r.body)).toEqual([{ payment_id: 'pay_1', reverse_transfers: true }, { payment_id: 'pay_2' }, { payment_id: 'pay_3' }, undefined]);
+    expect(rows[3]!.problems).toEqual(['Write yes or no in reverse_transfers, or leave it empty.']);
+  });
+
   it('finds the problems of each row of refunds', () => {
     const { rows } = read('refunds', 'payment_id,order_id,amount,reason,refund_reference\n,,,,\n,,1,,\npay_1,O1,,,\nxyz,,,,\npay_1,,,angry,\npay_2,,,,R\npay_3,,,,R\npay_4,,,,\npay_4,,5,,', {
       payment: () => ({ currency: 'INR' }),
@@ -193,7 +199,7 @@ describe('creating a batch', () => {
       'POST /v1/batches': { status: 201, body: { ...BATCH, type: 'refunds' } },
     });
     renderApp('/batches/new?type=refunds');
-    await paste('payment_id,order_id,amount,refund_reference\npay_1,,500,R1\n,ORD-9,2.50,\npay_3,,,R3');
+    await paste('payment_id,order_id,amount,refund_reference,reverse_transfers\npay_1,,500,R1,\n,ORD-9,2.50,,\npay_3,,,R3,TRUE');
     const preview = await screen.findByRole('region', { name: 'Preview' });
     await within(preview).findByText(/No problems found/);
     expect(preview).toHaveTextContent(/1 row refunds everything that is left of the payment\. The others refund .*500 and .*2\.50 in all/);
@@ -203,12 +209,13 @@ describe('creating a batch', () => {
     await user.click(within(preview).getByRole('button', { name: 'Refund 3 payments' }));
     const dialog = await screen.findByRole('dialog', { name: 'Confirm the refunds' });
     expect(dialog).toHaveTextContent('everything that is left of 1 other payment');
+    expect(dialog).toHaveTextContent('In 1 row the recipients of the split payment give their share back.');
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Refund 3 payments' }));
     await waitFor(() =>
       expect(sent(calls, 'POST', '/v1/batches')).toEqual({
         type: 'refunds',
-        rows: [{ payment_id: 'pay_1', amount: 500, currency: 'JPY', refund_reference: 'R1' }, { order_id: 'ORD-9', amount: 250, currency: 'INR' }, { payment_id: 'pay_3', refund_reference: 'R3' }],
+        rows: [{ payment_id: 'pay_1', amount: 500, currency: 'JPY', refund_reference: 'R1' }, { order_id: 'ORD-9', amount: 250, currency: 'INR' }, { payment_id: 'pay_3', refund_reference: 'R3', reverse_transfers: true }],
       }),
     );
   });

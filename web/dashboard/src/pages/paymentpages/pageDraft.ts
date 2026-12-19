@@ -1,6 +1,8 @@
 import type { PaymentPageInput, PaymentPageItemInput, PaymentPageUpdate } from '../../api/endpoints';
 import type { AskFor, PaymentPage, PaymentPageField } from '../../api/types';
 import { isoToLocalInput, localInputToIso } from '../../lib/format';
+import { emptyPlanRow, planRowOf, readPlan } from '../transfers/plan';
+import type { PlanOptions, PlanRowDraft } from '../transfers/plan';
 import { amountHelp, formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
 
 export const MAX_ITEMS = 20;
@@ -47,6 +49,9 @@ export interface ItemDraft {
   quantity: string;
   stock: string;
   sold: number;
+  /** The item has a split plan of its own, in place of the page's. */
+  split: boolean;
+  plan: PlanRowDraft[];
 }
 
 export interface FieldDraft {
@@ -80,7 +85,7 @@ export interface PageDraft {
 let uids = 0;
 const uid = () => `d${++uids}`;
 
-export const emptyItem = (): ItemDraft => ({ uid: uid(), name: '', description: '', choice: false, amount: '', min: '', max: '', required: false, quantity: '', stock: '', sold: 0 });
+export const emptyItem = (): ItemDraft => ({ uid: uid(), name: '', description: '', choice: false, amount: '', min: '', max: '', required: false, quantity: '', stock: '', sold: 0, split: false, plan: [emptyPlanRow()] });
 export const emptyField = (): FieldDraft => ({ uid: uid(), label: '', type: 'text', required: false, options: '' });
 
 export const emptyPage = (currency: string): PageDraft => ({
@@ -121,6 +126,8 @@ export function draftOf(p: PaymentPage): PageDraft {
       quantity: it.max_quantity > 1 ? String(it.max_quantity) : '',
       stock: it.stock === null || it.stock === undefined ? '' : String(it.stock),
       sold: it.sold,
+      split: Boolean(it.transfers?.length),
+      plan: it.transfers?.length ? it.transfers.map((t) => planRowOf(t, p.currency)) : [emptyPlanRow()],
     })),
     contact: { name: p.customer_fields.name ?? 'off', email: p.customer_fields.email ?? 'off', phone: p.customer_fields.phone ?? 'off' },
     fields: p.fields.map((f) => ({ uid: uid(), key: f.key, label: f.label, type: f.type ?? 'text', required: Boolean(f.required), options: (f.options ?? []).join('\n') })),
@@ -156,7 +163,11 @@ export type PageErrors = Record<string, string>;
 
 const optionsOf = (f: FieldDraft) => f.options.split('\n').map((o) => o.trim()).filter(Boolean);
 
-function checkItem(it: ItemDraft, currency: string): { input: PaymentPageItemInput; errors: Record<string, string> } {
+/** The connection of a recipient, when known: the recipients of one plan are all of one connection. */
+type ConnectionOf = PlanOptions['connectionOf'];
+const unknownConnection: ConnectionOf = () => undefined;
+
+function checkItem(it: ItemDraft, currency: string, connectionOf: ConnectionOf): { input: PaymentPageItemInput; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
   const parse = (v: string) => (v.trim() ? parseMajorToMinor(v, currency) : null);
   const name = it.name.trim();
@@ -176,6 +187,8 @@ function checkItem(it: ItemDraft, currency: string): { input: PaymentPageItemInp
   if (quantity < 1 || quantity > MAX_QUANTITY) errors.max_quantity = `Enter a whole number from 1 to ${MAX_QUANTITY}`;
   const stock = it.stock.trim() ? (/^\d{1,10}$/.test(it.stock.trim()) ? Number(it.stock) : -1) : null;
   if (stock !== null && (stock < 0 || stock > MAX_STOCK)) errors.stock = 'Enter a whole number, or leave it empty for no limit';
+  const plan = it.split ? readPlan(it.plan, { currency, percentOnly: true, connectionOf }) : null;
+  if (plan?.invalid) errors.transfers = 'The split of this item has a problem';
   return {
     input: {
       ...(it.id ? { id: it.id } : {}),
@@ -188,6 +201,7 @@ function checkItem(it: ItemDraft, currency: string): { input: PaymentPageItemInp
       required: it.required,
       max_quantity: quantity,
       ...(stock === null ? {} : { stock }),
+      ...(plan ? { transfers: plan.body } : {}),
     },
     errors,
   };
@@ -197,14 +211,14 @@ function checkItem(it: ItemDraft, currency: string): { input: PaymentPageItemInp
  * What the form says as the API takes it, with everything in it, and the problems found here.
  * `saved` is the page as it was: its closing date may have passed.
  */
-export function readDraft(d: PageDraft, saved?: PaymentPage): { page: Required<PaymentPageUpdate>; errors: PageErrors } {
+export function readDraft(d: PageDraft, saved?: PaymentPage, connectionOf: ConnectionOf = unknownConnection): { page: Required<PaymentPageUpdate>; errors: PageErrors } {
   const errors: PageErrors = {};
   if (!d.title.trim()) errors.title = 'Enter a title';
   if (d.slug && !/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(d.slug)) errors.slug = '3 to 64 lower-case letters, digits and hyphens, not starting or ending with a hyphen';
   else if (saved && !d.slug) errors.slug = 'Enter an address';
 
   const items = d.items.map((it, i) => {
-    const r = checkItem(it, d.currency);
+    const r = checkItem(it, d.currency, connectionOf);
     for (const [name, message] of Object.entries(r.errors)) errors[`items[${i}].${name}`] = message;
     // With one item there is nothing to choose.
     return d.items.length === 1 ? { ...r.input, required: true } : r.input;
@@ -267,11 +281,20 @@ export function createBody(d: PageDraft): PaymentPageInput {
 export function updateBody(d: PageDraft, saved: PaymentPage): PaymentPageUpdate {
   const now = readDraft(d, saved).page;
   const before = readDraft(draftOf(saved), saved).page;
-  return Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k as keyof typeof before])));
+  const changed: PaymentPageUpdate = Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k as keyof typeof before])));
+  // All items are sent for a change of one. An item whose split was not touched goes without it, which keeps
+  // it as it is by now: an old copy must not send money back to a former recipient.
+  changed.items = changed.items?.map(({ transfers, ...it }) => {
+    const had = before.items.find((b) => b.id !== undefined && b.id === it.id)?.transfers;
+    if (JSON.stringify(transfers) === JSON.stringify(had)) return it;
+    return { ...it, transfers: transfers ?? null };
+  });
+  if (!changed.items) delete changed.items;
+  return changed;
 }
 
 const SIMPLE = /^(title|description|slug|currency|button_text|success_message|theme_color|return_url|expires_at|allowed_methods|allow_coupons|items|fields|customer_fields\.(name|email|phone))$/;
-const ITEM = /^items\[(\d+)\](?:\.(name|description|amount|min_amount|max_amount|max_quantity|stock))?/;
+const ITEM = /^items\[(\d+)\](?:\.(name|description|amount|min_amount|max_amount|max_quantity|stock|transfers))?/;
 const FIELD = /^fields\[(\d+)\](?:\.(label|type|options))?/;
 
 /** Where the form shows a problem the server found; null when it has no field for it. */

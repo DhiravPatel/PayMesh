@@ -371,16 +371,20 @@ func (s *Service) CheckLink(ctx context.Context, sc db.Scope, p *CreateLinkParam
 		return err
 	}
 	if len(p.Transfers) > 0 {
-		if s.engine.Plans == nil {
-			return apierr.Invalid("transfers", "this server does not make transfers")
-		}
-		// A link whose payments vary in amount splits them by percent only.
-		varies := p.AcceptPartial || p.AmountType == AmountCustomerChoice
-		if _, err := s.engine.Plans.CheckPlan(ctx, sc, p.Transfers, payments.PlanCheck{Amount: p.Amount, Currency: p.Currency, PercentOnly: varies}); err != nil {
+		if err := s.checkLinkPlan(ctx, sc, p.Transfers, p.Amount, p.Currency, p.AcceptPartial || p.AmountType == AmountCustomerChoice); err != nil {
 			return err
 		}
 	}
 	return payments.CheckReturnDomain(t, p.ReturnURL, sc.Environment)
+}
+
+// checkLinkPlan checks the split plan of a link. One whose payments vary in amount splits them by percent only.
+func (s *Service) checkLinkPlan(ctx context.Context, sc db.Scope, items []payments.PlanItem, amount int64, currency string, varies bool) error {
+	if s.engine.Plans == nil {
+		return apierr.Invalid("transfers", "this server does not make transfers")
+	}
+	_, err := s.engine.Plans.CheckPlan(ctx, sc, items, payments.PlanCheck{Amount: amount, Currency: currency, PercentOnly: varies})
+	return err
 }
 
 // CreateLink creates a payment link. actor is recorded in the audit log.

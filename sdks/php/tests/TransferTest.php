@@ -394,4 +394,21 @@ final class TransferTest extends TestCase
         self::assertSame('{"title":"T",' . $plan . '}', $this->body(3));
         self::assertSame('{"transfers":null}', $this->body(4));
     }
+
+    public function testSplitPlansOfLinksItemsAndBatchRefunds(): void
+    {
+        $client = $this->client();
+        $item = ['id' => 'ppi_1', 'name' => 'Pot', 'amount' => 100, 'transfers' => [['recipient_id' => 'trcp_1', 'percent' => 87.5]]];
+        $this->http->queueJson(200, ['id' => 'plink_1', 'object' => 'payment_link']);
+        $this->http->queueJson(200, ['id' => 'ppage_1', 'object' => 'payment_page', 'items' => [$item]]);
+        $this->http->queueJson(201, ['id' => 'batch_1', 'object' => 'batch']);
+
+        self::assertNull($client->paymentLinks->update('plink_1', ['transfers' => null])->transfers);
+        self::assertSame(87.5, $client->paymentPages->update('ppage_1', ['items' => [$item]])->items[0]->transfers[0]->percent);
+        $client->batches->create(['type' => 'refunds', 'rows' => [['payment_id' => 'pay_1', 'reverse_transfers' => true]]]);
+
+        self::assertSame('{"transfers":null}', $this->body(0));
+        self::assertSame('{"items":[{"id":"ppi_1","name":"Pot","amount":100,"transfers":[{"recipient_id":"trcp_1","percent":87.5}]}]}', $this->body(1));
+        self::assertSame('{"type":"refunds","rows":[{"payment_id":"pay_1","reverse_transfers":true}]}', $this->body(2));
+    }
 }

@@ -365,3 +365,25 @@ func TestRecurringAndPageSplitPlans(t *testing.T) {
 		t.Fatal("a plan and its removal were both accepted")
 	}
 }
+
+func TestSplitPlansOfLinksItemsAndBatchRefunds(t *testing.T) {
+	plan := []TransferPlanItem{{RecipientID: "trcp_1", Percent: 87.5}}
+	item := PaymentPageItem{ID: "ppi_1", Name: "Pot", AmountType: ItemAmountFixed, Amount: 100, MaxQuantity: 1, Transfers: plan}
+	b, err := json.Marshal(PaymentPageUpdateParams{Items: []PaymentPageItemInput{item.Input()}})
+	if want := `{"items":[{"id":"ppi_1","name":"Pot","amount_type":"fixed","amount":100,"max_quantity":1,"transfers":[{"recipient_id":"trcp_1","percent":87.5}]}]}`; err != nil || string(b) != want {
+		t.Fatalf("an item sent back lost its plan: %s %v", b, err)
+	}
+	for want, v := range map[string]any{
+		`{"transfers":null}`: PaymentLinkUpdateParams{RemoveTransfers: true},
+		`{"transfers":[{"recipient_id":"trcp_1","percent":87.5}]}`: PaymentLinkUpdateParams{Transfers: plan},
+		`{"amount":1,"name":"A","transfers":null}`:                 PaymentPageItemInput{Name: "A", Amount: 1, RemoveTransfers: true},
+		`{"payment_id":"pay_1","reverse_transfers":true}`:          BatchRefundRow{PaymentID: "pay_1", ReverseTransfers: true},
+	} {
+		if b, err := json.Marshal(v); err != nil || string(b) != want {
+			t.Errorf("%s %v, want %s", b, err, want)
+		}
+	}
+	if _, err := json.Marshal(PaymentLinkUpdateParams{Transfers: plan, RemoveTransfers: true}); err == nil {
+		t.Fatal("a plan and its removal were both accepted")
+	}
+}

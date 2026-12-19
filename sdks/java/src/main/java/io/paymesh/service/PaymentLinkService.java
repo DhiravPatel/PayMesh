@@ -19,7 +19,7 @@ public final class PaymentLinkService extends BaseService {
   /** Fields a {@code null} value clears in {@link #update}. */
   private static final List<String> CLEARABLE =
       Arrays.asList("expires_at", "max_uses", "customer_notify", "reference", "min_partial_amount", "reminder_days",
-          "min_amount", "max_amount", "presets");
+          "min_amount", "max_amount", "presets", "transfers");
 
   /**
    * {@code {amount, currency, description, expires_at, max_uses, customer_notify, allowed_methods, return_url, metadata,
@@ -52,10 +52,11 @@ public final class PaymentLinkService extends BaseService {
 
   /**
    * Changes a link that is not {@code completed} (else 409): {@code description, expires_at, max_uses, metadata,
-   * customer_notify, reference, min_partial_amount, reminder_days, remind_before_expiry, min_amount, max_amount, presets}.
+   * customer_notify, reference, min_partial_amount, reminder_days, remind_before_expiry, min_amount, max_amount, presets,
+   * transfers}.
    * Absent keys are kept; a key mapped to {@code null} clears {@code expires_at, max_uses, customer_notify, reference,
-   * min_partial_amount, reminder_days, min_amount, max_amount} or {@code presets}. The amount, currency, methods and return
-   * URL never change.
+   * min_partial_amount, reminder_days, min_amount, max_amount} or {@code presets}, or ends the split plan
+   * ({@code transfers}). The amount, currency, methods and return URL never change.
    */
   public PaymentLink update(String id, Map<String, Object> params) {
     return update(id, params, RequestOptions.NONE);

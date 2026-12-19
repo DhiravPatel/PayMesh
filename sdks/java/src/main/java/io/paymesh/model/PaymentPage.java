@@ -168,6 +168,7 @@ public class PaymentPage extends ApiResource {
     private int maxQuantity;
     private Long stock;
     private long sold;
+    private List<TransferPlanItem> transfers;
 
     public String getId() {
       return id;
@@ -217,6 +218,11 @@ public class PaymentPage extends ApiResource {
 
     public long getSold() {
       return sold;
+    }
+
+    /** The item's own split plan; null without one, where the page's applies. */
+    public List<TransferPlanItem> getTransfers() {
+      return transfers;
     }
   }
 

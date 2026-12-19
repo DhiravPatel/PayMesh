@@ -89,6 +89,10 @@ type PageItemInput struct {
 	Required    bool   `json:"required,omitempty"`
 	MaxQuantity *int   `json:"max_quantity,omitempty"`
 	Stock       *int64 `json:"stock,omitempty"`
+	// Transfers splits what is paid for this item, by percent, in place of the page's plan. On an update an
+	// item without the field keeps its plan and null ends it, so that a client that does not know the field,
+	// or read the page before another change, does not redirect money.
+	Transfers json.RawMessage `json:"transfers,omitempty"`
 }
 
 // PageItem is an item of a payment page (API).
@@ -104,8 +108,11 @@ type PageItem struct {
 	MaxQuantity int    `json:"max_quantity"`
 	Stock       *int64 `json:"stock"` // null: no limit
 	Sold        int64  `json:"sold"`
+	// Transfers splits what is paid for this item, by percent, in place of the page's plan.
+	Transfers []payments.PlanItem `json:"transfers,omitempty"`
 
-	removed bool
+	removed  bool
+	keepPlan bool // of an update: the request does not say how it is split
 }
 
 func (it *PageItem) chosen() bool { return it.AmountType == AmountCustomerChoice }
@@ -167,10 +174,8 @@ func scanPage(row pgx.Row) (*payPage, error) {
 			return nil, fmt.Errorf("payment page %s: %w", p.ID, err)
 		}
 	}
-	if len(plan) > 0 {
-		if err := json.Unmarshal(plan, &p.TransferPlan); err != nil {
-			return nil, fmt.Errorf("payment page %s: %w", p.ID, err)
-		}
+	if err := readPlan(plan, &p.TransferPlan); err != nil {
+		return nil, fmt.Errorf("payment page %s: %w", p.ID, err)
 	}
 	if p.Metadata == nil {
 		p.Metadata = map[string]string{}
@@ -178,13 +183,16 @@ func scanPage(row pgx.Row) (*payPage, error) {
 	return &p, nil
 }
 
-const itemCols = `id, name, coalesce(description,''), amount_type, amount, min_amount, max_amount, required, max_quantity, stock, sold, removed`
+const itemCols = `id, name, coalesce(description,''), amount_type, amount, min_amount, max_amount, required, max_quantity, stock, sold, removed, transfer_plan`
 
 func scanItem(row pgx.Row) (*PageItem, error) {
 	var it PageItem
-	err := row.Scan(&it.ID, &it.Name, &it.Description, &it.AmountType, &it.Amount, &it.MinAmount, &it.MaxAmount, &it.Required,
-		&it.MaxQuantity, &it.Stock, &it.Sold, &it.removed)
-	return &it, err
+	var plan []byte
+	if err := row.Scan(&it.ID, &it.Name, &it.Description, &it.AmountType, &it.Amount, &it.MinAmount, &it.MaxAmount, &it.Required,
+		&it.MaxQuantity, &it.Stock, &it.Sold, &it.removed, &plan); err != nil {
+		return &it, err
+	}
+	return &it, readPlan(plan, &it.Transfers)
 }
 
 // loadItems reads the items a set of pages offers, in page order.
@@ -205,9 +213,13 @@ func loadItems(ctx context.Context, tx db.Tx, sc db.Scope, pages ...*payPage) er
 	for rows.Next() {
 		var pageID string
 		var it PageItem
+		var plan []byte
 		if err := rows.Scan(&pageID, &it.ID, &it.Name, &it.Description, &it.AmountType, &it.Amount, &it.MinAmount, &it.MaxAmount,
-			&it.Required, &it.MaxQuantity, &it.Stock, &it.Sold, &it.removed); err != nil {
+			&it.Required, &it.MaxQuantity, &it.Stock, &it.Sold, &it.removed, &plan); err != nil {
 			return err
+		}
+		if err := readPlan(plan, &it.Transfers); err != nil {
+			return fmt.Errorf("payment page item %s: %w", it.ID, err)
 		}
 		p := byID[pageID]
 		p.Items = append(p.Items, &it)
@@ -415,6 +427,16 @@ func checkItems(in []PageItemInput) ([]*PageItem, error) {
 		if it.Stock != nil && (*it.Stock < 0 || *it.Stock > maxPageStock) {
 			return nil, apierr.Invalid(at("stock"), "stock must be between 0 and %d", maxPageStock)
 		}
+		plan, set, err := nullable[[]payments.PlanItem](x.Transfers, at("transfers"))
+		if err != nil {
+			return nil, err
+		}
+		if plan != nil {
+			if it.Transfers = *plan; len(it.Transfers) == 0 {
+				return nil, apierr.Invalid(at("transfers"), "transfers holds 1 to %d transfers; null ends the split", maxPageSplits)
+			}
+		}
+		it.keepPlan = !set
 		out = append(out, it)
 	}
 	return out, nil
@@ -466,15 +488,6 @@ func (s *Service) checkPage(ctx context.Context, sc db.Scope, p *payPage) error 
 	return checkFields(p.Fields)
 }
 
-// checkPagePlan checks a page's split plan. The totals of its orders vary, so it is by percent only.
-func (s *Service) checkPagePlan(ctx context.Context, sc db.Scope, items []payments.PlanItem, currency string) error {
-	if s.engine.Plans == nil {
-		return apierr.Invalid("transfers", "this server does not make transfers")
-	}
-	_, err := s.engine.Plans.CheckPlan(ctx, sc, items, payments.PlanCheck{Currency: currency, PercentOnly: true})
-	return err
-}
-
 // checkPageExpiry validates a new expires_at.
 func checkPageExpiry(at *time.Time, now time.Time) (*time.Time, error) {
 	if at == nil {
@@ -510,13 +523,11 @@ func (s *Service) CreatePage(ctx context.Context, sc db.Scope, in CreatePagePara
 	if err := s.checkPage(ctx, sc, p); err != nil {
 		return nil, err
 	}
-	if len(p.TransferPlan) > 0 {
-		if err := s.checkPagePlan(ctx, sc, p.TransferPlan, p.Currency); err != nil {
-			return nil, err
-		}
-	}
 	var err error
 	if p.Items, err = checkItems(in.Items); err != nil {
+		return nil, err
+	}
+	if err := s.checkPageSplit(ctx, sc, p.TransferPlan, p.Items, nil, p.Currency); err != nil {
 		return nil, err
 	}
 	for i, it := range p.Items {
@@ -551,6 +562,9 @@ func (s *Service) CreatePage(ctx context.Context, sc db.Scope, in CreatePagePara
 		if len(p.TransferPlan) > 0 {
 			d["transfers"] = p.TransferPlan
 		}
+		if itemsSplit(p.Items) {
+			d["item_transfers"] = itemSplits(p.Items)
+		}
 		return writePageAudit(ctx, tx, actor, "payment_page.create", p.ID, d)
 	})
 	if err != nil {
@@ -575,9 +589,9 @@ func nilIfEmpty(list []string) any {
 
 func insertItem(ctx context.Context, tx db.Tx, sc db.Scope, pageID string, position int, it *PageItem) error {
 	_, err := tx.Exec(ctx, `INSERT INTO payment_page_items (id, tenant_id, environment, page_id, position, name, description, amount_type, amount,
-		min_amount, max_amount, required, max_quantity, stock) VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,$11,$12,$13,$14)`,
+		min_amount, max_amount, required, max_quantity, stock, transfer_plan) VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,$11,$12,$13,$14,$15)`,
 		it.ID, sc.TenantID, sc.Environment, pageID, position, it.Name, it.Description, it.AmountType, it.Amount, it.MinAmount, it.MaxAmount,
-		it.Required, it.MaxQuantity, it.Stock)
+		it.Required, it.MaxQuantity, it.Stock, planJSON(it.Transfers))
 	return err
 }
 
@@ -610,6 +624,8 @@ type UpdatePageParams struct {
 	Metadata       map[string]string `json:"metadata,omitempty"`
 	ExpiresAt      json.RawMessage   `json:"expires_at,omitempty"` // null: never
 	Transfers      json.RawMessage   `json:"transfers,omitempty"`  // null: orders are not split
+
+	keepSplits bool // the caller may not change how items are split
 }
 
 // UpdatePage changes a payment page. Customers who already continued to the payment keep what they
@@ -623,19 +639,40 @@ func (s *Service) UpdatePage(ctx context.Context, sc db.Scope, id string, in Upd
 	if err != nil {
 		return nil, err
 	}
-	if plan != nil {
-		o, err := s.GetPage(ctx, sc, id) // the currency never changes
-		if err != nil {
-			return nil, err
-		}
-		if err := s.checkPagePlan(ctx, sc, *plan, o.Currency); err != nil {
-			return nil, err
-		}
-	}
 	var items []*PageItem
 	if in.Items != nil {
 		if items, err = checkItems(in.Items); err != nil {
 			return nil, err
+		}
+	}
+	splits := "" // the plans the new ones were checked with
+	if plan != nil || items != nil {
+		o, err := s.GetPage(ctx, sc, id)
+		if err != nil {
+			return nil, err
+		}
+		splits = splitState(o.Transfers, o.Items)
+		keepPlans(o.Items, items)
+		changed := items != nil && splitsChanged(o.Items, items)
+		if changed && in.keepSplits {
+			return nil, errSplitItems(auth.ScopePaymentsWrite)
+		}
+		if plan != nil || changed {
+			page, with := o.Transfers, o.Items
+			if planSet {
+				page = nil
+				if plan != nil {
+					if page = *plan; len(page) == 0 {
+						return nil, apierr.Invalid("transfers", "transfers holds 1 to %d transfers; null ends the split", maxPageSplits)
+					}
+				}
+			}
+			if items != nil {
+				with = items
+			}
+			if err := s.checkPageSplit(ctx, sc, page, with, o, o.Currency); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if expires, err = checkPageExpiry(expires, s.now()); err != nil {
@@ -646,6 +683,10 @@ func (s *Service) UpdatePage(ctx context.Context, sc db.Scope, id string, in Upd
 		if p, err = loadPage(ctx, tx, sc, id, true); err != nil {
 			return err
 		}
+		if splits != "" && splitState(p.TransferPlan, p.Items) != splits {
+			return apierr.Transition("the split of payment page %s was changed at the same time; read it and try again", p.ID)
+		}
+		resplit := items != nil && splitsChanged(p.Items, items)
 		for to, v := range map[*string]*string{&p.Title: in.Title, &p.Description: in.Description, &p.Slug: in.Slug, &p.ButtonText: in.ButtonText,
 			&p.SuccessMessage: in.SuccessMessage, &p.ThemeColor: in.ThemeColor, &p.ReturnURL: in.ReturnURL} {
 			if v != nil {
@@ -694,15 +735,17 @@ func (s *Service) UpdatePage(ctx context.Context, sc db.Scope, id string, in Upd
 				return err
 			}
 		}
-		var details map[string]any
-		if planSet {
-			details = map[string]any{"transfers": p.TransferPlan}
-		}
-		if err := writePageAudit(ctx, tx, actor, "payment_page.update", p.ID, details); err != nil {
+		if p, err = loadPage(ctx, tx, sc, id, false); err != nil {
 			return err
 		}
-		p, err = loadPage(ctx, tx, sc, id, false)
-		return err
+		details := map[string]any{}
+		if planSet {
+			details["transfers"] = p.TransferPlan
+		}
+		if resplit {
+			details["item_transfers"] = itemSplits(p.Items)
+		}
+		return writePageAudit(ctx, tx, actor, "payment_page.update", p.ID, details)
 	})
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, apierr.Missing("payment_page", id)
@@ -741,9 +784,9 @@ func replaceItems(ctx context.Context, tx db.Tx, sc db.Scope, p *payPage, items 
 		} else {
 			it := items[at]
 			_, err = tx.Exec(ctx, `UPDATE payment_page_items SET position=$4, name=$5, description=NULLIF($6,''), amount_type=$7, amount=$8,
-				min_amount=$9, max_amount=$10, required=$11, max_quantity=$12, stock=$13 WHERE id=$1 AND tenant_id=$2 AND environment=$3`,
+				min_amount=$9, max_amount=$10, required=$11, max_quantity=$12, stock=$13, transfer_plan=$14 WHERE id=$1 AND tenant_id=$2 AND environment=$3`,
 				it.ID, sc.TenantID, sc.Environment, at, it.Name, it.Description, it.AmountType, it.Amount, it.MinAmount, it.MaxAmount,
-				it.Required, it.MaxQuantity, it.Stock)
+				it.Required, it.MaxQuantity, it.Stock, planJSON(it.Transfers))
 		}
 		if err != nil {
 			return err
@@ -893,7 +936,8 @@ func (s *Service) handleCreatePage(w http.ResponseWriter, r *http.Request) error
 	if err := httpx.Decode(w, r, &p); err != nil {
 		return err
 	}
-	if err := requireSplit(r, len(p.Transfers) > 0); err != nil {
+	split := len(p.Transfers) > 0 || slices.ContainsFunc(p.Items, func(it PageItemInput) bool { return len(it.Transfers) > 0 })
+	if err := requireSplit(r, split); err != nil {
 		return err
 	}
 	o, err := s.CreatePage(r.Context(), httpx.Scope(r), p, actorOf(r))
@@ -969,6 +1013,7 @@ func (s *Service) handleUpdatePage(w http.ResponseWriter, r *http.Request) error
 	if err := requireSplit(r, len(p.Transfers) > 0); err != nil {
 		return err
 	}
+	p.keepSplits = !httpx.Principal(r).Can(auth.ScopePaymentsWrite)
 	o, err := s.UpdatePage(r.Context(), httpx.Scope(r), id, p, actorOf(r))
 	if err != nil {
 		return err

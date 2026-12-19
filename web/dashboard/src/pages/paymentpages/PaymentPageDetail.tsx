@@ -14,7 +14,9 @@ import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { choiceRange } from '../links/linkForm';
+import { planShareText } from '../transfers/plan';
 import { SplitPlanSection } from '../transfers/SplitPlanSection';
+import { useRecipients } from '../transfers/transfer';
 import { PageOrders } from './PageOrders';
 import { CONTACTS } from './pageDraft';
 import { DEFAULT_BUTTON_TEXT, PAY_BUTTON_STYLE, payButtonHtml } from './payButton';
@@ -37,6 +39,8 @@ export default function PaymentPageDetail() {
   const canManage = useCan('payment_links:manage');
   const [deactivating, setDeactivating] = useState(false);
   const q = useQuery({ queryKey: ['payment_pages', 'detail', id], queryFn: () => paymentPages.get(id) });
+  const ownSplits = q.data?.items.some((it) => it.transfers?.length) ?? false;
+  const recipients = useRecipients(ownSplits);
   const deactivate = useApiMutation({
     fn: (_: void, key) => paymentPages.deactivate(id, key),
     invalidate: [['payment_pages']],
@@ -159,6 +163,24 @@ export default function PaymentPageDetail() {
             { header: 'Most per order', align: 'right', cell: (it) => it.max_quantity, priority: 'low' },
             { header: 'Sold', align: 'right', cell: (it) => formatCount(it.sold) },
             { header: 'Stock', align: 'right', cell: stockOf },
+            ...(ownSplits
+              ? [
+                  {
+                    header: 'Split',
+                    cell: (it: PaymentPageItem) =>
+                      it.transfers?.length
+                        ? it.transfers.map((t, i) => (
+                            <div key={i}>
+                              {planShareText(t, p.currency)} to <Link to={`/transfers/recipients/${t.recipient_id}`}>{recipients.name(t.recipient_id)}</Link>
+                              {t.on_hold && <span className="muted"> (on hold)</span>}
+                            </div>
+                          ))
+                        : p.transfers?.length
+                          ? 'As the page'
+                          : '—',
+                  },
+                ]
+              : []),
           ]}
         />
       </Section>
@@ -194,9 +216,13 @@ export default function PaymentPageDetail() {
         canEdit={canManage}
         save={(plan, key) => paymentPages.setTransfers(p.id, plan, key)}
         invalidate={[['payment_pages']]}
-        about="Orders are paid at the recipients’ connection, and PayMesh makes these transfers once each payment is captured. The rest stays with you. Customers who already continued to the payment keep the plan they started with."
-        none="Orders are not split. Split them to send parts of every order on to recipients, such as sellers or partners."
-        effect="New orders stay with you in full. Customers who already continued to the payment are still split."
+        about={`${ownSplits ? 'For the items without a split of their own. ' : ''}Orders are paid at the recipients’ connection, and PayMesh makes these transfers once each payment is captured. The rest stays with you. Customers who already continued to the payment keep the plan they started with.`}
+        none={
+          ownSplits
+            ? 'Only the items above with a split of their own are split. What is paid for the other items stays with you.'
+            : 'Orders are not split. Split them to send parts of every order on to recipients, such as sellers or partners. Items can also have a split of their own: edit the page.'
+        }
+        effect="New orders stay with you, except what items with a split of their own send on. Customers who already continued to the payment are still split."
       />
       <PageOrders page={p} />
       <ConfirmDialog

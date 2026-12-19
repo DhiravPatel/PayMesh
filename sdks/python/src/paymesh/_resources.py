@@ -358,6 +358,7 @@ _PAYMENT_LINK_CLEARABLE = (
     "min_amount",
     "max_amount",
     "presets",
+    "transfers",
 )
 
 
@@ -376,7 +377,7 @@ class PaymentLinks(SyncResource):
 
         ``None`` clears ``expires_at``, ``max_uses``, ``customer_notify``, ``reference``,
         ``min_partial_amount``, ``reminder_days``, ``min_amount``, ``max_amount`` and
-        ``presets``. The amount, currency, methods and ``return_url`` never change.
+        ``presets``, and ends the split plan (``transfers``). The amount, currency, methods and ``return_url`` never change.
         """
         body: Any = dict(params)
         for key in _PAYMENT_LINK_CLEARABLE:

@@ -105,6 +105,8 @@ type BatchRefundRow struct {
 	// same rows again refunds nothing twice.
 	RefundReference string            `json:"refund_reference,omitempty"`
 	Metadata        map[string]string `json:"metadata,omitempty"`
+	// ReverseTransfers takes the payment's transfers back in proportion, as RefundCreateParams.ReverseTransfers.
+	ReverseTransfers bool `json:"reverse_transfers,omitempty"`
 }
 
 // BatchCreateParams is the body of POST /v1/batches.

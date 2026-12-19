@@ -60,6 +60,9 @@ independently of the PayMesh API version.
 - Split plans of recurring payments and payment pages: `transfers=[...]` on `subscriptions.create` and
   `update`, `payment_pages.create` and `update` (`None` ends the plan) and `mandates.create_execution`, and on
   `Subscription` and `PaymentPage`.
+- Split plans in more places: `transfers` on `payment_links.update` (`None` ends the plan) and on the items of a
+  payment page (an item's own plan; `PaymentPageItem.transfers`), and `reverse_transfers` on the rows of a
+  `refunds` batch.
 
 ## 0.1.0 — 2026-12-04
 

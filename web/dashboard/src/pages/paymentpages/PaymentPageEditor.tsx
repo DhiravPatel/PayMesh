@@ -15,6 +15,8 @@ import { formatMoney, parseMajorToMinor } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { CURRENCIES, METHODS, useTenant } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
+import { SplitPlanEditor, useSplitPlan } from '../transfers/SplitPlanEditor';
+import { useRecipients } from '../transfers/transfer';
 import { ASK_OPTIONS, CONTACTS, FIELD_TYPES, MAX_FIELDS, MAX_ITEMS, createBody, draftOf, emptyField, emptyItem, emptyPage, errorPlace, readDraft, updateBody } from './pageDraft';
 import type { FieldDraft, ItemDraft, PageDraft } from './pageDraft';
 
@@ -64,7 +66,8 @@ function PageForm({ page: current, currency }: { page?: PaymentPage; currency: s
     onSuccess: (p) => navigate(`/payment-pages/${p.id}`),
   });
 
-  const local = readDraft(d, saved).errors;
+  const recipients = useRecipients(d.items.some((it) => it.split));
+  const local = readDraft(d, saved, (r) => recipients.get(r)?.connection_id).errors;
   const refused = isApiError(save.error) ? errorPlace(save.error.param, d) : null;
   const errors = tried === 0 ? {} : { ...(refused ? { [refused]: sentence(save.error!.message) } : {}), ...local };
   const err = (name: string) => errors[name] ?? null;
@@ -148,7 +151,7 @@ function PageForm({ page: current, currency }: { page?: PaymentPage; currency: s
                 : undefined
             }
           >
-            <ItemFields item={it} only={d.items.length === 1} currency={d.currency} onChange={(change) => setItem(i, change)} error={(name) => err(`items[${i}].${name}`)} />
+            <ItemFields item={it} only={d.items.length === 1} currency={d.currency} onChange={(change) => setItem(i, change)} error={(name) => err(`items[${i}].${name}`)} tried={tried > 0} refusal={save.error} at={i} />
           </Entry>
         ))}
         <Button ref={addItem} onClick={() => update({ items: [...d.items, emptyItem()] })} disabled={d.items.length >= MAX_ITEMS}>
@@ -320,13 +323,21 @@ function ItemFields({
   currency,
   onChange,
   error,
+  tried,
+  refusal,
+  at,
 }: {
   item: ItemDraft;
   only: boolean;
   currency: string;
   onChange: (change: Partial<ItemDraft>) => void;
   error: (name: string) => string | null;
+  tried: boolean;
+  /** Why the server refused the page, if it did. */
+  refusal: unknown;
+  at: number;
 }) {
+  const split = useSplitPlan(it.plan, { currency, percentOnly: true }, it.split);
   const money = (v: string) => {
     const minor = v.trim() ? parseMajorToMinor(v, currency) : null;
     return minor ? `${formatMoney(minor, currency)}. ` : '';
@@ -380,6 +391,24 @@ function ItemFields({
         />
       </div>
       <CheckboxField label="Required" hint={requiredHint} checked={only || it.required} disabled={only} onChange={(e) => onChange({ required: e.target.checked })} />
+      <CheckboxField
+        label="Split this item its own way"
+        hint="Sends parts of what is paid for this item on to recipients, in place of the page’s split plan. A discount is shared by all items of the order."
+        checked={it.split}
+        onChange={(e) => onChange({ split: e.target.checked })}
+      />
+      {it.split && (
+        <SplitPlanEditor
+          rows={it.plan}
+          onChange={(plan) => onChange({ plan })}
+          check={split}
+          currency={currency}
+          percentOnly
+          showMissing={tried}
+          error={refusal}
+          errorPrefix={`items[${at}].`}
+        />
+      )}
     </>
   );
 }

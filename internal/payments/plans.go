@@ -2,6 +2,7 @@ package payments
 
 import (
 	"context"
+	"math"
 	"slices"
 
 	"github.com/paymesh/paymesh/internal/apierr"
@@ -22,12 +23,36 @@ type PlanItem struct {
 	Description string `json:"description,omitempty"`
 }
 
+// Bps is a percentage in hundredths of a percent; ok when it has at most two decimals.
+func Bps(percent float64) (n int64, ok bool) {
+	v := percent * 100
+	r := math.Round(v)
+	return int64(r), math.Abs(v-r) < 1e-6 && r > 0 && r <= 10000
+}
+
+// ShareOf is bps hundredths of a percent of amount, rounded down; amount * bps would overflow for the
+// largest amounts (10^15 minor units).
+func ShareOf(amount, bps int64) int64 {
+	return amount/10000*bps + amount%10000*bps/10000
+}
+
+// Of is what the transfer of it comes to for a payment of amount.
+func (it PlanItem) Of(amount int64) int64 {
+	if it.Percent == 0 {
+		return it.Amount
+	}
+	b, _ := Bps(it.Percent)
+	return ShareOf(amount, b)
+}
+
 // PlanCheck describes the payments a plan is for.
 type PlanCheck struct {
 	Amount      int64 // the least a payment can be; 0 when unknown
 	Currency    string
 	PercentOnly bool // the amount varies: fixed amounts are refused
 	Mandate     bool // they are debits of a mandate
+	// InUse accepts recipients and a connection disabled since the plan was set.
+	InUse bool
 	// Lenient only finds the connection: a customer's payment is never refused for its plan, which fails
 	// later instead.
 	Lenient bool

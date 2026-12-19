@@ -95,12 +95,14 @@ type PaymentPageItem struct {
 	MaxQuantity int                       `json:"max_quantity"`         // how many one order may have
 	Stock       *int64                    `json:"stock"`                // how many can be sold in all; nil for no limit
 	Sold        int64                     `json:"sold"`
+	// Transfers is the item's own split plan; without one the page's applies.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 }
 
-// Input returns the item as an update takes it, keeping its ID and so its sales.
+// Input returns the item as an update takes it, keeping its ID and so its sales, and its split plan.
 func (i PaymentPageItem) Input() PaymentPageItemInput {
 	return PaymentPageItemInput{ID: i.ID, Name: i.Name, Description: i.Description, AmountType: i.AmountType, Amount: i.Amount,
-		MinAmount: i.MinAmount, MaxAmount: i.MaxAmount, Required: i.Required, MaxQuantity: i.MaxQuantity, Stock: i.Stock}
+		MinAmount: i.MinAmount, MaxAmount: i.MaxAmount, Required: i.Required, MaxQuantity: i.MaxQuantity, Stock: i.Stock, Transfers: i.Transfers}
 }
 
 // PaymentPageItemInput is an item of a new or changed payment page.
@@ -118,6 +120,22 @@ type PaymentPageItemInput struct {
 	MaxQuantity int  `json:"max_quantity,omitempty"` // how many one order may have (1-100, default 1)
 	// Stock is how many can be sold in all, including those already sold; nil for no limit.
 	Stock *int64 `json:"stock,omitempty"`
+	// Transfers splits what is paid for this item in place of the page's Transfers. Percentages only. On an
+	// update, an item sent without them keeps its plan; RemoveTransfers ends it.
+	Transfers       []TransferPlanItem `json:"transfers,omitempty"`
+	RemoveTransfers bool               `json:"-"`
+}
+
+// MarshalJSON sends null for RemoveTransfers.
+func (p PaymentPageItemInput) MarshalJSON() ([]byte, error) {
+	type plain PaymentPageItemInput
+	if !p.RemoveTransfers {
+		return json.Marshal(plain(p))
+	}
+	if len(p.Transfers) > 0 {
+		return nil, errors.New("paymesh: give Transfers or RemoveTransfers, not both")
+	}
+	return marshalWith(plain(p), map[string]string{"transfers": "null"})
 }
 
 // PaymentPageCustomerFields says which contact details the page asks for: required, optional or

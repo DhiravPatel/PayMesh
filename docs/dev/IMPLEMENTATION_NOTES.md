@@ -2431,8 +2431,8 @@ Migration 0053, `internal/transfers/refunds.go`, `RefundParams.ReverseTransfers`
   (`TestTransferPermissions`).
 - **Not done:** the provider's own refund-with-reversal (Razorpay `reverse_all`, Cashfree `refund_splits`): PayMesh's
   reversals work at every provider with transfers and keep one path for lost answers. Explicit amounts per transfer
-  (use `POST /v1/transfers/{id}/reversals`), `reverse_transfers` in batch refunds, giving shares back to recipients
-  when a succeeded refund is later reversed by the bank.
+  (use `POST /v1/transfers/{id}/reversals`), giving shares back to recipients when a succeeded refund is later reversed
+  by the bank. (`reverse_transfers` in batch refunds: §10.61.)
 
 ### 10.59 Statements of recipients
 
@@ -2497,5 +2497,41 @@ Migration 0055 (`transfer_plan` on `subscriptions` and `payment_pages`), adapter
   covers them, per account); a plan there would fail at every debit, so it is refused when saved. Razorpay's
   [Route documentation](https://razorpay.com/docs/payments/route/) names no exception for recurring payments; untested
   against a real account.
-- **Not done:** rules per item of a page, editing a payment link's plan, a default split on a billing plan, splitting the
-  payment that sets up a mandate, plans at creation in the dashboard's page editor (added on the page's detail).
+- **Not done:** a default split on a billing plan, splitting the payment that sets up a mandate, the page's own plan at
+  creation in the dashboard's page editor (added on the page's detail). Rules per item and editing a link's plan came
+  with §10.61.
+
+### 10.61 Splits per item, editable link plans, transfers taken back in bulk refunds
+
+Migration 0056 (`payment_page_items.transfer_plan`), `internal/checkout/pagesplit.go`, guide
+`docs/guides/transfers.md#a-split-per-item-of-a-page`.
+
+- **In place of the page's plan, not on top of it.** Adding both up would need a rule for more than 100%, and "the potter
+  gets 90% of pots" would silently become 90% plus the page's share. The page's plan covers what is paid for the
+  items without one.
+- **One plan of amounts per order.** A payment has one plan (`payment_transfer_plans`) and the provider takes one list of
+  transfers, so `orderPlan` works the items out when the session is opened and stores amounts; carrying out, refunds and
+  statements need no change. Where no item has a plan the page's percent plan is passed on as before, so it
+  still follows `amount_captured`. An order is always captured in full; should less be captured, the plan fails and
+  says so rather than shorting one recipient.
+- **Discounts by amount, exactly.** `netAmounts` takes the discount off cumulatively, so the parts add up to what is paid
+  whatever is rounded (`TestNetAmounts`), in `big.Int`: 20 items of 100 × 10^15 overflow a product.
+- **Checked together when saved.** Every order must fit one payment, so the page's and all items' plans are checked as one
+  list: one connection, at most 10 different transfers and at most what the provider takes. Recipients on equal
+  terms are one transfer.
+- **Absent keeps, `null` ends.** Unlike an item's other fields: `items` is the whole list, so an older SDK, or a form opened
+  before someone else's change, would otherwise end a plan or restore a former recipient without a word. The dashboard
+  sends an item's plan only when it was changed there.
+- **Plans as they were are not checked again** (`PlanCheck.InUse`): a recipient or connection disabled since must not stop a
+  change of price, or the end of another split. A new plan is checked in full, and with the others for what they share.
+- **The check reads outside the transaction** (its own connection), so the page's plans are compared again under the row
+  lock; a change in between answers 409 (`splitState`).
+- **Permission by effect.** `items` without a change of any plan needs no `payments:write`, or a key for pages could not
+  change a price any more; ending a plan, or removing an item that has one, does (`splitsChanged`,
+  `TestSplitPlansOfPageItemsPermissions`).
+- **Links:** what the check of a plan depends on (amount, its type, currency, `accept_partial`) never changes, so it runs before
+  the link is locked. Open sessions keep their plan, as on pages.
+- **Batches** look up `payments:write` again when they run: a creator who lost it since fails the rows with `transfers` or
+  `reverse_transfers`, not the batch (`TestBatchRefundsTakeTransfersBack`).
+- **Not done:** fixed amounts per item (an item has a fixed price, but a discount can make it less than the share), a split
+  column in the CSV of bulk links, different connections within one page.

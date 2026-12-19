@@ -111,6 +111,8 @@ export interface PaymentLinkUpdate {
   min_amount?: number | null;
   max_amount?: number | null;
   presets?: number[] | null;
+  /** Replaces the split plan; null ends it. */
+  transfers?: T.TransferPlanItem[] | null;
 }
 
 export interface PaymentLinkFilters {
@@ -124,6 +126,9 @@ export const paymentLinks = {
   get: (id: string) => api.get<T.PaymentLink>(`/v1/payment_links/${enc(id)}`, { query: { 'expand[]': ['qr_code'] } }),
   create: (body: PaymentLinkInput, key?: string) => api.post<T.PaymentLink>('/v1/payment_links', body, k(key)),
   update: (id: string, body: PaymentLinkUpdate, key?: string) => api.patch<T.PaymentLink>(`/v1/payment_links/${enc(id)}`, body, k(key)),
+  /** Replaces the split plan; null ends it. */
+  setTransfers: (id: string, transfers: T.TransferPlanItem[] | null, key?: string) =>
+    api.patch<T.PaymentLink>(`/v1/payment_links/${enc(id)}`, { transfers }, k(key)),
   send: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/send`, {}, k(key)),
   deactivate: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/deactivate`, {}, k(key)),
   activate: (id: string, key?: string) => api.post<T.PaymentLink>(`/v1/payment_links/${enc(id)}/activate`, {}, k(key)),
@@ -232,6 +237,8 @@ export interface PaymentPageItemInput {
   required?: boolean;
   max_quantity?: number;
   stock?: number;
+  /** The item's own split plan, in place of the page's. On an update an item sent without it keeps its plan; null ends it. */
+  transfers?: T.TransferPlanItem[] | null;
 }
 
 /** PATCH /v1/payment_pages/{id}: absent fields are kept, an empty text clears one, and null clears expires_at. */

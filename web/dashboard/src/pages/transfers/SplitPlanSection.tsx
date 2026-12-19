@@ -19,12 +19,16 @@ interface SplitPlanProps {
   invalidate: string[][];
   /** The connection the payments are captured at, when it is fixed: only its recipients can be chosen. */
   connectionId?: string;
+  /** The amount of each payment, when it is always the same. */
+  amount?: number | null;
+  /** Fixed amounts can be split off too, as every payment is of the same amount. */
+  fixedAmounts?: boolean;
 }
 
-function EditDialog({ plan, currency, save, invalidate, connectionId, onClose }: SplitPlanProps & { onClose: () => void }) {
-  const [rows, setRows] = useState<PlanRowDraft[]>(() => (plan.length ? plan.map((it) => planRowOf(it)) : [emptyPlanRow()]));
+function EditDialog({ plan, currency, save, invalidate, connectionId, amount, fixedAmounts = false, onClose }: SplitPlanProps & { onClose: () => void }) {
+  const [rows, setRows] = useState<PlanRowDraft[]>(() => (plan.length ? plan.map((it) => planRowOf(it, currency)) : [emptyPlanRow()]));
   const [tried, setTried] = useState(false);
-  const check = useSplitPlan(rows, { currency, percentOnly: true });
+  const check = useSplitPlan(rows, { currency, percentOnly: !fixedAmounts, amount: fixedAmounts ? amount : null });
   const m = useApiMutation({
     fn: (body: TransferPlanItem[], key) => save(body, key),
     invalidate,
@@ -48,7 +52,7 @@ function EditDialog({ plan, currency, save, invalidate, connectionId, onClose }:
           }}
           check={check}
           currency={currency}
-          percentOnly
+          percentOnly={!fixedAmounts}
           showMissing={tried}
           error={m.error}
           connectionId={connectionId}
@@ -64,11 +68,10 @@ function EditDialog({ plan, currency, save, invalidate, connectionId, onClose }:
   );
 }
 
-/** The split plan of something that makes many payments (a subscription, a payment page): shown, changed and ended. */
+/** The split plan of something that makes many payments (a subscription, a payment page or link): shown, changed and ended. */
 export function SplitPlanSection({
   id,
   canEdit,
-  amount,
   about,
   none,
   effect,
@@ -76,8 +79,6 @@ export function SplitPlanSection({
 }: SplitPlanProps & {
   id: string;
   canEdit: boolean;
-  /** The amount of each payment, when known. */
-  amount?: number | null;
   /** Says when the plan applies; shown with a plan. */
   about: ReactNode;
   /** Shown without a plan. */
@@ -103,7 +104,7 @@ export function SplitPlanSection({
       }
     >
       <p className="muted small">{split ? about : none}</p>
-      {split && <PlanTable items={p.plan} currency={p.currency} amount={amount} recipientName={recipients.name} caption="Transfers made from each payment" />}
+      {split && <PlanTable items={p.plan} currency={p.currency} amount={p.amount} recipientName={recipients.name} caption="Transfers made from each payment" />}
       {dialog === 'edit' && <EditDialog {...p} onClose={() => setDialog(null)} />}
       <ConfirmDialog
         open={dialog === 'end'}

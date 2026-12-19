@@ -34,6 +34,7 @@ export function SplitPlanEditor({
   percentOnly = false,
   showMissing,
   error,
+  errorPrefix = '',
   connectionId,
 }: {
   rows: PlanRowDraft[];
@@ -46,6 +47,8 @@ export function SplitPlanEditor({
   showMissing: boolean;
   /** The refusal of the server, if any. */
   error?: unknown;
+  /** What its param starts with when the plan belongs to a part of the request, such as "items[0].". */
+  errorPrefix?: string;
   /** Offers only the recipients of this connection. */
   connectionId?: string;
 }) {
@@ -67,7 +70,7 @@ export function SplitPlanEditor({
     }
   }
 
-  const refused = isApiError(error) ? planErrorOf(error.param) : null;
+  const refused = isApiError(error) && error.param?.startsWith(errorPrefix) ? planErrorOf(error.param.slice(errorPrefix.length)) : null;
   const refusedText = refused && isApiError(error) ? sentence(error.message) : null;
 
   const change = (i: number, c: Partial<PlanRowDraft>) =>

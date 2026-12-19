@@ -15,8 +15,9 @@ use PayMesh\PayMeshObject;
  * applies_to lists 'payment_pages'), allowed_methods, return_url, metadata, expires_at and
  * transfers (each with recipient_id and percent: splits every order's payment once it is captured). An item has name,
  * amount, description, amount_type ('fixed', the default, or 'customer_choice': the customer types the amount and
- * amount is the suggestion), min_amount and max_amount (customer_choice bounds), required, max_quantity and stock (how
- * many can be sold in all; null for no limit).
+ * amount is the suggestion), min_amount and max_amount (customer_choice bounds), required, max_quantity, stock (how
+ * many can be sold in all; null for no limit) and transfers (by percent: splits what is paid for this item in place of
+ * the page's; on an update, an item sent without them keeps its plan and null ends it).
  */
 final class PaymentPageService extends AbstractService
 {

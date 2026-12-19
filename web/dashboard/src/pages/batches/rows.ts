@@ -31,6 +31,7 @@ export const COLUMNS: Record<BatchType, { name: string; help: string; example: s
     { name: 'amount', help: 'Empty: everything that can still be refunded.', example: '250.00' },
     { name: 'reason', help: REFUND_REASONS.join(', ') + '.', example: 'requested_by_customer' },
     { name: 'refund_reference', help: 'Your own reference. No two refunds can have the same one.', example: 'RET-88' },
+    { name: 'reverse_transfers', help: 'yes: the recipients of a split payment give their share of the refund back. Empty or no: you bear all of it.', example: 'yes' },
   ],
 };
 
@@ -66,6 +67,11 @@ export interface Sheet {
   error?: string;
   rows: SheetRow[];
 }
+
+/** What a yes-or-no cell says; spreadsheets write TRUE and FALSE. */
+const YES_NO: Record<string, boolean> = { '': false, yes: true, true: true, '1': true, no: false, false: false, '0': false };
+/** The row takes the payment's transfers back. */
+export const takesBack = (r: SheetRow) => YES_NO[(r.cells.reverse_transfers ?? '').toLowerCase()] === true;
 
 const PAYMENT_ID = /^pay_[0-9A-Za-z]+$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -194,6 +200,7 @@ function readRefund(row: SheetRow, ctx: SheetContext): void {
   const reason = c.reason?.toLowerCase().replace(/[\s-]+/g, '_');
   if (reason && !REFUND_REASONS.includes(reason)) bad(`The reason can be: ${REFUND_REASONS.join(', ')}.`);
   if ((c.refund_reference?.length ?? 0) > 64) bad('The refund_reference can have at most 64 characters.');
+  if (YES_NO[(c.reverse_transfers ?? '').toLowerCase()] === undefined) bad('Write yes or no in reverse_transfers, or leave it empty.');
   if (c.amount && row.problems.length === 0) {
     // 500 is 50000 minor units of a payment in rupees but 500 of one in yen.
     row.lookup = lookupKey(named);
@@ -209,6 +216,7 @@ function readRefund(row: SheetRow, ctx: SheetContext): void {
     ...(row.amount ? { amount: row.amount, currency: row.currency } : {}),
     ...(reason ? { reason } : {}),
     ...(c.refund_reference ? { refund_reference: c.refund_reference } : {}),
+    ...(takesBack(row) ? { reverse_transfers: true } : {}),
   };
 }
 

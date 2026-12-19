@@ -24,7 +24,7 @@ Idempotency-Key: ...
 | `type` | Each row |
 |---|---|
 | `payment_links` | What `POST /v1/payment_links` takes: see [payment links](payment-links.md). |
-| `refunds` | `payment_id`, or the `order_id` of the paid order; `amount` (without it, everything that can still be refunded); `currency`, to make the row fail if the payment is in another one; `reason`, `speed`, `refund_reference` and `metadata` as for [refunds](refunds.md). |
+| `refunds` | `payment_id`, or the `order_id` of the paid order; `amount` (without it, everything that can still be refunded); `currency`, to make the row fail if the payment is in another one; `reason`, `speed`, `refund_reference`, `metadata` and `reverse_transfers` as for [refunds](refunds.md). |
 
 When a row has a mistake, nothing is created: the answer is `400`, and `error.details.rows` lists the first 50
 mistakes with their row numbers. The same link `reference` or `refund_reference` in two rows is a mistake, and so is a
@@ -60,6 +60,8 @@ with the permission of the API key or member who created it, checked again while
 
 - a key's daily refund limit, or a member's refund limit, applies to each refund; rows beyond it fail;
 - if the key is revoked or expires, or the member leaves or loses the permission, the batch stops;
+- rows with a [split plan](transfers.md#split-automatically-split-plans) (`transfers`) or `reverse_transfers` also need
+  `payments:write`: the batch is refused without it, and such rows fail if the creator lost it meanwhile;
 - when your account asks for the password again before large refunds in live mode, it always does so for a batch of
   refunds.
 

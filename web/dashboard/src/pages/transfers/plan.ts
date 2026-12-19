@@ -1,5 +1,5 @@
 import type { TransferPlanItem, TransferPlanStatus } from '../../api/types';
-import { formatMoney, parseMajorToMinor } from '../../lib/money';
+import { formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
 import { MAX_DESCRIPTION, textError } from './transfer';
 
 // Split plans: transfers PayMesh makes by itself once a payment is captured. Given on a payment link, a
@@ -37,9 +37,11 @@ export const emptyPlanRow = (): PlanRowDraft => ({
 });
 
 /** A row with a saved transfer, to change it. */
-export const planRowOf = (it: TransferPlanItem): PlanRowDraft => ({
+export const planRowOf = (it: TransferPlanItem, currency: string): PlanRowDraft => ({
   ...emptyPlanRow(),
   recipient: it.recipient_id,
+  by: it.amount ? 'amount' : 'percent',
+  amount: it.amount ? minorToDecimalString(it.amount, currency) : '',
   percent: it.percent ? String(it.percent) : '',
   onHold: Boolean(it.on_hold),
   holdDays: it.hold_days ? String(it.hold_days) : '',

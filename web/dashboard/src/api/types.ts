@@ -1651,6 +1651,8 @@ export interface PaymentPageItem {
   /** How many can be sold in all; null for no limit. */
   stock?: number | null;
   sold: number;
+  /** The item's own split plan, in place of the page's. */
+  transfers?: TransferPlanItem[];
 }
 
 export type AskFor = 'required' | 'optional' | 'off';
@@ -1787,6 +1789,8 @@ export interface BatchRefundRow {
   currency?: string;
   reason?: string;
   refund_reference?: string;
+  /** Takes the payment's transfers back in proportion. */
+  reverse_transfers?: boolean;
 }
 
 export interface Alert {

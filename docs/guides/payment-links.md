@@ -73,9 +73,10 @@ PATCH /v1/payment_links/{id}
 ```
 
 You can change `description`, `expires_at`, `max_uses` (more than the uses so far), `metadata`,
-`customer_notify`, `reference`, `min_partial_amount`, `reminder_days` and `remind_before_expiry`.
+`customer_notify`, `reference`, `min_partial_amount`, `reminder_days`, `remind_before_expiry` and `transfers`
+(the [split plan](transfers.md#split-automatically-split-plans), for customers who continue to the payment from then on).
 Fields you leave out stay; `null` clears `expires_at`, `max_uses`, `customer_notify`, `reference`,
-`min_partial_amount` and `reminder_days` (an empty `description` or `metadata` clears those). The amount, currency, methods and `return_url` never
+`min_partial_amount` and `reminder_days`, and ends the split (an empty `description` or `metadata` clears those). The amount, currency, methods and `return_url` never
 change, because customers may hold the link already: create a new link instead. A completed link
 cannot be changed.
 
@@ -160,7 +161,7 @@ The payment itself also has its `payment.*` events. See [webhooks](webhooks.md).
 ## Permissions
 
 API keys need `payment_links:write` (or `payments:write`) to create and change links, and
-`payment_links:read` (or `payments:read`) to read them. In the dashboard, owners, administrators and
+`payment_links:read` (or `payments:read`) to read them. A split plan needs `payments:write`. In the dashboard, owners, administrators and
 finance users manage links; developers only in test mode.
 
 ## Limits

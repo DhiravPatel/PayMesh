@@ -15,8 +15,7 @@ import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useSession } from '../../lib/session';
 import { useApiMutation } from '../../lib/useApiMutation';
-import { PlanTable } from '../transfers/PlanViews';
-import { useRecipients } from '../transfers/transfer';
+import { SplitPlanSection } from '../transfers/SplitPlanSection';
 import { EditPaymentLink } from './EditPaymentLink';
 import { isChoice, presetList, reminderSchedule } from './linkForm';
 import { usesOf } from './PaymentLinksList';
@@ -30,8 +29,6 @@ export default function PaymentLinkDetail() {
   const [dialog, setDialog] = useState<null | 'send' | 'deactivate'>(null);
   const [editing, setEditing] = useState({ key: 0, open: false }); // a new key each time: the form starts from the saved values
   const q = useQuery({ queryKey: ['payment_links', 'detail', id], queryFn: () => paymentLinks.get(id) });
-  const planned = q.data?.transfers ?? [];
-  const recipients = useRecipients(planned.length > 0);
   const paid = useCursorList<Payment>(['payments', 'of_link', id], (c) => payments.list({ ...c, payment_link_id: id }), { enabled: q.isSuccess });
   const send = useApiMutation({
     fn: (_: void, key) => paymentLinks.send(id, key),
@@ -59,6 +56,7 @@ export default function PaymentLinkDetail() {
   // The server sends one link at most once an hour.
   const justSent = Boolean(l.emailed_at) && Date.now() - new Date(l.emailed_at!).getTime() < HOUR;
   const choice = isChoice(l);
+  const varies = choice || Boolean(l.accept_partial);
   const qr = l.qr_code ? `data:image/svg+xml,${encodeURIComponent(l.qr_code)}` : null;
 
   return (
@@ -148,20 +146,20 @@ export default function PaymentLinkDetail() {
           {environment !== 'live' && <p className="muted small">Reminders go to live links only; this test link is never e-mailed.</p>}
         </Section>
       )}
-      {planned.length > 0 && (
-        <Section title="Split plan" id="link-split">
-          <p className="muted small">
-            Every payment of this link is captured at the recipients’ connection, and PayMesh makes these transfers once it is captured. The rest
-            stays with you. The plan cannot be changed: create a new link for another split.
-          </p>
-          <PlanTable
-            items={planned}
-            currency={l.currency}
-            amount={choice || l.accept_partial ? null : l.amount}
-            recipientName={recipients.name}
-            caption="Transfers made from each payment"
-          />
-        </Section>
+      {((l.transfers?.length ?? 0) > 0 || l.status !== 'completed') && (
+        <SplitPlanSection
+          id="link-split"
+          plan={l.transfers ?? []}
+          currency={l.currency}
+          amount={varies ? null : l.amount}
+          fixedAmounts={!varies}
+          canEdit={canManage && l.status !== 'completed'}
+          save={(plan, key) => paymentLinks.setTransfers(id, plan, key)}
+          invalidate={[['payment_links']]}
+          about="Every payment of this link is captured at the recipients’ connection, and PayMesh makes these transfers once it is captured. The rest stays with you. Customers who already continued to the payment keep the plan they started with."
+          none="Payments of this link are not split. Split them to send parts of every payment on to recipients, such as sellers or partners."
+          effect="New payments stay with you in full. Customers who already continued to the payment are still split."
+        />
       )}
       <Section title="Payments" id="link-payments">
         <QueryState query={paid} isEmpty={paid.items.length === 0} empty={<EmptyState title="No payments yet">Payments made through this link appear here.</EmptyState>}>

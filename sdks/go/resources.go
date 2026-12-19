@@ -305,6 +305,8 @@ type PaymentLinkUpdateParams struct {
 	MinAmount *int64  `json:"min_amount,omitempty"`
 	MaxAmount *int64  `json:"max_amount,omitempty"`
 	Presets   []int64 `json:"presets,omitempty"`
+	// Transfers replaces the split plan for customers who continue to the payment from now on.
+	Transfers []TransferPlanItem `json:"transfers,omitempty"`
 
 	ClearExpiresAt        bool `json:"-"` // no expiry
 	ClearMaxUses          bool `json:"-"` // no use limit
@@ -315,9 +317,10 @@ type PaymentLinkUpdateParams struct {
 	ClearMinAmount        bool `json:"-"` // no lower bound
 	ClearMaxAmount        bool `json:"-"` // no upper bound
 	ClearPresets          bool `json:"-"` // no preset amounts
+	RemoveTransfers       bool `json:"-"` // payments are no longer split
 }
 
-// MarshalJSON sends null for the Clear* flags.
+// MarshalJSON sends null for the Clear* flags and RemoveTransfers.
 func (p PaymentLinkUpdateParams) MarshalJSON() ([]byte, error) {
 	type plain PaymentLinkUpdateParams
 	b, err := json.Marshal(plain(p))
@@ -338,6 +341,7 @@ func (p PaymentLinkUpdateParams) MarshalJSON() ([]byte, error) {
 		{p.ClearMinAmount, "min_amount", p.MinAmount != nil},
 		{p.ClearMaxAmount, "max_amount", p.MaxAmount != nil},
 		{p.ClearPresets, "presets", p.Presets != nil},
+		{p.RemoveTransfers, "transfers", p.Transfers != nil},
 	}
 	var m map[string]json.RawMessage
 	for _, c := range clears {

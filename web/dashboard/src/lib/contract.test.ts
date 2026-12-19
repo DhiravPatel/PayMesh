@@ -432,12 +432,14 @@ it('reads split plans as the API gives them, and sends what it takes', () => {
   for (const schema of ['PaymentCreateRequest', 'CheckoutSession', 'CheckoutSessionCreateRequest', 'PaymentLink', 'PaymentLinkCreateRequest']) {
     expect([schema, schemaBlock(schema)]).toEqual([schema, expect.stringContaining("\n        transfers:\n          $ref: '#/components/schemas/TransferPlanItems'\n")]);
   }
-  expect(propertiesOf('PaymentLinkUpdateRequest')).not.toContain('transfers');
-  // Subscriptions and payment pages: replaced by a list, ended by null.
+  // An item of a payment page has its own plan, and a refund of a batch takes transfers back.
+  for (const schema of ['PaymentPageItem', 'PaymentPageItemInput']) expect(propertiesOf(schema)).toContain('transfers');
+  expect(propertiesOf('BatchRefundRow')).toContain('reverse_transfers');
+  // Links, subscriptions and payment pages: replaced by a list, ended by null.
   for (const schema of ['Subscription', 'SubscriptionCreateRequest', 'PaymentPage', 'PaymentPageCreateRequest', 'MandateExecutionCreateRequest']) {
     expect([schema, propertiesOf(schema)]).toEqual([schema, expect.arrayContaining(['transfers'])]);
   }
-  for (const schema of ['SubscriptionUpdateRequest', 'PaymentPageUpdateRequest']) {
+  for (const schema of ['SubscriptionUpdateRequest', 'PaymentPageUpdateRequest', 'PaymentLinkUpdateRequest']) {
     const prop = schemaBlock(schema).split('\n        transfers:\n')[1]?.split(/\n {8}[a-z]/)[0] ?? '';
     expect([schema, prop]).toEqual([schema, expect.stringContaining("$ref: '#/components/schemas/TransferPlanItems'")]);
     expect([schema, prop]).toEqual([schema, expect.stringMatching(/type: ['"]?null/)]);

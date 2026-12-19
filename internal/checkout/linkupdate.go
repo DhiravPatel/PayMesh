@@ -16,6 +16,7 @@ import (
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
+	"github.com/paymesh/paymesh/internal/payments"
 )
 
 // UpdateLinkParams is PATCH /v1/payment_links/{id}. Absent fields are kept; null clears the
@@ -34,6 +35,7 @@ type UpdateLinkParams struct {
 	MinAmount          json.RawMessage   `json:"min_amount,omitempty"`
 	MaxAmount          json.RawMessage   `json:"max_amount,omitempty"`
 	Presets            json.RawMessage   `json:"presets,omitempty"`
+	Transfers          json.RawMessage   `json:"transfers,omitempty"` // null: payments are not split
 }
 
 // nullable decodes a field that may be null: set reports whether it was given at all.
@@ -89,6 +91,20 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 	presets, presetsSet, err := nullable[[]int64](p.Presets, "presets")
 	if err != nil {
 		return nil, err
+	}
+	plan, planSet, err := nullable[[]payments.PlanItem](p.Transfers, "transfers")
+	if err != nil {
+		return nil, err
+	}
+	if plan != nil {
+		// What the check depends on never changes: the amount, its type, the currency and accept_partial.
+		o, err := s.GetLink(ctx, sc, id)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.checkLinkPlan(ctx, sc, *plan, o.Amount, o.Currency, o.AcceptPartial || o.AmountType == AmountCustomerChoice); err != nil {
+			return nil, err
+		}
 	}
 	var l *link
 	var changed []string
@@ -176,6 +192,12 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 		if l.Presets, err = checkChoice(typ, l.Amount, l.MinAmount, l.MaxAmount, l.Presets, l.AcceptPartial); err != nil {
 			return err
 		}
+		if planSet {
+			l.TransferPlan, changed = nil, append(changed, "transfers")
+			if plan != nil {
+				l.TransferPlan = *plan
+			}
+		}
 		hasEmail := l.NotifyMasked != nil && (l.NotifyMasked.Email != "" || l.NotifyMasked.Phone != "") // somewhere to send reminders
 		var masked, enc []byte
 		if notifySet {
@@ -235,10 +257,10 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 			reference = NULLIF($8,''), min_partial_amount = $9, reminder_days = $10, remind_before_expiry = $11, status = $12, version = $13,
 			customer_notify = CASE WHEN $14 THEN $15::jsonb ELSE customer_notify END,
 			customer_notify_enc = CASE WHEN $14 THEN $16::bytea ELSE customer_notify_enc END,
-			min_amount = $17, max_amount = $18, presets = $19
+			min_amount = $17, max_amount = $18, presets = $19, transfer_plan = $20
 			WHERE id = $1 AND tenant_id = $2 AND environment = $3`,
 			l.ID, sc.TenantID, sc.Environment, l.Description, l.ExpiresAt, l.MaxUses, mustJSON(l.Metadata), l.Reference, l.MinPartial,
-			l.ReminderDays, l.RemindBeforeExpiry, l.Status, l.Version, notifySet, masked, enc, l.MinAmount, l.MaxAmount, l.Presets); err != nil {
+			l.ReminderDays, l.RemindBeforeExpiry, l.Status, l.Version, notifySet, masked, enc, l.MinAmount, l.MaxAmount, l.Presets, planJSON(l.TransferPlan)); err != nil {
 			if db.IsUniqueViolation(err, "payment_links_reference") {
 				return apierr.Param("invalid_request", "reference", "a payment link with reference %q already exists", l.Reference)
 			}
@@ -247,7 +269,11 @@ func (s *Service) UpdateLink(ctx context.Context, sc db.Scope, id string, p Upda
 		if err := s.scheduleReminder(ctx, tx, l); err != nil {
 			return err
 		}
-		return writeAudit(ctx, tx, actor, "payment_link.update", l.ID, map[string]any{"fields": changed})
+		details := map[string]any{"fields": changed}
+		if planSet {
+			details["transfers"] = l.TransferPlan
+		}
+		return writeAudit(ctx, tx, actor, "payment_link.update", l.ID, details)
 	})
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, apierr.Missing("payment_link", id)
@@ -336,6 +362,9 @@ func (s *Service) handleUpdateLink(w http.ResponseWriter, r *http.Request) error
 	}
 	var p UpdateLinkParams
 	if err := httpx.Decode(w, r, &p); err != nil {
+		return err
+	}
+	if err := requireSplit(r, len(p.Transfers) > 0); err != nil {
 		return err
 	}
 	o, err := s.UpdateLink(r.Context(), httpx.Scope(r), id, p, actorOf(r))

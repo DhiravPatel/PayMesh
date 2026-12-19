@@ -817,6 +817,8 @@ export interface PaymentLinkUpdateParams {
   max_amount?: number | null;
   /** Up to four amounts within the bounds. */
   presets?: number[] | null;
+  /** Replaces the split plan for customers who continue to the payment from now on; `null` ends it. */
+  transfers?: TransferPlanItem[] | null;
 }
 
 export interface PaymentLinkListParams {
@@ -882,6 +884,8 @@ export interface PaymentPageItem {
   /** How many can be sold in all; `null` for no limit. */
   stock: number | null;
   sold: number;
+  /** The item's own split plan; without one the page's applies. */
+  transfers?: TransferPlanItem[];
 }
 
 /** An item of a new or changed page. Do not send `sold`. */
@@ -903,6 +907,11 @@ export interface PaymentPageItemInput {
   max_quantity?: number;
   /** How many can be sold in all, including those already sold; `null` for no limit. */
   stock?: number | null;
+  /**
+   * Splits what is paid for this item, by `percent` only, in place of the page's `transfers`. On an update, an
+   * item sent without them keeps its plan, and `null` ends it.
+   */
+  transfers?: TransferPlanItem[] | null;
 }
 
 /** A public page with one or more things to pay for. Each order on it is a `PaymentPageOrder`. */
@@ -1130,6 +1139,8 @@ export interface BatchRefundRow {
   /** Unique among your refunds. With one in every row, sending the same rows again refunds nothing twice. */
   refund_reference?: string;
   metadata?: Metadata;
+  /** Take the payment's transfers back in proportion, as on `refunds.create`. Needs `payments:write` too. */
+  reverse_transfers?: boolean;
 }
 
 /** Up to 1,000 rows of one kind, in a request of at most 256 KiB. */

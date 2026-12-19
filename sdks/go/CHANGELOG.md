@@ -68,6 +68,9 @@ semantic versioning independently of the PayMesh API version.
   `SubscriptionUpdateParams` (`RemoveTransfers` ends the plan), `MandateExecutionParams`,
   `PaymentPageCreateParams` and `PaymentPageUpdateParams` (`RemoveTransfers`), and on `Subscription` and
   `PaymentPage`.
+- Split plans in more places: `Transfers` and `RemoveTransfers` on `PaymentLinkUpdateParams`; `Transfers` on
+  `PaymentPageItemInput` (`RemoveTransfers` ends it) and `PaymentPageItem` (an item's own plan); and
+  `BatchRefundRow.ReverseTransfers`.
 
 ## 0.1.0 — 2026-12-04
 

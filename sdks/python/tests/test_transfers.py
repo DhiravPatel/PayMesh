@@ -558,3 +558,24 @@ async def test_async_transfer_statements() -> None:
     async with client:
         assert (await client.transfers.list_entries()).data[0].amount == -15000
         assert (await client.transfers.list_totals(from_="a", to="b")).data[0].reversal_count == 1
+
+
+def test_split_plans_of_links_items_and_batch_refunds() -> None:
+    split = [{"recipient_id": "trcp_1", "percent": 87.5}]
+    item = {"id": "ppi_1", "name": "Pot", "amount": 100, "transfers": split}
+    client, server, _ = make_client(
+        [json_response(200, {"id": "plink_1", "object": "payment_link"}),
+         json_response(200, {"id": "ppage_1", "object": "payment_page", "items": [item, {"id": "ppi_2"}]}),
+         json_response(201, {"id": "batch_1", "object": "batch"})]
+    )
+    assert client.payment_links.update("plink_1", transfers=None).transfers is None
+    page = client.payment_pages.update("ppage_1", items=[item, {"id": "ppi_2", "name": "Lid", "amount": 5, "transfers": None}])
+    first, second = page["items"]
+    assert isinstance(first.transfers[0], paymesh.TransferPlanItem) and first.transfers[0].percent == 87.5
+    assert second.transfers is None
+    client.batches.create(type="refunds", rows=[{"payment_id": "pay_1", "reverse_transfers": True}])
+    assert [server.body(i) for i in range(3)] == [
+        {"transfers": None},
+        {"items": [item, {"id": "ppi_2", "name": "Lid", "amount": 5, "transfers": None}]},
+        {"type": "refunds", "rows": [{"payment_id": "pay_1", "reverse_transfers": True}]},
+    ]
