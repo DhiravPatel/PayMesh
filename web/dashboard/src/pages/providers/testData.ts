@@ -2,7 +2,7 @@
 export const TEST_DATA: Record<string, { pay: string[]; docs?: string }> = {
   sandbox: { pay: ['Choose any method, then pick the result on the simulator page. No card is needed.'] },
   razorpay: {
-    pay: ['Card 4100 2800 0000 1007, any future expiry, any CVV, and any OTP of 4 to 10 digits', 'UPI ID success@razorpay'],
+    pay: ['Card 4100 2800 0000 1007, any future expiry, any CVV, and any OTP of 4 to 10 digits', 'UPI ID success@razorpay', 'Refund less than you paid: the fee is already off a new account’s balance'],
     docs: 'https://razorpay.com/docs/payments/payments/test-card-details/',
   },
   cashfree: {

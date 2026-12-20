@@ -1,7 +1,7 @@
 # Stripe adapter (`stripe`)
 
 Maturity: **experimental**. The adapter follows Stripe's public documentation and API
-specification, read on 2026-12-19, but nothing has run against a Stripe account yet. All fixtures
+specification, read on 2026-12-19, and its live tests and a hosted card payment passed with a Stripe test account on 2026-12-20. All fixtures
 are synthetic. The core keeps experimental methods out of live routing unless the tenant opts in
 (REQ-ADP-003).
 

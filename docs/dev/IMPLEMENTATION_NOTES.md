@@ -2552,5 +2552,8 @@ what was missing was on the setup side.
   text also for numbers and booleans, which `validateSettings` accepts; only what changed is sent.
 - **Rotation of one credential**: the API always took a subset, the dashboard demanded all.
 - **Live tests refund up to 100.00 instead of 1.00**: PayU's test server fails every refund below INR 100.
-- **Not done:** no payment at a real provider. That needs the keys of a merchant's own test accounts; no provider publishes
-  keys meant for everybody.
+- **Run against real test accounts on 2026-12-20:** Razorpay (live suite, and a card payment in a browser from PayMesh's checkout,
+  looked up and refunded) and Stripe (live suite with disputes and mandates, and a hosted card payment with currency conversion,
+  refunded). This showed that `.pm-alert` ignored `hidden`, so the handoff page always showed "could not be opened".
+- **Not done:** the other four, which need a merchant's own test accounts (no provider publishes keys meant for
+  everybody), and webhooks delivered by the providers themselves, which need a public address.

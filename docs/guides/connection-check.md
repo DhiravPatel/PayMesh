@@ -25,7 +25,8 @@ payments started before the change no longer count. Reconciliation settings such
    policy says. In test mode the dialog shows the provider's test card or UPI ID.
 3. Pay, and watch the steps pass. If the status lookup is still open, choose **Ask the provider now**.
 4. Open the payment from the check and refund it. At PayU's test server refund between INR 100 and
-   INR 200: smaller refunds fail there and larger ones stay in progress.
+   INR 200: smaller refunds fail there and larger ones stay in progress. At Razorpay refund less than you paid:
+   a new account's balance is the payment less the fee, and a larger refund is refused.
 
 A webhook that has not arrived 5 minutes after the first payment is shown as failed: check the URL,
 the webhook secret and the chosen events at the provider.

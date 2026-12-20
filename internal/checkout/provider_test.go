@@ -4,6 +4,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 
@@ -86,4 +87,16 @@ func TestProviderPage(t *testing.T) {
 	h.setHandoff(payment, "razorpay")
 	h.sim(payment, "approve")
 	b.wantPage(b.get(open), clean, "Payment successful")
+}
+
+// The error box of the handoff page has its own display, which would win over the hidden attribute:
+// every customer saw "could not be opened" (found with a real Razorpay payment on 2026-12-20).
+func TestHiddenElementsStayHidden(t *testing.T) {
+	css, err := os.ReadFile("assets/page.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), "[hidden] { display: none !important; }") {
+		t.Fatal("page.css must hide [hidden] elements whatever their class says")
+	}
 }

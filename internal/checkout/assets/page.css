@@ -1,5 +1,7 @@
 /* PayMesh hosted checkout. WCAG 2.2 AA: 4.5:1 text contrast, visible focus, 44px targets,
    status by text and icon (never colour alone), reflow down to 320px. */
+/* Before any display: a class with its own display would show a hidden element. */
+[hidden] { display: none !important; }
 :root {
   --pm-primary: #1a56db;
   --pm-text: #111827;

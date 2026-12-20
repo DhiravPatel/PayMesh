@@ -40,6 +40,8 @@ setup:
     Set checkout_name to your business name: Razorpay shows it to the customer.
   - >-
     For live payments, register the domain of your checkout page with Razorpay. QR codes, virtual accounts, Route and recurring payments must be switched on by Razorpay first.
+  - >-
+    Refund less than you paid when you test a new account. Razorpay takes refunds from the account's balance, which is the payment less its fee, and refuses a larger one with only "invalid request sent".
 settings_schema:
   type: object
   properties:
