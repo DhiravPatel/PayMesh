@@ -335,8 +335,7 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Plugins: pluginStatus(s.plugins), Log: log})
 	s.eng.Credentials = s.conns.CredentialsSeen
 	s.eng.Proved = s.conns.Proved
-	s.golive = golive.New(golive.Config{DB: d, Connections: s.conns, Log: log, Instance: golive.Instance{
-		PublicBaseURL: c.BaseURL(), EnvironmentMode: c.EnvironmentMode, EmailTransport: c.EmailTransport, SandboxEnabled: c.SandboxEnabled}})
+	s.golive = golive.New(golive.Config{DB: d, Connections: s.conns, Log: log, Instance: goLiveInstance(c)})
 	s.admin = admin.New(admin.Config{DB: d, Registry: s.reg, Health: s.mon, Facts: facts, Enterprise: enterprise, Log: log})
 	s.recon = recon.New(d, s.reg, s.files, s.eng, log)
 	s.analytic = analytics.New(d, log)

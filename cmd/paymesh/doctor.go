@@ -12,6 +12,7 @@ import (
 	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/config"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/golive"
 )
 
 // Database and deployment checks shared by `paymesh doctor` and the startup warnings of
@@ -144,6 +145,23 @@ func configChecks(c *config.Config, check checkFunc) {
 	}
 	// `paymesh serve` refuses such a connection when it is enforced (the default in production).
 	check("database connection verifies the server certificate", err, !c.DatabaseRequireVerifiedTLS)
+}
+
+// goLiveInstance is what the go-live report needs from the configuration.
+func goLiveInstance(c *config.Config) golive.Instance {
+	return golive.Instance{PublicBaseURL: c.BaseURL(), EnvironmentMode: c.EnvironmentMode, EmailTransport: c.EmailTransport, SandboxEnabled: c.SandboxEnabled}
+}
+
+// goLiveChecks report the server items of the go-live report. They only warn: doctor also runs
+// on development machines, and `paymesh go-live` is the command that fails a pipeline.
+func goLiveChecks(c *config.Config, check checkFunc) {
+	for _, it := range golive.InstanceItems(goLiveInstance(c)) {
+		var err error
+		if it.Status != golive.Pass {
+			err = errors.New(it.Message)
+		}
+		check("ready for live payments: "+strings.ToLower(it.Title), err, true)
+	}
 }
 
 // cookieProblem reports a dashboard session cookie without Secure on an https installation.

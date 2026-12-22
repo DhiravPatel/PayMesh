@@ -171,7 +171,7 @@ func (s *Service) Check(ctx context.Context, tenantID string) (*Report, error) {
 	now := s.now()
 	sc := db.Scope{TenantID: tenantID, Environment: "live"}
 	rep := &Report{Object: "go_live_report", ChecklistURL: ChecklistURL, CheckedAt: stamp.Time{Time: now}}
-	rep.Items = append(rep.Items, s.instanceItems()...)
+	rep.Items = append(rep.Items, InstanceItems(s.cfg.Instance)...)
 	err := s.cfg.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
 		states, err := s.cfg.Connections.States(ctx, tx, sc)
 		if err != nil {
@@ -219,9 +219,9 @@ func (s *Service) Check(ctx context.Context, tenantID string) (*Report, error) {
 	return rep, nil
 }
 
-// instanceItems check the instance settings. They are the same for every tenant.
-func (s *Service) instanceItems() []Item {
-	in := s.cfg.Instance
+// InstanceItems check the instance settings. They are the same for every tenant; `paymesh doctor`
+// reports them too.
+func InstanceItems(in Instance) []Item {
 	pub := Item{ID: "public_url", Group: "instance", Title: "Public address", Status: Pass,
 		Message: "Providers can reach " + in.PublicBaseURL + " to send their webhooks."}
 	switch u, err := url.Parse(in.PublicBaseURL); {

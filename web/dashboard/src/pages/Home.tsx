@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { alerts as alertsApi, analytics, payments } from '../api/endpoints';
+import { alerts as alertsApi, analytics, goLive, payments } from '../api/endpoints';
 import { Badge } from '../components/Badge';
 import { BarChart } from '../components/BarChart';
 import { FirstPayment } from '../components/FirstPayment';
@@ -42,6 +42,33 @@ function PaymentsTrend() {
   );
 }
 
+/** Roles that may read the go-live report (GET /v1/admin/go_live). */
+const GO_LIVE_ROLES = ['owner', 'admin', 'developer'];
+
+/** Points the people who run the account to what blocks real payments; silent once nothing must be fixed. */
+function GoLiveNotice() {
+  const { role } = useSession();
+  const q = useQuery({ queryKey: ['go-live'], queryFn: goLive.get, enabled: role !== null && GO_LIVE_ROLES.includes(role), staleTime: 5 * 60_000 });
+  const r = q.data;
+  if (!r || r.ready) return null;
+  return (
+    <Callout tone="warning">
+      <p>
+        <strong>Not ready for live payments yet.</strong>{' '}
+        {r.failed === 1 ? '1 item must be fixed' : `${formatCount(r.failed)} items must be fixed`} before customers can pay for real:{' '}
+        {r.items
+          .filter((i) => i.status === 'fail')
+          .map((i) => i.title.toLowerCase())
+          .join(', ')}
+        .
+      </p>
+      <p>
+        <Link to="/go-live">Open the go-live report</Link>
+      </p>
+    </Callout>
+  );
+}
+
 export default function Home() {
   const { environment } = useSession();
   const q = useQuery({ queryKey: ['analytics', 'overview'], queryFn: analytics.overview, refetchInterval: 60_000 });
@@ -80,6 +107,7 @@ export default function Home() {
                 </p>
               </Callout>
             )}
+            <GoLiveNotice />
             {disabledEndpoints > 0 && (
               // 07 §7.2.3: the owner is told in the dashboard when PayMesh disables an endpoint.
               <Callout tone="danger">

@@ -96,6 +96,36 @@ Requirements for any proxy:
 - `/metrics` and `/health/details` should not be exposed publicly. Set `PAYMESH_METRICS_TOKEN`
   so `/metrics` also needs a bearer token.
 
+## Use your own PostgreSQL
+
+PayMesh needs a PostgreSQL 15+ database, and it stores everything there: payments, customers,
+connections with their encrypted credentials, uploaded files, the audit log and the job queues.
+Only the master key (or Vault) and the secret pepper live outside it. You choose where that
+database runs:
+
+| | Bundled database | Your own database |
+|---|---|---|
+| What | The `postgres` service of [Docker Compose](../../deploy/compose/README.md) | A managed service (Amazon RDS, Cloud SQL, Azure Database) or a server you already run |
+| Data lives | In the Compose volume on the PayMesh host | On that database server |
+| Set up | Automatic: Compose creates the roles and runs the migrations | Once, by hand: the steps below |
+| Backups, upgrades, high availability | Yours, on the PayMesh host | Your provider's or your DBA's tooling, plus `paymesh backup` |
+
+For your own database:
+
+1. As an administrator, create the schema owner and the database:
+   `CREATE ROLE paymesh LOGIN PASSWORD '...'` and `CREATE DATABASE paymesh OWNER paymesh`.
+2. Create the application role `paymesh_app` ([SQL](../operations/database-roles.md#sql)). On a
+   new database, run its `CREATE ROLE`, `GRANT` and `ALTER DEFAULT PRIVILEGES` statements now and
+   the three `REVOKE` statements after step 3.
+3. Run `paymesh migrate up` with `PAYMESH_DATABASE_URL` set to the **owner**. It creates every
+   table; later upgrades run it again.
+4. Set `PAYMESH_DATABASE_URL` to the **application role** for `paymesh serve` and every other
+   command, with `sslmode=verify-full` when the database is on another host.
+5. Run `paymesh init` once (first tenant, admin user, test key), then `paymesh doctor`: it fails
+   on a role that bypasses row-level security and warns on an unverified TLS connection.
+
+PayMesh never creates the database or its roles on its own: it only runs the migrations you start.
+
 ## Configuration essentials
 
 Full list: [configuration reference](../reference/configuration.md). Environment variables
@@ -147,8 +177,12 @@ what still depends on the old one.
 - `paymesh doctor` checks the configuration, an `https` public base URL, the master key file
   permissions, database reachability, pending migrations, clock skew against the database, the
   key-encryption key and the stored data keys, the secret pepper, and that webhook delivery to
-  private networks is off. It does not test connections to providers or TLS. Run it after every
-  install and upgrade.
+  private networks is off. It also warns about the server items of the go-live report (a public
+  https address, production mode, e-mail, the sandbox). It does not test connections to providers
+  or TLS. Run it after every install and upgrade.
+- `paymesh go-live` prints the [go-live report](going-live-checklist.md#start-with-the-automatic-check)
+  of the account of a live secret key and exits 3 while something must be fixed (`--strict`: also
+  while something is worth fixing), so a deploy pipeline can stop before live traffic.
 - Backups: `paymesh backup create` writes an encrypted `pg_dump` archive (AES-256-GCM under a
   per-backup key wrapped by the master key; there is no unencrypted mode), and `paymesh backup
   verify --scratch-database-url` runs the restore drill that makes it valid. Restoring needs the

@@ -2593,3 +2593,18 @@ The going-live checklist was a manual list of about fifty items. Many of them Pa
 - **Instance items** come from the process configuration (`golive.Instance`); their `fix` is empty, since they are environment
   variables, not dashboard settings.
 - **Not checked:** provider KYC, settlement accounts, legal pages and backups. The report links to the checklist for them.
+
+### 10.65 Go-live from the command line and the Home page
+
+The go-live report (§10.64) is only useful when someone looks at it. Two more places now show it.
+
+- **`paymesh go-live`:** an API command like `paymesh payments`, so it works against any installation with a live secret key
+  and needs no database access. Exit statuses are for pipelines: `0` ready, `3` not ready (`--strict`: also with warnings),
+  `1` an error, `2` usage. Items of a group the CLI does not know (a newer server) are printed under "Other", not dropped.
+- **`paymesh doctor`:** the server items come from `golive.InstanceItems`, the same function the API uses, so both always
+  agree. They only warn: doctor runs on development machines too, where development mode and a local address are right.
+- **Home:** a notice only while an item must be fixed, not for warnings, so the Home page does not nag every visit. It asks
+  only for the roles that may read the report, and stays silent when the report cannot be loaded.
+- **Self-hosting guide:** "Use your own PostgreSQL": where the data lives, and the five steps for a managed or existing
+  database. PayMesh never creates the database or roles itself.
+

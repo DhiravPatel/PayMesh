@@ -101,6 +101,7 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		check("public base URL uses https", nil)
 	}
 	configChecks(c, check)
+	goLiveChecks(c, check)
 	if c.ClamAVAddr != "" {
 		check("ClamAV scans uploads", clamAVProblem(ctx, c.ClamAVAddr))
 	}

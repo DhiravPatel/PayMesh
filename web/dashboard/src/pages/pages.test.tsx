@@ -181,6 +181,28 @@ describe('Home', () => {
     expect(screen.queryByText(/disabled automatically/)).not.toBeInTheDocument();
   });
 
+  it('points to the go-live report while something blocks real payments', async () => {
+    const report = (failed: number) => ({
+      object: 'go_live_report', ready: failed === 0, status: failed ? 'not_ready' : 'ready_with_warnings', passed: 3, warnings: 1, failed,
+      checklist_url: 'https://example.com', checked_at: '2026-12-22T10:00:00.000Z',
+      items: [
+        { id: 'production_mode', group: 'instance', title: 'Production mode', status: failed ? 'fail' : 'pass', message: 'm' },
+        { id: 'alert_channel', group: 'operations', title: 'Alerts', status: 'warn', message: 'm' },
+      ],
+    });
+    mockFetch({ ...base, 'GET /v1/admin/analytics/overview': { body: OVERVIEW }, 'GET /v1/admin/go_live': { body: report(1) } });
+    const first = renderApp('/');
+    expect(await screen.findByText(/1 item must be fixed before customers can pay for real: production mode/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open the go-live report' })).toHaveAttribute('href', expect.stringContaining('/go-live'));
+    first.unmount();
+
+    // Warnings alone do not nag on every visit.
+    mockFetch({ ...base, 'GET /v1/admin/analytics/overview': { body: OVERVIEW }, 'GET /v1/admin/go_live': { body: report(0) } });
+    renderApp('/');
+    expect(await screen.findByText('1,234')).toBeInTheDocument();
+    expect(screen.queryByText(/Not ready for live payments/)).not.toBeInTheDocument();
+  });
+
   it('charts the payments created per hour, and says so quietly when the trend cannot be loaded', async () => {
     const { calls } = mockFetch({
       ...base,

@@ -22,6 +22,17 @@ what it can by itself and says where to fix each item:
 | Two-step verification | | `require_mfa` is off |
 | Live API key | | no live secret or restricted key |
 
+On the command line, or as a step of your deploy pipeline:
+
+```sh
+PAYMESH_SECRET_KEY=sk_live_... paymesh go-live --api-base https://pay.example.com
+```
+
+It prints the same report and exits `0` when the account is ready, `3` when something must be fixed
+(with `--strict`, also when something is worth fixing) and `1` on an error. `--json` prints the
+report as returned by the API. `paymesh doctor` warns about the server items too. The dashboard
+Home page shows a notice while something must be fixed.
+
 The account is ready when nothing must be fixed. Then go through the rest of this list: it covers what
 only you can confirm.
 

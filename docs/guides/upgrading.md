@@ -490,6 +490,17 @@ No migration, no breaking change.
 - SDKs: `Admin.GoLive.Get` (Go), `admin.goLive.get()` (Node), `admin.go_live.get()` (Python),
   `admin().goLive().retrieve()` (Java) and `admin->goLive->retrieve()` (PHP).
 
+## Go-live from the command line
+
+No migration, no breaking change.
+
+- New command `paymesh go-live` (live secret key): prints the go-live report and exits 3 while
+  something must be fixed; `--strict` also fails on warnings, `--json` prints the raw report.
+- `paymesh doctor` adds four warnings, `ready for live payments: ...`, for the server items of the
+  report. They never make doctor fail.
+- The dashboard Home page shows a notice to owners, admins and developers while the go-live report
+  has an item that must be fixed.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

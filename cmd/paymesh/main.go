@@ -65,6 +65,7 @@ func commands() []command {
 		{"migrate", "Apply or inspect database migrations", cmdMigrate},
 		{"init", "First-run setup: master key, migrations, tenant, admin user, test API key", cmdInit},
 		{"doctor", "Check database, migrations, keys, clock and configuration", cmdDoctor},
+		{"go-live", "Check that an account is ready for real payments (live secret key; exit 3 if not)", cmdGoLive},
 		{"healthcheck", "Probe /health/live (container HEALTHCHECK)", cmdHealthcheck},
 		{"sandbox", "Start a local sandbox, move its clock, run failure scenarios", cmdSandbox},
 		{"listen", "Relay events from PayMesh to a local URL", cmdListen},

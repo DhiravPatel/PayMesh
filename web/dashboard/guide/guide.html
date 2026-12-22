@@ -847,7 +847,12 @@
       <ul class="checks">
         <li>A host name for the installation, for example <code>pay.example.com</code>, with DNS that points at the server or load balancer.</li>
         <li>A TLS certificate. Caddy obtains one automatically. With Nginx or an ingress controller, bring your own.</li>
-        <li>PostgreSQL 15 or later, with a database, an owner role that runs the migrations and a restricted role that PayMesh runs as. Docker Compose creates both.</li>
+        <li>
+          PostgreSQL 15 or later, with a database, an owner role that runs the migrations and a restricted role that PayMesh runs as. Docker
+          Compose brings its own database and creates both. To use a managed service or a server you already run instead, create the owner
+          and the database, run <code>paymesh migrate up</code> as the owner, create the restricted role, and point
+          <code>PAYMESH_DATABASE_URL</code> at it. PayMesh keeps all its data in that database; only the master key and the pepper live outside it.
+        </li>
         <li>Outbound HTTPS access from the server to your providers.</li>
         <li>NTP on every host. A wrong clock breaks webhook signature checks.</li>
         <li>A secret store (a password manager, a vault or an HSM) for the master key and the pepper.</li>
@@ -2075,7 +2080,8 @@ curl -X POST http://localhost:8080/v1/payments/pay_.../sync \
         what it can by itself: the public https address, production mode, email, live connections and their connection check,
         the live routing policy, your webhook endpoint, alert channels, two-step verification and a live API key. Each item
         says <b>Ready</b>, <b>Worth fixing</b> or <b>Must fix</b>, with a link to where you fix it. The account is ready when
-        nothing must be fixed. The list below covers the rest, which only you can confirm.
+        nothing must be fixed. From a shell or a deploy pipeline, <code>paymesh go-live</code> prints the same report with a live
+        secret key and exits with status 3 while something must be fixed. The list below covers the rest, which only you can confirm.
       </p>
 
       <h2>Contracts and providers</h2>
