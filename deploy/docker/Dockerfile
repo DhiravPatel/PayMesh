@@ -24,7 +24,7 @@
 # Stage 1: web assets (dashboard SPA and checkout.js), built only when their package.json exists.
 # The resulting dist/ directories are embedded into the Go binary by the core.
 # ---------------------------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
+FROM --platform=$BUILDPLATFORM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS web
 WORKDIR /src
 COPY web/ web/
 RUN --mount=type=cache,target=/root/.npm \
