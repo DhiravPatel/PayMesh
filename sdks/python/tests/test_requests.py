@@ -881,3 +881,28 @@ def test_api_key_update_sends_null_to_remove_the_limit() -> None:
     assert [(x.method, x.url.path) for x in server.requests] == [("PATCH", "/v1/admin/api_keys/key_1")] * 2
     assert server.body(0) == {"name": "Support", "daily_refund_limit": None, "ip_allowlist": []}
     assert server.body(1) == {"daily_refund_limit": 5000}
+
+
+def test_customer_portal_list_and_details() -> None:
+    page = {"object": "list", "data": [{"id": "cps_2", "object": "customer_portal_session", "customer_id": "cus_1",
+            "status": "open", "allow_details_update": True}], "has_more": False, "next_cursor": None}
+    client, server, _ = make_client([json_response(201, {"id": "cps_2", "object": "customer_portal_session"}), json_response(200, page)])
+    client.customer_portal.sessions.create(customer="cus_1", allow_details_update=True)
+    listed = client.customer_portal.sessions.list(customer="cus_1", status="open")
+    assert [(s.id, s.status, s.allow_details_update) for s in listed.data] == [("cps_2", "open", True)]
+    assert server.body(0) == {"customer": "cus_1", "allow_details_update": True}
+    assert server.requests[1].method == "GET" and server.requests[1].url.path == "/v1/customer_portal/sessions"
+    assert dict(server.requests[1].url.params) == {"customer": "cus_1", "status": "open"}
+
+
+def test_customer_updated_event_fields() -> None:
+    import time
+
+    raw = json.dumps({"id": "evt_1", "object": "event", "type": "customer.updated", "data": {
+        "object": {"id": "cus_1", "object": "customer", "email": "a***@example.com"},
+        "changed_fields": ["email"], "via": "customer_portal"}})
+    h = paymesh.Webhook.generate_test_headers(raw, "whsec_x", int(time.time()))
+    ev = paymesh.Webhook.construct_event(raw, h["PayMesh-Signature"], h["PayMesh-Timestamp"], "whsec_x")
+    assert ev.type == paymesh.EventType.CUSTOMER_UPDATED == "customer.updated"
+    assert isinstance(ev.data.object, paymesh.Customer)
+    assert ev.data.changed_fields == ["email"] and ev.data.via == "customer_portal"

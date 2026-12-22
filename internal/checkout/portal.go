@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/stamp"
+	"github.com/paymesh/paymesh/internal/tax"
 	"github.com/paymesh/paymesh/internal/tenant"
 )
 
@@ -48,8 +50,13 @@ type PortalSessionObject struct {
 	ReturnURL  string      `json:"return_url,omitempty"`
 	ExpiresAt  stamp.Time  `json:"expires_at"`
 	RevokedAt  *stamp.Time `json:"revoked_at"`
-	Livemode   bool        `json:"livemode"`
-	CreatedAt  stamp.Time  `json:"created_at"`
+	// Status is open until the link expires or is revoked (expired, revoked).
+	Status string `json:"status"`
+	// AllowDetailsUpdate lets the customer change their name, contact and billing details on the page.
+	AllowDetailsUpdate bool        `json:"allow_details_update"`
+	LastUsedAt         *stamp.Time `json:"last_used_at"`
+	Livemode           bool        `json:"livemode"`
+	CreatedAt          stamp.Time  `json:"created_at"`
 }
 
 // CreatePortalParams is POST /v1/customer_portal/sessions.
@@ -57,6 +64,9 @@ type CreatePortalParams struct {
 	Customer  string `json:"customer"`
 	ReturnURL string `json:"return_url,omitempty"`
 	ExpiresIn *int   `json:"expires_in,omitempty"` // seconds
+	// AllowDetailsUpdate lets the customer change their name, e-mail, phone, tax number and
+	// address on the page. Off by default: the e-mail may be how the merchant's app signs them in.
+	AllowDetailsUpdate bool `json:"allow_details_update,omitempty"`
 	// InvoiceLinks lets the page link each invoice and credit note to its own page, which shows
 	// the buyer's name, tax number and address. The API sets it only for a caller who may see
 	// them (customers:read_pii), as GET /v1/invoices hands out the page URL only to such callers.
@@ -97,7 +107,8 @@ func (s *Service) CreatePortalSession(ctx context.Context, sc db.Scope, p Create
 	now := s.now()
 	token := ids.Random(portalTokenLen)
 	o := &PortalSessionObject{ID: ids.New(ids.CustomerPortalSession), Object: "customer_portal_session", CustomerID: p.Customer,
-		ReturnURL: p.ReturnURL, ExpiresAt: stamp.At(ms(now.Add(ttl))), Livemode: sc.Environment == "live", CreatedAt: stamp.At(ms(now))}
+		ReturnURL: p.ReturnURL, ExpiresAt: stamp.At(ms(now.Add(ttl))), Status: "open", AllowDetailsUpdate: p.AllowDetailsUpdate,
+		Livemode: sc.Environment == "live", CreatedAt: stamp.At(ms(now))}
 	err = s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		c, err := s.engine.Customers.Get(ctx, tx, sc, p.Customer)
 		if errors.Is(err, customers.ErrNotFound) || err == nil && c.Anonymised {
@@ -107,12 +118,12 @@ func (s *Service) CreatePortalSession(ctx context.Context, sc db.Scope, p Create
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO customer_portal_sessions (id, tenant_id, environment, customer_id, token_hash, return_url, expires_at, created_at,
-			invoice_links) VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9)`, o.ID, sc.TenantID, sc.Environment, p.Customer, portalHash(token), p.ReturnURL,
-			o.ExpiresAt.Time, o.CreatedAt.Time, p.InvoiceLinks); err != nil {
+			invoice_links, allow_details_update) VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8,$9,$10)`, o.ID, sc.TenantID, sc.Environment, p.Customer,
+			portalHash(token), p.ReturnURL, o.ExpiresAt.Time, o.CreatedAt.Time, p.InvoiceLinks, p.AllowDetailsUpdate); err != nil {
 			return err
 		}
 		return writePortalAudit(ctx, tx, actor, "customer_portal_session.create", o.ID, map[string]any{"customer_id": p.Customer,
-			"expires_in": int(ttl.Seconds())})
+			"expires_in": int(ttl.Seconds()), "allow_details_update": p.AllowDetailsUpdate})
 	})
 	if err != nil {
 		return nil, err
@@ -126,7 +137,7 @@ func (s *Service) ExpirePortalSession(ctx context.Context, sc db.Scope, id strin
 	var o *PortalSessionObject
 	err := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
 		var err error
-		if o, err = scanPortal(tx.QueryRow(ctx, `UPDATE customer_portal_sessions SET revoked_at = coalesce(revoked_at, $4)
+		if o, err = s.scanPortal(tx.QueryRow(ctx, `UPDATE customer_portal_sessions SET revoked_at = coalesce(revoked_at, $4)
 			WHERE id = $1 AND tenant_id = $2 AND environment = $3 RETURNING `+portalCols, id, sc.TenantID, sc.Environment, s.now())); err != nil {
 			return err
 		}
@@ -138,18 +149,71 @@ func (s *Service) ExpirePortalSession(ctx context.Context, sc db.Scope, id strin
 	return o, err
 }
 
-const portalCols = `id, environment, customer_id, coalesce(return_url,''), expires_at, revoked_at, created_at`
+const portalCols = `id, environment, customer_id, coalesce(return_url,''), expires_at, revoked_at, created_at, allow_details_update, last_used_at`
 
-func scanPortal(row pgx.Row) (*PortalSessionObject, error) {
+func (s *Service) scanPortal(row pgx.Row) (*PortalSessionObject, error) {
 	o := &PortalSessionObject{Object: "customer_portal_session"}
 	var env string
 	var exp, created time.Time
-	var revoked *time.Time
-	if err := row.Scan(&o.ID, &env, &o.CustomerID, &o.ReturnURL, &exp, &revoked, &created); err != nil {
+	var revoked, used *time.Time
+	if err := row.Scan(&o.ID, &env, &o.CustomerID, &o.ReturnURL, &exp, &revoked, &created, &o.AllowDetailsUpdate, &used); err != nil {
 		return nil, db.NotFound(err)
 	}
 	o.Livemode, o.ExpiresAt, o.CreatedAt, o.RevokedAt = env == "live", stamp.At(ms(exp)), stamp.At(ms(created)), stamp.Ptr(revoked)
+	if used != nil {
+		o.LastUsedAt = stamp.Ptr(used)
+	}
+	switch {
+	case revoked != nil:
+		o.Status = "revoked"
+	case !s.now().Before(exp):
+		o.Status = "expired"
+	default:
+		o.Status = "open"
+	}
 	return o, nil
+}
+
+// ListPortalSessions lists a customer's portal links, newest first; open ones only when open is set.
+func (s *Service) ListPortalSessions(ctx context.Context, sc db.Scope, customerID string, open bool, pg httpx.Page) ([]*PortalSessionObject, bool, error) {
+	var out []*PortalSessionObject
+	err := s.db.TenantRead(ctx, sc, func(tx db.Tx) error {
+		q := `SELECT ` + portalCols + ` FROM customer_portal_sessions WHERE tenant_id = $1 AND environment = $2 AND customer_id = $3`
+		args := []any{sc.TenantID, sc.Environment, customerID}
+		if open {
+			args = append(args, s.now())
+			q += fmt.Sprintf(` AND revoked_at IS NULL AND expires_at > $%d`, len(args))
+		}
+		if pg.StartingAfter != "" {
+			args = append(args, pg.StartingAfter)
+			n := len(args)
+			q += fmt.Sprintf(` AND (created_at, id) < (SELECT created_at, id FROM customer_portal_sessions
+				WHERE id = $%d AND tenant_id = $1 AND environment = $2)`, n)
+		}
+		args = append(args, pg.Limit+1)
+		q += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT $%d`, len(args))
+		rows, err := tx.Query(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			o, err := s.scanPortal(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, o)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(out) > pg.Limit
+	if more {
+		out = out[:pg.Limit]
+	}
+	return out, more, nil
 }
 
 func writePortalAudit(ctx context.Context, tx db.Tx, actor *audit.Event, action, id string, details map[string]any) error {
@@ -170,6 +234,7 @@ type portalSession struct {
 	scope                     db.Scope
 	expiresAt                 time.Time
 	invoiceLinks              bool
+	allowDetailsUpdate        bool
 }
 
 func (s *Service) portalPage(id string) hostedPage {
@@ -192,8 +257,8 @@ func (s *Service) openPortal(ctx context.Context, id, token string) (*portalSess
 	var revoked *time.Time
 	err := s.db.System(ctx, func(tx db.Tx) error {
 		return db.NotFound(tx.QueryRow(ctx, `SELECT tenant_id, environment, customer_id, coalesce(return_url,''), token_hash, expires_at, revoked_at,
-			invoice_links FROM customer_portal_sessions WHERE id = $1`, id).Scan(&ps.scope.TenantID, &ps.scope.Environment, &ps.customerID,
-			&ps.returnURL, &hash, &ps.expiresAt, &revoked, &ps.invoiceLinks))
+			invoice_links, allow_details_update FROM customer_portal_sessions WHERE id = $1`, id).Scan(&ps.scope.TenantID, &ps.scope.Environment,
+			&ps.customerID, &ps.returnURL, &hash, &ps.expiresAt, &revoked, &ps.invoiceLinks, &ps.allowDetailsUpdate))
 	})
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, notFoundPage()
@@ -217,9 +282,13 @@ type portalView struct {
 	Payments      []portalPayment
 	Invoices      []portalInvoice
 	Methods       []portalMethod
-	Notice        string
-	Secret        string // posted back by the remove forms
-	ExpiresOn     string
+	// Details is the form for the customer's own details, when the link allows it.
+	Details *portalDetails
+	Notice  string
+	// Problem is what was wrong with the details the customer sent.
+	Problem   string
+	Secret    string // posted back by the remove forms
+	ExpiresOn string
 }
 
 type portalSubscription struct{ Plan, Status, Amount, Next, URL string }
@@ -229,6 +298,25 @@ type portalPayment struct{ Date, Amount, Description, Status, ReceiptURL string 
 type portalInvoice struct{ Date, Number, Kind, Amount, URL string }
 
 type portalMethod struct{ ID, Label, Expiry, Action string }
+
+// portalDetails shows the customer's details masked, as the page shows their e-mail address: the
+// link may have been passed on, and whoever holds it can replace the details but not read them.
+type portalDetails struct {
+	Action                             string
+	Name, Email, Phone, TaxID, Address string
+	Country                            string // preselected for a new address
+}
+
+// portalProblems are the messages for ?problem= after a refused change of details.
+var portalProblems = map[string]string{
+	"nothing": "Enter the details you want to change. Fields you leave empty stay as they are.",
+	"name":    "Enter a name of at most 200 characters.",
+	"email":   "Enter a valid e-mail address.",
+	"phone":   "Enter a phone number with its country code, such as +91 98765 43210.",
+	"tax_id":  "Enter a valid GSTIN: 15 characters, such as 27AAPFU0939F1ZV.",
+	"address": "Enter the first line of the address, and a two-letter country code such as IN.",
+	"other":   "Your details could not be saved. Check them and try again.",
+}
 
 var subscriptionStatusText = map[string]string{"incomplete": "Waiting for your approval", "active": "Active", "past_due": "Payment due",
 	"unpaid": "On hold", "paused": "Paused", "cancelled": "Cancelled", "completed": "Completed"}
@@ -267,6 +355,15 @@ func (s *Service) handlePortal(w http.ResponseWriter, r *http.Request) error {
 		pv.Notice = "The payment method was removed."
 	case "gone":
 		pv.Notice = "That payment method was already removed."
+	case "details":
+		pv.Notice = "Your details were saved."
+	}
+	if ps.allowDetailsUpdate {
+		if p := r.URL.Query().Get("problem"); p != "" {
+			if pv.Problem = portalProblems[p]; pv.Problem == "" {
+				pv.Problem = portalProblems["other"]
+			}
+		}
 	}
 	if err := s.portalData(r.Context(), ps, t, pv); err != nil {
 		return err
@@ -299,6 +396,23 @@ func (s *Service) portalData(ctx context.Context, ps *portalSession, t *tenant.T
 		}
 		if c.Email != "" {
 			pv.Email = customers.MaskEmail(strings.ToLower(c.Email))
+		}
+		if ps.allowDetailsUpdate {
+			d := &portalDetails{Action: s.portalPage(ps.id).path + "/details", Email: pv.Email, Phone: customers.MaskPhone(c.Phone),
+				Country: "IN"}
+			if c.Name != "" {
+				d.Name = customers.MaskName(c.Name)
+			}
+			if c.TaxID != "" {
+				d.TaxID = maskTaxID(c.TaxID)
+			}
+			if a := customers.MaskAddress(c.Address); a != nil {
+				d.Address = strings.Join(nonEmpty(a.Line1, a.City, a.PostalCode, a.Country), ", ")
+				if c.Address.Country != "" {
+					d.Country = c.Address.Country
+				}
+			}
+			pv.Details = d
 		}
 		rows, err := tx.Query(ctx, `SELECT s.id, p.name, s.status, s.amount, s.currency, s.next_billing_at FROM subscriptions s
 			JOIN plans p ON p.id = s.plan_id AND p.tenant_id = s.tenant_id
@@ -416,6 +530,24 @@ func (s *Service) portalData(ctx context.Context, ps *portalSession, t *tenant.T
 	})
 }
 
+// maskTaxID keeps the first two and last two characters of a tax number.
+func maskTaxID(v string) string {
+	if len(v) <= 4 {
+		return strings.Repeat("•", len(v))
+	}
+	return v[:2] + strings.Repeat("•", len(v)-4) + v[len(v)-2:]
+}
+
+func nonEmpty(v ...string) []string {
+	out := v[:0:0]
+	for _, x := range v {
+		if strings.TrimSpace(x) != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 func itoa(n int) string {
 	if n <= 0 {
 		return ""
@@ -462,13 +594,99 @@ func (s *Service) handlePortalRemove(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
+	return s.portalBack(w, r, id, token, "done="+done)
+}
+
+// handlePortalDetails is POST /portal/{cps_id}/details: the customer replaces their own name, e-mail,
+// phone, tax number or address, when the link allows it. Fields left empty stay as they are; a new
+// address replaces the old one. The portal's secret in the form proves the page was opened from the link.
+func (s *Service) handlePortalDetails(w http.ResponseWriter, r *http.Request) error {
+	id, token := r.PathValue("cps_id"), r.PostFormValue("token")
+	ps, err := s.openPortal(r.Context(), id, token)
+	if err != nil {
+		countWrongSecret(token, err)
+		return err
+	}
+	if !ps.allowDetailsUpdate {
+		return notFoundPage()
+	}
+	form := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
+	var p customers.Params
+	var fields []string
+	for _, f := range []struct {
+		name string
+		dst  **string
+	}{{"name", &p.Name}, {"email", &p.Email}, {"phone", &p.Phone}, {"tax_id", &p.TaxID}} {
+		if v := form(f.name); v != "" {
+			*f.dst, fields = &v, append(fields, f.name)
+		}
+	}
+	addr := tax.Address{Line1: form("line1"), Line2: form("line2"), City: form("city"), State: form("state"), PostalCode: form("postal_code"),
+		Country: strings.ToUpper(form("country"))}
+	if addr.Line1 != "" || addr.Line2 != "" || addr.City != "" || addr.State != "" || addr.PostalCode != "" {
+		if addr.Line1 == "" || len(addr.Country) != 2 {
+			return s.portalBack(w, r, id, token, "problem=address")
+		}
+		p.Address, fields = &addr, append(fields, "address")
+	}
+	if len(fields) == 0 {
+		return s.portalBack(w, r, id, token, "problem=nothing")
+	}
+	err = s.db.Tenant(r.Context(), ps.scope, func(tx db.Tx) error {
+		ctx := r.Context()
+		if p.TaxID != nil && p.Address == nil {
+			// Params.Validate checks a GSTIN against a new address; without one, against the stored one.
+			cur, err := s.engine.Customers.Get(ctx, tx, ps.scope, ps.customerID)
+			if err != nil {
+				return err
+			}
+			if (cur.Address == nil || cur.Address.Country == "" || cur.Address.Country == "IN") && !tax.ValidGSTIN(strings.ToUpper(*p.TaxID)) {
+				return apierr.Invalid("tax_id", "tax_id is not a valid GSTIN")
+			}
+		}
+		c, err := s.engine.Customers.Update(ctx, tx, ps.scope, ps.customerID, p)
+		if err != nil {
+			return err
+		}
+		e := audit.Event{TenantID: ps.scope.TenantID, Environment: ps.scope.Environment, ActorType: audit.ActorSystem,
+			ActorID: "customer_portal:" + ps.id, RequestID: httpx.RequestID(ctx), Action: "customer.updated", ObjectType: "customer",
+			ObjectID: ps.customerID, Details: map[string]any{"fields": fields, "via": "customer_portal"}}
+		if a := httpx.ClientIP(r); a.IsValid() {
+			e.IP = a.String()
+		}
+		if _, err := audit.Write(ctx, tx, e); err != nil {
+			return err
+		}
+		return customers.EmitUpdated(ctx, tx, ps.scope, c, fields, "customer_portal")
+	})
+	if ae, ok := apierr.As(err); ok {
+		switch {
+		case ae.Code == "state_transition_invalid" || ae.Code == "resource_missing":
+			return portalGone()
+		case ae.Code == "invalid_request" && portalProblems[ae.Param] != "":
+			return s.portalBack(w, r, id, token, "problem="+ae.Param)
+		case ae.Code == "invalid_request":
+			return s.portalBack(w, r, id, token, "problem=other")
+		}
+	}
+	if errors.Is(err, customers.ErrNotFound) {
+		return portalGone()
+	}
+	if err != nil {
+		return err
+	}
+	return s.portalBack(w, r, id, token, "done=details")
+}
+
+// portalBack sends the customer back to the portal page with query appended.
+func (s *Service) portalBack(w http.ResponseWriter, r *http.Request, id, token, query string) error {
 	page := s.portalPage(id)
 	target := page.url(token, s.hasPageCookie(r, page, token))
 	sep := "?"
 	if strings.Contains(target, "?") {
 		sep = "&"
 	}
-	redirectPage(w, r, target+sep+"done="+done)
+	redirectPage(w, r, target+sep+query)
 	return nil
 }
 
@@ -497,6 +715,47 @@ func (s *Service) handleCreatePortal(w http.ResponseWriter, r *http.Request) err
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.Created(w, o)
+	return nil
+}
+
+// handleListPortals is GET /v1/customer_portal/sessions?customer=cus_…[&status=open]: a customer's
+// portal links, so that the merchant can see which still work and revoke them.
+func (s *Service) handleListPortals(w http.ResponseWriter, r *http.Request) error {
+	if err := requireAny(r, auth.ScopeCustomersRead); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	customer := q.Get("customer")
+	if !ids.Valid(customer, ids.Customer) {
+		return apierr.Invalid("customer", "customer is required: a cus_ id")
+	}
+	open := false
+	switch q.Get("status") {
+	case "":
+	case "open":
+		open = true
+	default:
+		return apierr.Invalid("status", "status must be open")
+	}
+	pg, err := httpx.Pagination(r)
+	if err != nil {
+		return err
+	}
+	if pg.StartingAfter != "" && !ids.Valid(pg.StartingAfter, ids.CustomerPortalSession) {
+		return apierr.Invalid("starting_after", "starting_after must be a cps_ id")
+	}
+	out, more, err := s.ListPortalSessions(r.Context(), httpx.Scope(r), customer, open, pg)
+	if err != nil {
+		return err
+	}
+	next := ""
+	if len(out) > 0 {
+		next = out[len(out)-1].ID
+	}
+	if out == nil {
+		out = []*PortalSessionObject{}
+	}
+	httpx.List(w, out, more, next)
 	return nil
 }
 

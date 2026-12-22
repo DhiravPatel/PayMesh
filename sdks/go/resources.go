@@ -229,12 +229,34 @@ type CustomerPortalSessionCreateParams struct {
 	ReturnURL string `json:"return_url,omitempty"`
 	// ExpiresIn is how many seconds the link works (300-86400; 0 means the default, 3600).
 	ExpiresIn int `json:"expires_in,omitempty"`
+	// AllowDetailsUpdate lets the customer change their name, e-mail, phone, tax number and
+	// billing address on the page. Leave it off when the e-mail is how your app signs them in.
+	AllowDetailsUpdate bool `json:"allow_details_update,omitempty"`
+}
+
+// CustomerPortalSessionListParams filters GET /v1/customer_portal/sessions.
+type CustomerPortalSessionListParams struct {
+	ListParams
+	// Customer (cus_...) is required.
+	Customer string `query:"customer"`
+	// Status "open" lists only the links that still work.
+	Status string `query:"status"`
 }
 
 // Create opens the customer portal for one customer. Send the customer to session.URL; it is
 // returned only by this call.
 func (s *CustomerPortalSessionsService) Create(ctx context.Context, params *CustomerPortalSessionCreateParams, opts ...RequestOption) (*CustomerPortalSession, error) {
 	return doObj[CustomerPortalSession](ctx, s.c, http.MethodPost, "/v1/customer_portal/sessions", nil, params, opts)
+}
+
+// List returns one page of a customer's portal links, newest first, without their secrets.
+func (s *CustomerPortalSessionsService) List(ctx context.Context, params *CustomerPortalSessionListParams, opts ...RequestOption) (*List[CustomerPortalSession], error) {
+	return getList[CustomerPortalSession](ctx, s.c, "/v1/customer_portal/sessions", encodeQuery(params), opts)
+}
+
+// Iter iterates over all of a customer's portal links.
+func (s *CustomerPortalSessionsService) Iter(ctx context.Context, params *CustomerPortalSessionListParams, opts ...RequestOption) *Iter[CustomerPortalSession] {
+	return iterList[CustomerPortalSession](ctx, s.c, "/v1/customer_portal/sessions", encodeQuery(params), opts)
 }
 
 // Expire revokes a portal session; its link stops working at once.

@@ -583,6 +583,11 @@ class CustomerPortalSession(PayMeshObject):
     return_url: Optional[str]
     expires_at: str
     revoked_at: Optional[str]
+    status: Optional[str]
+    """``open`` while the link works, then ``expired`` or ``revoked``."""
+    allow_details_update: Optional[bool]
+    """The customer can change their details on the page."""
+    last_used_at: Optional[str]
     livemode: bool
     created_at: str
 
@@ -1450,6 +1455,10 @@ class EventData(PayMeshObject):
     object: Any
     previous_attributes: Optional[Dict[str, Any]]
     attempt: Optional[PaymentAttempt]
+    changed_fields: Optional[List[str]]
+    """``customer.updated``: the fields that changed; the customer in ``object`` is masked."""
+    via: Optional[str]
+    """``customer.updated``: ``api`` or ``customer_portal`` (the customer)."""
 
     _nested = {"attempt": PaymentAttempt}
 
@@ -2670,6 +2679,7 @@ class EventType:
     REFUND_TRANSFER_REVERSAL_FAILED = "refund_transfer_reversal.failed"
     PAYMENT_METHOD_ATTACHED = "payment_method.attached"
     PAYMENT_METHOD_DETACHED = "payment_method.detached"
+    CUSTOMER_UPDATED = "customer.updated"
     CONNECTION_HEALTH_CHANGED = "connection.health_changed"
     CONNECTION_CREDENTIALS_INVALID = "connection.credentials_invalid"
     RECONCILIATION_COMPLETED = "reconciliation.completed"

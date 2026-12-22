@@ -13,6 +13,7 @@ import type {
   CustomerListParams,
   CustomerPortalSession,
   CustomerPortalSessionCreateParams,
+  CustomerPortalSessionListParams,
   CustomerUpdateParams,
   DeletedObject,
   Dispute,
@@ -200,6 +201,11 @@ export class CustomerPortalSessions extends APIResource {
   /** Open the portal for one customer; send them to `url`, which only this response carries. */
   create(params: CustomerPortalSessionCreateParams, options?: RequestOptions): Promise<WithResponse<CustomerPortalSession>> {
     return this._post<CustomerPortalSession>("/v1/customer_portal/sessions", params, options);
+  }
+
+  /** A customer's portal links, newest first, without their secrets. */
+  list(params: CustomerPortalSessionListParams, options?: RequestOptions): PagePromise<CustomerPortalSession> {
+    return this._list<CustomerPortalSession>("/v1/customer_portal/sessions", params, options);
   }
 
   /** The link stops working at once. */

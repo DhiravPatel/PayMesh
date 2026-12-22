@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import PayMesh, { SignatureVerificationError, Webhooks, parseSignatureHeader, webhooks } from "../src/index.js";
-import type { Batch, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, RefundTransferReversal, Transfer, TransferPlan, VirtualAccount } from "../src/index.js";
+import type { Batch, Customer, Event, EventType, PaymentMethodToken, PaymentPageOrder, QRCode, RefundTransferReversal, Transfer, TransferPlan, VirtualAccount } from "../src/index.js";
 
 const secret = "whsec_test_secret";
 const now = 1764399600;
@@ -40,6 +40,16 @@ describe("webhooks.constructEvent", () => {
     expect(ev.type).toBe("payment_method.detached");
     expect(ev.data.object.status).toBe("detached");
     expect(ev.data.object.customer_id).toBe("cus_01");
+  });
+
+  it("returns a customer.updated event with the masked customer, the changed fields and where they changed", () => {
+    const raw = JSON.stringify({ ...event, type: "customer.updated", data: { object: { id: "cus_01", object: "customer", email: "cu***@example.com", metadata: {}, anonymised: false, livemode: false }, changed_fields: ["email", "phone"], via: "customer_portal" } });
+    const ev: Event<Customer> = paymesh.webhooks.constructEvent(raw, `v1=${sign(raw, secret, now)}`, String(now), secret, 300, now);
+    const type: EventType = ev.type;
+    expect(type).toBe("customer.updated");
+    expect(ev.data.object.email).toBe("cu***@example.com");
+    expect(ev.data.changed_fields).toEqual(["email", "phone"]);
+    expect(ev.data.via).toBe("customer_portal");
   });
 
   it("returns payment_page_order.paid and batch.completed events with their objects", () => {

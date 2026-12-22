@@ -41,18 +41,21 @@ export function CustomerPortalDialog({ open, onClose, customerId }: { open: bool
   const name = useId();
   const [ttl, setTtl] = useState<number>(PORTAL_DURATIONS[0].value);
   const [returnUrl, setReturnUrl] = useState('');
+  const [allowDetails, setAllowDetails] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [session, setSession] = useState<CustomerPortalSession | null>(null);
   const [expired, setExpired] = useState<CustomerPortalSession | null>(null);
   const create = useApiMutation({
     fn: (body: CustomerPortalInput, key) => customerPortal.create(body, key),
     silentError: true,
+    invalidate: [['customers', 'portal-links', customerId]],
     onSuccess: (s) => setSession(s),
   });
   const expire = useApiMutation({
     fn: (id: string, key) => customerPortal.expire(id, key),
     silentError: true,
     successMessage: 'Portal link expired.',
+    invalidate: [['customers', 'portal-links', customerId]],
     onSuccess: (s) => setExpired(s),
   });
   const busy = create.isPending || expire.isPending;
@@ -63,7 +66,7 @@ export function CustomerPortalDialog({ open, onClose, customerId }: { open: bool
     const problem = returnUrlProblem(url, environment);
     setUrlError(problem);
     if (problem) return;
-    create.mutate({ customer: customerId, expires_in: ttl, ...(url ? { return_url: url } : {}) });
+    create.mutate({ customer: customerId, expires_in: ttl, ...(url ? { return_url: url } : {}), ...(allowDetails ? { allow_details_update: true } : {}) });
   };
 
   return (
@@ -83,6 +86,14 @@ export function CustomerPortalDialog({ open, onClose, customerId }: { open: bool
               </div>
             ))}
           </fieldset>
+          <div className="field field--checkbox">
+            <input id={`${name}-details`} type="checkbox" checked={allowDetails} onChange={(e) => setAllowDetails(e.target.checked)} />
+            <label htmlFor={`${name}-details`}>Let the customer update their contact details, tax number and billing address</label>
+          </div>
+          <p className="muted small">
+            Their changes are saved to this customer straight away and recorded in the audit log, and a customer.updated event is sent to your
+            webhooks.
+          </p>
           <TextField
             label="Return URL (optional)"
             hint="Where the portal’s Return button leads, e.g. the account page of your app. Must be https."

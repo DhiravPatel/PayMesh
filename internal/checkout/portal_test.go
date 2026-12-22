@@ -11,6 +11,7 @@ import (
 	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/payments"
 )
@@ -183,3 +184,130 @@ func TestCustomerPortalLost(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
+
+// Phase 60: with allow_details_update the customer replaces their own details. The page shows the
+// stored ones masked, fields left empty stay, a wrong value says what is wrong, and a change is audited
+// and sent as customer.updated without personal data. Without it there is no form and no route.
+func TestCustomerPortalDetails(t *testing.T) {
+	h := newHarness(t)
+	actor := &audit.Event{TenantID: h.s.TenantID, Environment: "test", ActorType: audit.ActorSystem, ActorID: "test"}
+	asha := h.newCustomer("asha@example.com")
+	open := func(allow bool) (*PortalSessionObject, string) {
+		t.Helper()
+		ps, err := h.svc.CreatePortalSession(h.ctx, h.s, CreatePortalParams{Customer: asha, AllowDetailsUpdate: allow}, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, _ := url.Parse(ps.URL)
+		return ps, u.Query().Get("token")
+	}
+	post := func(id string, form url.Values) *http.Response {
+		t.Helper()
+		return h.do("POST", "/portal/"+id+"/details", strings.NewReader(form.Encode()),
+			map[string]string{"Content-Type": "application/x-www-form-urlencoded"}).Result()
+	}
+
+	plain, plainToken := open(false)
+	if plain.AllowDetailsUpdate || plain.Status != "open" {
+		t.Fatalf("plain session %+v", plain)
+	}
+	if body := h.browser(true).get(strings.TrimPrefix(plain.URL, testBase)).Body.String(); strings.Contains(body, "Your details") {
+		t.Fatal("a link without allow_details_update shows the form")
+	}
+	if r := post(plain.ID, url.Values{"token": {plainToken}, "email": {"x@example.com"}}); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("details through a link that does not allow them: %d", r.StatusCode)
+	}
+
+	ps, token := open(true)
+	b := h.browser(true)
+	body := b.get(strings.TrimPrefix(ps.URL, testBase)).Body.String()
+	for _, want := range []string{"Your details", "(now as***@example.com)", "(now A.)", `name="tax_id"`, `value="IN"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("details form lacks %q", want)
+		}
+	}
+	if r := post(ps.ID, url.Values{"token": {"wrong"}, "email": {"x@example.com"}}); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("wrong secret: %d", r.StatusCode)
+	}
+	for problem, form := range map[string]url.Values{
+		"nothing": {},
+		"email":   {"email": {"not an address"}},
+		"phone":   {"phone": {"12"}},
+		"tax_id":  {"tax_id": {"NOTAGSTIN"}},
+		"address": {"city": {"Pune"}},
+	} {
+		form.Set("token", token)
+		r := post(ps.ID, form)
+		if r.StatusCode != http.StatusSeeOther || !strings.Contains(r.Header.Get("Location"), "problem="+problem) {
+			t.Errorf("%s: %d %s", problem, r.StatusCode, r.Header.Get("Location"))
+		}
+	}
+	if body := b.get("/portal/" + ps.ID + "?problem=email").Body.String(); !strings.Contains(body, portalProblems["email"]) {
+		t.Error("the page does not say what was wrong")
+	}
+	if n := len(h.events(asha)); n != 0 {
+		t.Fatalf("refused changes sent %d events", n)
+	}
+
+	r := post(ps.ID, url.Values{"token": {token}, "email": {"Asha.New@Example.com"}, "phone": {"+91 98765 43210"}, "tax_id": {"27aapfu0939f1zv"},
+		"line1": {"12 MG Road"}, "city": {"Pune"}, "state": {"Maharashtra"}, "postal_code": {"411001"}, "country": {"in"}})
+	if r.StatusCode != http.StatusSeeOther || !strings.Contains(r.Header.Get("Location"), "done=details") {
+		t.Fatalf("save: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	var c *customers.Customer
+	if err := h.d.TenantRead(h.ctx, h.s, func(tx db.Tx) (err error) { c, err = h.e.Customers.Get(h.ctx, tx, h.s, asha); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if c.Email != "asha.new@example.com" || c.Phone != "+919876543210" || c.TaxID != "27AAPFU0939F1ZV" || c.Name != "Asha" ||
+		c.Address == nil || c.Address.Line1 != "12 MG Road" || c.Address.Country != "IN" {
+		t.Fatalf("customer after the change: %+v %+v", c, c.Address)
+	}
+	if ev := h.events(asha); len(ev) != 1 || ev[0] != "customer.updated" {
+		t.Fatalf("events %v", ev)
+	}
+	var payload, extra string
+	var audited int
+	if err := h.d.System(h.ctx, func(tx db.Tx) error {
+		if err := tx.QueryRow(h.ctx, `SELECT payload::text, coalesce(extra::text,'') FROM outbox_events WHERE object_id = $1`, asha).Scan(&payload, &extra); err != nil {
+			return err
+		}
+		return tx.QueryRow(h.ctx, `SELECT count(*) FROM audit_events WHERE action = 'customer.updated' AND object_id = $1
+			AND details->>'via' = 'customer_portal' AND actor_id = $2`, asha, "customer_portal:"+ps.ID).Scan(&audited)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(payload, "asha.new@") || strings.Contains(payload, "98765") || strings.Contains(payload, "27AAPFU0939F1ZV") ||
+		!strings.Contains(extra, `"via": "customer_portal"`) || !strings.Contains(extra, `["address", "email", "phone", "tax_id"]`) {
+		t.Fatalf("event payload %s extra %s", payload, extra)
+	}
+	if audited != 1 {
+		t.Fatalf("%d audit rows", audited)
+	}
+	body = b.get("/portal/" + ps.ID + "?done=details").Body.String()
+	if !strings.Contains(body, "Your details were saved.") || !strings.Contains(body, "(now as***@example.com)") || strings.Contains(body, "asha.new@example.com") {
+		t.Fatalf("page after saving: %s", body)
+	}
+
+	// The merchant sees the customer's links, and which still work.
+	if _, err := h.svc.ExpirePortalSession(h.ctx, h.s, plain.ID, actor); err != nil {
+		t.Fatal(err)
+	}
+	all, more, err := h.svc.ListPortalSessions(h.ctx, h.s, asha, false, httpxPage(10, ""))
+	if err != nil || more || len(all) != 2 || all[0].ID != ps.ID || all[0].Status != "open" || all[1].Status != "revoked" ||
+		!all[0].AllowDetailsUpdate || all[0].LastUsedAt == nil || all[0].URL != "" {
+		t.Fatalf("list %+v %v %v", all, more, err)
+	}
+	opened, _, err := h.svc.ListPortalSessions(h.ctx, h.s, asha, true, httpxPage(10, ""))
+	if err != nil || len(opened) != 1 || opened[0].ID != ps.ID {
+		t.Fatalf("open list %+v %v", opened, err)
+	}
+	page, more, err := h.svc.ListPortalSessions(h.ctx, h.s, asha, false, httpxPage(1, ""))
+	if err != nil || !more || len(page) != 1 {
+		t.Fatalf("first page %+v %v %v", page, more, err)
+	}
+	if page, more, err = h.svc.ListPortalSessions(h.ctx, h.s, asha, false, httpxPage(1, ps.ID)); err != nil || more || len(page) != 1 || page[0].ID != plain.ID {
+		t.Fatalf("second page %+v %v %v", page, more, err)
+	}
+}
+
+func httpxPage(limit int, after string) httpx.Page { return httpx.Page{Limit: limit, StartingAfter: after} }

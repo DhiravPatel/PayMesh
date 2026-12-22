@@ -533,6 +533,17 @@ Migration 0057 adds a small index on `api_keys`; it builds in well under a secon
 - A batch created with an API key carries on after the key is rolled with an overlap, and stops when the new key is
   revoked. A roll with no overlap still stops it. Keys rolled before the upgrade do not hand their batches over.
 
+## Customers update their details in the portal (migration 0058)
+
+Migration 0058 adds a column with a default to `customer_portal_sessions`; it runs at once.
+
+- `allow_details_update: true` on `POST /v1/customer_portal/sessions` lets the customer change their name, e-mail
+  address, phone number, tax number and billing address on the portal page. Links created before the upgrade do not.
+- `GET /v1/customer_portal/sessions?customer=…` lists a customer's links; each now carries `status`,
+  `allow_details_update` and `last_used_at`.
+- A new event, `customer.updated`, is sent when a customer's details change, also through `PATCH /v1/customers/{id}`.
+  Endpoints subscribed to `*` receive it from now on; ignore unknown event types as before.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

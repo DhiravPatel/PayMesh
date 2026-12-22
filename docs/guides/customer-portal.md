@@ -1,7 +1,8 @@
 # Customer portal
 
 The customer portal is a page where one of your customers sees their subscriptions, payments and invoices
-and removes saved payment methods, without an account at PayMesh. Put a "Manage billing" button in your app
+and removes saved payment methods, without an account at PayMesh. When you allow it, they also update their
+name, e-mail address, phone number, tax number and billing address there. Put a "Manage billing" button in your app
 that asks your server for a portal link and sends the customer there.
 
 ## Open the portal
@@ -25,8 +26,32 @@ Idempotency-Key: ...
   (`86400`). Create a new one each time the customer clicks your button, not one to keep.
 - `return_url` is where the page's **Return** button leads. It must be https and, when your account lists
   `return_url_domains`, on one of them.
+- `allow_details_update: true` adds a form where the customer updates their own details (see
+  [below](#the-customer-updates-their-details)). It is off by default.
 - End a link early with `POST /v1/customer_portal/sessions/{id}/expire`.
 - In the dashboard: **Customers**, a customer, **Open customer portal**, for example to help a customer on a call.
+  Tick **Let the customer update their contact details, tax number and billing address** to allow the form.
+
+## List and expire a customer's links
+
+```http
+GET /v1/customer_portal/sessions?customer=cus_01JD...&status=open
+```
+
+```json
+{ "object": "list", "has_more": false, "data": [
+  { "id": "cps_01JD...", "object": "customer_portal_session", "customer_id": "cus_01JD...", "status": "open",
+    "allow_details_update": true, "last_used_at": "2027-01-11T10:05:00.000Z", "expires_at": "2027-01-11T11:00:00.000Z",
+    "revoked_at": null, "livemode": true, "created_at": "2027-01-11T10:00:00.000Z" } ] }
+```
+
+- The links of one customer (`customer` is required), newest first, in pages (`limit`, `starting_after`). Needs
+  `customers:read`. A list never carries `url`: the secret is not stored.
+- `status` is `open` while the link works, `expired` after `expires_at` and `revoked` once it was expired early.
+  `status=open` lists only links that still work.
+- `last_used_at` is when the customer last opened the page; `null` if they never did.
+- In the dashboard the customer's page lists their open links under **Open portal links**, with **Expire** for
+  users who may edit customers. Expire every open link when a customer reports that a link was shared.
 
 The link hands the customer what these scopes allow, so your key needs all of them: `customers:write`
 (removing saved methods), `payments:read` (payments and receipts) and `mandates:write` (each subscription's page,
@@ -44,8 +69,27 @@ tax number and address, only when the key also has `customers:read_pii`; otherwi
 - **Saved payment methods:** cards they saved with you, which they can remove. A removed card is also removed
   at the provider ([saved methods](saved-methods.md)).
 
-The page shows the customer's e-mail address masked, never their name or phone number. It shows nothing of
-other customers.
+The page shows the customer's e-mail address masked, never their name or phone number, unless the link allows
+updating details. It shows nothing of other customers.
+
+## The customer updates their details
+
+With `allow_details_update: true` the page has a **Your details** form: name, e-mail address, phone number, GSTIN
+or tax number, and billing address. Next to each field it shows the current value masked (`cu***@example.com`,
+`*********3210`), never in full, so a link that leaks shows no more than a link without the form.
+
+- The customer fills in only what changes; empty fields keep their value. An address needs its first line and a
+  two-letter country code. The values are checked as `PATCH /v1/customers/{id}` checks them (an e-mail address,
+  a phone number with its country code, a GSTIN for an address in India) and a mistake is shown on the page.
+- The change is saved to the customer at once. Invoices issued later use the new details; issued invoices do not
+  change. A draft invoice waiting for the customer's tax details still needs them on the invoice's own page.
+- It is audited as `customer.updated` with `via` `customer_portal` and the portal link as actor, and sends a
+  [`customer.updated`](webhooks.md#event-catalogue) event with `data.via` `customer_portal` and `data.changed_fields`,
+  so your own system can copy the new details: read the customer with `customer_pii` to get them in full.
+- A link allows at most 10 saves an hour.
+
+Allow the form only where your own app does not keep the customer's details as the source of truth, or where you
+copy them back from the event.
 
 ## Security
 
@@ -56,11 +100,13 @@ other customers.
   stay in the browser history.
 - The subscription, receipt and invoice pages the portal links to have their own links, which keep working after
   the portal expires, as the links in receipt e-mails do.
-- Removing a card is audited as `payment_method.detached` with `via` `customer_portal`; opening a portal as
-  `customer_portal_session.create`.
+- Removing a card is audited as `payment_method.detached` with `via` `customer_portal`; updating details as
+  `customer.updated` with `via` `customer_portal`; opening a portal as `customer_portal_session.create`.
+- Whoever holds a link that allows the form can change the customer's e-mail address, and so where receipts go.
+  Allow it for links you hand to the signed-in customer only, and expire the customer's open links if one leaks.
 
 ## Limits
 
-- The customer cannot change their e-mail address, phone number or tax details here, nor add a payment method.
+- The customer cannot add a payment method here, nor change their `reference` or metadata.
 - Payments without a customer (`customer` not given when the payment was made) do not appear.
 - At most the newest 25 subscriptions, payments and invoices are shown.

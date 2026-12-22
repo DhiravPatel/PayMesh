@@ -552,6 +552,8 @@ var eventAllowed = map[string]string{
 	"refund.provider_status_raw": "a scenario assertion path (internal/scenario), documented in docs/guides/sandbox.md",
 	"payment_method.remove":      "the job kind that removes a detached saved method at the provider (internal/customers JobMethodRemove)",
 	"payment_method.flow":        "a routing rule attribute (internal/routing), documented in docs/guides/routing-rules.md",
+	"customer.pii_read":          "an audit log action (a read of a customer's personal data), not a webhook event",
+	"customer.data_exported":     "an audit log action (an export of a customer's data), not a webhook event",
 }
 
 func TestEventTypes(t *testing.T) {

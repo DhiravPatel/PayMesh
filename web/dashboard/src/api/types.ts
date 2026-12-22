@@ -552,6 +552,12 @@ export interface CustomerPortalSession {
   return_url?: string;
   expires_at: Timestamp;
   revoked_at: Timestamp | null;
+  /** open while the link works; expired after expires_at; revoked once expired early. */
+  status?: 'open' | 'expired' | 'revoked';
+  /** The customer may change their name, e-mail, phone, tax number and billing address on the page. */
+  allow_details_update?: boolean;
+  /** When the customer last opened the link. */
+  last_used_at?: Timestamp | null;
   livemode: boolean;
   created_at: Timestamp;
 }

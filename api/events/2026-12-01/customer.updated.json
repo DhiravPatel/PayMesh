@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.paymesh.example/schemas/events/2026-12-01/customer.updated.json",
+  "title": "customer.updated",
+  "description": "A customer's details changed: through the API or the dashboard (`via` `api`), or by the customer in the portal (`via` `customer_portal`). Envelope per spec 07 §7.2.1; `data.object` is a Customer rendered in API version 2026-12-01, masked as for a caller without customers:read_pii: fetch the customer to read the new values. Consumers MUST ignore unknown fields and tolerate unknown enum values.",
+  "type": "object",
+  "required": [
+    "id",
+    "object",
+    "type",
+    "api_version",
+    "created_at",
+    "livemode",
+    "tenant_id",
+    "data",
+    "sequence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-Za-z]+$",
+      "description": "Stable across retries; dedupe on it."
+    },
+    "object": {
+      "const": "event"
+    },
+    "type": {
+      "const": "customer.updated"
+    },
+    "api_version": {
+      "const": "2026-12-01"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "livemode": {
+      "type": "boolean"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^ten_[0-9A-Za-z]+$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "object",
+        "changed_fields",
+        "via"
+      ],
+      "properties": {
+        "object": {
+          "$ref": "#/$defs/Customer"
+        },
+        "previous_attributes": {
+          "type": "object",
+          "description": "Changed fields with their previous values."
+        },
+        "changed_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The fields that were sent, such as email or address."
+        },
+        "via": {
+          "type": "string",
+          "enum": [
+            "api",
+            "customer_portal"
+          ],
+          "description": "Who changed them: your API key or dashboard user (api), or the customer in the portal (customer_portal)."
+        }
+      }
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "Customer": {
+      "type": "object",
+      "required": [
+        "id",
+        "object",
+        "metadata",
+        "anonymised",
+        "created_at",
+        "livemode"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cus_[0-9A-Za-z]+$"
+        },
+        "object": {
+          "type": "string",
+          "const": "customer"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "Masked unless `expand[]=customer_pii` with scope `customers:read_pii`."
+        },
+        "email": {
+          "type": "string",
+          "description": "Masked unless `expand[]=customer_pii`."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Masked unless `expand[]=customer_pii`."
+        },
+        "tax_id": {
+          "type": "string",
+          "description": "Tax number for invoices (in India the GSTIN). Masked unless `expand[]=customer_pii`."
+        },
+        "address": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TaxAddress"
+            }
+          ],
+          "description": "Address for invoices. Unless `expand[]=customer_pii` only `state` and `country` are shown."
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "anonymised": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        },
+        "livemode": {
+          "type": "boolean",
+          "description": "`true` for objects in the live environment, `false` in test."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`."
+        }
+      }
+    },
+    "Metadata": {
+      "type": "object",
+      "description": "Merchant key/value data. ≤ 50 keys, string values ≤ 500 characters, ≤ 8 KiB total. Values that look like card numbers (Luhn-valid 13–19 digits) are rejected (REQ-PCI-001).",
+      "maxProperties": 50,
+      "propertyNames": {
+        "maxLength": 40
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "TaxAddress": {
+      "type": "object",
+      "description": "A postal address.",
+      "properties": {
+        "line1": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "line2": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "In India: a state name, ISO code (`KA`) or GST code (`29`)."
+        },
+        "postal_code": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "country": {
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2.",
+          "pattern": "^[A-Z]{2}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

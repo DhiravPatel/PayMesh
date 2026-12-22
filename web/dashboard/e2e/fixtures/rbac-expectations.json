@@ -2391,6 +2391,30 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/v1/customer_portal/sessions",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support",
+          "read_only",
+          "auditor"
+        ]
+      }
+    },
+    {
       "method": "POST",
       "path": "/v1/customer_portal/sessions",
       "allowed": {

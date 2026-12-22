@@ -122,12 +122,19 @@ public final class Event extends ApiResource {
     return getDataObject(PaymentMethodToken.class);
   }
 
+  /** {@code customer.updated}: the customer, with contact details masked (see {@link Data#getChangedFields()}). */
+  public Customer getDataObjectAsCustomer() {
+    return getDataObject(Customer.class);
+  }
+
   /** {@code data}: the object plus optional previous attributes / attempt / payment. */
   public static final class Data {
     private JsonNode object;
     private JsonNode previousAttributes;
     private JsonNode attempt;
     private JsonNode payment;
+    private java.util.List<String> changedFields;
+    private String via;
 
     public JsonNode getObject() {
       return object;
@@ -144,6 +151,16 @@ public final class Event extends ApiResource {
     /** {@code payment_link.paid}: the payment that succeeded, {@code {id, amount}}. */
     public JsonNode getPayment() {
       return payment;
+    }
+
+    /** {@code customer.updated}: the fields that changed, sorted (e.g. {@code ["email", "phone"]}). */
+    public java.util.List<String> getChangedFields() {
+      return changedFields;
+    }
+
+    /** {@code customer.updated}: {@code api} (API or dashboard) or {@code customer_portal}. */
+    public String getVia() {
+      return via;
     }
   }
 }

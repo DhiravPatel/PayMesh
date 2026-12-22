@@ -2,7 +2,7 @@ package io.paymesh.model;
 
 /**
  * A link to one customer's portal ({@code cps_...}), where they see their subscriptions, payments and invoices and
- * remove saved payment methods. {@link #getUrl()} holds the link's secret and is present only in the create response.
+ * remove saved payment methods (and, when allowed, update their details). {@link #getUrl()} holds the link's secret and is present only in the create response.
  */
 public class CustomerPortalSession extends ApiResource {
   private String id;
@@ -12,6 +12,9 @@ public class CustomerPortalSession extends ApiResource {
   private String returnUrl;
   private String expiresAt;
   private String revokedAt;
+  private String status;
+  private boolean allowDetailsUpdate;
+  private String lastUsedAt;
   private boolean livemode;
   private String createdAt;
 
@@ -43,6 +46,21 @@ public class CustomerPortalSession extends ApiResource {
   /** Set once the session was expired; {@code null} otherwise. */
   public String getRevokedAt() {
     return revokedAt;
+  }
+
+  /** {@code open}, {@code expired} or {@code revoked}. */
+  public String getStatus() {
+    return status;
+  }
+
+  /** Whether the customer may change their name, e-mail, phone, tax number and billing address on the page. */
+  public boolean isAllowDetailsUpdate() {
+    return allowDetailsUpdate;
+  }
+
+  /** When the customer last opened the link; {@code null} if never. */
+  public String getLastUsedAt() {
+    return lastUsedAt;
   }
 
   public boolean isLivemode() {

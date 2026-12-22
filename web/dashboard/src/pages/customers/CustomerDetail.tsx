@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { customers, mandates, payments, subscriptions, virtualAccounts } from '../../api/endpoints';
-import type { PaymentMethodToken } from '../../api/types';
+import { customerPortal, customers, mandates, payments, subscriptions, virtualAccounts } from '../../api/endpoints';
+import type { CustomerPortalSession, PaymentMethodToken } from '../../api/types';
 import { Badge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialog';
@@ -34,6 +34,7 @@ export default function CustomerDetail() {
   const { id = '' } = useParams();
   const conns = useConnections();
   const [removing, setRemoving] = useState<PaymentMethodToken | null>(null);
+  const [revoking, setRevoking] = useState<CustomerPortalSession | null>(null);
   const [creating, setCreating] = useState(false);
   const canManage = useCan('customers:manage');
   const canMandate = useCan('mandates:manage');
@@ -46,6 +47,17 @@ export default function CustomerDetail() {
   const [exporting, setExporting] = useState({ key: 0, open: false });
   const q = useQuery({ queryKey: ['customers', 'detail', id, showPii], queryFn: () => customers.get(id, showPii), placeholderData: (prev) => prev });
   const methods = useQuery({ queryKey: ['customers', 'methods', id], queryFn: () => customers.paymentMethods(id), enabled: q.isSuccess });
+  const links = useQuery({
+    queryKey: ['customers', 'portal-links', id],
+    queryFn: () => customerPortal.list({ customer: id, status: 'open', limit: 20 }),
+    enabled: q.isSuccess && !q.data?.anonymised,
+  });
+  const revoke = useApiMutation({
+    fn: (cps: string, key) => customerPortal.expire(cps, key),
+    invalidate: [['customers', 'portal-links', id]],
+    silentError: true,
+    successMessage: 'Portal link expired.',
+  });
   const [subscribing, setSubscribing] = useState(false);
   const subs = useQuery({ queryKey: ['subscriptions', 'by-customer', id], queryFn: () => subscriptions.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
   const mds = useQuery({ queryKey: ['mandates', 'by-customer', id], queryFn: () => mandates.list({ customer_id: id, limit: 50 }), enabled: q.isSuccess });
@@ -143,6 +155,44 @@ export default function CustomerDetail() {
           />
         </QueryState>
       </Section>
+
+      {!c.anonymised && (
+        <Section title="Open portal links" id="customer-portal-links">
+          <QueryState
+            query={links}
+            isEmpty={(links.data?.data.length ?? 0) === 0}
+            empty={<EmptyState title="No open portal links">Links you create with “Open customer portal” are listed here until they expire.</EmptyState>}
+          >
+            <Table
+              caption="Open portal links"
+              captionHidden
+              rows={links.data?.data ?? []}
+              rowKey={(s) => s.id}
+              columns={[
+                { header: 'Link', cell: (s) => <Mono>{s.id}</Mono> },
+                { header: 'Created', cell: (s) => formatDateTime(s.created_at) },
+                { header: 'Works until', cell: (s) => formatDateTime(s.expires_at) },
+                { header: 'Last opened', cell: (s) => (s.last_used_at ? formatDateTime(s.last_used_at) : 'Not yet') },
+                {
+                  header: 'Customer can',
+                  cell: (s) => (s.allow_details_update ? 'Update their details' : 'View and remove methods'),
+                  priority: 'low',
+                },
+                {
+                  header: <span className="sr-only">Actions</span>,
+                  cell: (s) =>
+                    canManage && (
+                      <Button size="sm" variant="danger" onClick={() => setRevoking(s)}>
+                        Expire<span className="sr-only"> link {s.id}</span>
+                      </Button>
+                    ),
+                },
+              ]}
+            />
+            {links.data?.has_more && <p className="muted small">Showing the 20 newest open links.</p>}
+          </QueryState>
+        </Section>
+      )}
 
       <Section
         title="Subscriptions"
@@ -264,6 +314,19 @@ export default function CustomerDetail() {
       />
       <CreateSubscription open={subscribing} onClose={() => setSubscribing(false)} customerId={id} />
       <CreateMandate open={creating} onClose={() => setCreating(false)} customerId={id} />
+      <ConfirmDialog
+        open={revoking !== null}
+        onClose={() => setRevoking(null)}
+        title="Expire portal link"
+        confirmLabel="Expire link"
+        onConfirm={() => revoke.mutateAsync(revoking!.id)}
+        effect={
+          <p>
+            The link <strong className="mono">{revoking?.id}</strong> stops working at once. Anyone who has it, including the customer, sees
+            that the link has expired. Create a new link when the customer needs one.
+          </p>
+        }
+      />
       <ConfirmDialog
         open={removing !== null}
         onClose={() => setRemoving(null)}

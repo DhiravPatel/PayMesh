@@ -115,6 +115,7 @@ if TYPE_CHECKING:
         CustomerCreateParams,
         CustomerListParams,
         CustomerPortalSessionCreateParams,
+        CustomerPortalSessionListParams,
         CustomerRetrieveParams,
         CustomerUpdateParams,
         CreditNoteCreateParams,
@@ -334,6 +335,10 @@ class CustomerPortalSessions(SyncResource):
         return self._request(
             "POST", "/v1/customer_portal/sessions", params, CustomerPortalSession
         )
+
+    def list(self, **params: Unpack[CustomerPortalSessionListParams]) -> Page[CustomerPortalSession]:
+        """A customer's portal links, newest first, without their secrets (``customer=`` is required)."""
+        return self._list("/v1/customer_portal/sessions", params, CustomerPortalSession)
 
     def expire(self, id: str, **params: Unpack[RequestOptions]) -> CustomerPortalSession:
         """The link stops working at once."""

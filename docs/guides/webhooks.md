@@ -415,6 +415,7 @@ Delivery history per endpoint: `GET /v1/admin/webhook_endpoints/{id}/deliveries`
 | `virtual_account.created`, `virtual_account.closed` | A [virtual account](virtual-accounts.md) was opened at the provider, or closed (by you, at its expiry, or by the provider unused) | virtual_account |
 | `qr_code.created`, `qr_code.closed` | A [UPI QR code](qr-codes.md) was made at the provider, or closed (paid, closed by you, or expired) | qr_code |
 | `payment_method.attached`, `payment_method.detached` | A [saved method](saved-methods.md) was saved for a customer, or removed (by you, by the customer in the [portal](customer-portal.md), or with the customer's erasure) | payment_method |
+| `customer.updated` | A customer's details changed through the API, the dashboard or the [customer portal](customer-portal.md#the-customer-updates-their-details). The object is masked, as without `customer_pii`; `data.changed_fields` lists the fields (`name`, `email`, `phone`, `tax_id`, `address`, `metadata`, `reference`) and `data.via` is `api` or `customer_portal` | customer |
 | `connection.health_changed` | Breaker opened/closed/degraded | connection (no secrets) |
 | `connection.credentials_invalid` | Provider rejected credentials | connection |
 | `reconciliation.completed` | Run finished | reconciliation_run |

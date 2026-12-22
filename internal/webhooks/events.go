@@ -37,7 +37,7 @@ var EventTypes = []string{
 	"payment_page_order.paid", "batch.completed", "qr_code.created", "qr_code.closed",
 	"virtual_account.created", "virtual_account.closed",
 	"transfer.processed", "transfer.failed", "transfer.reversed", "transfer_plan.failed", "refund_transfer_reversal.failed",
-	"payment_method.attached", "payment_method.detached",
+	"payment_method.attached", "payment_method.detached", "customer.updated",
 	"connection.health_changed", "connection.credentials_invalid",
 	"reconciliation.completed", "reconciliation.discrepancy_detected",
 	"settlement.reported",

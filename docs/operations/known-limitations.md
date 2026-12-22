@@ -208,8 +208,8 @@ addition:
   inline without a customer object is removed only by the retention period, not by a DELETE.
   An erasure that is interrupted is completed in the background.
 - **[Customer portal](../guides/customer-portal.md) links lead to longer-lived pages.** Expiring or revoking a
-  portal does not end the subscription, receipt and invoice page links it showed. The customer cannot change their
-  contact or tax details there, nor add a payment method. There is no list of a customer's open portal links.
+  portal does not end the subscription, receipt and invoice page links it showed. The customer cannot add a
+  payment method there.
 - **[Customer data exports](../guides/customer-data.md) leave some records out:** dispute evidence, payment links'
   `customer_notify` contacts, payments made without the customer's id, request-log IP addresses, blocklist
   entries, webhook events and deliveries, stored idempotent responses, provider webhooks received and the audit

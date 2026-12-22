@@ -868,6 +868,27 @@ class PayMeshClientTest {
   }
 
   @Test
+  void customerPortalSessionListAndDetails() {
+    server.json(201, "{\"id\":\"cps_2\",\"object\":\"customer_portal_session\",\"customer_id\":\"cus_1\","
+            + "\"status\":\"open\",\"allow_details_update\":true,\"last_used_at\":null}")
+        .json(200, "{\"object\":\"list\",\"has_more\":false,\"data\":[{\"id\":\"cps_2\","
+            + "\"object\":\"customer_portal_session\",\"customer_id\":\"cus_1\",\"status\":\"open\","
+            + "\"allow_details_update\":true,\"last_used_at\":\"2026-12-10T00:01:00.000Z\"}]}");
+    CustomerPortalSession s = client.customerPortalSessions().create(CustomerPortalSessionCreateParams.builder()
+        .customer("cus_1").allowDetailsUpdate(true).build());
+    assertTrue(s.isAllowDetailsUpdate());
+    Map<String, Object> params = new LinkedHashMap<>();
+    params.put("customer", "cus_1");
+    params.put("status", "open");
+    PagedList<CustomerPortalSession> page = client.customerPortalSessions().list(params);
+    assertEquals("open", page.getData().get(0).getStatus());
+    assertEquals("2026-12-10T00:01:00.000Z", page.getData().get(0).getLastUsedAt());
+    assertEquals("{\"customer\":\"cus_1\",\"allow_details_update\":true}", server.request(0).body);
+    assertEquals("GET /v1/customer_portal/sessions", server.request(1).method + " " + server.request(1).path);
+    assertEquals("customer=cus_1&status=open", server.request(1).rawQuery);
+  }
+
+  @Test
   void customerDataExport() {
     server.json(201, "{\"id\":\"exp_1\",\"object\":\"export\",\"objects\":[\"customer_data\"],\"format\":\"json\","
         + "\"from\":\"1970-01-01T00:00:00.000Z\",\"to\":\"2026-12-10T00:00:00.000Z\",\"status\":\"queued\","

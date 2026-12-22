@@ -350,6 +350,12 @@
       "schema": "payment_method.detached.json"
     },
     {
+      "type": "customer.updated",
+      "object": "Customer",
+      "when": "Details changed through the API, the dashboard or the customer portal",
+      "schema": "customer.updated.json"
+    },
+    {
       "type": "connection.health_changed",
       "object": "Connection",
       "when": "Breaker opened/closed/degraded (no secrets)",

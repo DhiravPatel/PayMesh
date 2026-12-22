@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.paymesh.exception.SignatureVerificationException;
+import io.paymesh.model.Customer;
 import io.paymesh.model.CustomerMessagePayload;
 import io.paymesh.model.Event;
 import io.paymesh.model.Payment;
@@ -67,6 +68,20 @@ class WebhookTest {
     assertEquals("cus_01", pm.getCustomerId());
     assertEquals("4242", pm.getCard().get("last4").asText());
     assertTrue(pm.isLivemode());
+  }
+
+  @Test
+  void customerUpdatedEvent() {
+    String payload = "{\"id\":\"evt_03\",\"object\":\"event\",\"type\":\"customer.updated\",\"sequence\":3,"
+        + "\"data\":{\"object\":{\"id\":\"cus_01\",\"object\":\"customer\",\"email\":\"cu***@example.com\","
+        + "\"livemode\":true},\"changed_fields\":[\"email\",\"phone\"],\"via\":\"customer_portal\"}}";
+    Event e = construct(payload, Webhook.generateTestSignatureHeader(bytes(payload), SECRET, TS), Long.toString(TS), SECRET, TS);
+    assertEquals("customer.updated", e.getType());
+    Customer c = e.getDataObjectAsCustomer();
+    assertEquals("cus_01", c.getId());
+    assertEquals("cu***@example.com", c.getEmail());
+    assertEquals(java.util.List.of("email", "phone"), e.getData().getChangedFields());
+    assertEquals("customer_portal", e.getData().getVia());
   }
 
   @Test

@@ -1245,3 +1245,24 @@ func TestMessageEndpointsAndCustomerMessages(t *testing.T) {
 		t.Fatalf("queries %q %q", r[2].Query, r[3].Query)
 	}
 }
+
+// Phase 60: a customer's portal links are listed, and a link can let the customer change their details.
+func TestCustomerPortalSessionsListAndDetails(t *testing.T) {
+	page := `{"object":"list","data":[{"id":"cps_2","object":"customer_portal_session","customer_id":"cus_1","expires_at":"2026-12-10T01:00:00.000Z","revoked_at":null,"status":"open","allow_details_update":true,"last_used_at":"2026-12-10T00:10:00.000Z","livemode":false,"created_at":"2026-12-10T00:00:00.000Z"}],"has_more":false,"next_cursor":"cps_2"}`
+	f := newFake(t, fakeResponse{status: 201, body: `{"id":"cps_2","object":"customer_portal_session","customer_id":"cus_1","expires_at":"2026-12-10T01:00:00.000Z","revoked_at":null,"allow_details_update":true,"livemode":false,"created_at":"2026-12-10T00:00:00.000Z"}`},
+		fakeResponse{status: 200, body: page})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	if s, err := c.CustomerPortal.Sessions.Create(ctx, &CustomerPortalSessionCreateParams{Customer: "cus_1", AllowDetailsUpdate: true}); err != nil || !s.AllowDetailsUpdate {
+		t.Fatalf("%+v %v", s, err)
+	}
+	l, err := c.CustomerPortal.Sessions.List(ctx, &CustomerPortalSessionListParams{Customer: "cus_1", Status: "open"})
+	if err != nil || len(l.Data) != 1 || l.Data[0].Status != "open" || l.Data[0].LastUsedAt == nil {
+		t.Fatalf("%+v %v", l, err)
+	}
+	r := f.reqs()
+	if r[0].Body != `{"customer":"cus_1","allow_details_update":true}` || r[1].Method != "GET" || r[1].Path != "/v1/customer_portal/sessions" ||
+		r[1].Query != "customer=cus_1&status=open" {
+		t.Fatalf("%+v", r)
+	}
+}

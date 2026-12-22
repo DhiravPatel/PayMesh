@@ -2019,8 +2019,8 @@ T36.
   idempotent response drops the link's query, so a replay returns no working secret. Authorized payments show as
   pending without a receipt; amounts are the captured ones.
 - **Retention:** sessions are deleted with abandoned checkout sessions, 30 days after their link stopped working.
-- **Not done:** portal-bound expiring tokens for the linked pages, a list of a customer's portal links, a
-  `payment_method.detached` webhook, editing contact or tax details, adding a payment method.
+- **Not done:** portal-bound expiring tokens for the linked pages, adding a payment method. (A list of a customer's
+  links and editing contact or tax details came with §10.69; the `payment_method.detached` event with §10.45.)
 
 ### 10.45 Customer data exports and saved method events
 
@@ -2671,3 +2671,28 @@ stopped when the key that created it stopped working, even after a roll had repl
 - **Tests:** `TestKeyFamilyAndUpdate`, `TestUpdateAPIKey`, `TestAllowlistNarrows`, `TestReview40BatchOfARolledKey`, the SDK request
   tests and `ApiKeysTab.test.tsx`.
 
+### 10.69 Customers update their details in the portal, and portal links are listed
+
+Migration 0058, `internal/checkout/portal.go` (`handlePortalDetails`, `ListPortalSessions`), `customers.EmitUpdated`,
+guide `docs/guides/customer-portal.md`, threat model T36.
+
+- **Opt-in per link.** `allow_details_update` is stored on the session (default false); the form and its POST route
+  (`POST /portal/{cps_id}/details`) exist only for such a link (404 otherwise). Opening the portal already needs
+  `customers:write`, which is what the change does, so no new scope.
+- **Masked, not shown.** The form shows the current values masked with the same helpers as `Render(false)`; the page never
+  holds the details in full, so a link with the form discloses no more than one without it. Empty fields are left as
+  they are; there is no way to clear a field from the portal.
+- **Same rules as the API.** The form builds `customers.Params` and calls `Store.Update` (validation, normalisation). A tax
+  number sent without an address is checked as a GSTIN when the stored address is in India or missing, as the API does
+  with the stored country. A validation error maps its `param` to a message on the page (`?problem=`); anything else
+  shows a general one. The secret comes from the form, as for removing a method, so a cookie alone changes nothing.
+- **`customer.updated` event and audit.** Emitted by both `PATCH /v1/customers/{id}` (`via: api`) and the portal
+  (`via: customer_portal`) in the same transaction as the update, with the masked object and the sorted
+  `changed_fields`; `Sequence` is `updated_at` in microseconds. Audited with the portal link as system actor and the IP.
+- **Rate limits** (`policy.go`): 10 saves a minute per IP and 10 an hour per link.
+- **List.** `GET /v1/customer_portal/sessions?customer=&status=open` (scope `customers:read`), keyset by `(created_at, id)`
+  newest first, without `url`. `status` is computed when read (`open`, `expired`, `revoked`); `last_used_at` is set when the
+  page is opened. The dashboard lists open links on the customer's page with **Expire**.
+- **Not covered:** a customer cannot clear a field or add a payment method; issued invoices keep the details they were
+  issued with.
+- **Tests:** `TestCustomerPortalDetails`, the contract test, the SDK request tests and `CustomerPortal.test.tsx`.

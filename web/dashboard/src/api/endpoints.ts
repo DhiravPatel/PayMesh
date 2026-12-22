@@ -345,9 +345,13 @@ export interface CustomerPortalInput {
   return_url?: string;
   /** Seconds the link works, 300 to 86400 (default 3600). */
   expires_in?: number;
+  /** Let the customer change their name, e-mail, phone, tax number and billing address on the page. */
+  allow_details_update?: boolean;
 }
 
 export const customerPortal = {
+  /** A customer's portal links, newest first, without their secrets. */
+  list: (q: { customer: string; status?: 'open' } & ListQuery) => list<T.CustomerPortalSession>('/v1/customer_portal/sessions', q),
   create: (body: CustomerPortalInput, key?: string) => api.post<T.CustomerPortalSession>('/v1/customer_portal/sessions', body, k(key)),
   expire: (id: string, key?: string) => api.post<T.CustomerPortalSession>(`/v1/customer_portal/sessions/${enc(id)}/expire`, {}, k(key)),
 };

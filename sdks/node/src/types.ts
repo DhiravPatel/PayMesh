@@ -170,6 +170,7 @@ export type EventType = Loose<
   | "refund_transfer_reversal.failed"
   | "payment_method.attached"
   | "payment_method.detached"
+  | "customer.updated"
   | "connection.health_changed"
   | "connection.credentials_invalid"
   | "reconciliation.completed"
@@ -673,8 +674,22 @@ export interface CustomerPortalSession {
   return_url?: string;
   expires_at: Timestamp;
   revoked_at: Timestamp | null;
+  /** `open` while the link works. */
+  status?: Loose<"open" | "expired" | "revoked">;
+  /** The customer can change their details on the page. */
+  allow_details_update?: boolean;
+  last_used_at?: Timestamp | null;
   livemode: boolean;
   created_at: Timestamp;
+}
+
+export interface CustomerPortalSessionListParams {
+  limit?: number;
+  starting_after?: string;
+  /** `cus_` ID (required). */
+  customer: string;
+  /** `open`: only the links that still work. */
+  status?: "open";
 }
 
 export interface CustomerPortalSessionCreateParams {
@@ -684,6 +699,8 @@ export interface CustomerPortalSessionCreateParams {
   return_url?: string;
   /** Seconds the link works: 300 to 86400 (default 3600). */
   expires_in?: number;
+  /** Let the customer change their name, e-mail, phone, tax number and address on the page. Leave it off when the e-mail is how your app signs them in. */
+  allow_details_update?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2193,6 +2210,10 @@ export interface EventData<T = Record<string, unknown>> {
   previous_attributes?: Record<string, unknown>;
   /** `payment.attempt_failed` carries the failed attempt here. */
   attempt?: PaymentAttempt;
+  /** `customer.updated`: the fields that changed. The customer in `object` is masked; retrieve it to read them. */
+  changed_fields?: string[];
+  /** `customer.updated`: `api` (your key or dashboard user) or `customer_portal` (the customer). */
+  via?: Loose<"api" | "customer_portal">;
   [k: string]: unknown;
 }
 

@@ -502,8 +502,13 @@ type CustomerPortalSession struct {
 	ReturnURL string     `json:"return_url,omitempty"`
 	ExpiresAt time.Time  `json:"expires_at"`
 	RevokedAt *time.Time `json:"revoked_at"`
-	Livemode  bool       `json:"livemode"`
-	CreatedAt time.Time  `json:"created_at"`
+	// Status is open while the link works, then expired or revoked.
+	Status string `json:"status,omitempty"`
+	// AllowDetailsUpdate: the customer can change their details on the page.
+	AllowDetailsUpdate bool       `json:"allow_details_update"`
+	LastUsedAt         *time.Time `json:"last_used_at,omitempty"`
+	Livemode           bool       `json:"livemode"`
+	CreatedAt          time.Time  `json:"created_at"`
 }
 
 // PaymentMethodToken is a saved payment method (pmt_..., 04 §4.6).
@@ -803,6 +808,11 @@ type EventData struct {
 	PreviousAttributes map[string]any  `json:"previous_attributes,omitempty"`
 	// Attempt is set on payment.attempt_failed.
 	Attempt json.RawMessage `json:"attempt,omitempty"`
+	// ChangedFields and Via are set on customer.updated: the fields that changed (email,
+	// address, ...) and who changed them ("api", or "customer_portal" for the customer). The
+	// customer in Object is masked; retrieve it to read the new values.
+	ChangedFields []string `json:"changed_fields,omitempty"`
+	Via           string   `json:"via,omitempty"`
 }
 
 // ObjectType returns data.object.object (for example "payment", "refund").

@@ -148,6 +148,9 @@ var publicLimits = map[string][]PublicLimit{
 	"GET /portal/{cps_id}": {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},
 	"POST /portal/{cps_id}/methods/{pmt_id}/remove": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}},
 		{By: "cps_id", Limit: RateLimit{Rate: 10.0 / 3600, Burst: 10}}},
+	// A change of details writes, audits and sends a webhook: a few per link and hour.
+	"POST /portal/{cps_id}/details": {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}},
+		{By: "cps_id", Limit: RateLimit{Rate: 10.0 / 3600, Burst: 10}}},
 	// Every change sends an event and can send an e-mail.
 	"POST /checkout/subscription/{sub_id}/{action}":    {{By: "ip", Limit: RateLimit{Rate: 10.0 / 60, Burst: 20}}, {By: "sub_id", Limit: RateLimit{Rate: 6.0 / 3600, Burst: 6}}},
 	"GET /checkout/mandate/{mandate_id}":               {{By: "ip", Limit: RateLimit{Rate: 15, Burst: 180}}},

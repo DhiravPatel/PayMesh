@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -641,6 +642,21 @@ const (
 	EvMethodAttached = "payment_method.attached"
 	EvMethodDetached = "payment_method.detached"
 )
+
+// EvCustomerUpdated is sent when a customer's details change through the API, the dashboard or the
+// customer portal.
+const EvCustomerUpdated = "customer.updated"
+
+// EmitUpdated queues customer.updated for c as it is now. The object is masked like a response
+// without customers:read_pii (webhooks carry no personal data); data.changed_fields names the
+// fields and data.via says who changed them (api, customer_portal).
+func EmitUpdated(ctx context.Context, tx db.Tx, sc db.Scope, c *Customer, fields []string, via string) error {
+	fields = slices.Clone(fields)
+	slices.Sort(fields)
+	_, err := outbox.Emit(ctx, tx, sc, outbox.Event{Type: EvCustomerUpdated, ObjectType: "customer", ObjectID: c.ID,
+		Sequence: c.UpdatedAt.UnixMicro(), Object: c.Render(false), Extra: map[string]any{"changed_fields": fields, "via": via}})
+	return err
+}
 
 // emitMethod queues an event of saved method id, read back in the caller's transaction. A method
 // has two events at most, so attached is sequence 1 and detached 2.

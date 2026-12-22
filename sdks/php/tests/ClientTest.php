@@ -635,6 +635,25 @@ final class ClientTest extends TestCase
         self::assertSame('{}', (string) $r[1]->getBody());
     }
 
+    public function testCustomerPortalSessionList(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(200, ['object' => 'list', 'has_more' => false, 'data' => [
+            ['id' => 'cps_2', 'object' => 'customer_portal_session', 'customer_id' => 'cus_1', 'status' => 'open',
+                'allow_details_update' => true, 'last_used_at' => null, 'livemode' => false],
+        ]]);
+
+        $page = $client->customerPortalSessions->list(['customer' => 'cus_1', 'status' => 'open', 'limit' => 5]);
+        self::assertSame('cps_2', $page->data[0]->id);
+        self::assertSame('open', $page->data[0]->status);
+        self::assertTrue($page->data[0]->allow_details_update);
+
+        $r = $this->http->requests[0];
+        self::assertSame('GET /v1/customer_portal/sessions', $r->getMethod() . ' ' . $r->getUri()->getPath());
+        parse_str($r->getUri()->getQuery(), $q);
+        self::assertSame(['customer' => 'cus_1', 'status' => 'open', 'limit' => '5'], $q);
+    }
+
     public function testCustomerDataExport(): void
     {
         $client = $this->client();

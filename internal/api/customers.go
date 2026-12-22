@@ -226,7 +226,10 @@ func (s *Server) updateCustomer(w http.ResponseWriter, r *http.Request) error {
 				fields = append(fields, name)
 			}
 		}
-		if err := auditTx(r.Context(), tx, r, "customer.updated", "customer", id, map[string]any{"fields": fields}); err != nil || !full {
+		if err := auditTx(r.Context(), tx, r, "customer.updated", "customer", id, map[string]any{"fields": fields}); err != nil {
+			return err
+		}
+		if err := customers.EmitUpdated(r.Context(), tx, sc, c, fields, "api"); err != nil || !full {
 			return err
 		}
 		return auditPIIRead(r.Context(), tx, r, id)

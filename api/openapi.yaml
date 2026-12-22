@@ -2081,6 +2081,8 @@ paths:
       - mandates:write
       description: |-
         Returns a link (`url`) to one customer's portal, for a "Manage billing" button in your app. The page lists the customer's subscriptions (each with a link to its own page, where they can cancel), payments with receipts, invoices and credit notes, and saved payment methods, which they can remove. The link hands its holder what these scopes allow, so the caller needs all three; invoices and credit notes link to their own pages (which show the buyer's details) only when the caller also has `customers:read_pii`. The link works until `expires_at` (one hour by default, from 5 minutes to 24 hours) or until you expire it; only a hash of its secret is stored, so `url` is returned only now: an idempotent replay of the create returns `url` without its query. On the first visit the secret moves from the link to a cookie. Audited as `customer_portal_session.create`; a removal by the customer as `payment_method.detached` with `via` `customer_portal`.
+
+        With `allow_details_update` the page also has a "Your details" form where the customer replaces their name, e-mail, phone, tax number (a GSTIN for an Indian address) and billing address. The page shows the stored details masked only, so whoever holds the link can replace them but not read them. A change is audited as `customer.updated` and sent as the `customer.updated` event with `via` `customer_portal`.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -2129,6 +2131,66 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      operationId: listCustomerPortalSessions
+      summary: List a customer's portal links
+      tags:
+      - Customers
+      x-paymesh-scopes:
+      - customers:read
+      description: A customer's portal links, newest first, without their secrets. `status` `open` lists only the links that
+        still work, so that you can revoke them (`POST /v1/customer_portal/sessions/{id}/expire`).
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - name: customer
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^cus_
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/StartingAfter'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPortalSessionList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -18381,6 +18443,48 @@ webhooks:
       responses:
         2XX:
           description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
+  customer.updated:
+    post:
+      operationId: event_customer_updated
+      summary: '`customer.updated` — A customer''s details changed, through the API, the dashboard or the customer portal'
+      tags:
+      - Events
+      parameters:
+      - name: PayMesh-Event-Id
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^evt_
+      - name: PayMesh-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: PayMesh-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+        example: v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Event'
+              properties:
+                type:
+                  const: customer.updated
+                data:
+                  properties:
+                    object:
+                      $ref: '#/components/schemas/Customer'
+      responses:
+        2XX:
+          description: Any 2xx acknowledges. Redirects are not followed; other statuses are retried.
   connection.health_changed:
     post:
       operationId: event_connection_health_changed
@@ -19364,6 +19468,7 @@ components:
       - refund_transfer_reversal.failed
       - payment_method.attached
       - payment_method.detached
+      - customer.updated
       - connection.health_changed
       - connection.credentials_invalid
       - reconciliation.completed
@@ -21166,6 +21271,11 @@ components:
           maximum: 86400
           default: 3600
           description: Seconds the link works.
+        allow_details_update:
+          type: boolean
+          default: false
+          description: Let the customer replace their name, e-mail, phone, tax number and billing address on the page. Leave it
+            off when the e-mail address is how your app signs customers in.
       additionalProperties: false
     CustomerPortalSession:
       type: object
@@ -21202,11 +21312,50 @@ components:
           - string
           - 'null'
           format: date-time
+        status:
+          type: string
+          enum:
+          - open
+          - expired
+          - revoked
+          description: '`open` while the link works.'
+        allow_details_update:
+          type: boolean
+          description: The customer can change their details on the page.
+        last_used_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: When the page was last opened.
         livemode:
           type: boolean
         created_at:
           type: string
           format: date-time
+    CustomerPortalSessionList:
+      type: object
+      description: Cursor-paginated list of CustomerPortalSession objects.
+      required:
+      - object
+      - data
+      - has_more
+      - next_cursor
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerPortalSession'
+        has_more:
+          type: boolean
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `starting_after` to fetch the next page.
     PaymentMethodToken:
       type: object
       required:
@@ -23844,6 +23993,18 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/PaymentAttempt'
+            changed_fields:
+              type: array
+              items:
+                type: string
+              description: '`customer.updated`: the fields that were sent, such as `email` or `address`.'
+            via:
+              type: string
+              enum:
+              - api
+              - customer_portal
+              description: '`customer.updated`: who changed the customer, your API key or dashboard user (`api`) or the customer in the
+                portal (`customer_portal`).'
         sequence:
           type: integer
           minimum: 1

@@ -1,9 +1,11 @@
 package io.paymesh.service;
 
+import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.model.CustomerPortalSession;
 import io.paymesh.net.ApiRequestor;
 import io.paymesh.param.CustomerPortalSessionCreateParams;
+import java.util.Map;
 
 /**
  * Customer portal sessions (scope {@code customers:write}): a link for a "Manage billing" button. Send the customer
@@ -20,6 +22,19 @@ public final class CustomerPortalSessionService extends BaseService {
 
   public CustomerPortalSession create(CustomerPortalSessionCreateParams params, RequestOptions opts) {
     return request("POST", "/v1/customer_portal/sessions", params, opts, CustomerPortalSession.class);
+  }
+
+  /**
+   * A customer's portal links, newest first, without their secrets (scope {@code customers:read}). Params:
+   * {@code customer} (required), {@code status} ({@code "open"} for links that still work), {@code limit},
+   * {@code starting_after}.
+   */
+  public PagedList<CustomerPortalSession> list(Map<String, Object> params) {
+    return list(params, RequestOptions.NONE);
+  }
+
+  public PagedList<CustomerPortalSession> list(Map<String, Object> params, RequestOptions opts) {
+    return list("/v1/customer_portal/sessions", params, opts, CustomerPortalSession.class);
   }
 
   /** The link stops working at once. */

@@ -236,6 +236,17 @@ class CustomerPortalSessionCreateParams(_CustomerPortalSessionCreateRequired, Re
     """Where the page's "Return" button leads; https, on one of the account's return URL domains."""
     expires_in: int
     """Seconds the link works: 300 to 86400 (default 3600)."""
+    allow_details_update: bool
+    """Let the customer change their name, e-mail, phone, tax number and address on the page."""
+
+
+class _CustomerPortalSessionListRequired(TypedDict):
+    customer: str
+
+
+class CustomerPortalSessionListParams(_CustomerPortalSessionListRequired, ListParams, total=False):
+    status: str
+    """``open``: only the links that still work."""
 
 
 class CustomerRetrieveParams(RetrieveParams, total=False):

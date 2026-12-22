@@ -373,6 +373,7 @@
 {{with .Portal}}
 {{if .Email}}<p class="pm-help">Signed in with the link sent for {{.Email}}. The link works until {{.ExpiresOn}}.</p>{{end}}
 {{if .Notice}}<p class="pm-notice" role="status">{{.Notice}}</p>{{end}}
+{{if .Problem}}<div class="pm-alert" role="alert"><span class="pm-alert-icon" aria-hidden="true">!</span><p><span class="pm-sr">Error: </span>{{.Problem}}</p></div>{{end}}
 <section class="pm-section" aria-labelledby="pm-subs">
 <h2 class="pm-subheading" id="pm-subs">Subscriptions</h2>
 {{if .Subscriptions}}<div class="pm-table-wrap"><table class="pm-table"><thead><tr><th scope="col">Plan</th><th scope="col">Price</th><th scope="col">Status</th><th scope="col">Next payment</th><th scope="col"><span class="pm-sr">Manage</span></th></tr></thead><tbody>
@@ -390,6 +391,31 @@
 <div class="pm-table-wrap"><table class="pm-table"><thead><tr><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Number</th><th scope="col">Amount</th><th scope="col"><span class="pm-sr">Open</span></th></tr></thead><tbody>
 {{range .Invoices}}<tr><td>{{.Date}}</td><td>{{.Kind}}</td><td>{{.Number}}</td><td>{{.Amount}}</td><td>{{if .URL}}<a href="{{.URL}}">Open</a>{{end}}</td></tr>
 {{end}}</tbody></table></div>
+</section>{{end}}
+{{with .Details}}<section class="pm-section" aria-labelledby="pm-details">
+<h2 class="pm-subheading" id="pm-details">Your details</h2>
+<p class="pm-help">For your security, your saved details are shown in part. Enter only what you want to change; fields you leave empty stay as they are.</p>
+<form class="pm-form" method="post" action="{{.Action}}">
+<input type="hidden" name="token" value="{{$.Portal.Secret}}">
+<div class="pm-field"><label for="pm-d-name">Name{{if .Name}} <span class="pm-help-inline">(now {{.Name}})</span>{{end}}</label>
+<input id="pm-d-name" class="pm-input" name="name" maxlength="200" autocomplete="name"></div>
+<div class="pm-field"><label for="pm-d-email">E-mail{{if .Email}} <span class="pm-help-inline">(now {{.Email}})</span>{{end}}</label>
+<input id="pm-d-email" class="pm-input" type="email" name="email" maxlength="254" autocomplete="email"></div>
+<div class="pm-field"><label for="pm-d-phone">Phone{{if .Phone}} <span class="pm-help-inline">(now {{.Phone}})</span>{{end}}</label>
+<input id="pm-d-phone" class="pm-input" type="tel" name="phone" maxlength="20" autocomplete="tel"></div>
+<div class="pm-field"><label for="pm-d-tax">GSTIN or tax number{{if .TaxID}} <span class="pm-help-inline">(now {{.TaxID}})</span>{{else}} <span class="pm-help-inline">(only for a registered business)</span>{{end}}</label>
+<input id="pm-d-tax" class="pm-input" name="tax_id" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+<fieldset class="pm-fieldset"><legend>Billing address{{if .Address}} <span class="pm-help-inline">(now {{.Address}})</span>{{end}}</legend>
+<p class="pm-help">A new address replaces the saved one.</p>
+<div class="pm-field"><label for="pm-d-line1">Address line 1</label><input id="pm-d-line1" class="pm-input" name="line1" maxlength="200" autocomplete="address-line1"></div>
+<div class="pm-field"><label for="pm-d-line2">Address line 2 <span class="pm-help-inline">(optional)</span></label><input id="pm-d-line2" class="pm-input" name="line2" maxlength="200" autocomplete="address-line2"></div>
+<div class="pm-field"><label for="pm-d-city">City</label><input id="pm-d-city" class="pm-input" name="city" maxlength="200" autocomplete="address-level2"></div>
+<div class="pm-field"><label for="pm-d-state">State</label><input id="pm-d-state" class="pm-input" name="state" maxlength="200" autocomplete="address-level1"></div>
+<div class="pm-field"><label for="pm-d-pin">PIN or postal code</label><input id="pm-d-pin" class="pm-input" name="postal_code" maxlength="16" autocomplete="postal-code"></div>
+<div class="pm-field"><label for="pm-d-country">Country code</label><input id="pm-d-country" class="pm-input" name="country" maxlength="2" value="{{.Country}}" autocomplete="country" autocapitalize="characters" spellcheck="false"></div>
+</fieldset>
+<button type="submit" class="pm-btn pm-btn-block">Save my details</button>
+</form>
 </section>{{end}}
 <section class="pm-section" aria-labelledby="pm-methods">
 <h2 class="pm-subheading" id="pm-methods">Saved payment methods</h2>

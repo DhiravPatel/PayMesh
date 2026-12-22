@@ -29,6 +29,7 @@ export const EVENT_CATALOGUE: Record<string, string[]> = {
   refund_transfer_reversal: ['refund_transfer_reversal.failed'],
   batch: ['batch.completed'],
   payment_method: ['payment_method.attached', 'payment_method.detached'],
+  customer: ['customer.updated'],
   connection: ['connection.health_changed', 'connection.credentials_invalid'],
   reconciliation: ['reconciliation.completed', 'reconciliation.discrepancy_detected'],
   settlement: ['settlement.reported'],

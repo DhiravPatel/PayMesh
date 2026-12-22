@@ -20,6 +20,11 @@ public final class CustomerPortalSessionCreateParams extends ApiParams {
     public Builder returnUrl(String v) { return set("return_url", v); }
     /** Seconds the link works: 300 to 86400 (default 3600). */
     public Builder expiresIn(Integer seconds) { return set("expires_in", seconds); }
+    /**
+     * Let the customer change their name, e-mail, phone, tax number and billing address on the page (off by default);
+     * each change sends a {@code customer.updated} event with {@code via: customer_portal}.
+     */
+    public Builder allowDetailsUpdate(Boolean v) { return set("allow_details_update", v); }
 
     public CustomerPortalSessionCreateParams build() {
       require("customer");
