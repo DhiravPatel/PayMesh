@@ -181,8 +181,8 @@ addition:
   unverifiable. Rows written by a process without the master key are unsigned until a later
   signed row covers them.
 - **Refund limits.** A platform key acting on sub-tenants has a separate budget in each
-  sub-tenant; rolling a key starts a fresh budget for the new key; the limit is in minor units
-  whatever the currency; a key's `daily_refund_limit` is set at creation only.
+  sub-tenant; the limit is in minor units whatever the currency. A change of a key's limit applies to refunds that start
+  after it; one already being checked keeps the old limit.
 - **Webhook replay after 400 days.** A provider scheme without a signed timestamp can be replayed
   once its dedupe tombstone expires; it can only re-apply facts the payment already moved past.
   PayU's failure code and mode fields are not covered by its hash and are still read.
@@ -192,8 +192,9 @@ addition:
   more of an item than its `stock`; it is logged. Refunds do not restock. An account can take an address (`slug`)
   that another account of the installation wanted. A discount code cannot be limited to one use per customer, since buyers on a page are guests.
 - **[Batches](../guides/bulk-operations.md) make four rows at a time**, so a batch of 1,000 refunds still takes a
-  quarter of the time of 1,000 refunds; refunds of one payment wait for each other. Rolling the API key that created
-  one stops it when the old key stops working.
+  quarter of the time of 1,000 refunds; refunds of one payment wait for each other. A batch created with an API key carries on with the key that replaced
+  it in a roll with an overlap; a roll without one, or revoking the old key, stops it. Keys rolled before migration
+  0057 do not hand their batches over.
 - **Uploads are scanned only with ClamAV configured.** Without `PAYMESH_CLAMAV_ADDR` types are
   checked by content only. Files stored before it was set are not scanned later. It was tested
   against a simulated daemon, not a real one. The upload quota can be overshot by uploads in

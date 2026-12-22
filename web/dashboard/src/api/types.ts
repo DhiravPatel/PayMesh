@@ -2411,6 +2411,15 @@ export interface CreateApiKeyRequest {
   daily_refund_limit?: number;
 }
 
+/** Changes to a key (PATCH /v1/admin/api_keys/{id}); omitted fields stay as they are. */
+export interface UpdateApiKeyRequest {
+  name?: string;
+  /** Minor units; null removes the limit. */
+  daily_refund_limit?: number | null;
+  /** Replaces the allowlist; [] allows any IP. */
+  ip_allowlist?: string[];
+}
+
 export interface RequestLog {
   id: Id;
   method: string;

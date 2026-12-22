@@ -522,6 +522,17 @@ No migration, no API change.
 - A server makes at most a quarter of `PAYMESH_DATABASE_MAX_CONNS` batch rows at once (5 with the default 20). Raise
   the pool if large batches and payments share a small one.
 
+## Changing API keys (migration 0057)
+
+Migration 0057 adds a small index on `api_keys`; it builds in well under a second.
+
+- `PATCH /v1/admin/api_keys/{id}` (and **Edit** in **Developers → API keys**) changes a key's name, `daily_refund_limit`
+  and IP allowlist. See [refund rules](refunds.md#rules) for who may lift a limit.
+- Rolling a key no longer starts a new refund budget: after the upgrade, the refunds of the old key count towards the
+  new key's limit.
+- A batch created with an API key carries on after the key is rolled with an overlap, and stops when the new key is
+  revoked. A roll with no overlap still stops it. Keys rolled before the upgrade do not hand their batches over.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

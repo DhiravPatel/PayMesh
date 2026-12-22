@@ -1020,6 +1020,16 @@ func TestRoutesAndBodies(t *testing.T) {
 		}, "POST", "/v1/admin/events/evt_1/redeliver", `{"endpoint_id":"we_1"}`},
 		{func() error { _, e := c.Admin.APIKeys.Roll(ctx, "key_1", nil); return e }, "POST", "/v1/admin/api_keys/key_1/roll", `{}`},
 		{func() error {
+			limit, name := int64(5000), "Support"
+			_, e := c.Admin.APIKeys.Update(ctx, "key_1", &APIKeyUpdateParams{Name: &name, DailyRefundLimit: &limit, IPAllowlist: &[]string{}})
+			return e
+		}, "PATCH", "/v1/admin/api_keys/key_1", `{"name":"Support","daily_refund_limit":5000,"ip_allowlist":[]}`},
+		{func() error {
+			limit := int64(5000)
+			_, e := c.Admin.APIKeys.Update(ctx, "key_1", &APIKeyUpdateParams{DailyRefundLimit: &limit, RemoveDailyRefundLimit: true})
+			return e
+		}, "PATCH", "/v1/admin/api_keys/key_1", `{"daily_refund_limit":null}`},
+		{func() error {
 			_, e := c.Admin.Reconciliation.ListItems(ctx, "rr_1", &ReconciliationItemListParams{Outcome: "amount_mismatch"})
 			return e
 		}, "GET", "/v1/admin/reconciliation/runs/rr_1/items", ``},

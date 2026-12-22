@@ -222,3 +222,12 @@ async def test_async_message_endpoints_and_customer_messages() -> None:
     assert server.requests[1].url.path == "/v1/admin/message_endpoints/mep_1/test"
     assert server.requests[3].url.params["starting_after"] == "msg_1"
     assert server.requests[3].url.params["status"] == "sent"
+
+
+async def test_async_api_key_update() -> None:
+    client, server, _ = make_async_client([json_response(200, {"id": "key_1", "object": "api_key"})])
+    async with client:
+        await client.admin.api_keys.update("key_1", daily_refund_limit=None)
+    assert server.requests[0].method == "PATCH"
+    assert server.requests[0].url.path == "/v1/admin/api_keys/key_1"
+    assert server.body(0) == {"daily_refund_limit": None}

@@ -2806,6 +2806,15 @@ export interface ApiKeyCreateParams {
   daily_refund_limit?: number;
 }
 
+/** Changes to a key; omitted fields stay as they are. Scopes and kind never change. */
+export interface ApiKeyUpdateParams {
+  name?: string;
+  /** Minor units; null removes the limit. Also applies to the old key of a roll while it works. */
+  daily_refund_limit?: number | null;
+  /** Replaces the allowlist; [] lets the key be used from any address. */
+  ip_allowlist?: string[];
+}
+
 /** Roll parameters. The spec allows an old-key expiry of 0–7 days but does not name the field. */
 export interface ApiKeyRollParams {
   /** Hours (0–168) the old key keeps working. Field name assumed; extra keys are passed through. */

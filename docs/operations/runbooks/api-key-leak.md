@@ -23,7 +23,9 @@ ticket, client-side code).
 
 1. Roll the key with **zero overlap**: `POST /v1/admin/api_keys/{id}/roll` with an expiry of the
    old key of 0 (REQ-AUTH-003 allows 0 to 7 days). Or delete it: `DELETE /v1/admin/api_keys/{id}`.
-   Live key creation requires recent re-authentication.
+   Live key creation requires recent re-authentication. Either stops the [batches](../../guides/bulk-operations.md)
+   the key created. A roll with an overlap would hand them to the new key: if you rolled with one,
+   delete the old key now, which also ends the handover.
 2. Deploy the new key to the merchant backend.
 3. If the key had broad scopes, review and restrict replacement keys (restricted keys, IP
    allowlist).
@@ -46,14 +48,16 @@ ticket, client-side code).
    `expand[]=customer_pii`), connection or webhook endpoint changes.
 2. Review users and keys the leaked key created. In the audit log, filter on the key as actor
    (`GET /v1/admin/audit_events?actor=<key id>`) for `user.invited`, `user.role_changed`,
-   `user.refund_limit_changed`, `user.removed`, `tenant.updated` and `api_key.created`. In the key
+   `user.refund_limit_changed`, `user.removed`, `tenant.updated`, `api_key.created` and `api_key.updated`
+   (a key's refund limit or IP allowlist lifted). In the key
    list (`GET /v1/admin/api_keys?environment=live` and `test`), look for keys whose `created_by`
    is the leaked key's id.
    - Remove every user it invited (`DELETE /v1/admin/users/{id}`, with the id from the
      `user.invited` event): this cancels a pending invitation, or removes the member if it was
      accepted. Undo role and refund-limit changes (`PATCH /v1/admin/users/{id}`).
    - Revoke every key it created (`DELETE /v1/admin/api_keys/{id}`), and roll keys it may have
-     seen.
+     seen. Put back limits it lifted on other keys (`PATCH /v1/admin/api_keys/{id}`, with the
+     `from` values of the `api_key.updated` events).
    - Revert tenant settings it changed (`tenant.updated` details list the fields).
    - Test-mode keys cannot make these user or tenant changes, so for a leaked test key only the
      keys it created need this review.

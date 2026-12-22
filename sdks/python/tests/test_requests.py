@@ -870,3 +870,14 @@ def test_payment_method_events_resolve_the_token() -> None:
     assert isinstance(pm, paymesh.PaymentMethodToken)
     assert pm.status == paymesh.PaymentMethodTokenStatus.DETACHED
     assert pm.customer_id == "cus_1" and pm.card is not None and pm.card.last4 == "4242"
+
+
+def test_api_key_update_sends_null_to_remove_the_limit() -> None:
+    key = {"id": "key_1", "object": "api_key", "daily_refund_limit": None, "ip_allowlist": []}
+    client, server, _ = make_client([json_response(200, key)] * 2)
+    updated = client.admin.api_keys.update("key_1", name="Support", daily_refund_limit=None, ip_allowlist=[])
+    client.admin.api_keys.update("key_1", daily_refund_limit=5000)
+    assert isinstance(updated, paymesh.ApiKey) and updated.daily_refund_limit is None
+    assert [(x.method, x.url.path) for x in server.requests] == [("PATCH", "/v1/admin/api_keys/key_1")] * 2
+    assert server.body(0) == {"name": "Support", "daily_refund_limit": None, "ip_allowlist": []}
+    assert server.body(1) == {"daily_refund_limit": 5000}

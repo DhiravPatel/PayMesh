@@ -78,8 +78,15 @@ customers asking where their money is. `speed_processed` can differ from `speed_
   `PATCH /v1/admin/users/{id}` with `{"refund_limit": <minor units>}`. Changing the limit requires
   recent re-authentication and is audited as `user.refund_limit_changed`.
 - An API key may carry a `daily_refund_limit` (minor units), set when the key is created
-  (`POST /v1/admin/api_keys`, or the dashboard's **Developers → API keys** form). Rolling the key
-  keeps it; it cannot be changed otherwise. Useful for restricted keys with `refunds:write`.
+  (`POST /v1/admin/api_keys`, or the dashboard's **Developers → API keys** form) and changed with
+  `PATCH /v1/admin/api_keys/{id}` (`{"daily_refund_limit": 50000}`, or `null` to remove it) or the
+  key's **Edit** button. Useful for restricted keys with `refunds:write`. A new limit applies to the
+  next refund; refunds the key made in the last 24 hours count towards it. Raising or removing a limit is
+  allowed to whoever could create such a key: a developer can lower a secret key's limit but not lift
+  it. Changes are audited as `api_key.updated`.
+- Rolling a key keeps its limit and its budget: the refunds of the old key count towards the new
+  key's limit, and both share it while the old key still works. A change of the new key's limit
+  applies to the old key too. Only the newest key of a roll can be changed.
 - Both limits are rolling 24-hour caps per user or per key, in the payment's environment and
   currency: a refund is refused with
   [`permission_denied`](../reference/errors/permission_denied.md) when it would take the total of

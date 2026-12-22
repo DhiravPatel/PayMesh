@@ -938,8 +938,8 @@ Decisions taken while implementing the 12 §12.5, 06 §6.12, 07 §7.4 and 08 §8
   `user.refund_limit_changed`) or from Settings → Users & roles in the dashboard. Without a limit,
   support cannot refund (fail closed). The limit caps the user's refunds over a rolling 24 hours
   (per environment and currency; failed and cancelled refunds do not count), so splitting a refund
-  does not get around it. API keys have the same cap as `daily_refund_limit`, set at creation and
-  kept when the key is rolled. Both are checked under a transaction-level advisory lock per
+  does not get around it. API keys have the same cap as `daily_refund_limit`, kept when the key is
+  rolled and changed with `PATCH /v1/admin/api_keys/{id}` (§10.68); the keys of a roll share one budget. Both are checked under a transaction-level advisory lock per
   actor, and the re-authentication threshold applies to the rolling total too. The limit is a
   plain minor-unit number, whatever the payment's currency; the dashboard enters and shows it in
   the tenant's default currency.
@@ -2645,4 +2645,29 @@ A batch made one row at a time, so 1,000 refunds at a provider answering in 600 
   are made at once in the whole installation, and fewer on a server with a small pool.
 - **Test:** `TestBatchRowsInParallel` gives the sandbox 400 ms per call: 18 rows take about 2 s instead of more than 7 s,
   rows 17 and 18 (one payment) are made in order, and a key's limit admits exactly three of six rows made at once.
+
+### 10.68 Changing API keys, and rolls that keep their budget
+
+A key's `daily_refund_limit` was set at creation only, rolling a key gave the new key an empty 24-hour budget, and a batch
+stopped when the key that created it stopped working, even after a roll had replaced it.
+
+- **`PATCH /v1/admin/api_keys/{id}`** changes `name`, `daily_refund_limit` (`null` removes it) and `ip_allowlist` (`[]`
+  removes it). Scopes and kind never change. Only an active key that was not rolled is changed (409 otherwise). Lifting a limit
+  (raising or removing the refund limit, allowing addresses the allowlist did not) goes through `mayHandOut`, as creating such
+  a key would; any change of a limit is refused to a key that has limits itself (`refuseLimitedKey`). Live keys need
+  re-authentication (`keyManager`). Audited as `api_key.updated` with `from`/`to` per field; an update that changes nothing
+  writes nothing.
+- **Key family** (`auth.KeyFamily`): the keys linked by `rolled_to`, walked both ways with a recursive query (index
+  `api_keys_rolled_to_idx`, migration 0057), oldest first. The refund limit is summed over the refunds of the whole family and
+  serialised on the oldest key's advisory lock (`RefundParams.RefundBudgetActors`), which a later roll does not change. An
+  update writes the refund limit and the allowlist to every key of the family, so an old key in its overlap follows them.
+- **Update vs roll:** both lock the key row (`lockKey`, `FOR UPDATE`) first, so a roll never copies a limit from before an
+  update that committed after it read the key.
+- **Batches** follow the roll only when it handed over (`auth.HandedOver`, column `roll_handover`, migration 0057): set by a roll
+  with an overlap, cleared when the old key is revoked. A roll with no overlap is the runbook's step for a leaked key, so the
+  batches a thief started with it stop, as before. The key reached that way is checked (validity, scopes, limit): a revoked
+  replacement stops the batch, even while the creator still works in its overlap.
+- **Not covered:** the limit is read before the advisory lock, so a refund being checked while the limit changes uses the old one.
+- **Tests:** `TestKeyFamilyAndUpdate`, `TestUpdateAPIKey`, `TestAllowlistNarrows`, `TestReview40BatchOfARolledKey`, the SDK request
+  tests and `ApiKeysTab.test.tsx`.
 

@@ -95,10 +95,12 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 		RefundReference: req.RefundReference, Metadata: req.Metadata, IdempotencyKey: IdempotencyKey(r.Context()),
 		ActorID: p.ActorID(), RefundLimit: p.RefundLimit, ReverseTransfers: req.ReverseTransfers}
 	if p.Kind == auth.KindAPIKey && s.cfg.Keys != nil {
-		// 09 §9.3 "refund limits per day per key".
-		if rp.RefundLimit, err = s.cfg.Keys.DailyRefundLimit(r.Context(), p.KeyID); err != nil {
+		// 09 §9.3 "refund limits per day per key", shared with the keys it was rolled from.
+		budget, err := s.cfg.Keys.RefundBudget(r.Context(), p.KeyID)
+		if err != nil {
 			return err
 		}
+		rp.RefundLimit, rp.RefundBudgetActors = budget.Limit, budget.Keys
 		rp.RefundLimitHolder = "this API key's"
 	}
 	s.refundReauth(r, p, &rp)

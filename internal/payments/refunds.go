@@ -211,6 +211,9 @@ type RefundParams struct {
 	RefundLimit *int64
 	// RefundLimitHolder names whose limit it is in the error message ("your", "this API key's").
 	RefundLimitHolder string
+	// RefundBudgetActors, when set, are the actors whose refunds count towards ActorID's limit,
+	// oldest first: an API key and the keys it was rolled from (auth.KeyFamily). Empty: ActorID alone.
+	RefundBudgetActors []string
 	// ReauthThreshold, when positive and Reauthenticated is false, refuses with
 	// reauthentication_required once ActorID's refunds over the window plus this one exceed it
 	// (09 §9.4 "refunds above threshold"), so splitting a refund does not avoid re-authentication.
@@ -512,17 +515,23 @@ func checkActorRefunds(ctx context.Context, tx db.Tx, p *Payment, rp RefundParam
 		return apierr.New("permission_denied", "amount exceeds %s refund limit of %d per 24 hours", holder, *rp.RefundLimit).
 			WithDetails(map[string]any{"refund_limit": *rp.RefundLimit, "window_hours": int(RefundWindow / time.Hour)})
 	}
+	// Keys of one roll share a budget, so they share the lock too: the oldest key's, which a later
+	// roll does not change.
+	actors := rp.RefundBudgetActors
+	if !slices.Contains(actors, rp.ActorID) {
+		actors = append(slices.Clone(actors), rp.ActorID)
+	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('refund_limit:' || $1 || ':' || $2 || ':' || $3, 0))`,
-		p.TenantID, p.Environment, rp.ActorID); err != nil {
+		p.TenantID, p.Environment, actors[0]); err != nil {
 		return err
 	}
 	// Read committed: this statement runs after the lock is held, so it sees every refund a
 	// transaction that held the lock before committed.
 	var recent int64
 	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM refunds
-		WHERE tenant_id = $1 AND environment = $2 AND created_by = $3 AND currency = $4
+		WHERE tenant_id = $1 AND environment = $2 AND created_by = ANY($3) AND currency = $4
 		AND status NOT IN ('failed','cancelled') AND created_at > now() - make_interval(secs => $5)`,
-		p.TenantID, p.Environment, rp.ActorID, p.Currency, RefundWindow.Seconds()).Scan(&recent); err != nil {
+		p.TenantID, p.Environment, actors, p.Currency, RefundWindow.Seconds()).Scan(&recent); err != nil {
 		return err
 	}
 	if rp.RefundLimit != nil && recent+amount > *rp.RefundLimit {

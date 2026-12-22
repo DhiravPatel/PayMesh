@@ -23,6 +23,15 @@ final class ApiKeyService extends AbstractService
         return $this->requestCollection('/v1/admin/api_keys', $params, $opts);
     }
 
+    /**
+     * PATCH /v1/admin/api_keys/{id} — name, daily_refund_limit (null removes it), ip_allowlist ([] removes it).
+     * Absent keys are kept; scopes and kind never change.
+     */
+    public function update(string $id, array $params, array $opts = []): PayMeshObject
+    {
+        return $this->request('PATCH', self::path('/v1/admin/api_keys/%s', $id), $params, $opts);
+    }
+
     /** POST /v1/admin/api_keys/{id}/roll — e.g. ['expires_in_hours' => 24] for the old key */
     public function roll(string $id, array $params = [], array $opts = []): PayMeshObject
     {

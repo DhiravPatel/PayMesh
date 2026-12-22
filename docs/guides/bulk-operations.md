@@ -59,7 +59,10 @@ A batch needs the scopes of what it makes: `payment_links:write` (or `payments:w
 with the permission of the API key or member who created it, checked again while it runs:
 
 - a key's daily refund limit, or a member's refund limit, applies to each refund; rows beyond it fail;
-- if the key is revoked or expires, or the member leaves or loses the permission, the batch stops;
+- if the key is revoked or expires, or the member leaves or loses the permission, the batch stops. A batch of a key
+  rolled with an overlap (a routine rotation) carries on with the new key, also after the overlap, and its refunds
+  count towards the new key's limit; revoking the new key stops it. Rolling with no overlap, which is how a leaked
+  key is replaced, or revoking the old key, stops the old key's batches;
 - rows with a [split plan](transfers.md#split-automatically-split-plans) (`transfers`) or `reverse_transfers` also need
   `payments:write`: the batch is refused without it, and such rows fail if the creator lost it meanwhile;
 - when your account asks for the password again before large refunds in live mode, it always does so for a batch of

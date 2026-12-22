@@ -23,6 +23,7 @@ import type {
   ApiKey,
   ApiKeyCreateParams,
   ApiKeyRollParams,
+  ApiKeyUpdateParams,
   CheckoutSession,
   Connection,
   ConnectionCreateParams,
@@ -392,6 +393,11 @@ export class ApiKeys extends APIResource {
 
   list(params?: ListParams, options?: RequestOptions): PagePromise<ApiKey> {
     return this._list<ApiKey>("/v1/admin/api_keys", params, options);
+  }
+
+  /** Renames a key or changes its refund limit and IP allowlist (`PATCH /v1/admin/api_keys/{id}`). */
+  update(id: string, params: ApiKeyUpdateParams, options?: RequestOptions): Promise<WithResponse<ApiKey>> {
+    return this._send<ApiKey>("PATCH", `/v1/admin/api_keys/${seg(id)}`, params, options);
   }
 
   /** Roll a key; the response contains the new `secret`. */

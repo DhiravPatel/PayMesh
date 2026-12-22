@@ -1090,6 +1090,14 @@ class ApiKeyCreateParams(RequestOptions, total=False):
     daily_refund_limit: int
 
 
+class ApiKeyUpdateParams(RequestOptions, total=False):
+    name: str
+    # Minor units; None removes the limit. Also applies to the old key of a roll while it works.
+    daily_refund_limit: Optional[int]
+    # Replaces the allowlist; [] lets the key be used from any address.
+    ip_allowlist: Sequence[str]
+
+
 class ApiKeyRollParams(RequestOptions, total=False):
     # Field name not fixed by the spec (REQ-AUTH-003: old key may live 0-7 days).
     old_key_expires_in_hours: int

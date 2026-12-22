@@ -108,6 +108,9 @@ var rbacRouteExceptions = map[string]func(role, env string) bool{
 	"DELETE /v1/admin/api_keys/{id}": func(role, _ string) bool {
 		return slices.Contains(auth.RoleScopes(role, "test"), auth.ScopeAPIKeysWrite)
 	},
+	"PATCH /v1/admin/api_keys/{id}": func(role, _ string) bool {
+		return slices.Contains(auth.RoleScopes(role, "test"), auth.ScopeAPIKeysWrite)
+	},
 }
 
 // rbacScopeOverrides are operations whose handler accepts a weaker scope than the contract

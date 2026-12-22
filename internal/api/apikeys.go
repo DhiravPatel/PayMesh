@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -64,6 +65,7 @@ func (s *Server) apiKeyRoutes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/admin/api_keys", s.createAPIKey)
 	httpx.Route(m, "GET /v1/admin/api_keys", s.listAPIKeys)
 	httpx.Route(m, "GET /v1/admin/api_keys/{id}", s.getAPIKey)
+	httpx.Route(m, "PATCH /v1/admin/api_keys/{id}", s.updateAPIKey)
 	httpx.Route(m, "POST /v1/admin/api_keys/{id}/roll", s.rollAPIKey)
 	httpx.Route(m, "DELETE /v1/admin/api_keys/{id}", s.revokeAPIKey)
 }
@@ -166,8 +168,7 @@ type apiKeyCreateRequest struct {
 	IPAllowlist []string   `json:"ip_allowlist"`
 	ExpiresAt   *time.Time `json:"expires_at"`
 	// DailyRefundLimit (minor units, optional) caps the key's refunds over any 24 hours, per
-	// currency (09 §9.3). Set at creation only: there is no key update endpoint, and rolling
-	// keeps it.
+	// currency (09 §9.3). Rolling keeps it; PATCH changes it.
 	DailyRefundLimit *int64 `json:"daily_refund_limit"`
 }
 
@@ -507,6 +508,192 @@ func (s *Server) rollAPIKey(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.OK(w, renderKey(nk, s.cfg.Now()))
 	return nil
+}
+
+// nullableInt64 is a JSON field that can be absent, null or a number.
+type nullableInt64 struct {
+	Set bool
+	V   *int64
+}
+
+func (n *nullableInt64) UnmarshalJSON(b []byte) error {
+	n.Set = true
+	if string(b) == "null" {
+		n.V = nil
+		return nil
+	}
+	var v int64
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	n.V = &v
+	return nil
+}
+
+type apiKeyUpdateRequest struct {
+	Name *string `json:"name"`
+	// DailyRefundLimit: a number sets the key's limit, null removes it.
+	DailyRefundLimit nullableInt64 `json:"daily_refund_limit"`
+	// IPAllowlist replaces the allowlist; [] removes it.
+	IPAllowlist *[]string `json:"ip_allowlist"`
+}
+
+// updateAPIKey renames a key or changes its limits. Scopes and kind never change: create a new key
+// for those. Lifting a limit gives the key's holder more than they had, so it is authorized like
+// handing out the key (mayHandOut); tightening one needs only the right to manage the key. The
+// refund limit and IP allowlist reach the older keys of a roll that still work (auth.Update).
+func (s *Server) updateAPIKey(w http.ResponseWriter, r *http.Request) error {
+	// Authorize before validating the body (09 §9.4).
+	p, k, err := s.keyTarget(r, true)
+	if err != nil {
+		return err
+	}
+	var req apiKeyUpdateRequest
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return err
+	}
+	if req.Name == nil && !req.DailyRefundLimit.Set && req.IPAllowlist == nil {
+		return apierr.New("invalid_request", "send name, daily_refund_limit and/or ip_allowlist")
+	}
+	now := s.cfg.Now()
+	switch {
+	case k.RolledTo != "":
+		return apierr.Transition("API key %s was rolled; change its replacement %s instead", k.ID, k.RolledTo)
+	case k.RevokedAt != nil && !k.RevokedAt.After(now):
+		return apierr.Transition("API key %s is revoked and cannot be changed", k.ID)
+	case k.ExpiresAt != nil && !k.ExpiresAt.After(now):
+		return apierr.Transition("API key %s has expired and cannot be changed", k.ID)
+	}
+	u := auth.KeyUpdate{}
+	changes := map[string]any{}
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if name == "" || len(name) > 100 {
+			return apierr.Invalid("name", "name must be 1–100 characters")
+		}
+		if name != k.Name {
+			u.Name = &name
+			changes["name"] = map[string]any{"from": k.Name, "to": name}
+		}
+	}
+	widens := false
+	if req.DailyRefundLimit.Set {
+		v := req.DailyRefundLimit.V
+		if v != nil {
+			if k.Kind == "publishable" {
+				return apierr.Invalid("daily_refund_limit", "publishable keys cannot refund; daily_refund_limit applies to secret and restricted keys")
+			}
+			if *v < 0 || *v > maxRefundLimit {
+				return apierr.Invalid("daily_refund_limit", "daily_refund_limit must be between 0 and %d (minor units)", int64(maxRefundLimit))
+			}
+		}
+		if !sameLimit(k.DailyRefundLimit, v) {
+			u.SetRefundLimit, u.RefundLimit = true, v
+			changes["daily_refund_limit"] = map[string]any{"from": k.DailyRefundLimit, "to": v}
+			widens = widens || v == nil || k.DailyRefundLimit != nil && *v > *k.DailyRefundLimit
+		}
+	}
+	if req.IPAllowlist != nil {
+		if len(*req.IPAllowlist) > 100 {
+			return apierr.Invalid("ip_allowlist", "at most 100 entries")
+		}
+		allow := []netip.Prefix{}
+		for _, v := range *req.IPAllowlist {
+			pr, err := parseCIDR(v)
+			if err != nil {
+				return apierr.Invalid("ip_allowlist", "%q is not an IP address or CIDR range", v)
+			}
+			allow = append(allow, pr.Masked())
+		}
+		var cur []netip.Prefix
+		for _, v := range k.IPAllowlist {
+			if pr, err := netip.ParsePrefix(v); err == nil {
+				cur = append(cur, pr)
+			}
+		}
+		if !samePrefixes(cur, allow) {
+			u.IPAllowlist = &allow
+			to := make([]string, 0, len(allow))
+			for _, pr := range allow {
+				to = append(to, pr.String())
+			}
+			changes["ip_allowlist"] = map[string]any{"from": k.IPAllowlist, "to": to}
+			widens = widens || !narrows(cur, allow)
+		}
+	}
+	if u.SetRefundLimit || u.IPAllowlist != nil {
+		// A key with limits of its own manages no limits, as it creates no keys.
+		if err := s.refuseLimitedKey(r, p); err != nil {
+			return err
+		}
+	}
+	if widens {
+		if err := s.mayHandOut(r, p, k.Environment, k.Kind, k.Scopes); err != nil {
+			return err
+		}
+	}
+	if len(changes) == 0 {
+		httpx.OK(w, renderKey(k, now))
+		return nil
+	}
+	id, env := k.ID, k.Environment
+	changes["environment"] = env
+	err = s.cfg.DB.Tenant(r.Context(), db.Scope{TenantID: p.TenantID, Environment: env}, func(tx db.Tx) error {
+		var err error
+		k, err = auth.Update(r.Context(), tx, p.TenantID, env, id, u)
+		switch {
+		case errors.Is(err, auth.ErrKeyRolled):
+			return apierr.Transition("API key %s was rolled; change its replacement instead", id)
+		case errors.Is(err, auth.ErrKeyExpired):
+			return apierr.Transition("API key %s no longer works and cannot be changed", id)
+		case errors.Is(err, db.ErrNotFound):
+			return apierr.Missing("api_key", id)
+		case err != nil:
+			return err
+		}
+		return auditTx(r.Context(), tx, r, "api_key.updated", "api_key", id, changes)
+	})
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, renderKey(k, s.cfg.Now()))
+	return nil
+}
+
+func sameLimit(a, b *int64) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
+// samePrefixes reports whether two allowlists hold the same entries, in any order.
+func samePrefixes(a, b []netip.Prefix) bool {
+	key := func(l []netip.Prefix) []string {
+		out := make([]string, 0, len(l))
+		for _, p := range l {
+			out = append(out, p.Masked().String())
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	return slices.Equal(key(a), key(b))
+}
+
+// narrows reports whether the allowlist to admits no address that from does not: every entry of to
+// lies inside an entry of from. An empty list admits every address.
+func narrows(from, to []netip.Prefix) bool {
+	if len(from) == 0 {
+		return true
+	}
+	if len(to) == 0 {
+		return false
+	}
+	for _, t := range to {
+		if !slices.ContainsFunc(from, func(f netip.Prefix) bool {
+			return f.Addr().BitLen() == t.Addr().BitLen() && f.Bits() <= t.Bits() && f.Contains(t.Addr())
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) error {

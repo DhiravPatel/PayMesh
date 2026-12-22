@@ -3,6 +3,8 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -89,8 +91,9 @@ func TestRollOnceNeverExtendsOldKey(t *testing.T) {
 	if next.DailyRefundLimit == nil || *next.DailyRefundLimit != limit {
 		t.Fatalf("rolled key lost the daily refund limit: %v", next.DailyRefundLimit)
 	}
-	if got, err := k.DailyRefundLimit(ctx, next.ID); err != nil || got == nil || *got != limit {
-		t.Fatalf("DailyRefundLimit(%s) = %v, %v", next.ID, got, err)
+	if got, err := k.RefundBudget(ctx, next.ID); err != nil || got.Limit == nil || *got.Limit != limit ||
+		!slices.Equal(got.Keys, []string{old.ID, next.ID}) {
+		t.Fatalf("RefundBudget(%s) = %+v, %v", next.ID, got, err)
 	}
 	expiry := func() time.Time {
 		var at *APIKey
@@ -134,4 +137,94 @@ func TestRollOnceNeverExtendsOldKey(t *testing.T) {
 	}); err == nil {
 		t.Fatal("publishable key with a daily refund limit accepted")
 	}
+}
+
+// A key rolled twice is one family, whichever key it is asked from; an update of the newest key
+// reaches the older ones (their refund limit and IP allowlist), but not their names.
+func TestKeyFamilyAndUpdate(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	testdb.SeedTenant(t, d, "ten_fam")
+	k := NewKeys(d, []byte("0123456789abcdef0123456789abcdef"))
+	sc := db.Scope{TenantID: "ten_fam", Environment: "test"}
+	run := func(fn func(tx db.Tx) error) {
+		t.Helper()
+		if err := d.Tenant(ctx, sc, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var a, b, c, other *APIKey
+	run(func(tx db.Tx) (err error) {
+		if a, err = k.Create(ctx, tx, NewKeySpec{TenantID: "ten_fam", Environment: "test", Kind: "secret", Name: "a"}); err != nil {
+			return err
+		}
+		other, err = k.Create(ctx, tx, NewKeySpec{TenantID: "ten_fam", Environment: "test", Kind: "secret", Name: "other"})
+		return err
+	})
+	run(func(tx db.Tx) (err error) {
+		b, err = k.Roll(ctx, tx, "ten_fam", "test", a.ID, time.Hour, "usr_x")
+		return err
+	})
+	run(func(tx db.Tx) (err error) {
+		c, err = k.Roll(ctx, tx, "ten_fam", "test", b.ID, time.Hour, "usr_x")
+		return err
+	})
+	want := []string{a.ID, b.ID, c.ID}
+	for _, id := range want {
+		run(func(tx db.Tx) error {
+			got, newest, err := KeyFamily(ctx, tx, "ten_fam", "test", id)
+			if err != nil || !slices.Equal(got, want) || newest != c.ID {
+				t.Fatalf("KeyFamily(%s) = %v %s %v, want %v %s", id, got, newest, err, want, c.ID)
+			}
+			return nil
+		})
+	}
+	run(func(tx db.Tx) error {
+		got, newest, err := KeyFamily(ctx, tx, "ten_fam", "test", other.ID)
+		if err != nil || !slices.Equal(got, []string{other.ID}) || newest != other.ID {
+			t.Fatalf("KeyFamily(other) = %v %s %v", got, newest, err)
+		}
+		if _, _, err := KeyFamily(ctx, tx, "ten_fam", "test", "key_missing"); !errors.Is(err, db.ErrNotFound) {
+			t.Fatalf("KeyFamily(missing) err = %v", err)
+		}
+		return nil
+	})
+	limit := int64(900)
+	name := "renamed"
+	allow := []netip.Prefix{netip.MustParsePrefix("10.1.2.3/24")}
+	run(func(tx db.Tx) error {
+		got, err := Update(ctx, tx, "ten_fam", "test", c.ID, KeyUpdate{Name: &name, SetRefundLimit: true, RefundLimit: &limit, IPAllowlist: &allow})
+		if err != nil {
+			return err
+		}
+		if got.Name != name || got.DailyRefundLimit == nil || *got.DailyRefundLimit != limit || !slices.Equal(got.IPAllowlist, []string{"10.1.2.0/24"}) {
+			t.Fatalf("updated key = %+v", got)
+		}
+		return nil
+	})
+	run(func(tx db.Tx) error {
+		for _, id := range []string{a.ID, b.ID} {
+			old, err := GetKey(ctx, tx, "ten_fam", "test", id)
+			if err != nil {
+				return err
+			}
+			if old.DailyRefundLimit == nil || *old.DailyRefundLimit != limit || !slices.Equal(old.IPAllowlist, []string{"10.1.2.0/24"}) || old.Name == name {
+				t.Fatalf("older key %s after update = %+v", id, old)
+			}
+		}
+		o, err := GetKey(ctx, tx, "ten_fam", "test", other.ID)
+		if err != nil || o.DailyRefundLimit != nil || len(o.IPAllowlist) != 0 {
+			t.Fatalf("unrelated key changed: %+v %v", o, err)
+		}
+		return nil
+	})
+	// Removing the limit and the allowlist.
+	empty := []netip.Prefix{}
+	run(func(tx db.Tx) error {
+		got, err := Update(ctx, tx, "ten_fam", "test", c.ID, KeyUpdate{SetRefundLimit: true, IPAllowlist: &empty})
+		if err != nil || got.DailyRefundLimit != nil || len(got.IPAllowlist) != 0 {
+			t.Fatalf("cleared key = %+v %v", got, err)
+		}
+		return nil
+	})
 }

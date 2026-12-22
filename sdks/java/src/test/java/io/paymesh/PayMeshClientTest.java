@@ -1196,4 +1196,20 @@ class PayMeshClientTest {
     server.json(500, "{\"error\":{\"type\":\"api_error\",\"code\":\"internal_error\",\"retryable\":false}}");
     assertFalse(assertThrows(ApiException.class, () -> noRetry.payments().retrieve("pay_01")).isRetryable());
   }
+
+  @Test
+  void apiKeyUpdateSendsNullToRemoveTheLimit() {
+    String key = "{\"id\":\"key_1\",\"object\":\"api_key\",\"daily_refund_limit\":null}";
+    server.json(200, key).json(200, key);
+    Map<String, Object> remove = new LinkedHashMap<>();
+    remove.put("name", "Support");
+    remove.put("daily_refund_limit", null);
+    remove.put("ip_allowlist", Arrays.asList());
+    assertEquals("key_1", client.admin().apiKeys().update("key_1", remove).getId());
+    assertTrue(remove.containsKey("daily_refund_limit") && remove.get("daily_refund_limit") == null); // caller's map unchanged
+    client.admin().apiKeys().update("key_1", Map.of("daily_refund_limit", 5000));
+    assertEquals("PATCH /v1/admin/api_keys/key_1", server.request(0).method + " " + server.request(0).path);
+    assertEquals("{\"name\":\"Support\",\"daily_refund_limit\":null,\"ip_allowlist\":[]}", server.request(0).body);
+    assertEquals("{\"daily_refund_limit\":5000}", server.request(1).body);
+  }
 }

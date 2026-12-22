@@ -1,5 +1,6 @@
 package io.paymesh.service;
 
+import com.fasterxml.jackson.databind.node.NullNode;
 import io.paymesh.PagedList;
 import io.paymesh.RequestOptions;
 import io.paymesh.model.AnalyticsBreakdown;
@@ -1142,6 +1143,22 @@ public final class AdminService {
 
     public PagedList<PayMeshObject> list(Map<String, Object> params, RequestOptions opts) {
       return list("/v1/admin/api_keys", params, opts, PayMeshObject.class);
+    }
+
+    /**
+     * {@code PATCH /v1/admin/api_keys/{id}}: {@code name}, {@code daily_refund_limit} (a null value
+     * removes it) and {@code ip_allowlist} (an empty list removes it). Absent keys are kept.
+     */
+    public PayMeshObject update(String id, Map<String, Object> params) {
+      return update(id, params, RequestOptions.NONE);
+    }
+
+    public PayMeshObject update(String id, Map<String, Object> params, RequestOptions opts) {
+      if (params != null && params.containsKey("daily_refund_limit") && params.get("daily_refund_limit") == null) {
+        params = new LinkedHashMap<>(params);
+        params.put("daily_refund_limit", NullNode.getInstance()); // null values are left out
+      }
+      return requestObject("PATCH", path("/v1/admin/api_keys/%s", id), params, opts);
     }
 
     /** {@code POST /v1/admin/api_keys/{id}/roll} */

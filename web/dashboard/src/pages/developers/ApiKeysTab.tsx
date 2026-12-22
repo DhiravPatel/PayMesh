@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { apiKeys } from '../../api/endpoints';
 import { useCursorList } from '../../api/pagination';
-import type { ApiKey, CreateApiKeyRequest } from '../../api/types';
+import type { ApiKey, CreateApiKeyRequest, UpdateApiKeyRequest } from '../../api/types';
 import { Badge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
@@ -12,7 +12,7 @@ import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { useToast } from '../../components/Toasts';
 import { Table } from '../../components/Table';
 import { formatDateTime, humanize } from '../../lib/format';
-import { amountHelp, formatMoney, parseMajorToMinor } from '../../lib/money';
+import { amountHelp, formatMoney, minorToDecimalString, parseMajorToMinor } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useDays, useTenant } from '../../lib/queries';
 import { useSession } from '../../lib/session';
@@ -32,6 +32,16 @@ export function parseIpList(text: string): { ips: string[]; invalid: string[] } 
   return { ips: items.filter((i) => re.test(i)), invalid: items.filter((i) => !re.test(i)) };
 }
 
+/** The fields of the edit form that differ from the key; empty when nothing changed. */
+export function keyChanges(k: ApiKey, edit: { name: string; ips: string[]; refundLimit: number | null }): UpdateApiKeyRequest {
+  const out: UpdateApiKeyRequest = {};
+  if (edit.name.trim() !== k.name) out.name = edit.name.trim();
+  const sorted = (l: string[]) => [...new Set(l)].sort().join('\n');
+  if (sorted(edit.ips) !== sorted(k.ip_allowlist)) out.ip_allowlist = edit.ips;
+  if (k.kind !== 'publishable' && edit.refundLimit !== (k.daily_refund_limit ?? null)) out.daily_refund_limit = edit.refundLimit;
+  return out;
+}
+
 export function ApiKeysTab() {
   const { environment } = useSession();
   const canManage = useCan('api_keys:manage');
@@ -40,6 +50,8 @@ export function ApiKeysTab() {
   const [secret, setSecret] = useState<string | null>(null);
   const [rolling, setRolling] = useState<ApiKey | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
+  const [editing, setEditing] = useState<ApiKey | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', ips: '', refundLimit: '' });
   const [overlap, setOverlap] = useState('24');
   const emptyForm = { name: '', kind: 'restricted' as 'secret' | 'restricted' | 'publishable', scopes: ['payments:read'], ips: '', expires: '', refundLimit: '' };
   const [form, setForm] = useState(emptyForm);
@@ -72,6 +84,31 @@ export function ApiKeysTab() {
     successMessage: 'Key rolled.',
     onSuccess: showSecret,
   });
+  const update = useApiMutation({
+    fn: (v: { id: string; body: UpdateApiKeyRequest }, key) => apiKeys.update(v.id, v.body, key),
+    invalidate: [['api_keys']],
+    silentError: true,
+    successMessage: 'Key updated.',
+    onSuccess: () => setEditing(null),
+  });
+  const startEdit = (k: ApiKey) => {
+    update.reset();
+    setEditForm({
+      name: k.name,
+      ips: k.ip_allowlist.join('\n'),
+      refundLimit: k.daily_refund_limit != null && currency ? minorToDecimalString(k.daily_refund_limit, currency) : '',
+    });
+    setEditing(k);
+  };
+  const editIps = parseIpList(editForm.ips);
+  const editLimit = editForm.refundLimit.trim() && currency ? parseMajorToMinor(editForm.refundLimit, currency) : undefined;
+  const editLimitInvalid = editLimit === null;
+  const editChanges = editing && !editLimitInvalid ? keyChanges(editing, { name: editForm.name, ips: editIps.ips, refundLimit: editLimit ?? null }) : {};
+  const editValid = editForm.name.trim().length > 0 && editIps.invalid.length === 0 && !editLimitInvalid && Object.keys(editChanges).length > 0;
+  const submitEdit = (e: FormEvent) => {
+    e.preventDefault();
+    if (editing && editValid) update.mutate({ id: editing.id, body: editChanges });
+  };
   const revoke = useApiMutation({
     fn: (id: string, key) => apiKeys.revoke(id, key),
     invalidate: [['api_keys']],
@@ -139,9 +176,14 @@ export function ApiKeysTab() {
                 canManage && (k.status === 'active' || k.status === 'expiring') ? (
                   <span className="btn-group">
                     {k.status === 'active' && (
-                      <Button size="sm" onClick={() => setRolling(k)}>
-                        Roll
-                      </Button>
+                      <>
+                        <Button size="sm" onClick={() => startEdit(k)} aria-label={`Edit ${k.name}`}>
+                          Edit
+                        </Button>
+                        <Button size="sm" onClick={() => setRolling(k)}>
+                          Roll
+                        </Button>
+                      </>
                     )}
                     <Button size="sm" variant="danger" onClick={() => setRevoking(k)}>
                       Revoke
@@ -186,13 +228,49 @@ export function ApiKeysTab() {
               value={form.refundLimit}
               onChange={(e) => setForm({ ...form, refundLimit: e.target.value })}
               error={refundLimitInvalid ? amountHelp(currency) : null}
-              hint="The most this key may refund in any 24 hours, all its refunds in a currency added up. Empty means no limit. It cannot be changed later."
+              hint="The most this key may refund in any 24 hours, all its refunds in a currency added up. Empty means no limit. You can change it later."
             />
           )}
           <div className="form-actions">
             <Button onClick={() => setCreating(false)}>Cancel</Button>
             <Button type="submit" variant="primary" loading={create.isPending} disabled={!form.name.trim() || ipParse.invalid.length > 0 || refundLimitInvalid || (form.kind === 'restricted' && form.scopes.length === 0)}>
               Create key
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={`Edit key “${editing?.name ?? ''}”`} size="lg" busy={update.isPending} error={update.error}>
+        <form className="form" onSubmit={submitEdit}>
+          {editing?.environment === 'live' && <Callout tone="warning">Changing a live key requires recent re-authentication.</Callout>}
+          <p className="muted">
+            The type and scopes of a key never change: create a new key for those. A new refund limit or IP allowlist also applies to the old key of a
+            roll while it still works.
+          </p>
+          <TextField label="Name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} required autoFocus />
+          <TextAreaField
+            label="IP allowlist"
+            hint="One IPv4/IPv6 address or CIDR per line. Empty allows any IP."
+            rows={3}
+            className="mono-input"
+            value={editForm.ips}
+            onChange={(e) => setEditForm({ ...editForm, ips: e.target.value })}
+            error={editIps.invalid.length ? `Not an IP or CIDR: ${editIps.invalid.join(', ')}` : null}
+          />
+          {editing?.kind !== 'publishable' && (
+            <TextField
+              label={`Daily refund limit${currency ? ` (${currency})` : ''}`}
+              inputMode="decimal"
+              value={editForm.refundLimit}
+              onChange={(e) => setEditForm({ ...editForm, refundLimit: e.target.value })}
+              error={editLimitInvalid ? amountHelp(currency) : null}
+              hint="Empty means no limit. Refunds the key already made in the last 24 hours count towards a new limit."
+            />
+          )}
+          <div className="form-actions">
+            <Button onClick={() => setEditing(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={update.isPending} disabled={!editValid}>
+              Save changes
             </Button>
           </div>
         </form>
@@ -208,7 +286,10 @@ export function ApiKeysTab() {
         effect={
           <p>
             A new secret is created and shown once. The current key <Mono>{rolling?.prefix}…</Mono> keeps working for{' '}
-            <strong>{overlapValid ? hours : '…'} hours</strong>, then stops. {hours === 0 && <Badge tone="danger">The old key stops immediately.</Badge>}
+            <strong>{overlapValid ? hours : '…'} hours</strong>, then stops. {hours === 0 && <Badge tone="danger">The old key stops immediately.</Badge>}{' '}
+            {hours === 0
+              ? 'Batches it started stop too: use this for a leaked key.'
+              : 'Batches it started carry on with the new key. Its refund limit and the refunds it made in the last 24 hours carry over.'}
           </p>
         }
       >

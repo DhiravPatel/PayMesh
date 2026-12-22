@@ -965,9 +965,35 @@ type APIKeyCreateParams struct {
 	Scopes      []string   `json:"scopes,omitempty"`
 	IPAllowlist []string   `json:"ip_allowlist,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	// DailyRefundLimit sets a rolling 24-hour refund cap for the key (minor units); it can
-	// only be set at creation and is kept when the key is rolled.
+	// DailyRefundLimit sets a rolling 24-hour refund cap for the key (minor units). Rolling the
+	// key keeps it; APIKeysService.Update changes it.
 	DailyRefundLimit *int64 `json:"daily_refund_limit,omitempty"`
+}
+
+// APIKeyUpdateParams is the body of PATCH /v1/admin/api_keys/{id}. Nil fields stay as they are;
+// scopes and kind never change.
+type APIKeyUpdateParams struct {
+	Params `json:"-"`
+	Name   *string `json:"name,omitempty"`
+	// DailyRefundLimit sets the key's rolling 24-hour refund cap (minor units).
+	DailyRefundLimit *int64 `json:"daily_refund_limit,omitempty"`
+	// RemoveDailyRefundLimit removes the cap (sends daily_refund_limit: null); it wins over
+	// DailyRefundLimit.
+	RemoveDailyRefundLimit bool `json:"-"`
+	// IPAllowlist replaces the allowlist; a pointer to an empty slice removes it.
+	IPAllowlist *[]string `json:"ip_allowlist,omitempty"`
+}
+
+// MarshalJSON sends daily_refund_limit: null for RemoveDailyRefundLimit.
+func (p *APIKeyUpdateParams) MarshalJSON() ([]byte, error) {
+	type plain APIKeyUpdateParams
+	if !p.RemoveDailyRefundLimit {
+		return json.Marshal((*plain)(p))
+	}
+	return json.Marshal(struct {
+		*plain
+		DailyRefundLimit *int64 `json:"daily_refund_limit"`
+	}{plain: (*plain)(p)})
 }
 
 // APIKeyRollParams is the body of POST /v1/admin/api_keys/{id}/roll. The old key
@@ -995,6 +1021,12 @@ func (s *APIKeysService) List(ctx context.Context, params *ListParams, opts ...R
 // Iter iterates over all API keys.
 func (s *APIKeysService) Iter(ctx context.Context, params *ListParams, opts ...RequestOption) *Iter[APIKey] {
 	return iterList[APIKey](ctx, s.c, "/v1/admin/api_keys", encodeQuery(params), opts)
+}
+
+// Update renames a key or changes its refund limit and IP allowlist. The refund limit and the
+// allowlist also apply to the old key of a roll while it still works.
+func (s *APIKeysService) Update(ctx context.Context, id string, params *APIKeyUpdateParams, opts ...RequestOption) (*APIKey, error) {
+	return doObj[APIKey](ctx, s.c, http.MethodPatch, pathf("/v1/admin/api_keys/%s", id), nil, params, opts)
 }
 
 // Roll issues a replacement key. params may be nil.

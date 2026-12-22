@@ -288,17 +288,6 @@ func (k *Keys) rekey(ctx context.Context, id string, old, verifier []byte) {
 	}
 }
 
-// DailyRefundLimit returns the daily_refund_limit of the key with id (nil: no limit). It reads
-// by id outside the tenant scope, as Authenticate does: a platform key acting on a sub-tenant
-// belongs to the platform's tenant, not the request's.
-func (k *Keys) DailyRefundLimit(ctx context.Context, id string) (*int64, error) {
-	var limit *int64
-	err := k.DB.System(ctx, func(tx db.Tx) error {
-		return tx.QueryRow(ctx, `SELECT daily_refund_limit FROM api_keys WHERE id = $1`, id).Scan(&limit)
-	})
-	return limit, db.NotFound(err)
-}
-
 // touch updates last_used_at at most once a minute per key, asynchronously.
 func (k *Keys) touch(ctx context.Context, id string) {
 	k.mu.Lock()
@@ -373,9 +362,16 @@ func GetKey(ctx context.Context, tx db.Tx, tenantID, env, id string) (*APIKey, e
 		id, tenantID, env))
 }
 
-// Revoke revokes a key of a tenant in env now (or at `at`). It never extends a key's life.
+// lockKey returns one key of a tenant in env, locked until the end of tx.
+func lockKey(ctx context.Context, tx db.Tx, tenantID, env, id string) (*APIKey, error) {
+	return scanKey(tx.QueryRow(ctx, `SELECT `+keyColumns+` FROM api_keys WHERE id = $1 AND tenant_id = $2 AND environment = $3 FOR UPDATE`,
+		id, tenantID, env))
+}
+
+// Revoke revokes a key of a tenant in env now (or at `at`). It never extends a key's life. A rolled
+// key that is revoked no longer hands its batches over to its replacement.
 func Revoke(ctx context.Context, tx db.Tx, tenantID, env, id string, at time.Time) (*APIKey, error) {
-	return scanKey(tx.QueryRow(ctx, `UPDATE api_keys SET revoked_at = LEAST(coalesce(revoked_at, $2), $2)
+	return scanKey(tx.QueryRow(ctx, `UPDATE api_keys SET revoked_at = LEAST(coalesce(revoked_at, $2), $2), roll_handover = false
 		WHERE id = $1 AND tenant_id = $3 AND environment = $4 RETURNING `+keyColumns,
 		id, at, tenantID, env))
 }
@@ -388,7 +384,8 @@ func (k *Keys) Roll(ctx context.Context, tx db.Tx, tenantID, env, id string, ove
 	if overlap < 0 || overlap > 7*24*time.Hour {
 		return nil, errors.New("old key expiry must be between 0 and 168 hours")
 	}
-	old, err := GetKey(ctx, tx, tenantID, env, id)
+	// Locked, so a concurrent Update either waits for the roll (and then sees it) or is seen by it.
+	old, err := lockKey(ctx, tx, tenantID, env, id)
 	if err != nil {
 		return nil, err
 	}
@@ -411,9 +408,11 @@ func (k *Keys) Roll(ctx context.Context, tx db.Tx, tenantID, env, id string, ove
 	}
 	// rolled_to IS NULL also settles two concurrent rolls: the second updates no row and its
 	// transaction (with its new key) is rolled back.
-	tag, err := tx.Exec(ctx, `UPDATE api_keys SET revoked_at = LEAST(coalesce(revoked_at, $2), $2), rolled_to = $3
+	// roll_handover: work the old key started (batches) goes on with the new key, unless the old key
+	// stops at once, which is how a leaked key is rolled.
+	tag, err := tx.Exec(ctx, `UPDATE api_keys SET revoked_at = LEAST(coalesce(revoked_at, $2), $2), rolled_to = $3, roll_handover = $6
 		WHERE id = $1 AND tenant_id = $4 AND environment = $5 AND rolled_to IS NULL`,
-		id, time.Now().Add(overlap), nk.ID, tenantID, env)
+		id, time.Now().Add(overlap), nk.ID, tenantID, env, overlap > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -421,4 +420,148 @@ func (k *Keys) Roll(ctx context.Context, tx db.Tx, tenantID, env, id string, ove
 		return nil, ErrKeyRolled
 	}
 	return nk, nil
+}
+
+// maxRolls bounds the walk along rolled_to: a key is rolled once, so a chain grows by one key per roll.
+const maxRolls = 1000
+
+// KeyFamily returns the ids of the keys linked to id by rolls, oldest first, and the newest of them
+// (the one never rolled). A key and the keys it replaced share one refund budget, and work that a
+// key started (a batch) carries on with its replacement. It reads by id like Authenticate (a
+// platform key acting on a sub-tenant belongs to the platform's tenant): run it in a System
+// transaction, or a tenant one of the key's own tenant. Rolls keep a key's tenant and environment:
+// tenantID and env are the key's. db.ErrNotFound: no such key.
+func KeyFamily(ctx context.Context, tx db.Tx, tenantID, env, id string) (ids []string, newest string, err error) {
+	rows, err := tx.Query(ctx, `WITH RECURSIVE
+		later(id, rolled_to, n) AS (
+			SELECT id, rolled_to, 0 FROM api_keys WHERE id = $1 AND tenant_id = $3 AND environment = $4
+			UNION ALL SELECT k.id, k.rolled_to, l.n + 1 FROM api_keys k JOIN later l ON k.id = l.rolled_to
+				WHERE k.tenant_id = $3 AND k.environment = $4 AND l.n < $2),
+		earlier(id, n) AS (
+			SELECT id, 0 FROM api_keys WHERE id = $1 AND tenant_id = $3 AND environment = $4
+			UNION ALL SELECT k.id, e.n - 1 FROM api_keys k JOIN earlier e ON k.rolled_to = e.id
+				WHERE k.tenant_id = $3 AND k.environment = $4 AND e.n > -$2)
+		SELECT id, n, rolled_to IS NULL FROM later
+		UNION ALL SELECT id, n, false FROM earlier WHERE n < 0
+		ORDER BY 2`, id, maxRolls, tenantID, env)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kid string
+		var n int
+		var last bool
+		if err := rows.Scan(&kid, &n, &last); err != nil {
+			return nil, "", err
+		}
+		ids = append(ids, kid)
+		if last {
+			newest = kid
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	if len(ids) == 0 {
+		return nil, "", db.ErrNotFound
+	}
+	if newest == "" { // the walk stopped at maxRolls
+		newest = ids[len(ids)-1]
+	}
+	return ids, newest, nil
+}
+
+// HandedOver returns the key that carries on the work id started: id itself, or the key it was rolled
+// to when the roll handed over (an overlap, and no revocation since), and so on. Whether that key
+// still works is the caller's to check. Same transactions and arguments as KeyFamily.
+func HandedOver(ctx context.Context, tx db.Tx, tenantID, env, id string) (string, error) {
+	var to string
+	err := tx.QueryRow(ctx, `WITH RECURSIVE later(id, rolled_to, handover, n) AS (
+			SELECT id, rolled_to, roll_handover, 0 FROM api_keys WHERE id = $1 AND tenant_id = $3 AND environment = $4
+			UNION ALL SELECT k.id, k.rolled_to, k.roll_handover, l.n + 1 FROM api_keys k JOIN later l ON k.id = l.rolled_to
+				WHERE l.handover AND k.tenant_id = $3 AND k.environment = $4 AND l.n < $2)
+		SELECT id FROM later ORDER BY n DESC LIMIT 1`, id, maxRolls, tenantID, env).Scan(&to)
+	return to, db.NotFound(err)
+}
+
+// RefundBudget is what an API key may refund: its daily_refund_limit (nil: none), counted over the
+// refunds of every key in Keys (KeyFamily, oldest first), so rolling a key does not start a new budget.
+type RefundBudget struct {
+	Limit *int64
+	Keys  []string
+}
+
+// RefundBudget returns the refund budget of the key with id. It reads by id outside the tenant
+// scope, as Authenticate does.
+func (k *Keys) RefundBudget(ctx context.Context, id string) (RefundBudget, error) {
+	var b RefundBudget
+	err := k.DB.System(ctx, func(tx db.Tx) error {
+		var tenantID, env string
+		if err := tx.QueryRow(ctx, `SELECT tenant_id, environment, daily_refund_limit FROM api_keys WHERE id = $1`, id).Scan(&tenantID, &env, &b.Limit); err != nil {
+			return db.NotFound(err)
+		}
+		var err error
+		b.Keys, _, err = KeyFamily(ctx, tx, tenantID, env, id)
+		return err
+	})
+	return b, err
+}
+
+// KeyUpdate is a change to a key; nil fields are left alone.
+type KeyUpdate struct {
+	Name *string
+	// SetRefundLimit replaces daily_refund_limit with RefundLimit (nil: no limit).
+	SetRefundLimit bool
+	RefundLimit    *int64
+	// IPAllowlist replaces the allowlist; an empty, non-nil slice removes it.
+	IPAllowlist *[]netip.Prefix
+}
+
+// Update changes a key of a tenant in env. The refund limit and the IP allowlist are written to the
+// keys it was rolled from too, so an old key that still works during its overlap follows them.
+// Only a key that works and was not rolled can be changed: ErrKeyRolled, ErrKeyExpired otherwise.
+func Update(ctx context.Context, tx db.Tx, tenantID, env, id string, u KeyUpdate) (*APIKey, error) {
+	// Locked like Roll, so a roll does not copy the values this changes from before the change.
+	cur, err := lockKey(ctx, tx, tenantID, env, id)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	if cur.RolledTo != "" {
+		return nil, ErrKeyRolled
+	}
+	if cur.RevokedAt != nil && !cur.RevokedAt.After(now) || cur.ExpiresAt != nil && !cur.ExpiresAt.After(now) {
+		return nil, ErrKeyExpired
+	}
+	if u.SetRefundLimit && u.RefundLimit != nil && (*u.RefundLimit < 0 || cur.Kind == "publishable") {
+		return nil, errors.New("daily refund limit must be at least 0, on a secret or restricted key")
+	}
+	family, _, err := KeyFamily(ctx, tx, tenantID, env, id)
+	if err != nil {
+		return nil, err
+	}
+	if u.Name != nil {
+		if _, err := tx.Exec(ctx, `UPDATE api_keys SET name = $2 WHERE id = $1 AND tenant_id = $3 AND environment = $4`,
+			id, *u.Name, tenantID, env); err != nil {
+			return nil, err
+		}
+	}
+	if u.SetRefundLimit {
+		if _, err := tx.Exec(ctx, `UPDATE api_keys SET daily_refund_limit = $2 WHERE id = ANY($1) AND tenant_id = $3 AND environment = $4`,
+			family, u.RefundLimit, tenantID, env); err != nil {
+			return nil, err
+		}
+	}
+	if u.IPAllowlist != nil {
+		var cidrs []netip.Prefix
+		for _, p := range *u.IPAllowlist {
+			cidrs = append(cidrs, p.Masked())
+		}
+		if _, err := tx.Exec(ctx, `UPDATE api_keys SET ip_allowlist = $2 WHERE id = ANY($1) AND tenant_id = $3 AND environment = $4`,
+			family, nilIfEmpty(cidrs), tenantID, env); err != nil {
+			return nil, err
+		}
+	}
+	return GetKey(ctx, tx, tenantID, env, id)
 }

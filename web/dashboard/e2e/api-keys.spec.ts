@@ -22,6 +22,21 @@ test('create, roll and revoke a restricted API key', async ({ page }) => {
   const row = page.getByRole('row').filter({ hasText: name });
   await expect(row).toContainText('Active');
 
+  // Phase 59: set a daily refund limit after creation, then remove it again.
+  await row.getByRole('button', { name: `Edit ${name}` }).click();
+  const edit = page.getByRole('dialog', { name: `Edit key “${name}”` });
+  await expect(edit.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  await edit.getByLabel(/^Daily refund limit/).fill('2500');
+  await expectAccessible(page, 'edit API key dialog');
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(edit).toBeHidden();
+  await expect(row).toContainText('2,500');
+  await row.getByRole('button', { name: `Edit ${name}` }).click();
+  await edit.getByLabel(/^Daily refund limit/).fill('');
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(edit).toBeHidden();
+  await expect(row).not.toContainText('2,500');
+
   await row.getByRole('button', { name: 'Roll' }).click();
   await page.getByRole('dialog', { name: `Roll key “${name}”` }).getByRole('button', { name: /Roll/ }).click();
   const rolled = page.getByRole('dialog', { name: 'Your new API key' });

@@ -13449,6 +13449,81 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updateApiKey
+      summary: Update an API key
+      tags:
+      - Administration
+      x-paymesh-scopes: []
+      x-paymesh-dashboard-roles:
+      - owner
+      - admin
+      - developer (test only)
+      description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`.
+        Renames a key or changes its `daily_refund_limit` and `ip_allowlist`; scopes and kind never change (create a
+        new key for those). Raising or removing the refund limit, or allowing addresses the allowlist did not, is
+        authorized like creating such a key, so a developer cannot lift the limits of a secret key; a key with limits
+        of its own cannot change limits. The refund limit and allowlist also apply to the old key of a roll while it
+        still works. Only an active key that was not rolled can be changed (`state_transition_invalid` otherwise;
+        change its replacement). Live keys need a recent re-authentication from a dashboard session. Recorded in the
+        audit log as `api_key.updated`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/users:
     get:
       operationId: listUsers
@@ -27474,7 +27549,8 @@ components:
           - 'null'
           format: int64
           description: Most the key may refund over any rolling 24 hours, per currency, in minor units (09 §9.3); null
-            when the key has no limit. Set at creation; a roll keeps it.
+            when the key has no limit. A roll keeps it, and the refunds of the keys a key was rolled from count towards
+            it. Change it with `PATCH /v1/admin/api_keys/{id}`.
         display:
           type: string
           description: 'Masked key, such as `sk_test_aaS5…Q9EH`.'
@@ -27536,7 +27612,32 @@ components:
           description: Optional cap, in minor units, on the refunds the key may create over any rolling 24 hours, per
             currency (09 §9.3). Refunds that would take the key's total of the last 24 hours (pending, processing,
             unknown and succeeded refunds) above it are refused with `permission_denied`. Secret and restricted keys
-            only; omit for no limit. It cannot be changed later (a roll keeps it); create a new key instead.
+            only; omit for no limit. A roll keeps it; change it with `PATCH /v1/admin/api_keys/{id}`.
+      additionalProperties: false
+    ApiKeyUpdateRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        daily_refund_limit:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+          maximum: 1000000000000000
+          description: New cap, in minor units, on the refunds the key may create over any rolling 24 hours, per
+            currency; `null` removes it. Secret and restricted keys only. It applies to the next refund; refunds the
+            key made in the last 24 hours count towards it.
+        ip_allowlist:
+          type: array
+          description: Replaces the allowlist; `[]` lets the key be used from any address.
+          items:
+            type: string
+          maxItems: 100
       additionalProperties: false
     ApiKeyRollRequest:
       type: object

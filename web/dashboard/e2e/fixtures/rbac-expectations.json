@@ -411,6 +411,22 @@
       }
     },
     {
+      "method": "PATCH",
+      "path": "/v1/admin/api_keys/{id}",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "developer"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer"
+        ]
+      }
+    },
+    {
       "method": "GET",
       "path": "/v1/admin/api_keys",
       "allowed": {

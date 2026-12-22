@@ -81,7 +81,8 @@ func (s *Service) sweep(ctx context.Context) error {
 type grant struct {
 	refundLimit *int64
 	limitHolder string
-	split       bool // set or reverse transfers
+	budget      []string // keys whose refunds count towards refundLimit (auth.KeyFamily)
+	split       bool     // set or reverse transfers
 }
 
 // errSplitGone: the creator of a batch has lost the right to move recipients' money since.
@@ -102,11 +103,24 @@ func (s *Service) permission(ctx context.Context, b *batch) (grant, error) {
 		switch b.ActorType {
 		case "api_key":
 			pr.Kind = auth.KindAPIKey
-			// As auth.Keys.Authenticate: a rolled key has a revoked_at to come. Its account is another one
-			// when a platform acted on a sub-tenant.
-			err := tx.QueryRow(ctx, `SELECT k.kind, k.scopes, k.daily_refund_limit FROM api_keys k JOIN tenants t ON t.id = k.tenant_id
+			// A batch carries on with the key that replaced its creator in a roll that handed over (a routine
+			// rotation); that key decides. Its account is another one when a platform acted on a sub-tenant.
+			var keyTenant, keyEnv string
+			if err := tx.QueryRow(ctx, `SELECT tenant_id, environment FROM api_keys WHERE id = $1`, b.ActorID).Scan(&keyTenant, &keyEnv); err != nil {
+				return db.NotFound(err)
+			}
+			var err error
+			if g.budget, _, err = auth.KeyFamily(ctx, tx, keyTenant, keyEnv, b.ActorID); err != nil {
+				return err
+			}
+			newest, err := auth.HandedOver(ctx, tx, keyTenant, keyEnv, b.ActorID)
+			if err != nil {
+				return err
+			}
+			// As auth.Keys.Authenticate.
+			err = tx.QueryRow(ctx, `SELECT k.kind, k.scopes, k.daily_refund_limit FROM api_keys k JOIN tenants t ON t.id = k.tenant_id
 				WHERE k.id = $1 AND t.status = 'active' AND (k.revoked_at IS NULL OR k.revoked_at > $2)
-				AND (k.expires_at IS NULL OR k.expires_at > $2)`, b.ActorID, s.now()).Scan(&pr.KeyKind, &pr.Scopes, &g.refundLimit)
+				AND (k.expires_at IS NULL OR k.expires_at > $2)`, newest, s.now()).Scan(&pr.KeyKind, &pr.Scopes, &g.refundLimit)
 			g.limitHolder = "this API key's"
 			return db.NotFound(err)
 		case "user":
@@ -119,7 +133,7 @@ func (s *Service) permission(ctx context.Context, b *batch) (grant, error) {
 	})
 	who := "the member who created the batch is no longer part of this account"
 	if b.ActorType == "api_key" {
-		who = "the API key that created the batch no longer works"
+		who = "the API key that created the batch, or the key that replaced it, no longer works"
 	}
 	if errors.Is(err, db.ErrNotFound) {
 		return g, apierr.New("permission_denied", "%s", who)
@@ -564,7 +578,8 @@ func (s *Service) make(ctx context.Context, b *batch, g grant, r pendingRow) err
 		return err
 	}
 	rp := payments.RefundParams{PaymentID: p.PaymentID, Amount: p.Amount, Reason: p.Reason, Speed: p.Speed, RefundReference: p.RefundReference,
-		Metadata: p.Metadata, ActorID: b.ActorID, RefundLimit: g.refundLimit, RefundLimitHolder: g.limitHolder, ReverseTransfers: p.ReverseTransfers}
+		Metadata: p.Metadata, ActorID: b.ActorID, RefundLimit: g.refundLimit, RefundLimitHolder: g.limitHolder, RefundBudgetActors: g.budget,
+		ReverseTransfers: p.ReverseTransfers}
 	if b.ActorType == "user" && b.sc.Environment == "live" {
 		rp.ReauthThreshold, rp.Reauthenticated = t.Settings.RefundApprovalThreshold, b.Reauthenticated
 	}

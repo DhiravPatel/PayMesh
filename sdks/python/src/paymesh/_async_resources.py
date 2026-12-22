@@ -98,6 +98,7 @@ if TYPE_CHECKING:
         AnalyticsRevenueParams,
         ApiKeyCreateParams,
         ApiKeyRollParams,
+        ApiKeyUpdateParams,
         BatchCreateParams,
         BatchListParams,
         BatchRowListParams,
@@ -1155,6 +1156,16 @@ class AsyncAdminApiKeys(AsyncResource):
 
     async def list(self, **params: Unpack[ListParams]) -> AsyncPage[ApiKey]:
         return await self._list("/v1/admin/api_keys", params, ApiKey)
+
+    async def update(self, id: str, **params: Unpack[ApiKeyUpdateParams]) -> ApiKey:
+        """Rename a key or change its refund limit and IP allowlist; absent fields are kept.
+
+        ``daily_refund_limit=None`` removes the limit. Scopes and kind never change.
+        """
+        body: Any = dict(params)
+        if "daily_refund_limit" in body and body["daily_refund_limit"] is None:
+            body["daily_refund_limit"] = _NULL
+        return await self._request("PATCH", "/v1/admin/api_keys/%s" % _p(id), body, ApiKey)
 
     async def roll(self, id: str, **params: Unpack[ApiKeyRollParams]) -> ApiKey:
         return await self._request("POST", "/v1/admin/api_keys/%s/roll" % _p(id), params, ApiKey)

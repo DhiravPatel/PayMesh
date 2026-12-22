@@ -308,6 +308,7 @@ describe("resource routes", () => {
     ["admin.reportSchedules.listRuns", async (p) => { await p.admin.reportSchedules.listRuns("rps_1"); }, "GET", "/v1/admin/report_schedules/rps_1/runs"],
     ["admin.events.redeliver", (p) => p.admin.events.redeliver("evt_1", { endpoint_id: "we_1" }), "POST", "/v1/admin/events/evt_1/redeliver", { endpoint_id: "we_1" }],
     ["admin.apiKeys.roll", (p) => p.admin.apiKeys.roll("key_1"), "POST", "/v1/admin/api_keys/key_1/roll"],
+    ["admin.apiKeys.update", (p) => p.admin.apiKeys.update("key_1", { daily_refund_limit: null, ip_allowlist: [] }), "PATCH", "/v1/admin/api_keys/key_1", { daily_refund_limit: null, ip_allowlist: [] }],
     ["admin.apiKeys.delete", (p) => p.admin.apiKeys.delete("key_1"), "DELETE", "/v1/admin/api_keys/key_1"],
     ["admin.reconciliation.createRun", (p) => p.admin.reconciliation.createRun({ connection_id: "conn_1", source: "provider_api", period_start: "a", period_end: "b" }), "POST", "/v1/admin/reconciliation/runs"],
     ["admin.reconciliation.resolveItem", (p) => p.admin.reconciliation.resolveItem("ri_1", { resolution: "accepted", note: "n" }), "POST", "/v1/admin/reconciliation/items/ri_1/resolve"],

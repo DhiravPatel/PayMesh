@@ -701,6 +701,7 @@ export const analytics = {
 export const apiKeys = {
   list: (q: ListQuery = {}) => list<T.ApiKey>('/v1/admin/api_keys', q),
   create: (body: T.CreateApiKeyRequest, key?: string) => api.post<T.ApiKey>('/v1/admin/api_keys', body, k(key)),
+  update: (id: string, body: T.UpdateApiKeyRequest, key?: string) => api.patch<T.ApiKey>(`/v1/admin/api_keys/${enc(id)}`, body, k(key)),
   roll: (id: string, overlapHours: number, key?: string) =>
     api.post<T.ApiKey>(`/v1/admin/api_keys/${enc(id)}/roll`, { overlap_hours: overlapHours }, k(key)),
   revoke: (id: string, key?: string) => api.delete<T.ApiKey>(`/v1/admin/api_keys/${enc(id)}`, k(key)),

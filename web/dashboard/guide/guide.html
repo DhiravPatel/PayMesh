@@ -1362,6 +1362,12 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; \
         Keep secret keys in a secret manager and give server keys an IP allowlist where you can. Revoke keys that you no longer
         use. If a key leaks, follow <code>docs/operations/runbooks/api-key-leak.md</code>.
       </p>
+      <p>
+        <b>Edit</b> next to a key changes its name, its IP allowlist and its daily refund limit; its type and scopes never
+        change. Lifting a limit needs the same right as creating such a key, and changing a live key asks for your password
+        again. Rolling a key keeps its limits and its refund budget, and batches it started carry on with the new key when
+        the old one keeps working for a while.
+      </p>
     </section>
 
     <!-- ═════════════ 05 ═════════════ -->
@@ -2366,7 +2372,7 @@ sudo systemctl restart paymesh-api paymesh-worker</code></pre>
           </tr>
           <tr>
             <td>API keys</td>
-            <td>Create a new key, deploy it, then revoke the old one in <b>Developers</b>, <b>API keys</b>.</td>
+            <td><b>Roll</b> the key in <b>Developers</b>, <b>API keys</b>, keeping the old one for a few hours, and deploy the new one before the old one stops.</td>
           </tr>
           <tr>
             <td>Pepper</td>
