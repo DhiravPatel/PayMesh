@@ -167,6 +167,10 @@ The limits apply per process with `memory` and to the whole installation with `p
 | `PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT` | empty | 15.3 | OTLP endpoint (for example `http://jaeger:4318`). Empty disables tracing. Spans (15 §15.1.3) are exported over OTLP/HTTP with JSON encoding: `POST <endpoint>/v1/traces`, `Content-Type: application/json` (the path is not appended twice when the URL already ends in `/v1/traces`). gRPC and protobuf encoding are not supported; point it at the collector's HTTP receiver (port 4318). Batches go out every 5 s or at 512 spans; at most 2048 spans wait in memory and the rest are dropped (never blocking requests); failed exports are not retried. Only allow-listed attributes are exported (ids, codes, HTTP method, status and route pattern, provider, outcome classes): never bodies, query strings, VPAs, e-mail addresses, card data or secrets. Incoming W3C `traceparent` headers are continued, and outbox rows store the trace context so webhook delivery spans join the originating trace. Metrics are always exposed in Prometheus format at `/metrics`. |
 | `PAYMESH_OTEL_TRACES_SAMPLER_ARG` | `1` | Notes | Sampling ratio for root spans, from `0` to `1` (for example `0.1` keeps 10% of traces). Spans that have a parent (an incoming `traceparent`, or the trace context stored on an outbox event) follow the parent's sampled flag. Read from the environment only (no YAML key) and only used when the OTLP endpoint is set; an invalid value stops `paymesh serve`. |
 | `PAYMESH_METRICS_TOKEN` | empty | **Notes** | Bearer token `/metrics` requires (api and worker processes): scrapers send `Authorization: Bearer <token>`, compared in constant time; without it the answer is `401`. At least 16 characters (`openssl rand -hex 32`). Empty leaves `/metrics` open to anyone who can reach the listener: the proxy configurations in `deploy/` (Caddy, nginx, the Helm ingress) block `/metrics` and `/health/details` publicly either way, so set a token whenever anything other than your Prometheus can reach port 8080. The Helm chart wires it with `metrics.requireToken` (Secret key `metrics-token`, also used by the ServiceMonitor). |
+| `PAYMESH_HEARTBEAT_URL` | empty | Notes | [Outside monitoring](../guides/alerts.md#outside-monitoring): a worker sends `POST <url>` with a small JSON status every `PAYMESH_HEARTBEAT_INTERVAL`, but only while the database answers and neither the oldest waiting outbox event nor the most overdue job is older than `PAYMESH_HEARTBEAT_MAX_LAG`. Point it at a check of Healthchecks.io, Better Stack, Cronitor or your own monitor, which alerts when the pings stop. The URL usually holds the monitor's token: it is never logged, must be https outside development (http is accepted for a monitor on this host), and must not carry a user name or password. Empty turns the heartbeat off. |
+| `PAYMESH_HEARTBEAT_FAIL_URL` | empty | Notes | Pinged instead of `PAYMESH_HEARTBEAT_URL` while a check fails, with the problems in the body (for example `https://hc-ping.com/<uuid>/fail`), so the monitor alerts at once instead of after its grace period. Requires `PAYMESH_HEARTBEAT_URL`. |
+| `PAYMESH_HEARTBEAT_INTERVAL` | `1m` | Notes | Time between pings, `30s` to `1h`. Set the monitor's period to the same value and its grace time to at least one more interval. |
+| `PAYMESH_HEARTBEAT_MAX_LAG` | `5m` | Notes | How long events or due jobs may wait before the workers count as stuck, `1m` to `1h`. |
 
 ## Names not in spec 15.3
 
@@ -195,6 +199,7 @@ The limits apply per process with `memory` and to the whole installation with `p
 | `PAYMESH_TEST_DATABASE_URL` | Integration tests (implementation notes §5). |
 | `PAYMESH_CONFIG_FILE` | 15.3 allows a `paymesh.yaml` but does not say where it is read from. |
 | `PAYMESH_METRICS_TOKEN` | 15.1.2 exposes `/metrics` for operators but 15.3 has no way to authenticate the scrape. |
+| `PAYMESH_HEARTBEAT_URL`, `PAYMESH_HEARTBEAT_FAIL_URL`, `PAYMESH_HEARTBEAT_INTERVAL`, `PAYMESH_HEARTBEAT_MAX_LAG` | 14 §14.3 alerts come from the worker and the database, so they cannot report their own outage; 15.3 has no outside-monitoring setting. |
 
 ## Sample `paymesh.yaml`
 
@@ -266,6 +271,7 @@ PAYMESH_TRUSTED_PROXIES=127.0.0.1/32
 
 # Optional
 #PAYMESH_METRICS_TOKEN=CHANGE_ME_openssl_rand_hex_32
+#PAYMESH_HEARTBEAT_URL=https://hc-ping.com/CHANGE_ME
 #PAYMESH_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 #PAYMESH_OTEL_TRACES_SAMPLER_ARG=0.1
 #PAYMESH_LICENSE_FILE=/etc/paymesh/license.json

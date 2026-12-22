@@ -40,6 +40,7 @@ import (
 	"github.com/paymesh/paymesh/internal/golive"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/healthsync"
+	"github.com/paymesh/paymesh/internal/heartbeat"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/invoices"
@@ -600,6 +601,10 @@ func (s *stack) worker() *jobs.Runner {
 		return err
 	})
 	r.Every(jobs.Cron{Kind: "vault.expire_previous", Interval: 5 * time.Minute})
+	// Outside monitoring: a ping every interval while events and jobs keep moving, so a monitor
+	// alerts when the worker, the database or the server stops (PAYMESH_HEARTBEAT_URL).
+	heartbeat.New(heartbeat.Config{DB: s.d, URL: s.c.HeartbeatURL, FailURL: s.c.HeartbeatFailURL, Interval: s.c.HeartbeatInterval,
+		MaxLag: s.c.HeartbeatMaxLag, Replica: replicaID(), Version: version, Log: s.log}, metrics.Default).Register(r)
 	return r
 }
 

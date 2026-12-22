@@ -47,6 +47,12 @@ const (
 	AlertMessagesTotal    = "paymesh_alert_messages_total"          // counter: type, outcome
 )
 
+// Outside monitoring (internal/heartbeat); not in 15 §15.1.2.
+const (
+	HeartbeatPingsTotal      = "paymesh_heartbeat_pings_total"               // counter: result
+	HeartbeatLastOKTimestamp = "paymesh_heartbeat_last_ok_timestamp_seconds" // gauge
+)
+
 // Out-of-process adapter plugins (05 §5.6); not in 15 §15.1.2.
 const (
 	PluginUp                = "paymesh_plugin_up"                  // gauge: plugin

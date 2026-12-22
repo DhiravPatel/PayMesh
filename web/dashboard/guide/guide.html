@@ -1122,6 +1122,13 @@ sudo -u paymesh sh -c 'set -a; . /etc/paymesh/paymesh.env; exec paymesh doctor'<
             <td><code>false</code>.</td>
           </tr>
           <tr>
+            <td><code>PAYMESH_HEARTBEAT_URL</code></td>
+            <td>
+              A check at Healthchecks.io, Better Stack or Cronitor. A worker pings it every minute while it keeps up, so the monitor
+              alerts you when the server, the database or the workers stop. PayMesh’s own alerts cannot tell you that.
+            </td>
+          </tr>
+          <tr>
             <td><code>PAYMESH_TRUSTED_PROXIES</code></td>
             <td>
               The address ranges of your reverse proxy or load balancer, and nothing else. Only these may set
@@ -1156,6 +1163,7 @@ PAYMESH_PUBLIC_BASE_URL=https://pay.example.com
 PAYMESH_DATABASE_URL=postgres://paymesh_app:CHANGE_ME@127.0.0.1:5432/paymesh?sslmode=require
 PAYMESH_SECRET_PEPPER=CHANGE_ME_openssl_rand_base64_32
 PAYMESH_METRICS_TOKEN=CHANGE_ME_openssl_rand_hex_32
+PAYMESH_HEARTBEAT_URL=https://hc-ping.com/CHANGE_ME
 
 <span class="c"># Keys</span>
 PAYMESH_KEK_PROVIDER=file
@@ -2125,6 +2133,7 @@ curl -X POST http://localhost:8080/v1/payments/pay_.../sync \
         <li>Live webhook endpoints use HTTPS, are reachable and subscribe to the events you handle.</li>
         <li>A named person receives alerts for an open breaker, unknown outcomes, the webhook dead-letter queue, invalid credentials and reconciliation discrepancies.</li>
         <li>Daily reconciliation is scheduled for each live connection, and someone owns the discrepancy queue.</li>
+        <li><code>PAYMESH_HEARTBEAT_URL</code> points to an outside monitor that pages someone when the pings stop, and you have seen it alert once.</li>
       </ul>
 
       <h2>Access</h2>

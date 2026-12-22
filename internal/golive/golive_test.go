@@ -121,7 +121,7 @@ func errCode(out map[string]any) string {
 	return s
 }
 
-var production = Instance{PublicBaseURL: "https://pay.example.com", EnvironmentMode: "production", EmailTransport: "smtp"}
+var production = Instance{PublicBaseURL: "https://pay.example.com", EnvironmentMode: "production", EmailTransport: "smtp", Heartbeat: true}
 
 // A new account is not ready, and the report says what is missing and where to fix it.
 func TestNewAccountIsNotReady(t *testing.T) {
@@ -130,7 +130,7 @@ func TestNewAccountIsNotReady(t *testing.T) {
 	if out["ready"] != false || out["status"] != "not_ready" || out["object"] != "go_live_report" {
 		t.Fatalf("report: %v", out)
 	}
-	want := map[string]string{"public_url": Fail, "production_mode": Fail, "email": Warn, "sandbox": Warn,
+	want := map[string]string{"public_url": Fail, "production_mode": Fail, "email": Warn, "sandbox": Warn, "outside_monitoring": Warn,
 		"live_connection": Fail, "connections_checked": Warn, "routing_policy": Pass, "webhook_endpoint": Warn,
 		"alert_channel": Warn, "two_step": Warn, "live_api_key": Warn}
 	for id, status := range want {

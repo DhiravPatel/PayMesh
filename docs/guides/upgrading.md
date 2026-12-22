@@ -501,6 +501,18 @@ No migration, no breaking change.
 - The dashboard Home page shows a notice to owners, admins and developers while the go-live report
   has an item that must be fixed.
 
+## Outside monitoring
+
+No migration, no breaking change.
+
+- New settings `PAYMESH_HEARTBEAT_URL`, `PAYMESH_HEARTBEAT_FAIL_URL`, `PAYMESH_HEARTBEAT_INTERVAL` and
+  `PAYMESH_HEARTBEAT_MAX_LAG` ([outside monitoring](alerts.md#outside-monitoring)). Off until the URL is set.
+  A plain-http URL to another host, or one with a password in it, now stops the server from starting.
+- The go-live report and `paymesh doctor` add the item **Outside monitoring**, a warning while no heartbeat is set.
+- Helm: `heartbeat.enabled`, `heartbeat.failUrl`, `heartbeat.interval`, `heartbeat.maxLag`; Secret keys
+  `heartbeat-url` and `heartbeat-fail-url` (or `secrets.heartbeatUrl` and `secrets.heartbeatFailUrl`).
+- New metrics `paymesh_heartbeat_pings_total{result}` and `paymesh_heartbeat_last_ok_timestamp_seconds`.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

@@ -75,6 +75,12 @@ app.kubernetes.io/component: {{ .component }}
 {{- if .Values.metrics.requireToken -}}
 {{- $_ := required "secrets.metricsToken is required when metrics.requireToken is true and secrets.existingSecret is empty" .Values.secrets.metricsToken -}}
 {{- end -}}
+{{- if .Values.heartbeat.enabled -}}
+{{- $_ := required "secrets.heartbeatUrl is required when heartbeat.enabled is true and secrets.existingSecret is empty" .Values.secrets.heartbeatUrl -}}
+{{- end -}}
+{{- if and .Values.heartbeat.enabled .Values.heartbeat.failUrl -}}
+{{- $_ := required "secrets.heartbeatFailUrl is required when heartbeat.failUrl is true and secrets.existingSecret is empty" .Values.secrets.heartbeatFailUrl -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -205,6 +211,24 @@ optionally with "dbKey" (the Secret key of PAYMESH_DATABASE_URL, default databas
     secretKeyRef:
       name: {{ include "paymesh.secretName" .ctx }}
       key: metrics-token
+{{- end }}
+{{- if $v.heartbeat.enabled }}
+- name: PAYMESH_HEARTBEAT_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "paymesh.secretName" .ctx }}
+      key: heartbeat-url
+{{- if $v.heartbeat.failUrl }}
+- name: PAYMESH_HEARTBEAT_FAIL_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "paymesh.secretName" .ctx }}
+      key: heartbeat-fail-url
+{{- end }}
+- name: PAYMESH_HEARTBEAT_INTERVAL
+  value: {{ $v.heartbeat.interval | quote }}
+- name: PAYMESH_HEARTBEAT_MAX_LAG
+  value: {{ $v.heartbeat.maxLag | quote }}
 {{- end }}
 {{- if $v.secrets.licenseSecret }}
 - name: PAYMESH_LICENSE_FILE

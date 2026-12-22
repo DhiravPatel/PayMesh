@@ -24512,6 +24512,7 @@ components:
           - production_mode
           - email
           - sandbox
+          - outside_monitoring
           - live_connection
           - connections_checked
           - routing_policy

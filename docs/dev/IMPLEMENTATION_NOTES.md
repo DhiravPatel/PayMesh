@@ -2608,3 +2608,24 @@ The go-live report (§10.64) is only useful when someone looks at it. Two more p
 - **Self-hosting guide:** "Use your own PostgreSQL": where the data lives, and the five steps for a managed or existing
   database. PayMesh never creates the database or roles itself.
 
+### 10.66 Outside monitoring (heartbeat)
+
+PayMesh's alerts (§14.3) come from the worker and the database, so they cannot report that either is down. A dead man's
+switch outside PayMesh can.
+
+- **As a job, not a goroutine:** `heartbeat.ping` is a cron job, so a ping proves that PostgreSQL answers, the cron scheduler
+  runs and a worker claims jobs, and there is one ping per interval for the whole installation. A goroutine would keep
+  pinging from a process whose job runner had stalled.
+- **Keeping up, not just alive:** before pinging it reads the age of the oldest undispatched outbox event and of the most
+  overdue unclaimed job (the heartbeat's own row is claimed, so it does not count). Above `PAYMESH_HEARTBEAT_MAX_LAG` it
+  stays silent, or pings `PAYMESH_HEARTBEAT_FAIL_URL` with the problems when that is set.
+- **Never retried:** a monitor that is down is logged and counted (`result="error"`); the next interval pings again. Retries
+  would only pile up late pings.
+- **The URL is a secret:** monitors put their token in the path. It is never logged (transport errors drop the URL),
+  `doctor` shows `[set]`, redirects to another host are not followed, https is required outside development except for a
+  monitor on this host, and a user name or password in it is refused.
+- **Body:** `status`, `problems`, both lags, replica and version. No tenant data, so a third-party monitor learns nothing
+  about payments.
+- **Go-live:** a new server item, `outside_monitoring`, a warning without a heartbeat. Deploy files: Compose variables,
+  Helm `heartbeat.*` with Secret keys.
+

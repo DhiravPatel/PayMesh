@@ -131,6 +131,8 @@ until a dedicated histogram exists.
 | `paymesh_jobs_pending` | gauge | `kind` | Due jobs waiting for a worker, by kind (status inquiry, delivery, reconciliation, ...); running jobs and jobs scheduled for later do not count. Workers report 0 for every idle kind. The queue depth of the Helm worker HPA is `sum(max by (kind) (paymesh_jobs_pending))`. |
 | `paymesh_jobs_tenant_mismatch_total` | counter | `kind` | Jobs refused because a payload id (connection, attempt, refund, operation, ...) belongs to another tenant or environment than the job (12 TST-TEN-005). The job is dead-lettered and an error is logged with `alert=true`. Not in 15 §15.1.2; added as a cross-tenant tripwire. |
 | `paymesh_metric_sample_errors_total` | counter | `metric` | Samples of the database gauges that failed or timed out, by gauge. Not in 15 §15.1.2. |
+| `paymesh_heartbeat_pings_total` | counter | `result` | Pings to the [outside monitor](../guides/alerts.md#outside-monitoring) (`PAYMESH_HEARTBEAT_URL`): `ok`, `failing` (sent to the fail URL), `skipped` (a check failed and there is no fail URL) or `error` (the monitor did not accept it). Counted by the worker that ran the ping. Not in 15 §15.1.2. |
+| `paymesh_heartbeat_last_ok_timestamp_seconds` | gauge | — | Unix time of the last accepted `ok` ping by this process. Not in 15 §15.1.2. |
 
 ```promql
 # Webhook delivery failure ratio

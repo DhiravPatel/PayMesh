@@ -14,6 +14,7 @@ what it can by itself and says where to fix each item:
 | Production mode | `PAYMESH_ENVIRONMENT_MODE` is `development` | |
 | Email | | `PAYMESH_EMAIL_TRANSPORT` is `off` or `file` |
 | Sandbox | | the simulator is still on |
+| Outside monitoring | | no `PAYMESH_HEARTBEAT_URL`, so nobody hears when PayMesh stops |
 | Live provider connection | no live connection takes payments | |
 | Connection check | the provider refuses a live connection's keys | a live connection was enabled without passing its check |
 | Live routing policy | | two or more live connections and no active default policy |
@@ -139,6 +140,9 @@ only you can confirm.
 - [ ] NTP is running on every host (clock skew breaks webhook signature checks).
 - [ ] Prometheus scrapes `/metrics` with `PAYMESH_METRICS_TOKEN`; `/health/ready` is wired to the load balancer; runbooks are
       known to on-call ([runbooks](../operations/runbooks/README.md)).
+- [ ] `PAYMESH_HEARTBEAT_URL` points to an [outside monitor](alerts.md#outside-monitoring) that pages
+      someone when the pings stop, and you have seen it alert once (stop the worker for longer than the
+      grace time).
 - [ ] Egress from PayMesh is restricted to your providers' hosts where your platform allows it.
 
 ## Compliance

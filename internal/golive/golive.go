@@ -48,6 +48,8 @@ type Instance struct {
 	EmailTransport string
 	// SandboxEnabled is PAYMESH_SANDBOX_ENABLED.
 	SandboxEnabled bool
+	// Heartbeat reports that PAYMESH_HEARTBEAT_URL is set (outside monitoring).
+	Heartbeat bool
 }
 
 // Connections reads the connections of a scope with their connection check
@@ -105,7 +107,8 @@ type Report struct {
 // Item is one check of the report.
 type Item struct {
 	// ID is stable: public_url, production_mode, live_connection, connections_checked,
-	// routing_policy, webhook_endpoint, alert_channel, two_step, live_api_key, email, sandbox.
+	// routing_policy, webhook_endpoint, alert_channel, two_step, live_api_key, email, sandbox,
+	// outside_monitoring.
 	ID      string `json:"id"`
 	Group   string `json:"group"` // instance, providers, operations or security
 	Title   string `json:"title"`
@@ -251,7 +254,12 @@ func InstanceItems(in Instance) []Item {
 	if in.SandboxEnabled {
 		sbx.Status, sbx.Message = Warn, "The sandbox simulator is on. It only touches the test environment, but a production server usually turns it off (PAYMESH_SANDBOX_ENABLED=false)."
 	}
-	return []Item{pub, mode, mail, sbx}
+	beat := Item{ID: "outside_monitoring", Group: "instance", Title: "Outside monitoring", Status: Pass,
+		Message: "The worker pings your monitoring service while it works, so you hear when PayMesh stops."}
+	if !in.Heartbeat {
+		beat.Status, beat.Message = Warn, "Nobody outside PayMesh notices when the worker, the database or the server stops: PayMesh's own alerts stop with them. Set PAYMESH_HEARTBEAT_URL to a check at Healthchecks.io, Better Stack or Cronitor."
+	}
+	return []Item{pub, mode, mail, sbx, beat}
 }
 
 // localHost reports an address that providers on the internet cannot reach.

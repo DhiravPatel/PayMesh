@@ -129,9 +129,22 @@ metrics:
   # the ServiceMonitor sends it. The ingress blocks /metrics publicly either way (ingress.blockedPaths).
   requireToken: false
 
+heartbeat:
+  # -- Ping an outside monitor (Healthchecks.io, Better Stack, Cronitor) while the workers keep up, so it alerts when
+  # PayMesh stops (PAYMESH_HEARTBEAT_URL). The URL is key `heartbeat-url` of secrets.existingSecret, or
+  # secrets.heartbeatUrl when the chart creates the Secret.
+  enabled: false
+  # -- Also read key `heartbeat-fail-url` (PAYMESH_HEARTBEAT_FAIL_URL): pinged instead while a check fails.
+  failUrl: false
+  # -- How often to ping (30s to 1h).
+  interval: 1m
+  # -- How long events or due jobs may wait before the workers count as stuck (1m to 1h).
+  maxLag: 5m
+
 secrets:
   # -- Existing Secret with keys `database-url`, `master-key` (32 raw bytes) and `secret-pepper`; optionally
-  # `migration-database-url` (see migrations.databaseUrlKey), `metrics-token` (see metrics.requireToken) and, only
+  # `migration-database-url` (see migrations.databaseUrlKey), `metrics-token` (see metrics.requireToken), `heartbeat-url` and
+  # `heartbeat-fail-url` (see heartbeat) and, only
   # during a pepper rotation, `secret-pepper-previous` (the old pepper, docs/operations/pepper-rotation.md).
   # Recommended: create it out of band (External Secrets, Sealed Secrets, Vault) so the master key never
   # lives in Helm values or release history.
@@ -152,6 +165,10 @@ secrets:
   migrationDatabaseUrl: ""
   # -- Token for metrics.requireToken, stored as `metrics-token` (`openssl rand -hex 32`).
   metricsToken: ""
+  # -- Monitor URL for heartbeat.enabled, stored as `heartbeat-url`; it holds the monitor's token.
+  heartbeatUrl: ""
+  # -- Optional fail URL for heartbeat.failUrl, stored as `heartbeat-fail-url`.
+  heartbeatFailUrl: ""
   # -- SMTP relay password, stored as `smtp-password` (config.email.smtpUsername).
   smtpPassword: ""
   # -- Enterprise: name of a Secret with key `license` mounted as PAYMESH_LICENSE_FILE.

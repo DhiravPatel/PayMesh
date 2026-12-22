@@ -149,7 +149,8 @@ func configChecks(c *config.Config, check checkFunc) {
 
 // goLiveInstance is what the go-live report needs from the configuration.
 func goLiveInstance(c *config.Config) golive.Instance {
-	return golive.Instance{PublicBaseURL: c.BaseURL(), EnvironmentMode: c.EnvironmentMode, EmailTransport: c.EmailTransport, SandboxEnabled: c.SandboxEnabled}
+	return golive.Instance{PublicBaseURL: c.BaseURL(), EnvironmentMode: c.EnvironmentMode, EmailTransport: c.EmailTransport,
+		SandboxEnabled: c.SandboxEnabled, Heartbeat: c.HeartbeatURL != ""}
 }
 
 // goLiveChecks report the server items of the go-live report. They only warn: doctor also runs

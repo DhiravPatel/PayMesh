@@ -90,5 +90,27 @@ Answer with a 2xx status. A 4xx answer other than 408 and 429 is final; anything
 `PATCH|DELETE /v1/admin/alert_channels/{id}`, `POST /v1/admin/alert_channels/{id}/test`. Reading
 alerts needs the scope `analytics:read`; channels need `webhooks:read` and `webhooks:write`.
 
-PayMesh cannot report its own outage. Monitor the server, the worker and PostgreSQL from outside
-with the [Prometheus alerts](../reference/metrics.md).
+## Outside monitoring
+
+Alerts come from the worker and the database, so they stop when the worker, PostgreSQL or the whole
+server stops. Two things notice that from outside:
+
+- **A heartbeat.** Set `PAYMESH_HEARTBEAT_URL` to a check of Healthchecks.io, Better Stack, Cronitor or
+  your own monitor. A worker sends `POST <url>` every minute (`PAYMESH_HEARTBEAT_INTERVAL`) while it
+  keeps up: the database answers, and neither the oldest event waiting to be sent nor the most overdue
+  job has waited longer than `PAYMESH_HEARTBEAT_MAX_LAG` (5 minutes). When the server is down, or the
+  workers are stuck, the pings stop and the monitor alerts. With `PAYMESH_HEARTBEAT_FAIL_URL` (for
+  example `https://hc-ping.com/<uuid>/fail`) a worker that falls behind says so at once instead.
+
+  The ping runs as a job, once per interval for the whole installation, whichever worker claims it.
+  Its body is JSON, with no tenant data:
+
+  ```json
+  {"status":"ok","outbox_lag_seconds":0.4,"job_lag_seconds":0,"replica":"paymesh-worker-7d9f","version":"1.4.0","checked_at":"2026-12-22T10:00:00Z"}
+  ```
+
+  Set the monitor's period to the interval and its grace time to at least one more interval. The URL
+  holds the monitor's token, so PayMesh never logs it. `paymesh_heartbeat_pings_total{result}` counts
+  the pings. The [go-live report](going-live-checklist.md#start-with-the-automatic-check) and
+  `paymesh doctor` warn while no heartbeat is set.
+- **Prometheus**, which scrapes PayMesh from outside: see the [Prometheus alerts](../reference/metrics.md).

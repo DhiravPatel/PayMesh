@@ -123,6 +123,8 @@ Before you accept real payments on a Compose install, work through
   [docs/operations/backup-restore.md](../../docs/operations/backup-restore.md).
 - Keep `PAYMESH_BIND=127.0.0.1` unless a firewall or proxy is in front of the port. Never expose `/metrics` publicly;
   set `PAYMESH_METRICS_TOKEN` when anything other than Prometheus can reach the port.
+- Set `PAYMESH_HEARTBEAT_URL` to a check at Healthchecks.io, Better Stack or Cronitor, so you hear when the host,
+  PostgreSQL or PayMesh stops ([outside monitoring](../../docs/guides/alerts.md#outside-monitoring)).
 - Run `docker compose exec paymesh paymesh doctor`: it fails when PayMesh connects as a superuser or a `BYPASSRLS`
   role and warns about the remaining items above.
 

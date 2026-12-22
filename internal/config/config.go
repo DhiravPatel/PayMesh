@@ -118,6 +118,18 @@ type Config struct {
 	// "Authorization: Bearer <token>").
 	MetricsToken string
 
+	// HeartbeatURL is pinged by the worker while it works (PAYMESH_HEARTBEAT_URL), so a
+	// monitoring service outside PayMesh alerts when the pings stop. It usually holds a secret
+	// token and is never logged. HeartbeatFailURL, when set, is pinged instead while a check
+	// fails (PAYMESH_HEARTBEAT_FAIL_URL); without it the worker just stays silent.
+	HeartbeatURL     string
+	HeartbeatFailURL string
+	// HeartbeatInterval is how often it pings (PAYMESH_HEARTBEAT_INTERVAL, 30s to 1h, default 1m).
+	HeartbeatInterval time.Duration
+	// HeartbeatMaxLag is how old the oldest waiting outbox event or due job may be before the
+	// worker counts as stuck (PAYMESH_HEARTBEAT_MAX_LAG, 1m to 1h, default 5m).
+	HeartbeatMaxLag time.Duration
+
 	// Source records where each key was read from (env, file, default) for `paymesh doctor`.
 	Source map[string]string
 }
@@ -476,6 +488,7 @@ func Load(o Options) (*Config, error) {
 		if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
 			l.fail("PAYMESH_METRICS_TOKEN: use at least 16 random characters (openssl rand -hex 32)")
 		}
+		l.heartbeat(c)
 	}
 	if !o.RequireDatabaseOnly && !o.ReportDatabaseTLS && c.DatabaseRequireVerifiedTLS && c.DatabaseTLSProblem != "" {
 		l.fail("PAYMESH_DATABASE_URL: %s. Set PAYMESH_DATABASE_REQUIRE_VERIFIED_TLS=false only for a private network you trust", c.DatabaseTLSProblem)
@@ -484,6 +497,40 @@ func Load(o Options) (*Config, error) {
 		return nil, &Error{Problems: l.errs}
 	}
 	return c, nil
+}
+
+// heartbeat reads the outside-monitoring settings. A plain-http URL is accepted only in development
+// or on this host: the URL carries the monitor's token.
+func (l *loader) heartbeat(c *Config) {
+	check := func(name, v string) string {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return ""
+		}
+		u, err := url.Parse(v)
+		switch {
+		case err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
+			l.fail("PAYMESH_%s: give an http(s) URL such as https://hc-ping.com/<uuid>", name)
+		case u.Scheme == "http" && c.EnvironmentMode == "production" && !isLocalHost(u.Hostname()):
+			l.fail("PAYMESH_%s: use https: the URL carries your monitor's token", name)
+		case u.User != nil:
+			l.fail("PAYMESH_%s: put no user name or password in the URL", name)
+		}
+		return v
+	}
+	c.HeartbeatURL = check("HEARTBEAT_URL", l.get("HEARTBEAT_URL", ""))
+	c.HeartbeatFailURL = check("HEARTBEAT_FAIL_URL", l.get("HEARTBEAT_FAIL_URL", ""))
+	if c.HeartbeatFailURL != "" && c.HeartbeatURL == "" {
+		l.fail("PAYMESH_HEARTBEAT_FAIL_URL: set PAYMESH_HEARTBEAT_URL too")
+	}
+	c.HeartbeatInterval = l.duration("HEARTBEAT_INTERVAL", time.Minute)
+	if c.HeartbeatInterval < 30*time.Second || c.HeartbeatInterval > time.Hour {
+		l.fail("PAYMESH_HEARTBEAT_INTERVAL: between 30s and 1h")
+	}
+	c.HeartbeatMaxLag = l.duration("HEARTBEAT_MAX_LAG", 5*time.Minute)
+	if c.HeartbeatMaxLag < time.Minute || c.HeartbeatMaxLag > time.Hour {
+		l.fail("PAYMESH_HEARTBEAT_MAX_LAG: between 1m and 1h")
+	}
 }
 
 // email reads the e-mail delivery settings. The file transport (messages written to disk,
@@ -599,6 +646,10 @@ func (c *Config) Redacted() map[string]string {
 		"IDEMPOTENCY_RETENTION":          c.IdempotencyRetention.String(), "INBOUND_PAYLOAD_RETENTION": c.InboundPayloadRetention.String(),
 		"SANDBOX_ENABLED": strconv.FormatBool(c.SandboxEnabled), "OTEL_EXPORTER_OTLP_ENDPOINT": c.OTLPEndpoint,
 		"METRICS_TOKEN":        red(c.MetricsToken != ""),
+		"HEARTBEAT_URL":        red(c.HeartbeatURL != ""),
+		"HEARTBEAT_FAIL_URL":   red(c.HeartbeatFailURL != ""),
+		"HEARTBEAT_INTERVAL":   c.HeartbeatInterval.String(),
+		"HEARTBEAT_MAX_LAG":    c.HeartbeatMaxLag.String(),
 		"RATE_LIMIT_STORE":     c.RateLimitStore,
 		"RATE_LIMIT_WRITE_RPS": strconv.Itoa(c.RateLimitWrite.RPS), "RATE_LIMIT_WRITE_BURST": strconv.Itoa(c.RateLimitWrite.Burst),
 		"RATE_LIMIT_READ_RPS": strconv.Itoa(c.RateLimitRead.RPS), "RATE_LIMIT_READ_BURST": strconv.Itoa(c.RateLimitRead.Burst),

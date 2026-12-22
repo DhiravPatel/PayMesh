@@ -97,13 +97,13 @@ func TestDoctorGoLiveChecks(t *testing.T) {
 		}
 		got[name] = err != nil
 	})
-	for _, name := range []string{"public address", "production mode", "email", "sandbox"} {
+	for _, name := range []string{"public address", "production mode", "email", "sandbox", "outside monitoring"} {
 		if !got["ready for live payments: "+name] {
 			t.Errorf("%s: no warning (%v)", name, got)
 		}
 	}
 	u, _ = url.Parse("https://pay.example.com")
-	c = &config.Config{PublicBaseURL: u, EnvironmentMode: "production", EmailTransport: "smtp"}
+	c = &config.Config{PublicBaseURL: u, EnvironmentMode: "production", EmailTransport: "smtp", HeartbeatURL: "https://hc-ping.com/x"}
 	goLiveChecks(c, func(name string, err error, _ ...bool) {
 		if err != nil {
 			t.Errorf("%s: %v", name, err)

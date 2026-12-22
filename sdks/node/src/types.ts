@@ -2329,7 +2329,7 @@ export interface ConnectionVerification {
 
 /** One check of the go-live report. */
 export interface GoLiveItem {
-  /** Stable identifier: public_url, production_mode, email, sandbox, live_connection, connections_checked, routing_policy, webhook_endpoint, alert_channel, two_step, live_api_key. New items may be added. */
+  /** Stable identifier: public_url, production_mode, email, sandbox, outside_monitoring, live_connection, connections_checked, routing_policy, webhook_endpoint, alert_channel, two_step, live_api_key. New items may be added. */
   id: string;
   group: Loose<"instance" | "providers" | "operations" | "security">;
   title: string;

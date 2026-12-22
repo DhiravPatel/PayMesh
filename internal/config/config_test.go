@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -158,5 +159,47 @@ func TestRateLimitStore(t *testing.T) {
 	}
 	if c, err = Load(Options{File: f, Getenv: envOf(valid())}); err != nil || c.RateLimitStore != "postgres" {
 		t.Fatalf("from file: %v %v", c, err)
+	}
+}
+
+// The heartbeat URL carries the monitor's token: https outside development, never logged.
+func TestHeartbeatSettings(t *testing.T) {
+	c, err := Load(Options{Getenv: envOf(valid())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HeartbeatURL != "" || c.HeartbeatInterval != time.Minute || c.HeartbeatMaxLag != 5*time.Minute {
+		t.Fatalf("defaults: %q %s %s", c.HeartbeatURL, c.HeartbeatInterval, c.HeartbeatMaxLag)
+	}
+	e := valid()
+	e["PAYMESH_HEARTBEAT_URL"], e["PAYMESH_HEARTBEAT_FAIL_URL"] = "https://hc-ping.com/secret-uuid", "https://hc-ping.com/secret-uuid/fail"
+	e["PAYMESH_HEARTBEAT_INTERVAL"], e["PAYMESH_HEARTBEAT_MAX_LAG"] = "30s", "10m"
+	if c, err = Load(Options{Getenv: envOf(e)}); err != nil {
+		t.Fatal(err)
+	}
+	r := c.Redacted()
+	if c.HeartbeatInterval != 30*time.Second || c.HeartbeatMaxLag != 10*time.Minute || r["HEARTBEAT_URL"] != "[set]" || r["HEARTBEAT_FAIL_URL"] != "[set]" {
+		t.Fatalf("configured: %+v %v", c, r)
+	}
+	for name, bad := range map[string]map[string]string{
+		"plain http":       {"PAYMESH_HEARTBEAT_URL": "http://hc.example.com/x"},
+		"no scheme":        {"PAYMESH_HEARTBEAT_URL": "hc-ping.com/x"},
+		"credentials":      {"PAYMESH_HEARTBEAT_URL": "https://user:pw@hc.example.com/x"},
+		"fail URL alone":   {"PAYMESH_HEARTBEAT_FAIL_URL": "https://hc-ping.com/x/fail"},
+		"interval too low": {"PAYMESH_HEARTBEAT_URL": "https://hc-ping.com/x", "PAYMESH_HEARTBEAT_INTERVAL": "10s"},
+		"lag too high":     {"PAYMESH_HEARTBEAT_URL": "https://hc-ping.com/x", "PAYMESH_HEARTBEAT_MAX_LAG": "2h"},
+	} {
+		e := valid()
+		for k, v := range bad {
+			e[k] = v
+		}
+		if _, err := Load(Options{Getenv: envOf(e)}); err == nil || !strings.Contains(err.Error(), "HEARTBEAT") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	e = valid()
+	e["PAYMESH_HEARTBEAT_URL"] = "http://localhost:8000/ping" // a monitor on this host
+	if _, err := Load(Options{Getenv: envOf(e)}); err != nil {
+		t.Errorf("local http monitor: %v", err)
 	}
 }

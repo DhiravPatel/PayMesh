@@ -178,8 +178,12 @@ what still depends on the old one.
   permissions, database reachability, pending migrations, clock skew against the database, the
   key-encryption key and the stored data keys, the secret pepper, and that webhook delivery to
   private networks is off. It also warns about the server items of the go-live report (a public
-  https address, production mode, e-mail, the sandbox). It does not test connections to providers
+  https address, production mode, e-mail, the sandbox, outside monitoring). It does not test connections to providers
   or TLS. Run it after every install and upgrade.
+- Outside monitoring: set `PAYMESH_HEARTBEAT_URL`, and a worker pings that monitor every minute while
+  it keeps up, so you hear when the server, the database or the workers stop
+  ([alerts](alerts.md#outside-monitoring)). The Helm chart wires it with `heartbeat.enabled`
+  (Secret key `heartbeat-url`).
 - `paymesh go-live` prints the [go-live report](going-live-checklist.md#start-with-the-automatic-check)
   of the account of a live secret key and exits 3 while something must be fixed (`--strict`: also
   while something is worth fixing), so a deploy pipeline can stop before live traffic.

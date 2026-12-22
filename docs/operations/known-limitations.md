@@ -128,8 +128,10 @@ updated with every release.
   anyone with the link can hold what is due for as long as their payment runs. Reminders stop when customer
   retention erases the link's contacts.
 - **Alerts come from the worker and the database.** When the worker, PostgreSQL or the whole server
-  is down, no alert is sent: monitor those from outside ([metrics](../reference/metrics.md)). Slack
-  and Teams messages were tested against a local server, not the real services.
+  is down, PayMesh sends no alert itself: set `PAYMESH_HEARTBEAT_URL` so an
+  [outside monitor](../guides/alerts.md#outside-monitoring) notices the missing pings, or alert on the
+  [metrics](../reference/metrics.md). The heartbeat was tested against a local server, not the real
+  monitoring services, and neither were Slack and Teams messages.
 - **Tracing exports OTLP over HTTP with JSON only.** gRPC and protobuf are not supported. Webhook
   delivery spans are parented on the event's trace rather than linked; job spans start new
   traces; no trace headers are sent to providers or merchant endpoints.
