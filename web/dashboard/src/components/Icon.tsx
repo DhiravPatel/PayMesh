@@ -84,7 +84,8 @@ export type GlyphName =
   | 'arrow'
   | 'logout'
   | 'phone'
-  | 'key';
+  | 'key'
+  | 'flag';
 
 const GLYPHS: Record<GlyphName, ReactElement> = {
   phone: (
@@ -99,6 +100,7 @@ const GLYPHS: Record<GlyphName, ReactElement> = {
       <path d="m10.7 12.3 9.3-9.3M16 7l3 3M18.5 4.5l1.5 1.5" />
     </>
   ),
+  flag: <path d="M5 21V4M5 4h11l-2 4 2 4H5" />,
   home: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z" />,
   payments: (
     <>

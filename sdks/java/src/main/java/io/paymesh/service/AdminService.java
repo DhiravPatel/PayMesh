@@ -52,6 +52,7 @@ public final class AdminService {
   private final RequestLogs requestLogs;
   private final Sandbox sandbox;
   private final License license;
+  private final GoLive goLive;
   private final Files files;
 
   public AdminService(ApiRequestor requestor) {
@@ -77,6 +78,7 @@ public final class AdminService {
     this.requestLogs = new RequestLogs(requestor);
     this.sandbox = new Sandbox(requestor);
     this.license = new License(requestor);
+    this.goLive = new GoLive(requestor);
     this.files = new Files(requestor);
   }
 
@@ -166,6 +168,11 @@ public final class AdminService {
 
   public License license() {
     return license;
+  }
+
+  /** The go-live report. */
+  public GoLive goLive() {
+    return goLive;
   }
 
   public Files files() {
@@ -1367,6 +1374,22 @@ public final class AdminService {
 
     public PayMeshObject retrieve(RequestOptions opts) {
       return requestObject("GET", "/v1/admin/license", null, opts);
+    }
+  }
+
+  /** What the live environment and the server still need before real payments. */
+  public static final class GoLive extends BaseService {
+    GoLive(ApiRequestor requestor) {
+      super(requestor);
+    }
+
+    /** {@code GET /v1/admin/go_live}: needs a live secret key, since the report always reads live mode. */
+    public PayMeshObject retrieve() {
+      return retrieve(RequestOptions.NONE);
+    }
+
+    public PayMeshObject retrieve(RequestOptions opts) {
+      return requestObject("GET", "/v1/admin/go_live", null, opts);
     }
   }
 }

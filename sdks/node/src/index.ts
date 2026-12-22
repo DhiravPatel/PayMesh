@@ -41,6 +41,7 @@ export {
   Analytics,
   ApiKeys,
   Connections,
+  GoLive,
   Reconciliation,
   RoutingDecisions,
   RoutingPolicies,

@@ -2069,6 +2069,15 @@ curl -X POST http://localhost:8080/v1/payments/pay_.../sync \
         confirm the result.
       </p>
 
+      <h2>Start with the automatic check</h2>
+      <p>
+        Open <b>Go live</b> in the dashboard, or call <code>GET /v1/admin/go_live</code> with a live secret key. PayMesh checks
+        what it can by itself: the public https address, production mode, email, live connections and their connection check,
+        the live routing policy, your webhook endpoint, alert channels, two-step verification and a live API key. Each item
+        says <b>Ready</b>, <b>Worth fixing</b> or <b>Must fix</b>, with a link to where you fix it. The account is ready when
+        nothing must be fixed. The list below covers the rest, which only you can confirm.
+      </p>
+
       <h2>Contracts and providers</h2>
       <ul class="checks">
         <li>You have a direct contract and completed onboarding with every provider you will route to. <span class="tag">Legal review</span></li>

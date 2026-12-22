@@ -3,6 +3,28 @@
 Work through every item before switching live traffic to PayMesh. Items marked **[Legal review]**
 need your counsel or your providers' confirmation; PayMesh cannot answer them for you.
 
+## Start with the automatic check
+
+Open **Go live** in the dashboard (or call `GET /v1/admin/go_live` with a live secret key). PayMesh checks
+what it can by itself and says where to fix each item:
+
+| Item | Must fix | Worth fixing |
+| --- | --- | --- |
+| Public address | `PAYMESH_PUBLIC_BASE_URL` is missing, local or plain http | |
+| Production mode | `PAYMESH_ENVIRONMENT_MODE` is `development` | |
+| Email | | `PAYMESH_EMAIL_TRANSPORT` is `off` or `file` |
+| Sandbox | | the simulator is still on |
+| Live provider connection | no live connection takes payments | |
+| Connection check | the provider refuses a live connection's keys | a live connection was enabled without passing its check |
+| Live routing policy | | two or more live connections and no active default policy |
+| Webhooks to your server | your live endpoint's deliveries are failing | no live endpoint, or one on plain http |
+| Alerts | | no live alert channel, or none that delivered its latest alert |
+| Two-step verification | | `require_mfa` is off |
+| Live API key | | no live secret or restricted key |
+
+The account is ready when nothing must be fixed. Then go through the rest of this list: it covers what
+only you can confirm.
+
 ## Contracts and providers
 
 - [ ] You have a direct contract and completed onboarding/KYC with every provider you will route

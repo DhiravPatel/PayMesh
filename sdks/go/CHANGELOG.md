@@ -5,6 +5,8 @@ semantic versioning independently of the PayMesh API version.
 
 ## Unreleased
 
+- `Admin.GoLive.Get`: the go-live report (`GoLiveReport`): what the live environment and the server
+  still need before real payments, item by item. Needs a live secret key.
 - `Admin.Connections.EnableSkippingCheck`, and `SkipCheck`/`SkipCheckReason` on `ConnectionCreateParams`:
   a live connection is enabled only after its connection check, or with a reason.
 - `PaymentPages` and `PaymentPageOrders`: public pages with items, stock and your own questions,

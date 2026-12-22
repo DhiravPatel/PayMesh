@@ -999,6 +999,32 @@ export interface ConnectionVerification {
   checks: ConnectionCheckStep[];
 }
 
+export type GoLiveStatus = 'pass' | 'warn' | 'fail';
+
+/** One check of the go-live report (GET /v1/admin/go_live). */
+export interface GoLiveItem {
+  id: string;
+  group: 'instance' | 'providers' | 'operations' | 'security';
+  title: string;
+  status: GoLiveStatus;
+  message: string;
+  /** Dashboard path where it is fixed; absent for instance settings (environment variables). */
+  fix?: string;
+  objects?: { id: string; name: string; status: GoLiveStatus; detail?: string }[];
+}
+
+export interface GoLiveReport {
+  object: 'go_live_report';
+  ready: boolean;
+  status: 'ready' | 'ready_with_warnings' | 'not_ready';
+  passed: number;
+  warnings: number;
+  failed: number;
+  items: GoLiveItem[];
+  checklist_url: string;
+  checked_at: Timestamp;
+}
+
 export interface CreateConnectionRequest {
   provider: string;
   display_name: string;

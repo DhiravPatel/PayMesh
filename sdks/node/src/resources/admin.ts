@@ -32,6 +32,7 @@ import type {
   ConnectionTestPaymentParams,
   ConnectionUpdateParams,
   ConnectionVerification,
+  GoLiveReport,
   CustomerMessage,
   CustomerMessageListParams,
   DeletedObject,
@@ -511,6 +512,13 @@ export class Analytics extends APIResource {
 }
 
 /** `paymesh.admin.*`: administration API (`/v1/admin`). */
+export class GoLive extends APIResource {
+  /** Checks the live environment and the server settings. Needs a live secret key: the report always reads live mode. */
+  get(options?: RequestOptions): Promise<WithResponse<GoLiveReport>> {
+    return this._get<GoLiveReport>("/v1/admin/go_live", undefined, options);
+  }
+}
+
 export class Admin {
   readonly adapters: Adapters;
   readonly connections: Connections;
@@ -526,6 +534,7 @@ export class Admin {
   readonly apiKeys: ApiKeys;
   readonly reconciliation: Reconciliation;
   readonly analytics: Analytics;
+  readonly goLive: GoLive;
 
   constructor(client: ApiClient) {
     this.adapters = new Adapters(client);
@@ -542,5 +551,6 @@ export class Admin {
     this.apiKeys = new ApiKeys(client);
     this.reconciliation = new Reconciliation(client);
     this.analytics = new Analytics(client);
+    this.goLive = new GoLive(client);
   }
 }

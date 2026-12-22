@@ -478,6 +478,11 @@ export const adapters = {
   list: () => api.get<T.ListResponse<T.AdapterManifest>>('/v1/admin/adapters'),
 };
 
+/** The go-live report: what the live environment and this server still need before real payments. */
+export const goLive = {
+  get: () => api.get<T.GoLiveReport>('/v1/admin/go_live'),
+};
+
 export const connections = {
   list: (q: ListQuery = {}) => list<T.Connection>('/v1/admin/connections', { limit: 100, ...q }),
   get: (id: string) => api.get<T.Connection>(`/v1/admin/connections/${enc(id)}`),

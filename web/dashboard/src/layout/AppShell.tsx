@@ -12,6 +12,7 @@ export type NavGroup = 'Overview' | 'Money movement' | 'Orchestration' | 'Operat
 
 export const NAV: { to: string; label: string; end?: boolean; icon: GlyphName; group: NavGroup }[] = [
   { to: '/', label: 'Home', end: true, icon: 'home', group: 'Overview' },
+  { to: '/go-live', label: 'Go live', icon: 'flag', group: 'Overview' },
   { to: '/payments', label: 'Payments', icon: 'payments', group: 'Money movement' },
   { to: '/payment-links', label: 'Payment links', icon: 'links', group: 'Money movement' },
   { to: '/payment-pages', label: 'Payment pages', icon: 'pages', group: 'Money movement' },

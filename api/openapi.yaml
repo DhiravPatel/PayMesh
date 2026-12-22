@@ -8546,6 +8546,59 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/admin/go_live:
+    get:
+      operationId: getGoLiveReport
+      summary: Go-live readiness
+      tags:
+      - Administration
+      x-paymesh-scopes: []
+      x-paymesh-dashboard-roles:
+      - owner
+      - admin
+      - developer
+      description: >-
+        Checks the live environment of the tenant and the instance settings, and reports each item as `pass`, `warn`
+        or `fail` with what to do and where (`fix` is a dashboard path). The account is `ready` when no item failed.
+        It reads the live environment whatever environment the request is in, so it requires a live unrestricted
+        secret key or a dashboard role listed in `x-paymesh-dashboard-roles`; test-mode API keys are refused. Items
+        PayMesh cannot check (provider KYC, settlement accounts, backups) are on the checklist at `checklist_url`.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoLiveReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/connections/{id}/test_payment:
     post:
       operationId: createConnectionTestPayment
@@ -24400,6 +24453,115 @@ components:
                 description: The refund that proved it.
         livemode:
           type: boolean
+    GoLiveReport:
+      type: object
+      required:
+      - object
+      - ready
+      - status
+      - passed
+      - warnings
+      - failed
+      - items
+      - checklist_url
+      - checked_at
+      properties:
+        object:
+          type: string
+          const: go_live_report
+        ready:
+          type: boolean
+          description: No item failed, so real payments can work. Warnings may remain.
+        status:
+          type: string
+          enum:
+          - ready
+          - ready_with_warnings
+          - not_ready
+        passed:
+          type: integer
+        warnings:
+          type: integer
+        failed:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoLiveItem'
+        checklist_url:
+          type: string
+          format: uri
+          description: The full going-live checklist, including what PayMesh cannot check.
+        checked_at:
+          type: string
+          format: date-time
+    GoLiveItem:
+      type: object
+      required:
+      - id
+      - group
+      - title
+      - status
+      - message
+      properties:
+        id:
+          type: string
+          description: Stable identifier. New items may be added.
+          examples:
+          - public_url
+          - production_mode
+          - email
+          - sandbox
+          - live_connection
+          - connections_checked
+          - routing_policy
+          - webhook_endpoint
+          - alert_channel
+          - two_step
+          - live_api_key
+        group:
+          type: string
+          enum:
+          - instance
+          - providers
+          - operations
+          - security
+        title:
+          type: string
+        status:
+          type: string
+          enum:
+          - pass
+          - warn
+          - fail
+        message:
+          type: string
+          description: What was found and what to do.
+        fix:
+          type: string
+          description: The dashboard path where it is fixed. Absent for instance settings, which are environment variables.
+        objects:
+          type: array
+          description: The records the item is about (connections, webhook endpoints, alert channels).
+          items:
+            type: object
+            required:
+            - id
+            - name
+            - status
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              status:
+                type: string
+                enum:
+                - pass
+                - warn
+                - fail
+              detail:
+                type: string
     ConnectionTestPaymentRequest:
       type: object
       required:

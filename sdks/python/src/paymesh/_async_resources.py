@@ -1271,6 +1271,15 @@ class AsyncAdminAnalytics(AsyncResource):
         return await self._request("GET", "/v1/admin/analytics/funnel", params, AnalyticsFunnel)
 
 
+class AsyncAdminGoLive(AsyncResource):
+    async def get(self, **params: Unpack[RequestOptions]) -> PayMeshObject:
+        """The go-live report: what the live environment and the server still need before real payments.
+
+        Needs a live secret key; the report always reads live mode.
+        """
+        return await self._request("GET", "/v1/admin/go_live", params, PayMeshObject)
+
+
 class AsyncAdmin(AsyncResource):
     """Administration API (``/v1/admin``); requires the matching scopes."""
 
@@ -1290,3 +1299,4 @@ class AsyncAdmin(AsyncResource):
         self.api_keys = AsyncAdminApiKeys(client)
         self.reconciliation = AsyncAdminReconciliation(client)
         self.analytics = AsyncAdminAnalytics(client)
+        self.go_live = AsyncAdminGoLive(client)

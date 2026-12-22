@@ -5,6 +5,8 @@ the PayMesh API version.
 
 ## Unreleased
 
+- `admin.goLive.get()`: the go-live report (`GoLiveReport`): what the live environment and the server
+  still need before real payments, item by item. Needs a live secret key.
 - `admin.connections.enableSkippingCheck`, and `skip_check`/`skip_check_reason` on
   `ConnectionCreateParams`: a live connection is enabled only after its connection check, or with a reason.
 - `paymentPages` and `paymentPageOrders`: public pages with items, stock and your own questions, and

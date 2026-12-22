@@ -256,6 +256,7 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.admin.webhook_endpoints.rotate_secret("we_1", overlap_hours=24), "POST", "/v1/admin/webhook_endpoints/we_1/rotate_secret"),
         (lambda c: c.admin.connections.enable("conn_1", skip_check=True, skip_check_reason="Took payments for years"), "POST", "/v1/admin/connections/conn_1/enable"),
         (lambda c: c.admin.connections.verification("conn_1"), "GET", "/v1/admin/connections/conn_1/verification"),
+        (lambda c: c.admin.go_live.get(), "GET", "/v1/admin/go_live"),
         (lambda c: c.admin.connections.test_payment("conn_1", amount=100, currency="INR"), "POST", "/v1/admin/connections/conn_1/test_payment"),
         (lambda c: c.admin.alerts.list(status="open"), "GET", "/v1/admin/alerts"),
         (lambda c: c.admin.alert_channels.create(type="email", name="Ops", email="ops@example.com"), "POST", "/v1/admin/alert_channels"),

@@ -7,6 +7,8 @@ independently of the PayMesh API version.
 
 ### Added
 
+- `admin.go_live.get()`: the go-live report: what the live environment and the server still need
+  before real payments, item by item. Needs a live secret key.
 - `admin.connections.enable(id, skip_check=True, skip_check_reason=...)`, and the same two fields on
   `admin.connections.create`: a live connection is enabled only after its connection check, or with a reason.
 - `client.payment_pages` and `client.payment_page_orders`: public pages with items, stock and your

@@ -44,6 +44,7 @@ const BatchesList = lazy(() => import('./pages/batches/BatchesList'));
 const NewBatch = lazy(() => import('./pages/batches/NewBatch'));
 const BatchDetail = lazy(() => import('./pages/batches/BatchDetail'));
 const AlertsPage = lazy(() => import('./pages/alerts/AlertsPage'));
+const GoLivePage = lazy(() => import('./pages/golive/GoLivePage'));
 const DisputesList = lazy(() => import('./pages/disputes/DisputesList'));
 const DisputeDetail = lazy(() => import('./pages/disputes/DisputeDetail'));
 const CustomersList = lazy(() => import('./pages/customers/CustomersList'));
@@ -162,6 +163,7 @@ export function AppRoutes() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route element={<AuthedShell />}>
           <Route index element={<Home />} />
+          <Route path="go-live" element={<GoLivePage />} />
           <Route path="payments" element={<PaymentsList />} />
           <Route path="payments/:id" element={<PaymentDetail />} />
           <Route path="payment-links" element={<PaymentLinksList />} />

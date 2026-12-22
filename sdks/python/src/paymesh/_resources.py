@@ -1273,6 +1273,15 @@ class AdminAnalytics(SyncResource):
         return self._request("GET", "/v1/admin/analytics/funnel", params, AnalyticsFunnel)
 
 
+class AdminGoLive(SyncResource):
+    def get(self, **params: Unpack[RequestOptions]) -> PayMeshObject:
+        """The go-live report: what the live environment and the server still need before real payments.
+
+        Needs a live secret key; the report always reads live mode.
+        """
+        return self._request("GET", "/v1/admin/go_live", params, PayMeshObject)
+
+
 class Admin(SyncResource):
     """Administration API (``/v1/admin``); requires the matching scopes."""
 
@@ -1292,3 +1301,4 @@ class Admin(SyncResource):
         self.api_keys = AdminApiKeys(client)
         self.reconciliation = AdminReconciliation(client)
         self.analytics = AdminAnalytics(client)
+        self.go_live = AdminGoLive(client)

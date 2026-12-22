@@ -25,6 +25,7 @@ type AdminService struct {
 	APIKeys          *APIKeysService
 	Reconciliation   *ReconciliationService
 	Analytics        *AnalyticsService
+	GoLive           *GoLiveService
 }
 
 func newAdminService(c *Client) *AdminService {
@@ -43,6 +44,7 @@ func newAdminService(c *Client) *AdminService {
 		APIKeys:          &APIKeysService{c},
 		Reconciliation:   &ReconciliationService{c},
 		Analytics:        &AnalyticsService{c},
+		GoLive:           &GoLiveService{c},
 	}
 }
 
@@ -1741,4 +1743,47 @@ func (s *AnalyticsService) Customers(ctx context.Context, params *AnalyticsCusto
 // Funnel returns the conversion funnels of checkout sessions, payments and payment links.
 func (s *AnalyticsService) Funnel(ctx context.Context, params *AnalyticsFunnelParams, opts ...RequestOption) (*AnalyticsFunnel, error) {
 	return doObj[AnalyticsFunnel](ctx, s.c, http.MethodGet, "/v1/admin/analytics/funnel", encodeQuery(params), nil, opts)
+}
+
+// GoLiveService reads the go-live report.
+type GoLiveService struct{ c *Client }
+
+// GoLiveReport says what the live environment and the server still need before real payments.
+type GoLiveReport struct {
+	// Ready: no item failed, so real payments can work. Warnings may remain.
+	Ready bool `json:"ready"`
+	// Status is "ready", "ready_with_warnings" or "not_ready".
+	Status       string       `json:"status"`
+	Passed       int          `json:"passed"`
+	Warnings     int          `json:"warnings"`
+	Failed       int          `json:"failed"`
+	Items        []GoLiveItem `json:"items"`
+	ChecklistURL string       `json:"checklist_url"`
+	CheckedAt    time.Time    `json:"checked_at"`
+}
+
+// GoLiveItem is one check of the go-live report.
+type GoLiveItem struct {
+	ID      string `json:"id"`
+	Group   string `json:"group"` // instance, providers, operations or security
+	Title   string `json:"title"`
+	Status  string `json:"status"` // pass, warn or fail
+	Message string `json:"message"`
+	// Fix is the dashboard path where it is fixed; empty for instance settings.
+	Fix     string             `json:"fix,omitempty"`
+	Objects []GoLiveItemObject `json:"objects,omitempty"`
+}
+
+// GoLiveItemObject is a record an item is about: a connection, a webhook endpoint or an alert channel.
+type GoLiveItemObject struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// Get checks the live environment of the tenant and the server settings. It needs a live secret
+// key: test keys are refused, since the report always reads live mode.
+func (s *GoLiveService) Get(ctx context.Context, opts ...RequestOption) (*GoLiveReport, error) {
+	return doObj[GoLiveReport](ctx, s.c, http.MethodGet, "/v1/admin/go_live", nil, nil, opts)
 }

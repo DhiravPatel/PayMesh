@@ -191,3 +191,37 @@ func (s *Service) getVerification(w http.ResponseWriter, r *http.Request) error 
 	httpx.OK(w, v)
 	return nil
 }
+
+// State is what the go-live check needs to know about one connection.
+type State struct {
+	ID                string
+	Name              string
+	Adapter           string
+	Status            string
+	CredentialsStatus string
+	Verified          bool
+	// OpenChecks are the steps of the connection check that have not passed yet.
+	OpenChecks []string
+}
+
+// States reads the connections of a scope with their connection check, in routing order.
+func (s *Service) States(ctx context.Context, tx db.Tx, sc db.Scope) ([]State, error) {
+	list, err := s.reg.ListScope(ctx, tx, sc)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]State, 0, len(list))
+	for _, c := range list {
+		v, err := s.verification(ctx, tx, c)
+		if err != nil {
+			return nil, err
+		}
+		name := c.DisplayName
+		if name == "" {
+			name = c.AdapterCode
+		}
+		out = append(out, State{ID: c.ID, Name: name, Adapter: c.AdapterCode, Status: c.Status,
+			CredentialsStatus: c.CredentialsStatus, Verified: v.Verified, OpenChecks: nonNil(openChecks(v))})
+	}
+	return out, nil
+}

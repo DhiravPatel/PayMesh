@@ -2575,3 +2575,21 @@ Asked for before launch: no gateway goes live untested. The connection check (§
 - **SDKs:** `enable` keeps its signature; skipping is a separate method (`EnableSkippingCheck`, `enableSkippingCheck`), and keyword
   arguments in Python.
 
+### 10.64 Go-live report
+
+The going-live checklist was a manual list of about fifty items. Many of them PayMesh can answer itself, so it does.
+
+- **Where:** `internal/golive`, `GET /v1/admin/go_live`, and the dashboard page **Go live** (`/go-live`). It reads the live
+  environment and the instance settings in one read-only transaction; nothing is stored, so the page is always current.
+- **Always live:** the report is about going live, so it reads live mode whatever mode the request or the dashboard is in. A
+  test-mode API key is refused, like other routes that would show live data to a test credential; dashboard owners, admins
+  and developers, and unrestricted live secret keys may read it.
+- **Fail or warn:** an item fails only when real payments cannot work or are unsafe: no reachable https address, development
+  mode, no live connection taking payments, keys refused by the provider, failing deliveries to the merchant's endpoint.
+  Everything else is a warning, so the report never blocks a launch the merchant has decided on (`ready` means no failure).
+- **Connection check:** reused from §10.63 through `connections.Service.States`, so the report and the connection page agree.
+  A connection enabled with `skip_check` is a warning naming the open steps.
+- **Routing policy:** only a warning with two or more live connections. With one, routing has nothing to decide.
+- **Instance items** come from the process configuration (`golive.Instance`); their `fix` is empty, since they are environment
+  variables, not dashboard settings.
+- **Not checked:** provider KYC, settlement accounts, legal pages and backups. The report links to the checklist for them.

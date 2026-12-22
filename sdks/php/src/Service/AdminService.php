@@ -34,6 +34,7 @@ final class AdminService
     public readonly Admin\RequestLogService $requestLogs;
     public readonly Admin\SandboxService $sandbox;
     public readonly Admin\LicenseService $license;
+    public readonly Admin\GoLiveService $goLive;
 
     public function __construct(ApiRequestor $requestor)
     {
@@ -60,5 +61,6 @@ final class AdminService
         $this->requestLogs = new Admin\RequestLogService($requestor);
         $this->sandbox = new Admin\SandboxService($requestor);
         $this->license = new Admin\LicenseService($requestor);
+        $this->goLive = new Admin\GoLiveService($requestor);
     }
 }

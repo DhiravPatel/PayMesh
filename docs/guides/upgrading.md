@@ -480,6 +480,16 @@ No migration.
 - SDKs: `EnableSkippingCheck` (Go), `enableSkippingCheck` (Node, Java, PHP), and
   `enable(id, skip_check=True, skip_check_reason=...)` (Python).
 
+## Go-live report
+
+No migration, no breaking change.
+
+- New: `GET /v1/admin/go_live` and the dashboard page **Go live**. They check the live environment and the
+  server settings and list what passes, what is worth fixing and what must be fixed before real payments.
+  It reads live mode whatever mode the request is in, so test-mode API keys are refused (`permission_denied`).
+- SDKs: `Admin.GoLive.Get` (Go), `admin.goLive.get()` (Node), `admin.go_live.get()` (Python),
+  `admin().goLive().retrieve()` (Java) and `admin->goLive->retrieve()` (PHP).
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

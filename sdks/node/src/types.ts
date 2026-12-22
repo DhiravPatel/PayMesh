@@ -2327,6 +2327,34 @@ export interface ConnectionVerification {
   livemode: boolean;
 }
 
+/** One check of the go-live report. */
+export interface GoLiveItem {
+  /** Stable identifier: public_url, production_mode, email, sandbox, live_connection, connections_checked, routing_policy, webhook_endpoint, alert_channel, two_step, live_api_key. New items may be added. */
+  id: string;
+  group: Loose<"instance" | "providers" | "operations" | "security">;
+  title: string;
+  status: Loose<"pass" | "warn" | "fail">;
+  /** What was found and what to do. */
+  message: string;
+  /** Dashboard path where it is fixed; absent for instance settings. */
+  fix?: string;
+  objects?: { id: string; name: string; status: Loose<"pass" | "warn" | "fail">; detail?: string }[];
+}
+
+/** What the live environment and the server still need before real payments. */
+export interface GoLiveReport {
+  object: "go_live_report";
+  /** No item failed, so real payments can work. Warnings may remain. */
+  ready: boolean;
+  status: Loose<"ready" | "ready_with_warnings" | "not_ready">;
+  passed: number;
+  warnings: number;
+  failed: number;
+  items: GoLiveItem[];
+  checklist_url: string;
+  checked_at: Timestamp;
+}
+
 export interface ConnectionTestPaymentParams {
   amount: number;
   currency: string;

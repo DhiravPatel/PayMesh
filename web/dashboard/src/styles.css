@@ -3273,3 +3273,12 @@ select.input {
     white-space: nowrap;
   }
 }
+
+/* Go-live report: the records an item is about, under its message. */
+.golive__objects {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+}
+.golive__objects li {
+  margin-bottom: 0.2rem;
+}

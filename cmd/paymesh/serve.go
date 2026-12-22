@@ -37,6 +37,7 @@ import (
 	"github.com/paymesh/paymesh/internal/edition"
 	"github.com/paymesh/paymesh/internal/exports"
 	"github.com/paymesh/paymesh/internal/files"
+	"github.com/paymesh/paymesh/internal/golive"
 	"github.com/paymesh/paymesh/internal/health"
 	"github.com/paymesh/paymesh/internal/healthsync"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -177,6 +178,7 @@ type stack struct {
 	exports  *exports.Service
 	retain   *retention.Service
 	conns    *connections.Service
+	golive   *golive.Service
 	admin    *admin.Service
 	mail     *notify.Mailer
 	users    *auth.Users
@@ -333,6 +335,8 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.conns = connections.New(connections.Config{DB: d, Vault: s.v, Registry: s.reg, Health: s.mon, Plugins: pluginStatus(s.plugins), Log: log})
 	s.eng.Credentials = s.conns.CredentialsSeen
 	s.eng.Proved = s.conns.Proved
+	s.golive = golive.New(golive.Config{DB: d, Connections: s.conns, Log: log, Instance: golive.Instance{
+		PublicBaseURL: c.BaseURL(), EnvironmentMode: c.EnvironmentMode, EmailTransport: c.EmailTransport, SandboxEnabled: c.SandboxEnabled}})
 	s.admin = admin.New(admin.Config{DB: d, Registry: s.reg, Health: s.mon, Facts: facts, Enterprise: enterprise, Log: log})
 	s.recon = recon.New(d, s.reg, s.files, s.eng, log)
 	s.analytic = analytics.New(d, log)
@@ -498,7 +502,7 @@ func (s *stack) apiServer() (*api.Server, error) {
 		AuthenticateClientSecret: func(ctx context.Context, sessionID, secret string) (*auth.Principal, error) {
 			return s.checkout.AuthenticateClientSecret(ctx, sessionID, secret)
 		},
-		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.admin, s.disputes, s.checkout, s.subs, s.invoices, s.files, s.recon,
+		Modules: []api.Module{hookRoutes{s.hooks}, s.hooks, s.conns, s.golive, s.admin, s.disputes, s.checkout, s.subs, s.invoices, s.files, s.recon,
 			s.analytic, s.exports, s.alerts, s.messages, s.batches, s.reports, s.qr, s.va, s.xfr, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
