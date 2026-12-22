@@ -372,3 +372,57 @@ func TestBatchWaitsForALimit(t *testing.T) {
 		t.Fatalf("finished batch %v", o)
 	}
 }
+
+// Rows are made several at a time: a provider that takes its time does not make a batch take that
+// time once per row. Refunds of one payment stay in row order, and a key's refund limit holds
+// across the rows made at once.
+func TestBatchRowsInParallel(t *testing.T) {
+	b := newBatchTest(t)
+	var rows []string
+	for range 16 {
+		id, _ := b.pay(10000)
+		rows = append(rows, fmt.Sprintf(`{"payment_id":%q,"amount":1000}`, id))
+	}
+	// One payment refunded twice in one sheet: the first row fits, the second does not.
+	twice, _ := b.pay(10000)
+	rows = append(rows, fmt.Sprintf(`{"payment_id":%q,"amount":7000}`, twice), fmt.Sprintf(`{"payment_id":%q,"amount":7000}`, twice))
+	// Every provider call now takes 400 ms.
+	var conn string
+	if err := b.d.System(b.ctx, func(tx db.Tx) error {
+		return tx.QueryRow(b.ctx, `SELECT id FROM provider_connections LIMIT 1`).Scan(&conn)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.call(200, "PATCH", "/v1/admin/connections/"+conn, `{"settings":{"sandbox_profile":{"latency_p50":"400ms","latency_p99":"400ms"}}}`)
+	id := b.create("refunds", rows...)
+	started := time.Now()
+	b.run(id)
+	took := time.Since(started)
+	b.batch(id, "completed", 17, 1, 0, 0)
+	// One at a time it would take at least 18 × 400 ms.
+	if took > 5*time.Second {
+		t.Errorf("18 rows with a 400 ms provider took %s: rows are not made at once", took)
+	}
+	made := map[float64]bool{}
+	for _, r := range b.rows(id, "&status=created") {
+		made[r["row_number"].(float64)] = true
+	}
+	if !made[17] || made[18] {
+		t.Fatalf("the refunds of one payment were not made in row order: created rows %v", made)
+	}
+
+	// A key's limit of 3,500 over several rows made at once: exactly three refunds of 1,000.
+	limit := int64(3500)
+	limited := b.newKey("restricted", &limit, auth.ScopeRefundsWrite)
+	main := b.key
+	rows = rows[:0]
+	for range 6 {
+		pid, _ := b.pay(5000)
+		rows = append(rows, fmt.Sprintf(`{"payment_id":%q,"amount":1000}`, pid))
+	}
+	b.key = limited.Secret
+	id = b.create("refunds", rows...)
+	b.run(id)
+	b.key = main
+	b.batch(id, "completed", 3, 3, 0, 0)
+}

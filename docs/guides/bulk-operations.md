@@ -69,6 +69,14 @@ with the permission of the API key or member who created it, checked again while
 
 - Links e-mailed to customers count towards the 500 an hour of your account. A batch that reaches it waits and goes
   on by itself, so 1,000 e-mailed links take about two hours.
-- Rows are made one at a time. A refund takes as long as your provider does, usually under a second.
+- Four rows of a batch are made at once. A refund takes as long as your provider does, usually under a second, so
+  1,000 refunds take a few minutes. Rows that refund the same payment, or name the same `order_id`, are made one
+  after another in row order, so which of them still fits never depends on timing. A key's or member's daily refund
+  limit counts every row, also those made at once.
+- The creator's permission is checked again before each row. When the key is revoked, the member removed or the
+  account suspended, no further row starts; the rows already being made (at most four) finish, as API requests already
+  under way do.
+- On each server, batches together make at most a quarter of `PAYMESH_DATABASE_MAX_CONNS` rows at once, so they never
+  take the database connections payments need.
 - Two batches of an account (and mode) run at once; further ones wait their turn, and do not keep other accounts'
   batches waiting.

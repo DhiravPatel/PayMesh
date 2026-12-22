@@ -513,6 +513,15 @@ No migration, no breaking change.
   `heartbeat-url` and `heartbeat-fail-url` (or `secrets.heartbeatUrl` and `secrets.heartbeatFailUrl`).
 - New metrics `paymesh_heartbeat_pings_total{result}` and `paymesh_heartbeat_last_ok_timestamp_seconds`.
 
+## Faster batches
+
+No migration, no API change.
+
+- [Batches](bulk-operations.md) make four rows at a time instead of one. Rows about the same payment or `order_id`
+  are still made in row order, and refund limits count every row.
+- A server makes at most a quarter of `PAYMESH_DATABASE_MAX_CONNS` batch rows at once (5 with the default 20). Raise
+  the pool if large batches and payments share a small one.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

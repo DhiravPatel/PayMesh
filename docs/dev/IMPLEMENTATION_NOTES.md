@@ -2629,3 +2629,20 @@ switch outside PayMesh can.
 - **Go-live:** a new server item, `outside_monitoring`, a warning without a heartbeat. Deploy files: Compose variables,
   Helm `heartbeat.*` with Secret keys.
 
+### 10.67 Batch rows made at once
+
+A batch made one row at a time, so 1,000 refunds at a provider answering in 600 ms took ten minutes of one worker.
+
+- **Four at a time per batch** (`batches.Service.Parallel`). Each chunk of 50 pending rows is split into groups; workers take
+  whole groups. A group is the rows that refund one payment (`payment_id`) or one order (`order_id`), in row order: the
+  payment row lock would make them safe anyway, but whether the second refund of a payment fits must not depend on which
+  goroutine wins. Payment links are independent rows.
+- **First problem stops the chunk:** rows already started finish, none starts after it. The error (retry later, a limit to wait
+  for, a row PayMesh failed) or the halt (the creator lost the right) is handled as before, once.
+- **Refund limits:** unchanged and already safe: the 24-hour sum is read under an advisory lock per actor and currency.
+- **Pool:** the batches of one process share seats for a quarter of its database pool (5 of 20), so payments keep the rest.
+  The installation-wide limits stay (4 batches at once, 2 per account and mode, through advisory locks), so at most 16 rows
+  are made at once in the whole installation, and fewer on a server with a small pool.
+- **Test:** `TestBatchRowsInParallel` gives the sandbox 400 ms per call: 18 rows take about 2 s instead of more than 7 s,
+  rows 17 and 18 (one payment) are made in order, and a key's limit admits exactly three of six rows made at once.
+

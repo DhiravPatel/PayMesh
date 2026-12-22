@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,6 +84,12 @@ type Service struct {
 	Now      func() time.Time // tests
 	// Slice is how long one job runs before it lets others run (default 45 s).
 	Slice time.Duration
+	// Parallel is how many rows of one batch are made at once (default 4). The rows made at once
+	// by all batches of a process are also limited to a quarter of the database pool.
+	Parallel int
+
+	seatsOnce sync.Once
+	seats     chan struct{}
 }
 
 func (s *Service) now() time.Time {

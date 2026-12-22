@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,10 +25,13 @@ import (
 const (
 	defaultSlice = 45 * time.Second
 	rowsAtOnce   = 50
-	maxRunning   = 4                // batches at once, of PAYMESH_WORKER_CONCURRENCY jobs (32)
-	maxPerTenant = 2                // of them, batches of one account and mode: others are not kept waiting
-	maxAttempts  = 5                // tries of a row that PayMesh itself fails
-	limitPause   = 10 * time.Minute // a limit (payment links e-mailed in an hour) was reached
+	maxRunning   = 4 // batches at once, of PAYMESH_WORKER_CONCURRENCY jobs (32)
+	maxPerTenant = 2 // of them, batches of one account and mode: others are not kept waiting
+	maxAttempts  = 5 // tries of a row that PayMesh itself fails
+	// defaultParallel rows of a batch are made at once. Refunds wait for the provider, so this is what
+	// makes a batch of 1,000 refunds take minutes rather than an hour.
+	defaultParallel = 4
+	limitPause      = 10 * time.Minute // a limit (payment links e-mailed in an hour) was reached
 )
 
 // errTaken: the row is not pending any more (made by another worker, or its batch was cancelled).
@@ -174,7 +178,8 @@ func (s *Service) Run(ctx context.Context, sc db.Scope, id string) error {
 	if err != nil || b == nil {
 		return err
 	}
-	for deadline := time.Now().Add(slice); ; {
+	deadline := time.Now().Add(slice)
+	for {
 		rows, err := s.pending(ctx, sc, id)
 		if err != nil {
 			return err
@@ -182,26 +187,160 @@ func (s *Service) Run(ctx context.Context, sc db.Scope, id string) error {
 		if len(rows) == 0 {
 			return s.finish(ctx, sc, id)
 		}
-		for _, r := range rows {
-			if ctx.Err() != nil {
-				return ctx.Err()
+		if err := s.rows(ctx, b, rows, deadline); err != nil {
+			return err
+		}
+	}
+}
+
+// stopRun is what ends a run of the job early: an error (the job is repeated), or a reason the
+// batch may not go on (halt).
+type stopRun struct {
+	mu   sync.Mutex
+	err  error
+	halt string
+}
+
+func (r *stopRun) set(err error, halt string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err == nil && r.halt == "" {
+		r.err, r.halt = err, halt
+	}
+}
+
+func (r *stopRun) stopped() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.err != nil || r.halt != ""
+}
+
+// rows makes a chunk of rows, several at a time. Rows about the same payment (or order) are made
+// one after another in row order, so whether the second refund of a payment fits never depends on
+// timing. The first problem stops the chunk: rows already started finish, none is started after it.
+func (s *Service) rows(ctx context.Context, b *batch, rows []pendingRow, deadline time.Time) error {
+	groups := groupRows(b.Type, rows)
+	work := make(chan []pendingRow)
+	var stop stopRun
+	var wg sync.WaitGroup
+	for range min(s.parallel(), len(groups)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for g := range work {
+				for _, r := range g {
+					if stop.stopped() {
+						break
+					}
+					if err := s.oneRow(ctx, b, r, deadline, &stop); err != nil {
+						break
+					}
+				}
 			}
-			if time.Now().After(deadline) {
-				return &jobs.RetryAfter{After: time.Second, Reason: "more rows are left"}
-			}
-			// Looked up before every row: a key revoked, a member removed or an account suspended
-			// while the batch runs stops it at the next row, not at the next slice.
-			g, err := s.permission(ctx, b)
-			if ae, ok := apierr.As(err); ok && ae.Status() < 500 {
-				return s.halt(ctx, sc, id, ae.Message)
-			}
-			if err != nil {
-				return err
-			}
-			if err := s.row(ctx, b, g, r); err != nil {
-				return err
+		}()
+	}
+	for _, g := range groups {
+		if stop.stopped() {
+			break
+		}
+		work <- g
+	}
+	close(work)
+	wg.Wait()
+	if stop.halt != "" {
+		return s.halt(ctx, b.sc, b.ID, stop.halt)
+	}
+	return stop.err
+}
+
+// oneRow makes a row within the process-wide limit of rows made at once. It returns the problem
+// it recorded in stop, if any.
+func (s *Service) oneRow(ctx context.Context, b *batch, r pendingRow, deadline time.Time, stop *stopRun) error {
+	if ctx.Err() != nil {
+		stop.set(ctx.Err(), "")
+		return ctx.Err()
+	}
+	if time.Now().After(deadline) {
+		err := &jobs.RetryAfter{After: time.Second, Reason: "more rows are left"}
+		stop.set(err, "")
+		return err
+	}
+	release, err := s.seat(ctx)
+	if err != nil {
+		stop.set(err, "")
+		return err
+	}
+	defer release()
+	// Looked up before every row: a key revoked, a member removed or an account suspended while the
+	// batch runs stops it at the next row, not at the next slice.
+	g, err := s.permission(ctx, b)
+	if ae, ok := apierr.As(err); ok && ae.Status() < 500 {
+		stop.set(nil, ae.Message)
+		return err
+	}
+	if err == nil {
+		err = s.row(ctx, b, g, r)
+	}
+	if err != nil {
+		stop.set(err, "")
+	}
+	return err
+}
+
+// groupRows splits rows into the groups that must be made in order: refunds of one payment or
+// order. Payment links are independent. Groups keep the order of their first row.
+func groupRows(typ string, rows []pendingRow) [][]pendingRow {
+	var out [][]pendingRow
+	at := map[string]int{}
+	for _, r := range rows {
+		key := r.ID
+		if typ == TypeRefunds {
+			var p RefundRow
+			if json.Unmarshal(r.Input, &p) == nil {
+				switch {
+				case p.PaymentID != "":
+					key = "payment:" + p.PaymentID
+				case p.OrderID != "":
+					key = "order:" + p.OrderID
+				}
 			}
 		}
+		if i, ok := at[key]; ok {
+			out[i] = append(out[i], r)
+			continue
+		}
+		at[key] = len(out)
+		out = append(out, []pendingRow{r})
+	}
+	return out
+}
+
+// parallel is how many rows of one batch are made at once.
+func (s *Service) parallel() int {
+	if s.Parallel > 0 {
+		return s.Parallel
+	}
+	return defaultParallel
+}
+
+// seat waits for one of the places for rows being made in this process. Their number follows the
+// database pool, so batches never take the connections payments need.
+func (s *Service) seat(ctx context.Context) (func(), error) {
+	s.seatsOnce.Do(func() {
+		n := defaultParallel
+		if s.DB != nil && s.DB.Pool != nil {
+			n = max(1, int(s.DB.Pool.Config().MaxConns)/4)
+		}
+		if s.Parallel > n {
+			n = s.Parallel
+		}
+		s.seats = make(chan struct{}, n)
+	})
+	select {
+	case s.seats <- struct{}{}:
+		return func() { <-s.seats }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 

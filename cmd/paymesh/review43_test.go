@@ -88,15 +88,16 @@ func (b *batchTest) location() *time.Location {
 
 // Review 43, defect: a batch looked up its creator's permission once per 45-second slice, so a key
 // revoked (or a member removed, an account suspended) while a batch of refunds ran went on refunding
-// for the rest of the slice. It is looked up before every row now.
+// for the rest of the slice. It is looked up before every row now. Rows are made several at a time
+// since, so the next row here is a second refund of the same payment: it starts only after the first
+// one, which is after the key was revoked. (Rows already being made when a key is revoked finish.)
 func TestReview43BatchStopsAtTheNextRow(t *testing.T) {
 	b := newBatchTest(t)
 	main := b.key
 	p1, _ := b.pay(5000)
-	p2, _ := b.pay(5000)
 	key := b.newKey("restricted", nil, auth.ScopeRefundsWrite)
 	b.key = key.Secret
-	id := b.create("refunds", `{"payment_id":"`+p1+`"}`, `{"payment_id":"`+p2+`"}`)
+	id := b.create("refunds", `{"payment_id":"`+p1+`","amount":2000}`, `{"payment_id":"`+p1+`","amount":2000}`)
 	b.key = main
 	// The first refund waits for its payment, as behind a slow provider call of another refund.
 	release := b.hold(`SELECT 1 FROM payments WHERE id = $1 FOR UPDATE`, p1)
@@ -112,8 +113,8 @@ func TestReview43BatchStopsAtTheNextRow(t *testing.T) {
 		}
 	}
 	b.run(id)
-	if n := b.count(`SELECT count(*) FROM refunds WHERE payment_id = $1`, p2); n != 0 {
-		t.Fatal("the batch refunded a payment after its key was revoked")
+	if n := b.count(`SELECT count(*) FROM refunds WHERE payment_id = $1`, p1); n != 1 {
+		t.Fatalf("%d refunds: the batch went on refunding after its key was revoked", n)
 	}
 	if o := b.batch(id, "cancelled", 1, 0, 1, 0); !strings.Contains(fmt.Sprint(o["error"]), "API key") {
 		t.Fatalf("batch %v", o)
