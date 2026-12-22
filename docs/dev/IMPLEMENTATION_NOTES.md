@@ -2557,3 +2557,21 @@ what was missing was on the setup side.
   refunded). This showed that `.pm-alert` ignored `hidden`, so the handoff page always showed "could not be opened".
 - **Not done:** the other four, which need a merchant's own test accounts (no provider publishes keys meant for
   everybody), and webhooks delivered by the providers themselves, which need a public address.
+
+### 10.63 Live connections are proved before customers use them
+
+Asked for before launch: no gateway goes live untested. The connection check (§10.62 and before) only warned; now it decides.
+
+- **Where:** at the two moments a live connection becomes open to customers: created `active`, and `enable`. Both answer
+  `connection_not_verified` (409, `details.open_checks`) until `GET .../verification` says `verified`. The check is read in the
+  same transaction that holds the row lock, so a check reset by a rotation cannot slip through.
+- **Not retroactive:** active connections stay active, also when new credentials start the check again. Closing a working
+  provider because a key was rotated would stop payments; the check page shows what is open.
+- **Skipping is a decision, not a default:** `skip_check` needs a `skip_check_reason` (10 to 500 characters) and, for a dashboard
+  user, a recent re-authentication. The audit event keeps the reason and the open checks. A reason without `skip_check` is
+  refused, so a typo cannot pass for a decision. Test connections are never held back.
+- **Created live without a status:** refused instead of quietly made `disabled_for_new_payments`: a script that expects an active
+  connection would otherwise fail later with no eligible provider, far from the cause.
+- **SDKs:** `enable` keeps its signature; skipping is a separate method (`EnableSkippingCheck`, `enableSkippingCheck`), and keyword
+  arguments in Python.
+

@@ -65,6 +65,7 @@ var Catalogue = map[string]Spec{
 	"mandate_not_active":               {409, TypeInvalidRequest, false},
 	"mandate_amount_exceeds_limit":     {422, TypeInvalidRequest, false},
 	"connection_disabled":              {409, TypeInvalidRequest, false},
+	"connection_not_verified":          {409, TypeInvalidRequest, false},
 	"credentials_invalid":              {422, TypeInvalidRequest, false},
 	"webhook_endpoint_invalid":         {422, TypeInvalidRequest, false},
 	"checkout_session_closed":          {409, TypeInvalidRequest, false},

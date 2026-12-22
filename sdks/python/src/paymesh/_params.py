@@ -851,7 +851,19 @@ class ConnectionCreateParams(RequestOptions, total=False):
     fees: Sequence[Mapping[str, Any]]
     settings: Mapping[str, Any]
     allow_experimental: bool
+    #: A live connection must send ``disabled_for_new_payments``, unless ``skip_check`` is set.
     status: str
+    #: Make a live connection active before its connection check has passed (needs ``skip_check_reason``).
+    skip_check: bool
+    #: Why customers may pay before the check has passed: 10 to 500 characters, kept in the audit log.
+    skip_check_reason: str
+
+
+class ConnectionEnableParams(RequestOptions, total=False):
+    #: Enable a live connection whose connection check has not passed (needs ``skip_check_reason``).
+    skip_check: bool
+    #: Why customers may pay before the check has passed: 10 to 500 characters, kept in the audit log.
+    skip_check_reason: str
 
 
 class _ConnectionTestPaymentRequired(TypedDict):

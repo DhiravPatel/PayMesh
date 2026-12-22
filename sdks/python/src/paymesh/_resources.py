@@ -107,6 +107,7 @@ if TYPE_CHECKING:
         ConnectionCreateParams,
         ConnectionHealthOverrideParams,
         ConnectionListParams,
+        ConnectionEnableParams,
         ConnectionRotateCredentialsParams,
         ConnectionTestPaymentParams,
         ConnectionUpdateParams,
@@ -865,7 +866,9 @@ class AdminConnections(SyncResource):
             "POST", "/v1/admin/connections/%s/disable" % _p(id), params, Connection
         )
 
-    def enable(self, id: str, **params: Unpack[RequestOptions]) -> Connection:
+    def enable(self, id: str, **params: Unpack[ConnectionEnableParams]) -> Connection:
+        """A live connection must have passed its connection check (``connection_not_verified``),
+        unless ``skip_check=True`` and ``skip_check_reason`` are given."""
         return self._request(
             "POST", "/v1/admin/connections/%s/enable" % _p(id), params, Connection
         )

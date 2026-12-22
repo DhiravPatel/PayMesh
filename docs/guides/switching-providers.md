@@ -35,7 +35,9 @@ talk to PayMesh, so they do not change.
    mode, methods below `test_account_verified` are not routed unless the connection sets
    `allow_experimental: true`.
 5. **Test** in the test environment with the provider's test mode, then repeat with live
-   credentials as a separate live connection.
+   credentials as a separate live connection. Create it with `"status": "disabled_for_new_payments"`,
+   pass its [connection check](connection-check.md), then enable it. A provider you used before
+   PayMesh can be enabled at once with `skip_check` and a `skip_check_reason`.
 
 ## Moving traffic gradually
 

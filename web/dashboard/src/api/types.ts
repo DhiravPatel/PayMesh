@@ -1011,6 +1011,9 @@ export interface CreateConnectionRequest {
   settings: Record<string, unknown>;
   allow_experimental?: boolean;
   status?: 'active' | 'disabled_for_new_payments';
+  /** Live only: make it active before its connection check has passed, with a reason (audited). */
+  skip_check?: boolean;
+  skip_check_reason?: string;
 }
 
 export type BreakerState = Open<'closed' | 'half_open' | 'open' | 'forced_open' | 'forced_closed' | 'degraded'>;

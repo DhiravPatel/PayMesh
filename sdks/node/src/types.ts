@@ -2304,8 +2304,11 @@ export interface ConnectionCreateParams {
   fees?: ConnectionFee[];
   settings?: Record<string, unknown>;
   allow_experimental?: boolean;
-  /** `disabled_for_new_payments` keeps customers away until the connection is tested and enabled. */
+  /** `disabled_for_new_payments` keeps customers away until the connection is tested and enabled. A live connection must send it, unless `skip_check` is set. */
   status?: "active" | "disabled_for_new_payments";
+  /** Make a live connection active before its connection check has passed; needs `skip_check_reason` (10 to 500 characters, audited). */
+  skip_check?: boolean;
+  skip_check_reason?: string;
 }
 
 export interface ConnectionVerification {

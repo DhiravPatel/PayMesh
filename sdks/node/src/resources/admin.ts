@@ -114,8 +114,18 @@ export class Connections extends APIResource {
     return this._post<Connection>(`/v1/admin/connections/${seg(id)}/disable`, undefined, options);
   }
 
+  /** A live connection must have passed its connection check, or this fails with `connection_not_verified`. */
   enable(id: string, options?: RequestOptions): Promise<WithResponse<Connection>> {
     return this._post<Connection>(`/v1/admin/connections/${seg(id)}/enable`, undefined, options);
+  }
+
+  /** Enables a live connection whose connection check has not passed; `reason` (10 to 500 characters) is audited. */
+  enableSkippingCheck(id: string, reason: string, options?: RequestOptions): Promise<WithResponse<Connection>> {
+    return this._post<Connection>(
+      `/v1/admin/connections/${seg(id)}/enable`,
+      { skip_check: true, skip_check_reason: reason },
+      options,
+    );
   }
 
   health(id: string, options?: RequestOptions): Promise<WithResponse<ConnectionHealth>> {

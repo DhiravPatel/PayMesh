@@ -63,6 +63,7 @@ info:
     | `mandate_not_active` | 409 | `invalid_request_error` | no | Mandate is not `active`. |
     | `mandate_amount_exceeds_limit` | 422 | `invalid_request_error` | no | Execution amount above the mandate limit. |
     | `connection_disabled` | 409 | `invalid_request_error` | no | Connection is disabled. |
+    | `connection_not_verified` | 409 | `invalid_request_error` | no | A live connection has not passed its connection check; `details.open_checks` lists what is missing. |
     | `credentials_invalid` | 422 | `invalid_request_error` | no | Credential validation at the provider failed. |
     | `webhook_endpoint_invalid` | 422 | `invalid_request_error` | no | URL not HTTPS, private address, or unreachable test. |
     | `provider_unavailable` | 503 | `provider_error` | yes | Only on synchronous admin calls (validation); payments surface as states. |
@@ -7901,8 +7902,10 @@ paths:
       - owner
       - admin
       - developer (test only)
-      description: Credentials are encrypted in the vault and never returned. The response includes `webhook_url` to configure
-        at the provider.
+      description: >-
+        Credentials are encrypted in the vault and never returned. The response includes `webhook_url` to configure
+        at the provider. A live connection has proved nothing yet, so create it `disabled_for_new_payments`. `active` (also the
+        default) answers `connection_not_verified` unless `skip_check` and `skip_check_reason` are sent.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -8370,6 +8373,9 @@ paths:
     post:
       operationId: enableConnection
       summary: Enable a provider connection
+      description: A live connection is enabled only once its connection check
+        (`GET /v1/admin/connections/{id}/verification`) has passed; before that the call answers `connection_not_verified`
+        unless `skip_check` and `skip_check_reason` are sent. Test connections are enabled at once.
       tags:
       - Administration
       x-paymesh-scopes:
@@ -8391,6 +8397,12 @@ paths:
       - $ref: '#/components/parameters/XRequestId'
       - $ref: '#/components/parameters/PayMeshTenant'
       - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionEnableRequest'
       responses:
         '200':
           description: OK
@@ -18786,7 +18798,7 @@ components:
                   param: id
     Conflict:
       description: Conflict (`idempotency_request_in_progress`, `state_transition_invalid`, `order_id_duplicate`, `payment_not_refundable`,
-        `mandate_not_active`, `connection_disabled`, `invoicing_not_set_up`).
+        `mandate_not_active`, `connection_disabled`, `connection_not_verified`, `invoicing_not_set_up`).
       headers:
         PayMesh-Request-Id:
           $ref: '#/components/headers/PayMesh-Request-Id'
@@ -19327,6 +19339,7 @@ components:
       - mandate_not_active
       - mandate_amount_exceeds_limit
       - connection_disabled
+      - connection_not_verified
       - credentials_invalid
       - webhook_endpoint_invalid
       - provider_unavailable
@@ -19462,6 +19475,13 @@ components:
                 draft_reason:
                   type: string
                   description: 'For `invoice_details_missing`: what the invoice needs, as the invoice''s `draft_reason`.'
+                open_checks:
+                  type: array
+                  description: 'For `connection_not_verified`: the steps of the connection check that have not passed (empty for a
+                    new connection).'
+                  items:
+                    type: string
+                    enum: [credentials, payment, webhook, status_lookup, refund]
                 invalid_rows:
                   type: integer
                   description: For a refused batch, how many rows have a mistake.
@@ -24445,11 +24465,22 @@ components:
           default: false
         status:
           type: string
-          description: '`disabled_for_new_payments` keeps customers away until you have tested the connection and enabled it.'
+          description: '`disabled_for_new_payments` keeps customers away until you have tested the connection and enabled it.
+            Live connections must send it, or `skip_check`.'
           enum:
           - active
           - disabled_for_new_payments
           default: active
+        skip_check:
+          type: boolean
+          default: false
+          description: Make a live connection `active` before its connection check has passed. Needs `skip_check_reason`; a
+            dashboard user must have re-authenticated. The reason is kept in the audit log.
+        skip_check_reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: Why customers may pay before the check has passed. Only with `skip_check`.
         maintenance:
           type: array
           description: Planned windows in which routing skips the connection.
@@ -24547,6 +24578,20 @@ components:
           maximum: 168
           default: 24
           description: Old credentials kept (encrypted) for webhook verification.
+      additionalProperties: false
+    ConnectionEnableRequest:
+      type: object
+      properties:
+        skip_check:
+          type: boolean
+          default: false
+          description: Enable a live connection whose connection check has not passed. Needs `skip_check_reason`; a dashboard
+            user must have re-authenticated. The reason and the open checks are kept in the audit log.
+        skip_check_reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: Why customers may pay before the check has passed. Only with `skip_check`.
       additionalProperties: false
     ConnectionDisableRequest:
       type: object

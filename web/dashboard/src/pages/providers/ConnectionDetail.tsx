@@ -6,7 +6,7 @@ import type { Connection, MethodHealth, ValidationResult } from '../../api/types
 import { Badge, MaturityBadge, StatusBadge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { ConfirmDialog, Dialog } from '../../components/Dialog';
-import { TextField } from '../../components/Field';
+import { CheckboxField, TextAreaField, TextField } from '../../components/Field';
 import { Callout, DescriptionList, Mono, PageHeader, Section } from '../../components/Misc';
 import { EmptyState, ErrorState, Loading, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
@@ -30,10 +30,15 @@ const OVERRIDE_EFFECT: Record<OverrideState, string> = {
   auto: 'The circuit breaker returns to automatic health tracking.',
 };
 
+/** The shortest reason PayMesh accepts for enabling a live connection before its check has passed. */
+const SKIP_REASON_MIN = 10;
+
 export default function ConnectionDetail() {
   const { id = '' } = useParams();
   const [tab, setTab] = useState('health');
   const [toggle, setToggle] = useState(false);
+  const [skip, setSkip] = useState(false);
+  const [skipReason, setSkipReason] = useState('');
   const [rotateOpen, setRotateOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [override, setOverride] = useState<{ method: string; state: OverrideState } | null>(null);
@@ -53,7 +58,7 @@ export default function ConnectionDetail() {
     onSuccess: (r) => setValidation(r),
   });
   const setEnabled = useApiMutation({
-    fn: (enabled: boolean, key) => connections.setEnabled(id, enabled, key),
+    fn: (enabled: boolean, key) => connections.setEnabled(id, enabled, key, enabled && skip ? skipReason.trim() : undefined),
     invalidate: [['connections']],
     silentError: true,
     successMessage: (c: Connection) => `Connection is now ${humanize(c.status).toLowerCase()}.`,
@@ -68,6 +73,7 @@ export default function ConnectionDetail() {
   if (q.isPending) return <Loading label="Loading connection…" />;
   if (!q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const c = q.data;
+  const unproved = c.environment === 'live' && !c.verified_at;
   const currency = c.currencies[0] ?? 'INR';
   const enabled = c.status === 'active';
 
@@ -263,8 +269,13 @@ export default function ConnectionDetail() {
 
       <ConfirmDialog
         open={toggle}
-        onClose={() => setToggle(false)}
+        onClose={() => {
+          setToggle(false);
+          setSkip(false);
+          setSkipReason('');
+        }}
         title={enabled ? 'Disable connection' : 'Enable connection'}
+        confirmDisabled={!enabled && unproved && (!skip || [...skipReason.trim()].length < SKIP_REASON_MIN)}
         tone={enabled ? 'danger' : 'primary'}
         confirmLabel={enabled ? 'Disable connection' : 'Enable connection'}
         onConfirm={() => setEnabled.mutateAsync(!enabled)}
@@ -279,8 +290,30 @@ export default function ConnectionDetail() {
               <p>
                 Your active routing policy can send customer payments to <strong>{c.display_name}</strong>.
               </p>
-              {c.environment === 'live' && !c.verified_at && (
-                <Callout tone="warning">It has not passed its connection check yet. Make a test payment first to be sure that it works.</Callout>
+              {unproved && (
+                <>
+                  <Callout tone="warning">
+                    It has not passed its connection check, so customers cannot use it yet. Make a test payment, refund it, and wait for
+                    the provider’s webhook. Then enable it.
+                  </Callout>
+                  <CheckboxField
+                    label="Enable it anyway"
+                    hint="Only if you know it works, for example because it took payments in your old system."
+                    checked={skip}
+                    onChange={(e) => setSkip(e.target.checked)}
+                  />
+                  {skip && (
+                    <TextAreaField
+                      label="Why customers may use it now"
+                      hint={`At least ${SKIP_REASON_MIN} characters. Kept in the audit log with your name.`}
+                      required
+                      rows={2}
+                      maxLength={500}
+                      value={skipReason}
+                      onChange={(e) => setSkipReason(e.target.value)}
+                    />
+                  )}
+                </>
               )}
             </>
           )

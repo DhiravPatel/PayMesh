@@ -223,7 +223,12 @@ type ConnectionCreateParams struct {
 	Settings          map[string]any            `json:"settings,omitempty"`
 	AllowExperimental *bool                     `json:"allow_experimental,omitempty"`
 	// Status "disabled_for_new_payments" keeps customers away until the connection is tested and enabled.
+	// A live connection must send it, unless SkipCheck is set.
 	Status ConnectionStatus `json:"status,omitempty"`
+	// SkipCheck makes a live connection active before its connection check has passed. It needs
+	// SkipCheckReason (10 to 500 characters), which the audit log keeps.
+	SkipCheck       bool   `json:"skip_check,omitempty"`
+	SkipCheckReason string `json:"skip_check_reason,omitempty"`
 }
 
 // ConnectionVerification is what a connection has proved with real traffic.
@@ -322,9 +327,17 @@ func (s *ConnectionsService) Disable(ctx context.Context, id string, opts ...Req
 	return doObj[Connection](ctx, s.c, http.MethodPost, pathf("/v1/admin/connections/%s/disable", id), nil, nil, opts)
 }
 
-// Enable re-enables a connection.
+// Enable re-enables a connection. A live one must have passed its connection check, or the call
+// fails with connection_not_verified (see EnableSkippingCheck).
 func (s *ConnectionsService) Enable(ctx context.Context, id string, opts ...RequestOption) (*Connection, error) {
 	return doObj[Connection](ctx, s.c, http.MethodPost, pathf("/v1/admin/connections/%s/enable", id), nil, nil, opts)
+}
+
+// EnableSkippingCheck enables a live connection whose connection check has not passed. reason
+// (10 to 500 characters) says why customers may use it now; the audit log keeps it.
+func (s *ConnectionsService) EnableSkippingCheck(ctx context.Context, id, reason string, opts ...RequestOption) (*Connection, error) {
+	body := map[string]any{"skip_check": true, "skip_check_reason": reason}
+	return doObj[Connection](ctx, s.c, http.MethodPost, pathf("/v1/admin/connections/%s/enable", id), nil, body, opts)
 }
 
 // Health returns per-method breaker health.

@@ -171,8 +171,9 @@ type createRequest struct {
 	RoutingOrder      *int                                   `json:"routing_order"`
 	AllowExperimental *bool                                  `json:"allow_experimental"`
 	// Status is active (default) or disabled_for_new_payments: test the connection first, then
-	// enable it for customers.
+	// enable it for customers. A live connection is active only with skip_check.
 	Status string `json:"status"`
+	skipCheck
 }
 
 func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
@@ -215,6 +216,18 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 	}
 	if req.Status != "active" && req.Status != "disabled_for_new_payments" {
 		return apierr.Invalid("status", "status must be active or disabled_for_new_payments")
+	}
+	if err := req.skipCheck.valid(); err != nil {
+		return err
+	}
+	// A new connection has proved nothing, so a live one starts closed to customers.
+	if gated(env) && req.Status == "active" {
+		if !req.Skip {
+			return notVerified(nil)
+		}
+		if err := req.skipCheck.use(r, s.now()); err != nil {
+			return err
+		}
 	}
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
 	if req.DisplayName == "" {
@@ -310,9 +323,13 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		if err := s.vault.PutSecrets(ctx, tx, registry.SecretRef(tmp), secrets, 0); err != nil {
 			return err
 		}
-		if _, err := audit.Write(ctx, tx, auditEvent(r, "connection.created", id, map[string]any{
+		details := map[string]any{
 			"provider": a.Info.Code, "fields": slices.Sorted(maps.Keys(req.Credentials)), "credentials_status": check.Status,
-			"enabled_methods": cfg.EnabledMethods, "currencies": cfg.Currencies, "status": req.Status})); err != nil {
+			"enabled_methods": cfg.EnabledMethods, "currencies": cfg.Currencies, "status": req.Status}
+		if why := skipReason(req.skipCheck, gated(env) && req.Status == "active"); why != nil {
+			details["skip_check_reason"] = why
+		}
+		if _, err := audit.Write(ctx, tx, auditEvent(r, "connection.created", id, details)); err != nil {
 			return err
 		}
 		c, err := s.loadTx(ctx, tx, sc, id)
@@ -768,7 +785,7 @@ func (s *Service) disable(w http.ResponseWriter, r *http.Request) error {
 	if req.Status != "disabled_for_new_payments" && req.Status != "disabled" {
 		return apierr.Invalid("status", "status must be disabled_for_new_payments or disabled")
 	}
-	return s.setStatus(w, r, id, req.Status, "connection.disabled")
+	return s.setStatus(w, r, id, req.Status, "connection.disabled", skipCheck{})
 }
 
 func (s *Service) enable(w http.ResponseWriter, r *http.Request) error {
@@ -779,13 +796,17 @@ func (s *Service) enable(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := httpx.Decode(w, r, &struct{}{}); err != nil {
+	var req skipCheck
+	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
 	}
-	return s.setStatus(w, r, id, "active", "connection.enabled")
+	if err := req.valid(); err != nil {
+		return err
+	}
+	return s.setStatus(w, r, id, "active", "connection.enabled", req)
 }
 
-func (s *Service) setStatus(w http.ResponseWriter, r *http.Request, id, status, action string) error {
+func (s *Service) setStatus(w http.ResponseWriter, r *http.Request, id, status, action string, skip skipCheck) error {
 	ctx, sc := r.Context(), httpx.Scope(r)
 	var obj Object
 	err := s.db.Tenant(ctx, sc, func(tx db.Tx) error {
@@ -804,13 +825,29 @@ func (s *Service) setStatus(w http.ResponseWriter, r *http.Request, id, status, 
 				return apierr.New("connection_disabled", "the %s adapter cannot be used on live connections", c.AdapterCode)
 			}
 		}
+		details := map[string]any{"from": c.Status, "to": status}
+		if status == "active" && c.Status != "active" && gated(c.Environment) {
+			v, err := s.verification(ctx, tx, c)
+			if err != nil {
+				return err
+			}
+			if open := openChecks(v); !v.Verified {
+				if !skip.Skip {
+					return notVerified(open)
+				}
+				if err := skip.use(r, s.now()); err != nil {
+					return err
+				}
+				details["skip_check_reason"], details["open_checks"] = skip.Reason, nonNil(open)
+			}
+		}
 		if c.Status != status {
 			if _, err := tx.Exec(ctx, `UPDATE provider_connections SET status=$2,
 				disabled_at = CASE WHEN $2 = 'active' THEN NULL ELSE coalesce(disabled_at, $3) END WHERE id=$1 AND tenant_id=$4`,
 				id, status, s.now(), sc.TenantID); err != nil {
 				return err
 			}
-			if _, err := audit.Write(ctx, tx, auditEvent(r, action, id, map[string]any{"from": c.Status, "to": status})); err != nil {
+			if _, err := audit.Write(ctx, tx, auditEvent(r, action, id, details)); err != nil {
 				return err
 			}
 			if c, err = s.loadTx(ctx, tx, sc, id); err != nil {

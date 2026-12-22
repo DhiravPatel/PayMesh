@@ -41,6 +41,7 @@ export default function AddConnectionWizard() {
   const [settingsText, setSettingsText] = useState('{}');
   const [allowExperimental, setAllowExperimental] = useState(false);
   const [testFirst, setTestFirst] = useState(true);
+  const [skipReason, setSkipReason] = useState('');
   const [stepError, setStepError] = useState<string | null>(null);
   const [created, setCreated] = useState<Connection | null>(null);
 
@@ -111,7 +112,11 @@ export default function AddConnectionWizard() {
       fees: feeRows,
       settings,
       allow_experimental: allowExperimental,
-      ...(environment === 'live' && testFirst ? { status: 'disabled_for_new_payments' as const } : {}),
+      ...(environment === 'live'
+        ? testFirst
+          ? { status: 'disabled_for_new_payments' as const }
+          : { status: 'active' as const, skip_check: true, skip_check_reason: skipReason.trim() }
+        : {}),
     };
   }
 
@@ -356,7 +361,20 @@ export default function AddConnectionWizard() {
                       checked={testFirst}
                       onChange={(e) => setTestFirst(e.target.checked)}
                     />
-                    {!testFirst && <Callout tone="warning">Customers can pay through this connection as soon as it is created.</Callout>}
+                    {!testFirst && (
+                      <>
+                        <Callout tone="warning">Customers can pay through this connection as soon as it is created, before anything has proved that it works.</Callout>
+                        <TextAreaField
+                          label="Why customers may use it at once"
+                          hint="At least 10 characters. Kept in the audit log with your name."
+                          required
+                          rows={2}
+                          maxLength={500}
+                          value={skipReason}
+                          onChange={(e) => setSkipReason(e.target.value)}
+                        />
+                      </>
+                    )}
                   </>
                 )}
               </>
@@ -384,7 +402,7 @@ export default function AddConnectionWizard() {
             <Button
               variant="primary"
               loading={create.isPending}
-              disabled={typeof built === 'string'}
+              disabled={typeof built === 'string' || (environment === 'live' && !testFirst && [...skipReason.trim()].length < 10)}
               onClick={() => typeof built !== 'string' && create.mutate(built)}
             >
               Create connection

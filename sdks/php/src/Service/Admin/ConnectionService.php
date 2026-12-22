@@ -53,10 +53,20 @@ final class ConnectionService extends AbstractService
         return $this->request('POST', self::path('/v1/admin/connections/%s/disable', $id), [], $opts);
     }
 
-    /** POST /v1/admin/connections/{id}/enable */
+    /** POST /v1/admin/connections/{id}/enable (a live connection must have passed its connection check) */
     public function enable(string $id, array $opts = []): PayMeshObject
     {
         return $this->request('POST', self::path('/v1/admin/connections/%s/enable', $id), [], $opts);
+    }
+
+    /**
+     * POST /v1/admin/connections/{id}/enable for a live connection whose connection check has not
+     * passed. $reason (10 to 500 characters) says why customers may use it now; it is audited.
+     */
+    public function enableSkippingCheck(string $id, string $reason, array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/admin/connections/%s/enable', $id),
+            ['skip_check' => true, 'skip_check_reason' => $reason], $opts);
     }
 
     /** GET /v1/admin/connections/{id}/health */

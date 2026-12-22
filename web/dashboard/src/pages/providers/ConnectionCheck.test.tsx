@@ -54,7 +54,8 @@ describe('Connection check', () => {
 
   it('warns about an unproven live connection, and shows no test card for it', async () => {
     const user = userEvent.setup();
-    mockFetch(routes(connection({ environment: 'live', status: 'disabled_for_new_payments' })));
+    const c = connection({ environment: 'live', status: 'disabled_for_new_payments' });
+    const { calls } = mockFetch({ ...routes(c), 'POST /v1/admin/connections/conn_rzp/enable': { body: { ...c, status: 'active' } } });
     renderApp('/providers/conn_rzp');
     const check = await screen.findByRole('region', { name: 'Connection check' });
     expect(await within(check).findByText(/Customers cannot use it yet/)).toBeInTheDocument();
@@ -64,7 +65,16 @@ describe('Connection check', () => {
     expect(within(dialog).queryByText(/4100 2800/)).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await user.click(screen.getByRole('button', { name: 'Enable' }));
-    expect(await screen.findByText(/has not passed its connection check yet/)).toBeInTheDocument();
+    const confirm = await screen.findByRole('dialog', { name: 'Enable connection' });
+    expect(within(confirm).getByText(/customers cannot use it yet/)).toBeInTheDocument();
+    const go = within(confirm).getByRole('button', { name: 'Enable connection' });
+    expect(go).toBeDisabled();
+    await user.click(within(confirm).getByLabelText(/Enable it anyway/));
+    await user.type(within(confirm).getByLabelText(/Why customers may use it now/), 'short');
+    expect(go).toBeDisabled();
+    await user.type(within(confirm).getByLabelText(/Why customers may use it now/), ' but tested by hand');
+    await user.click(go);
+    expect(calls.find((c) => c.url.pathname.endsWith('/enable'))!.body).toEqual({ skip_check: true, skip_check_reason: 'short but tested by hand' });
   });
 
   it('edits the settings in fields and sends only what changed', async () => {

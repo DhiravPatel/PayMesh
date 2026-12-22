@@ -50,10 +50,16 @@ To try your test keys against the providers' test servers without a running PayM
 
 ## Before going live
 
-A live connection added in the dashboard starts as `disabled_for_new_payments`: customers cannot use
-it, but a test payment can. The test takes **real money**, so pay a small amount with your own card
-and refund it; the provider may keep its fee. Then enable the connection. Until the check has
-passed, the dashboard warns you. It does not stop you.
+A live connection starts as `disabled_for_new_payments`: customers cannot use it, but a test payment
+can. The test takes **real money**, so pay a small amount with your own card and refund it; the
+provider may keep its fee. Once every step has passed, enable the connection. Before that PayMesh
+refuses (`connection_not_verified`), so nobody pays through a provider that has not proved itself.
+
+If you know that a connection works, for example because it took payments in your old system, you can
+enable it anyway: tick **Enable it anyway** and say why, or send `skip_check` with a
+`skip_check_reason` of 10 to 500 characters. The reason is kept in the audit log. Test connections are
+never held back, and a connection that is already active stays active when its check starts again
+after new credentials.
 
 With the API:
 
@@ -71,6 +77,6 @@ curl -X POST https://pay.example.com/v1/admin/connections/conn_.../enable \
   -H "Authorization: Bearer $KEY" -H "Idempotency-Key: $(uuidgen)"
 ```
 
-`status` defaults to `active` in the API. While an old webhook secret is still accepted after a
+`status` defaults to `active` in the API, which a live connection may only be with `skip_check`. While an old webhook secret is still accepted after a
 rotation, a webhook signed with it passes the `webhook` step too, so change the secret at the
 provider at the same time.

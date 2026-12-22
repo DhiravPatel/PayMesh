@@ -5,6 +5,8 @@ semantic versioning independently of the PayMesh API version.
 
 ## Unreleased
 
+- `Admin.Connections.EnableSkippingCheck`, and `SkipCheck`/`SkipCheckReason` on `ConnectionCreateParams`:
+  a live connection is enabled only after its connection check, or with a reason.
 - `PaymentPages` and `PaymentPageOrders`: public pages with items, stock and your own questions,
   and the orders made on them.
 - `Batches`: create many payment links or refunds in one request.

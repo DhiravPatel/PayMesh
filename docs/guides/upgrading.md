@@ -467,6 +467,19 @@ No migration. Existing connections keep working unchanged.
 - Adapters: contract 2.16 adds `help`, `prefixes`, `pattern` and `after_webhook` to credentials and `setup` to the
   [manifest](adapter-development.md#manifest). All are optional; adapters built against 2.15 load unchanged.
 
+## Live connections are proved before customers use them
+
+No migration.
+
+- `POST /v1/admin/connections` in live answers `connection_not_verified` unless it sends
+  `"status": "disabled_for_new_payments"`, or `"skip_check": true` with a `skip_check_reason`
+  (10 to 500 characters). Scripts that create live connections must send one of them.
+- `POST /v1/admin/connections/{id}/enable` on a live connection does the same until its
+  [connection check](connection-check.md) has passed.
+- Connections that are active now stay active. Test connections are not affected.
+- SDKs: `EnableSkippingCheck` (Go), `enableSkippingCheck` (Node, Java, PHP), and
+  `enable(id, skip_check=True, skip_check_reason=...)` (Python).
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

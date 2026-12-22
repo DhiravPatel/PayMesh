@@ -1798,7 +1798,8 @@ paymesh trigger payment.succeeded</code></pre>
         </li>
         <li>Take a test payment through the provider’s test mode.</li>
         <li>Repeat all of this in <b>LIVE MODE</b> with live credentials. A live connection is a separate connection. It stays off
-          for customers until you enable it, so make a small real payment and refund it first.</li>
+          for customers until it has passed its connection check: make a small real payment, refund it and wait for the webhook,
+          then enable it. Only an owner who says why can enable it sooner, and the reason goes into the audit log.</li>
       </ol>
       <p>The same step with the API. Credential fields differ for each provider; <code>GET /v1/admin/adapters</code> lists them.</p>
       <pre><code>POST /v1/admin/connections

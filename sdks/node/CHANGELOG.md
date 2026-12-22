@@ -5,6 +5,8 @@ the PayMesh API version.
 
 ## Unreleased
 
+- `admin.connections.enableSkippingCheck`, and `skip_check`/`skip_check_reason` on
+  `ConnectionCreateParams`: a live connection is enabled only after its connection check, or with a reason.
 - `paymentPages` and `paymentPageOrders`: public pages with items, stock and your own questions, and
   the orders made on them.
 - `batches`: create many payment links or refunds in one request.

@@ -286,6 +286,21 @@ public final class AdminService {
       return requestObject("POST", path("/v1/admin/connections/%s/enable", id), null, opts);
     }
 
+    /**
+     * Enables a live connection whose connection check has not passed. {@code reason} (10 to 500
+     * characters) says why customers may use it now; the audit log keeps it.
+     */
+    public PayMeshObject enableSkippingCheck(String id, String reason) {
+      return enableSkippingCheck(id, reason, RequestOptions.NONE);
+    }
+
+    public PayMeshObject enableSkippingCheck(String id, String reason, RequestOptions opts) {
+      Map<String, Object> body = new LinkedHashMap<>();
+      body.put("skip_check", true);
+      body.put("skip_check_reason", reason);
+      return requestObject("POST", path("/v1/admin/connections/%s/enable", id), body, opts);
+    }
+
     /** {@code GET /v1/admin/connections/{id}/health} */
     public PayMeshObject health(String id) {
       return health(id, RequestOptions.NONE);
