@@ -39,6 +39,31 @@ it('creates a plan', async () => {
   await waitFor(() => expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'Gold', amount: 49900, currency: 'INR', frequency: 'monthly', trial_days: 14 }));
 });
 
+it('creates a daily plan, and says how a daily plan is paid by UPI', async () => {
+  const user = userEvent.setup();
+  const MILK = { ...PLAN, id: 'plan_3', name: 'Milk', amount: 4900, frequency: 'daily' };
+  const { calls } = mockFetch({ ...base, 'GET /v1/plans': { body: EMPTY_LIST }, 'POST /v1/plans': { status: 201, body: MILK } });
+  const { unmount } = renderApp('/subscriptions/plans');
+  await user.click(await screen.findByRole('button', { name: 'Create plan' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByLabelText(/Name/), 'Milk');
+  await user.type(within(dialog).getByLabelText(/Amount/), '49');
+  await user.selectOptions(within(dialog).getByLabelText(/Billed/), 'Every day');
+  expect(within(dialog).getByText(/Each payment gets its own invoice/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Create plan' }));
+  await waitFor(() => expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'Milk', amount: 4900, currency: 'INR', frequency: 'daily' }));
+  unmount();
+
+  mockFetch({ ...base, 'GET /v1/plans': page(MILK, PLAN) });
+  renderApp('/subscriptions');
+  await user.click(await screen.findByRole('button', { name: 'Create subscription' }));
+  const sub = await screen.findByRole('dialog');
+  expect(await within(sub).findByRole('option', { name: 'Milk, ₹49.00 daily' })).toBeInTheDocument();
+  expect(within(sub).getByText(/a daily UPI AutoPay mandate would take each payment a day late/)).toBeInTheDocument();
+  await user.selectOptions(within(sub).getByLabelText(/^Plan/), 'plan_1');
+  expect(within(sub).queryByText(/a day late/)).not.toBeInTheDocument();
+});
+
 it('subscribes a customer and shows the approval link', async () => {
   const user = userEvent.setup();
   const url = 'https://pay.example/checkout/mandate/mdt_1?token=t';

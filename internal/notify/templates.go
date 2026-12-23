@@ -371,7 +371,7 @@ func (in Subscription) message() (Message, error) {
 		return msg, nil
 	}
 	if !in.Failed {
-		every := map[string]string{"weekly": "week", "monthly": "month", "quarterly": "3 months", "half_yearly": "6 months", "yearly": "year"}[in.Frequency]
+		every := map[string]string{"daily": "day", "weekly": "week", "monthly": "month", "quarterly": "3 months", "half_yearly": "6 months", "yearly": "year"}[in.Frequency]
 		limit := ""
 		if in.Limit > in.Amount {
 			most, err := sdk.FormatDecimal(in.Limit, in.Currency)
@@ -387,7 +387,11 @@ func (in Subscription) message() (Message, error) {
 	msg.Subject = "Your payment to " + tenant + " did not go through"
 	next := "It will not be tried again automatically. Please contact " + tenant + " to pay."
 	if in.RetryAt != nil {
-		next = "It will be tried again on " + date(in.RetryAt) + ". Please make sure your account or card has enough money."
+		when := date(in.RetryAt)
+		if in.Frequency == "daily" { // retried the same day
+			when += " at " + in.RetryAt.In(loc).Format("15:04")
+		}
+		next = "It will be tried again on " + when + ". Please make sure your account or card has enough money."
 	}
 	if in.URL != "" {
 		if in.RetryAt == nil {

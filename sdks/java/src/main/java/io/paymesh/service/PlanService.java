@@ -6,7 +6,10 @@ import io.paymesh.model.Plan;
 import io.paymesh.net.ApiRequestor;
 import java.util.Map;
 
-/** Plans of subscriptions. The price of a plan never changes. */
+/**
+ * Plans of subscriptions. The price of a plan never changes. {@code frequency}: daily, weekly, monthly, quarterly,
+ * half_yearly or yearly; a daily plan paid by UPI uses an {@code as_presented} mandate.
+ */
 public final class PlanService extends BaseService {
   public PlanService(ApiRequestor requestor) {
     super(requestor);

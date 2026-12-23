@@ -678,6 +678,8 @@ class _PlanCreateRequired(TypedDict):
     amount: int
     currency: str
     frequency: str
+    """``daily``, ``weekly``, ``monthly``, ``quarterly``, ``half_yearly`` or ``yearly``. A daily plan paid by
+    UPI uses an ``as_presented`` mandate."""
 
 
 class PlanCreateParams(_PlanCreateRequired, RequestOptions, total=False):

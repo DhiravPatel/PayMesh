@@ -43,3 +43,23 @@ func TestSubscriptionMailQuotesNextPayment(t *testing.T) {
 		t.Errorf("no discount, but: %q", msg.Text)
 	}
 }
+
+// A daily plan asks for approval "every day", and its failed payment is retried the same day, so the
+// e-mail says at what time.
+func TestDailySubscriptionMail(t *testing.T) {
+	retry := time.Date(2027, 1, 13, 10, 30, 0, 0, time.UTC)
+	in := Subscription{To: "a@example.com", Tenant: "Dairy", Plan: "Milk", Amount: 4900, Currency: "INR", Frequency: "daily",
+		Timezone: "Asia/Kolkata", URL: "https://pay.example/approve"}
+	msg, err := in.message()
+	if err != nil || !strings.Contains(msg.Text, "INR 49.00 every day for: Milk") {
+		t.Fatalf("approval: %q %v", msg.Text, err)
+	}
+	in.Failed, in.RetryAt, in.URL = true, &retry, ""
+	if msg, err = in.message(); err != nil || !strings.Contains(msg.Text, "tried again on 13 January 2027 at 16:00") {
+		t.Fatalf("failed: %q %v", msg.Text, err)
+	}
+	in.Frequency = "monthly"
+	if msg, _ = in.message(); strings.Contains(msg.Text, " at 16:00") {
+		t.Fatalf("monthly retry quotes a time: %q", msg.Text)
+	}
+}

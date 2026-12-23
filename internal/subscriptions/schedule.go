@@ -13,12 +13,16 @@ const day = 24 * time.Hour
 // approvalWindow is how long the customer has to approve the mandate (a bank can take days).
 const approvalWindow = payments.MaxApproval
 
-// months per frequency; weekly is counted in days.
+// months per frequency; daily and weekly are counted in days.
 var months = map[string]int{"monthly": 1, "quarterly": 3, "half_yearly": 6, "yearly": 12}
 
 // retryDelays are the pauses between a failed debit and the next one. UPI AutoPay allows three
-// retries in a period.
+// retries in a period. A daily period is retried once, the same day; a daily plan never has the
+// bank's cycles (see dailyMandate).
 func retryDelays(frequency string) []time.Duration {
+	if frequency == "daily" {
+		return []time.Duration{6 * time.Hour}
+	}
 	if frequency == "weekly" {
 		return []time.Duration{day, day, 2 * day}
 	}
@@ -34,6 +38,9 @@ func periodStart(anchor time.Time, frequency, timezone string, n int) time.Time 
 		loc = time.UTC
 	}
 	a := anchor.In(loc)
+	if frequency == "daily" {
+		return a.AddDate(0, 0, n).UTC()
+	}
 	if frequency == "weekly" {
 		return a.AddDate(0, 0, 7*n).UTC()
 	}
@@ -49,10 +56,24 @@ var kolkata = time.FixedZone("IST", 5*3600+1800)
 // fails, because the customer is told a day before.
 func closesCycle(t time.Time, frequency string) bool {
 	l := t.In(kolkata)
-	if frequency == "weekly" {
+	switch frequency {
+	case "daily": // never with bank cycles: dailyMandate
+		return false
+	case "weekly":
 		return l.Weekday() == time.Sunday
 	}
 	return l.AddDate(0, 0, 1).Day() == 1
+}
+
+// dailyMandate is the frequency of the mandate made for a plan: a daily plan paid by UPI gets an
+// as_presented mandate. A daily UPI mandate allows one debit per bank day, but the customer is told
+// of each debit a day before, so a debit requested today is taken in tomorrow's cycle, where
+// tomorrow's own debit then fails.
+func dailyMandate(planFrequency string, method sdk.MethodType) string {
+	if planFrequency == "daily" && method == sdk.MethodUPI {
+		return "as_presented"
+	}
+	return planFrequency
 }
 
 // cycleRule reports whether the mandate has the bank's calendar cycles.

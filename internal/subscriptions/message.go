@@ -70,8 +70,12 @@ func (s *Service) message(ctx context.Context, tx db.Tx, x *sub, in notify.Subsc
 		kind, url = messages.KindSubscriptionFailed, in.URL
 		text = "Your payment of " + amount + " to " + t.Name + " for " + x.PlanName + " did not go through."
 		if in.RetryAt != nil {
-			text += " It will be tried again on " + date(in.RetryAt) + "."
-			vars["date"] = date(in.RetryAt)
+			when := date(in.RetryAt)
+			if x.Frequency == "daily" { // retried the same day
+				when += " " + in.RetryAt.In(loc).Format("15:04")
+			}
+			text += " It will be tried again on " + when + "."
+			vars["date"] = when
 		}
 		if url != "" {
 			text += " Pay now:"

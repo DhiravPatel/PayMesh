@@ -638,7 +638,8 @@ type PlanCreateParams struct {
 	Description string `json:"description,omitempty"`
 	Amount      int64  `json:"amount"`
 	Currency    string `json:"currency"`
-	// Frequency: weekly, monthly, quarterly, half_yearly, yearly.
+	// Frequency: daily, weekly, monthly, quarterly, half_yearly, yearly. A daily plan paid by UPI uses an
+	// as_presented mandate.
 	Frequency string            `json:"frequency"`
 	TrialDays int               `json:"trial_days,omitempty"`
 	Metadata  map[string]string `json:"metadata,omitempty"`

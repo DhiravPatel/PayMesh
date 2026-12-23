@@ -171,8 +171,8 @@ func (s *Service) createPlan(w http.ResponseWriter, r *http.Request) error {
 	if !sdk.ValidCurrency(req.Currency) {
 		return apierr.Param("currency_invalid", "currency", "currency must be an ISO 4217 code")
 	}
-	if req.Frequency != "weekly" && months[req.Frequency] == 0 {
-		return apierr.Invalid("frequency", "frequency must be weekly, monthly, quarterly, half_yearly or yearly")
+	if req.Frequency != "daily" && req.Frequency != "weekly" && months[req.Frequency] == 0 {
+		return apierr.Invalid("frequency", "frequency must be daily, weekly, monthly, quarterly, half_yearly or yearly")
 	}
 	if req.TrialDays < 0 || req.TrialDays > maxTrialDays {
 		return apierr.Invalid("trial_days", "trial_days must be between 0 and %d", maxTrialDays)
@@ -374,6 +374,9 @@ func checkMandate(m *payments.Mandate, caps *sdk.MandateCaps, amount int64, curr
 		return apierr.Param("mandate_amount_exceeds_limit", "plan_id", "the mandate does not allow a debit of %d", amount)
 	case !covers(m.Frequency, frequency):
 		return apierr.Invalid("plan_id", "a %s mandate does not allow %s debits", m.Frequency, frequency)
+	case frequency == "daily" && cycleRule(m.MethodType, m.Frequency):
+		return apierr.Invalid("plan_id", "a daily plan needs an as_presented UPI mandate: a %s UPI mandate allows one debit per bank cycle, "+
+			"and each debit is taken a day after it is requested", m.Frequency)
 	}
 	if caps != nil {
 		if lim := caps.MaxAmountNoAuth[currency]; lim > 0 && amount > lim {
@@ -497,7 +500,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		}
 		approveBy := now.Add(approvalWindow)
 		_, err = s.Engine.CreateMandate(ctx, sc, payments.CreateMandateParams{CustomerID: req.CustomerID, ConnectionID: req.ConnectionID, Method: *req.Method,
-			AmountRule: "max", MaxAmount: limit, Currency: plan.Currency, Frequency: plan.Frequency, ReturnURL: req.ReturnURL,
+			AmountRule: "max", MaxAmount: limit, Currency: plan.Currency, Frequency: dailyMandate(plan.Frequency, req.Method.Type), ReturnURL: req.ReturnURL,
 			ApproveBy: &approveBy, Metadata: map[string]string{"subscription_id": id}, OnCreate: insert})
 	}
 	if err != nil {

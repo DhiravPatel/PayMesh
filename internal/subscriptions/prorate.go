@@ -84,6 +84,10 @@ func (x *sub) dates(from, to time.Time) string {
 		loc = time.UTC
 	}
 	f, t := from.In(loc), to.In(loc).Add(-time.Nanosecond)
+	// A daily period runs from the billing hour to the next day's: it is named by the day it starts.
+	if f.Format("2006-01-02") == t.Format("2006-01-02") || (x.Frequency == "daily" && to.Sub(from) <= 25*time.Hour) {
+		return f.Format("2 Jan 2006")
+	}
 	return f.Format("2 Jan") + " – " + t.Format("2 Jan 2006")
 }
 

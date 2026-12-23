@@ -26,7 +26,9 @@ func TestMonthly(t *testing.T) {
 		{60000, "half_yearly", 10000},
 		{119900, "yearly", 9992},
 		{0, "monthly", 0},
-		{100, "daily", 0},
+		{3000, "daily", 91250}, // 365/12 a month
+		{100, "daily", 3042},
+		{100, "fortnightly", 0},
 	} {
 		if got := monthly(c.price, c.freq); got != c.want {
 			t.Errorf("monthly(%d, %s) = %d, want %d", c.price, c.freq, got, c.want)

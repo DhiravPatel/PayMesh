@@ -47,7 +47,8 @@ updated with every release.
   not documented well enough to rule out double charges. At the other providers they are untested
   with real accounts. A customer who approves at Razorpay in a tab
   they left open for more than a day has a mandate at Razorpay that PayMesh does not use. PayMesh cannot pause a mandate at the provider.
-- **[Subscriptions](../guides/subscriptions.md#not-possible-yet) have no daily plans**, and cannot take the first payment together with the approval. A customer whose
+- **[Subscriptions](../guides/subscriptions.md#not-possible-yet) cannot take the first payment together with the approval.**
+  [Daily plans](../guides/subscriptions.md#daily-plans) paid by UPI use an `as_presented` mandate and are retried only once. A customer whose
   own payment of a failed charge was declined at Razorpay, PayU, PhonePe or Adyen might still pay on that
   provider's page after a retry; you are told to refund it.
 - **[Invoices](../guides/invoices.md) are not e-invoices.** There is no IRN, e-way bill, cess, reverse

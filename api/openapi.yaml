@@ -22718,7 +22718,9 @@ components:
           $ref: '#/components/schemas/Currency'
         frequency:
           type: string
+          description: '`daily` bills every day at the same hour. A daily plan paid by UPI uses an `as_presented` mandate.'
           enum:
+          - daily
           - weekly
           - monthly
           - quarterly
@@ -22760,7 +22762,9 @@ components:
           $ref: '#/components/schemas/Currency'
         frequency:
           type: string
+          description: '`daily` bills every day at the same hour. A daily plan paid by UPI uses an `as_presented` mandate.'
           enum:
+          - daily
           - weekly
           - monthly
           - quarterly
@@ -23024,7 +23028,9 @@ components:
           $ref: '#/components/schemas/Currency'
         frequency:
           type: string
+          description: '`daily` bills every day at the same hour. A daily plan paid by UPI uses an `as_presented` mandate.'
           enum:
+          - daily
           - weekly
           - monthly
           - quarterly

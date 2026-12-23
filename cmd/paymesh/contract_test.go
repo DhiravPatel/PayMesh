@@ -206,6 +206,7 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	// Plans and subscriptions.
 	plan := str(a.call(201, "POST", "/v1/plans", `{"name":"Gold","description":"d","amount":5000,"currency":"INR","frequency":"monthly","trial_days":0,"metadata":{"k":"v"}}`), "id")
 	failing := str(a.call(201, "POST", "/v1/plans", `{"name":"Declined","amount":5002,"currency":"INR","frequency":"monthly"}`), "id") // the bank declines ...02
+	a.call(201, "POST", "/v1/plans", `{"name":"Milk","amount":4900,"currency":"INR","frequency":"daily"}`)
 	a.call(200, "GET", "/v1/plans?limit=1&active=true", "")
 	a.call(200, "PATCH", "/v1/plans/"+plan, `{"name":"Gold","description":"e","active":true,"metadata":{}}`)
 	a.call(200, "GET", "/v1/plans/"+plan, "")

@@ -91,7 +91,17 @@ export function CreateSubscription({ open, onClose, customerId }: { open: boolea
             onChange={set('plan')}
             options={list.map((p) => ({ value: p.id, label: `${p.name}, ${formatMoney(p.amount, p.currency)} ${humanize(p.frequency).toLowerCase()}` }))}
           />
-          <SelectField label="Method" value={method} onChange={set('method')} options={methods.map(([value, m]) => ({ value, label: m.label }))} />
+          <SelectField
+            label="Method"
+            hint={
+              plan?.frequency === 'daily' && choice.method.type === 'upi'
+                ? 'The customer approves payments “when due” at their bank: a daily UPI AutoPay mandate would take each payment a day late.'
+                : undefined
+            }
+            value={method}
+            onChange={set('method')}
+            options={methods.map(([value, m]) => ({ value, label: m.label }))}
+          />
           <TextField label="Number of payments (optional)" hint="Leave empty to bill until you cancel." inputMode="numeric" value={f.cycles} onChange={set('cycles')} error={cyclesError} />
           <TextField label="Coupon (optional)" hint="Its code or ID, e.g. WELCOME10." value={f.coupon} onChange={set('coupon')} maxLength={64} />
           {environment === 'live' && (

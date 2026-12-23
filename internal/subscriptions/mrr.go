@@ -22,7 +22,7 @@ const (
 )
 
 // monthsPer gives each billing frequency as a fraction of a month: num/den.
-var monthsPer = map[string][2]int64{"weekly": {13, 3}, "monthly": {1, 1}, "quarterly": {1, 3}, "half_yearly": {1, 6}, "yearly": {1, 12}}
+var monthsPer = map[string][2]int64{"daily": {365, 12}, "weekly": {13, 3}, "monthly": {1, 1}, "quarterly": {1, 3}, "half_yearly": {1, 6}, "yearly": {1, 12}}
 
 // monthly normalises price, paid once a frequency, to a month, rounding half up (migration 0040
 // computes the same).

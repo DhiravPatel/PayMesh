@@ -708,7 +708,7 @@ func TestUpdateAndValidation(t *testing.T) {
 		}
 	}
 	for _, body := range []string{`{}`, `{"name":"x","amount":0,"currency":"INR","frequency":"monthly"}`,
-		`{"name":"x","amount":100,"currency":"INR","frequency":"daily"}`, `{"name":"x","amount":100,"currency":"INR","frequency":"monthly","trial_days":-1}`,
+		`{"name":"x","amount":100,"currency":"INR","frequency":"fortnightly"}`, `{"name":"x","amount":100,"currency":"INR","frequency":"monthly","trial_days":-1}`,
 		`{"name":"4111 1111 1111 1111","amount":100,"currency":"INR","frequency":"monthly"}`} {
 		if o := h.call(0, "POST", "/v1/plans", body); o["error"] == nil {
 			t.Errorf("accepted plan %s", body)

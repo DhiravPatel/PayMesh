@@ -544,6 +544,14 @@ Migration 0058 adds a column with a default to `customer_portal_sessions`; it ru
 - A new event, `customer.updated`, is sent when a customer's details change, also through `PATCH /v1/customers/{id}`.
   Endpoints subscribed to `*` receive it from now on; ignore unknown event types as before.
 
+## Daily plans (migration 0059)
+
+Migration 0059 replaces a check constraint on `plans`, a small table; it runs at once.
+
+- `frequency: "daily"` is accepted on `POST /v1/plans`. The `frequency` of plans and subscriptions, also in
+  `subscription.*` events, can now be `daily`: accept it where you list the values.
+- Nothing changes for existing plans.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

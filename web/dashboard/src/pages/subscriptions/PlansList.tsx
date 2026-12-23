@@ -18,6 +18,7 @@ import { CURRENCIES, useTenant } from '../../lib/queries';
 import { useApiMutation } from '../../lib/useApiMutation';
 
 const FREQUENCIES = [
+  { value: 'daily', label: 'Every day' },
   { value: 'weekly', label: 'Every week' },
   { value: 'monthly', label: 'Every month' },
   { value: 'quarterly', label: 'Every 3 months' },
@@ -64,7 +65,13 @@ function CreatePlan({ open, onClose }: { open: boolean; onClose: () => void }) {
           required
         />
         <SelectField label="Currency" value={currency} onChange={set('currency')} options={CURRENCIES.includes(currency) ? CURRENCIES : [currency, ...CURRENCIES]} />
-        <SelectField label="Billed" value={f.frequency} onChange={set('frequency')} options={FREQUENCIES} />
+        <SelectField
+          label="Billed"
+          hint={f.frequency === 'daily' ? 'Every day at the hour the subscription started. Each payment gets its own invoice.' : undefined}
+          value={f.frequency}
+          onChange={set('frequency')}
+          options={FREQUENCIES}
+        />
         <TextField label="Free trial in days (optional)" inputMode="numeric" value={f.trial} onChange={set('trial')} error={trialError} />
         <div className="form-actions">
           <Button onClick={onClose}>Cancel</Button>

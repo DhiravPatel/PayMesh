@@ -235,6 +235,7 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.payment_links.send("plink_1"), "POST", "/v1/payment_links/plink_1/send"),
         (lambda c: c.mandates.create_execution("mdt_1", amount=100), "POST", "/v1/mandates/mdt_1/executions"),
         (lambda c: c.mandates.revoke("mdt_1"), "POST", "/v1/mandates/mdt_1/revoke"),
+        (lambda c: c.plans.create(name="Milk", amount=4900, currency="INR", frequency="daily"), "POST", "/v1/plans"),
         (lambda c: c.plans.update("plan_1", active=False), "PATCH", "/v1/plans/plan_1"),
         (lambda c: c.subscriptions.create(customer_id="cus_1", plan_id="plan_1", mandate_id="mdt_1"), "POST", "/v1/subscriptions"),
         (lambda c: c.subscriptions.cancel("sub_1", at_period_end=True), "POST", "/v1/subscriptions/sub_1/cancel"),

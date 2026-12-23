@@ -2696,3 +2696,24 @@ guide `docs/guides/customer-portal.md`, threat model T36.
 - **Not covered:** a customer cannot clear a field or add a payment method; issued invoices keep the details they were
   issued with.
 - **Tests:** `TestCustomerPortalDetails`, the contract test, the SDK request tests and `CustomerPortal.test.tsx`.
+
+### 10.70 Daily plans
+
+Migration 0059 (plans frequency check), `internal/subscriptions/schedule.go` (`periodStart`, `retryDelays`, `closesCycle`,
+`dailyMandate`), guide `docs/guides/subscriptions.md#daily-plans`.
+
+- **Periods** are `anchor + n days` in the subscription's time zone, so the billing hour survives a clock change (a 23- or
+  25-hour period). Charge lines name the day the period starts (`dates`).
+- **UPI uses `as_presented`.** A daily UPI mandate has a bank cycle of one day, and the debit requested today is executed
+  after the next-day pre-debit notice, in tomorrow's cycle, where tomorrow's own debit then fails; moving the request a day
+  earlier (as `closesCycle` does at month ends) is impossible when every day ends a cycle. So a subscription that creates
+  its mandate asks for `as_presented` when the plan is daily and the method UPI (`bank_cycles` false), and `checkMandate`
+  refuses a given daily plan's UPI mandate with bank cycles. Cards keep a daily mandate; providers that do not list daily in
+  `MandateCaps.Frequencies` (Razorpay cards) refuse it at mandate creation.
+- **One retry, 6 hours later.** Three retries over days would run into the next periods (the existing "never on or after the
+  next billing date" rule would drop them anyway); after the retry fails the subscription is `unpaid`, so a customer who
+  stopped paying is not debited daily. E-mail and SMS quote the retry's time for daily plans.
+- **MRR:** a daily price counts 365/12 a month (`monthsPer`); migration 0040's backfill never saw daily plans.
+- **Not covered:** no daily pre-debit summary for the customer beyond what the bank sends; one invoice per paid day.
+- **Tests:** `TestDailySchedule`, `TestDailyPlan`, `TestDailyPlanRefusesCycledUPIMandate`, `TestMonthly`,
+  `TestDailySubscriptionMail`, the SDK request tests and `Subscriptions.test.tsx`.

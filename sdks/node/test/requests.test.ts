@@ -247,6 +247,7 @@ describe("resource routes", () => {
     ["mandates.pause", (p) => p.mandates.pause("mdt_1"), "POST", "/v1/mandates/mdt_1/pause"],
     ["mandates.resume", (p) => p.mandates.resume("mdt_1"), "POST", "/v1/mandates/mdt_1/resume"],
     ["mandates.revoke", (p) => p.mandates.revoke("mdt_1"), "POST", "/v1/mandates/mdt_1/revoke"],
+    ["plans.create daily", (p) => p.plans.create({ name: "Milk", amount: 4900, currency: "INR", frequency: "daily" }), "POST", "/v1/plans", { name: "Milk", amount: 4900, currency: "INR", frequency: "daily" }],
     ["plans.update", (p) => p.plans.update("plan_1", { active: false }), "PATCH", "/v1/plans/plan_1"],
     ["coupons.create", (p) => p.coupons.create({ code: "welcome10", name: "Welcome", percent_off: 1000, duration: "once" }), "POST", "/v1/coupons", { code: "welcome10", name: "Welcome", percent_off: 1000, duration: "once" }],
     ["coupons.retrieve", (p) => p.coupons.retrieve("cpn_1"), "GET", "/v1/coupons/cpn_1"],

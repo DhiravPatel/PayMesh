@@ -7,7 +7,10 @@ namespace PayMesh\Service;
 use PayMesh\Collection;
 use PayMesh\PayMeshObject;
 
-/** Plans of subscriptions. The price of a plan never changes. */
+/**
+ * Plans of subscriptions. The price of a plan never changes. frequency: daily, weekly, monthly,
+ * quarterly, half_yearly or yearly; a daily plan paid by UPI uses an as_presented mandate.
+ */
 final class PlanService extends AbstractService
 {
     public function create(array $params, array $opts = []): PayMeshObject

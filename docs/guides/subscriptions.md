@@ -17,7 +17,8 @@ Idempotency-Key: ...
 { "name": "Gold", "amount": 49900, "currency": "INR", "frequency": "monthly", "trial_days": 14 }
 ```
 
-`frequency` is `weekly`, `monthly`, `quarterly`, `half_yearly` or `yearly`. The price and frequency never
+`frequency` is `daily`, `weekly`, `monthly`, `quarterly`, `half_yearly` or `yearly` (see [daily plans](#daily-plans)).
+The price and frequency never
 change, because customers approved them. To raise a price, create a new plan and close the old one with
 `PATCH /v1/plans/{id}` and `{"active": false}`. Existing subscriptions continue.
 
@@ -74,9 +75,28 @@ moves UPI billing dates that fall on a last day: the first one a day later, the 
 
 After an outage, PayMesh bills only the period that is running, not the ones it missed.
 
+## Daily plans
+
+A daily plan, such as a milk or meal delivery, bills every day at the hour the subscription started, in your
+account's time zone (the same hour after a clock change).
+
+- **UPI:** the customer approves an `as_presented` mandate ("when payment is due" at their bank), not a daily
+  one. A daily UPI AutoPay mandate allows one debit per bank day, and the customer is told of every debit a day
+  before, so each debit would land in the next day's cycle and that day's own debit would fail. A subscription
+  with `mandate_id` and a daily plan needs such an `as_presented` mandate (a card mandate works too); a daily UPI
+  mandate is refused.
+- **Cards:** the mandate is daily. Razorpay does not take daily card mandates; use Stripe, Adyen or UPI there.
+- **Failed payments** are tried again once, 6 hours later, the same day. If that fails too, the subscription
+  becomes `unpaid`, so a customer who stopped paying is not debited every day. The e-mail and message say at what time
+  the retry happens.
+- **Access:** a UPI debit takes about a day, so the payment for a day often arrives after that day. Deliver on
+  schedule while the subscription is `active` or `past_due`, and stop when it becomes `unpaid`.
+- **Invoices:** every paid day gets its own [invoice](invoices.md). The charge line reads "Milk (12 Jan 2027)".
+- **Revenue metrics** count a daily price as 365/12 of it a month.
+
 ## Failed payments
 
-A failed debit is tried again after 1, 2 and 3 more days (weekly plans: 1, 1 and 2), but never on or after the
+A failed debit is tried again after 1, 2 and 3 more days (weekly plans: 1, 1 and 2; daily plans: once, after 6 hours), but never on or after the
 next billing date. Failures that cannot get better, such as an expired card, are not tried again. If a retry is
 overdue when the next period begins, after an outage or a pause, the charge becomes `unpaid` instead:
 customers are never debited for two periods at once.
@@ -261,7 +281,6 @@ You need the `analytics:read` scope.
 
 ## Not possible yet
 
-- Daily plans. [Invoices](invoices.md) are made per payment.
 - Paying a credit back. It only pays later payments; nothing is refunded when the subscription ends.
 - Changing the frequency or the mandate: cancel, and create a new subscription with `start_at`.
 - Taking the first payment together with the approval. The providers do not document it well enough to do

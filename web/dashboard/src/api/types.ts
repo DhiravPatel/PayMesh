@@ -734,7 +734,7 @@ export interface Plan {
   description: string;
   amount: number;
   currency: string;
-  frequency: Open<'weekly' | 'monthly' | 'quarterly' | 'half_yearly' | 'yearly'>;
+  frequency: Open<'daily' | 'weekly' | 'monthly' | 'quarterly' | 'half_yearly' | 'yearly'>;
   trial_days: number;
   active: boolean;
   created_at: Timestamp;

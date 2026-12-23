@@ -1728,7 +1728,7 @@ export interface MandateExecutionParams {
 // Plans and subscriptions
 // ---------------------------------------------------------------------------------------------
 
-export type PlanFrequency = Loose<"weekly" | "monthly" | "quarterly" | "half_yearly" | "yearly">;
+export type PlanFrequency = Loose<"daily" | "weekly" | "monthly" | "quarterly" | "half_yearly" | "yearly">;
 export type SubscriptionStatus = Loose<"incomplete" | "active" | "past_due" | "unpaid" | "paused" | "cancelled" | "completed">;
 export type SubscriptionChargeStatus = Loose<"processing" | "retrying" | "paid" | "unpaid" | "void">;
 export type SubscriptionProration = "none" | "next_payment";
