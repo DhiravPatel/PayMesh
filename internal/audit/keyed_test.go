@@ -498,4 +498,12 @@ func TestListEnvironment(t *testing.T) {
 			t.Errorf("%+v: %s, want %s", f, got, want)
 		}
 	}
+	// A cursor is a position only among the tenant's own events: another tenant's id gives none.
+	other, _, err := List(ctx, d, Filter{TenantID: "ten_other"})
+	if err != nil || len(other) != 1 {
+		t.Fatalf("other tenant: %v %v", other, err)
+	}
+	if got := ids(Filter{TenantID: "ten_env", StartingAfter: other[0].ID}); got != "" {
+		t.Errorf("cursor of another tenant: %q, want nothing", got)
+	}
 }

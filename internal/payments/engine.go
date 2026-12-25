@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/health"
+	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/messages"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/outbox"
@@ -121,6 +124,85 @@ func (e *Engine) CheckPageToken(paymentID, token string) bool {
 		ok = hmac.Equal([]byte(pageToken(e.PreviousTokenKey, paymentID)), []byte(token)) || ok
 	}
 	return ok
+}
+
+// ReturnWindow is how long the signed link a provider sends the customer back to keeps opening
+// the hosted page in any browser. After that it still lands, but only a browser with the page
+// cookie gets in: a link from browser history or a provider's logs is no lasting key.
+const ReturnWindow = 2 * time.Hour
+
+// ReturnParam is the query parameter of the signed return link.
+const ReturnParam = "rt"
+
+// returnSig signs "the customer may come back to object id until exp" with key.
+func returnSig(key []byte, id string, exp int64) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte("paymesh-return\x00" + id + "\x00" + strconv.FormatInt(exp, 10)))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))[:32]
+}
+
+// mandateReturnSlack is how long after its approval deadline a mandate's return link still
+// opens the page: the provider may send the customer back a little after it.
+const mandateReturnSlack = time.Hour
+
+// returnURL is path (a /checkout/…/done address of object id) with a return signature that
+// lasts until exp.
+func (e *Engine) returnURL(path, id string, exp time.Time) string {
+	x := exp.Unix()
+	rt := strconv.FormatInt(x, 10) + "." + returnSig(e.TokenKey, id, x)
+	return e.BaseURL + path + "?" + url.Values{ReturnParam: {rt}}.Encode()
+}
+
+// ReturnLink is the signed return address for an attempt, lasting ReturnWindow: hosted pages
+// give it to provider SDKs that report their end in the browser.
+func (e *Engine) ReturnLink(attemptID string) string {
+	return e.returnURL("/checkout/return/"+attemptID+"/done", attemptID, e.now().Add(ReturnWindow))
+}
+
+// MandateReturnLink is the signed address a provider sends the customer back to after approving
+// mandate id. The customer may approve days after the set-up is sent: the link lasts until the
+// approval deadline approveBy (at most MaxApproval away) and a little after, and at least
+// ReturnWindow.
+func (e *Engine) MandateReturnLink(id string, approveBy *time.Time) string {
+	now := e.now()
+	exp := now.Add(ReturnWindow)
+	if approveBy != nil {
+		until := approveBy.UTC()
+		if limit := now.Add(MaxApproval); until.After(limit) {
+			until = limit
+		}
+		if until = until.Add(mandateReturnSlack); until.After(exp) {
+			exp = until
+		}
+	}
+	return e.returnURL("/checkout/mandate/"+id+"/done", id, exp)
+}
+
+// returnWindowOf is the longest a return link of object id can be signed for.
+func returnWindowOf(id string) time.Duration {
+	if strings.HasPrefix(id, ids.Mandate) {
+		return MaxApproval + mandateReturnSlack
+	}
+	return ReturnWindow
+}
+
+// CheckReturn reports whether rt is an unexpired return signature for id (constant time; a
+// signature of PreviousTokenKey counts during a pepper rotation). Without one a return landing
+// says where to go but hands out no page secret: ids are not secrets.
+func (e *Engine) CheckReturn(id, rt string) bool {
+	expS, sig, ok := strings.Cut(rt, ".")
+	if !ok {
+		return false
+	}
+	exp, err := strconv.ParseInt(expS, 10, 64)
+	if err != nil || e.now().Unix() > exp || exp > e.now().Add(returnWindowOf(id)+time.Minute).Unix() {
+		return false
+	}
+	good := hmac.Equal([]byte(returnSig(e.TokenKey, id, exp)), []byte(sig))
+	if len(e.PreviousTokenKey) > 0 {
+		good = hmac.Equal([]byte(returnSig(e.PreviousTokenKey, id, exp)), []byte(sig)) || good
+	}
+	return good
 }
 
 // ---------------- Rendering ----------------

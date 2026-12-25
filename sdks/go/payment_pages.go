@@ -350,6 +350,8 @@ type PaymentPageOrderLine struct {
 	UnitAmount int64  `json:"unit_amount"`
 	Quantity   int    `json:"quantity"`
 	Amount     int64  `json:"amount"`
+	// Restocked is how many of Quantity were put back into the item's stock.
+	Restocked int `json:"restocked"`
 }
 
 // PaymentPageOrderDiscount is what a discount code took off an order. The order's Amount is after it.
@@ -408,6 +410,28 @@ func (s *PaymentPageOrdersService) Retrieve(ctx context.Context, id string, para
 // List returns one page of orders, newest first. Unpaid orders are kept.
 func (s *PaymentPageOrdersService) List(ctx context.Context, params *PaymentPageOrderListParams, opts ...RequestOption) (*List[PaymentPageOrder], error) {
 	return getList[PaymentPageOrder](ctx, s.c, "/v1/payment_page_orders", encodeQuery(params), opts)
+}
+
+// PaymentPageOrderRestockLine puts Quantity of an order's item back into stock.
+type PaymentPageOrderRestockLine struct {
+	ItemID   string `json:"item_id"`
+	Quantity int    `json:"quantity"`
+}
+
+// PaymentPageOrderRestockParams is the body of POST /v1/payment_page_orders/{id}/restock. Without
+// Lines, everything of the order that is not back in stock yet goes back.
+type PaymentPageOrderRestockParams struct {
+	Lines []PaymentPageOrderRestockLine `json:"lines,omitempty"`
+}
+
+// Restock puts items of a paid order back into their stock, for example after a refund: each item's
+// Sold goes down, and the order's lines count what went back, so nothing goes back twice. The order
+// and its payment do not change. params may be nil.
+func (s *PaymentPageOrdersService) Restock(ctx context.Context, id string, params *PaymentPageOrderRestockParams, opts ...RequestOption) (*PaymentPageOrder, error) {
+	if params == nil {
+		params = &PaymentPageOrderRestockParams{}
+	}
+	return doObj[PaymentPageOrder](ctx, s.c, http.MethodPost, pathf("/v1/payment_page_orders/%s/restock", id), nil, params, opts)
 }
 
 // Iter iterates over all orders.

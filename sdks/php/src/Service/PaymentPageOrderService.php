@@ -27,4 +27,14 @@ final class PaymentPageOrderService extends AbstractService
     {
         return $this->requestCollection('/v1/payment_page_orders', $params, $opts);
     }
+
+    /**
+     * Puts items of a paid order back into their stock, for example after a refund: each item's sold count
+     * goes down and the order's lines count what went back (restocked), so nothing goes back twice.
+     * Params: lines ([['item_id' => 'ppi_…', 'quantity' => 1], …]); without it, everything not back yet.
+     */
+    public function restock(string $id, array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/payment_page_orders/%s/restock', $id), $params, $opts);
+    }
 }

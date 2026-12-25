@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
@@ -28,6 +29,9 @@ type applyInput struct {
 	// Mode is set when the observation answers a merchant cancel/void or the expiry job: a
 	// definitive non-success then cancels/expires the payment instead of running failover.
 	Mode string
+	// Paid is the amount and currency a webhook's payment reference names (empty when the
+	// provider sends none); a paid webhook in another currency than the attempt's is inquired.
+	Paid sdk.Money
 }
 
 // Apply modes.
@@ -210,6 +214,32 @@ func keepProviderIDs(a *Attempt, o *sdk.PaymentObservation) bool {
 	return differs
 }
 
+// notThisPayment reports whether an observation that marks the attempt paid (succeeded or
+// authorized) names another provider order than the attempt's, another currency, or less money
+// than its amount. paid is the money the webhook's payment reference names, if any.
+func notThisPayment(a *Attempt, o sdk.PaymentObservation, paid sdk.Money, state sdk.AttemptState) bool {
+	amount := int64(0)
+	switch state {
+	case sdk.AttemptSucceeded:
+		amount = o.AmountCaptured
+	case sdk.AttemptAuthorized:
+		amount = o.AmountAuthorized
+	default:
+		return false
+	}
+	if amount == 0 {
+		amount = paid.Amount
+	}
+	if amount > 0 && amount < a.Amount {
+		return true
+	}
+	// Minor units mean nothing without their currency: 50000 paise is not 50000 cents.
+	if paid.Currency != "" && !strings.EqualFold(paid.Currency, a.Currency) {
+		return true
+	}
+	return a.ProviderOrderID != "" && o.ProviderOrderID != "" && o.ProviderOrderID != a.ProviderOrderID
+}
+
 // enqueueInquiry schedules one status inquiry of the attempt (deduplicated by unique key).
 func enqueueInquiry(ctx context.Context, tx db.Tx, a *Attempt) error {
 	return jobs.Enqueue(ctx, tx, jobs.Spec{Kind: JobAttemptInquire, TenantID: a.TenantID, Environment: a.Environment,
@@ -329,6 +359,17 @@ func (e *Engine) apply(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Payme
 	if in.Source == sdk.SourceWebhook && in.Res.State == sdk.AttemptSucceeded && p.CaptureFailedAt != nil && a.ID == p.CurrentAttemptID &&
 		!in.Obs.ObservedAt.After(*p.CaptureFailedAt) {
 		return out, e.recordObservation(ctx, tx, a, in, false, "older_than_capture_failure")
+	}
+	// A webhook that would mark the attempt paid must be about the attempt's own provider order,
+	// and for the whole amount. A payment for a few rupees on another order of the same provider
+	// account, carrying this attempt's reference in fields the customer's browser could set,
+	// must not mark this one paid: the provider is asked about this attempt instead.
+	if in.Source == sdk.SourceWebhook && a.Status != sdk.AttemptSucceeded && a.Status != sdk.AttemptAuthorized && notThisPayment(a, in.Obs, in.Paid, in.Res.State) {
+		e.Log.Warn("webhook reports another order or a smaller amount as paid; resolving by inquiry", "attempt_id", a.ID)
+		if err := enqueueInquiry(ctx, tx, a); err != nil {
+			return out, err
+		}
+		return out, e.recordObservation(ctx, tx, a, in, false, "resolving_by_inquiry")
 	}
 	fresh := newDuplicates(a, &in.Obs)
 

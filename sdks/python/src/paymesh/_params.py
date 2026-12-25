@@ -412,6 +412,17 @@ class PaymentPageListParams(ListParams, total=False):
     status: str
 
 
+class PaymentPageOrderRestockLineParam(TypedDict):
+    item_id: str
+    #: At most the line's ``quantity`` minus its ``restocked``.
+    quantity: int
+
+
+class PaymentPageOrderRestockParams(RequestOptions, total=False):
+    #: Without it, everything of the order that is not back in stock yet goes back.
+    lines: Sequence[PaymentPageOrderRestockLineParam]
+
+
 class PaymentPageOrderListParams(ListParams, total=False):
     payment_page_id: str
     #: The order this payment paid.
@@ -785,6 +796,18 @@ class SubscriptionListParams(ListParams, total=False):
 class SubscriptionCancelParams(RequestOptions, total=False):
     at_period_end: bool
     reason: str
+
+
+class SubscriptionMandateChangeParams(RequestOptions, total=False):
+    """Give either ``mandate_id`` (an existing mandate of the customer) or ``method`` (asks the
+    customer to approve a new one). ``max_amount``, ``connection_id`` and ``return_url`` go only
+    with ``method``; ``max_amount`` defaults to the amount of the subscription."""
+
+    mandate_id: str
+    method: Union[PaymentMethodParam, Mapping[str, Any]]
+    max_amount: int
+    connection_id: str
+    return_url: str
 
 
 # ---------------------------------------------------------------------------- invoices

@@ -45,17 +45,19 @@ type Config struct {
 
 // Service implements checkout sessions, hosted pages, payment links and method eligibility.
 type Service struct {
-	db       *db.DB
-	engine   *payments.Engine
-	registry *registry.Registry
-	health   *health.Monitor
-	tenants  *tenant.Cache
-	vault    *vault.Vault
-	mail     *notify.Mailer
-	baseURL  string
-	nowFn    func() time.Time
-	log      *slog.Logger
-	https    bool
+	// wrongCodes budgets wrong discount codes per account (couponguard.go).
+	wrongCodes codeGuard
+	db         *db.DB
+	engine     *payments.Engine
+	registry   *registry.Registry
+	health     *health.Monitor
+	tenants    *tenant.Cache
+	vault      *vault.Vault
+	mail       *notify.Mailer
+	baseURL    string
+	nowFn      func() time.Time
+	log        *slog.Logger
+	https      bool
 
 	// Charges lets customers pay failed subscription charges (set after New; may be nil).
 	Charges Charges
@@ -139,6 +141,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/payment_pages/{id}/deactivate", s.pageAction(s.DeactivatePage))
 	httpx.Route(m, "GET /v1/payment_page_orders", s.handleListOrders)
 	httpx.Route(m, "GET /v1/payment_page_orders/{id}", s.handleGetOrder)
+	httpx.Route(m, "POST /v1/payment_page_orders/{id}/restock", s.handleRestockOrder)
 	httpx.Route(m, "POST /v1/customer_portal/sessions", s.handleCreatePortal)
 	httpx.Route(m, "GET /v1/customer_portal/sessions", s.handleListPortals)
 	httpx.Route(m, "POST /v1/customer_portal/sessions/{id}/expire", s.handleExpirePortal)

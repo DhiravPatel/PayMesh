@@ -159,6 +159,6 @@ The customer is anonymised at once; the copies are erased in the background in b
 customer has a very large history, repeat the DELETE to finish (it is safe to repeat). An
 anonymised customer cannot be used for new payments, checkout sessions or mandates (`400`).
 
-Not removed: dispute evidence, exports until they expire, the provider's own payment records, and payment
-data sent inline without a customer object. Erase those through the provider and your own
+Not removed: dispute evidence, exports until they expire, the buyer details on issued invoices (kept as issued, for
+tax law), the provider's own payment records, and payment data sent inline without a customer object. Erase those through the provider and your own
 systems. See [known limitations](../operations/known-limitations.md#security-and-privacy).

@@ -34,6 +34,10 @@ PayMesh-Request-Id: req_01JDA7F3K9M2Q4R6T8V0W1X3Y5
 
 - The debit is before the mandate's `start_at` or after its `end_at`.
 - A revocation is waiting for the provider (`revoke_requested_at`).
+- Another debit of the mandate in the same frequency period has not failed (`details.reason`
+  `frequency_exceeded`, with `payment_id` and the period). A mandate allows one debit a period: a day, a
+  Monday-to-Sunday week, a calendar month, quarter, half-year or year, in India time for INR mandates and UTC
+  otherwise. `as_presented` mandates have no period; failed, cancelled and expired debits do not count.
 - Mandate is `created`, `requires_customer_action`, `pending_confirmation` (eNACH confirmation can take days), `paused`, `revoked`, `expired` or `failed`.
 
 ## How to fix

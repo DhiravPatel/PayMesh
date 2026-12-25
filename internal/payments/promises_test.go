@@ -205,7 +205,7 @@ func TestCancelURL(t *testing.T) {
 		} else if _, err := h.sbx.SimAct(h.ctx, h.sbxObject(o.ID), "approve"); err != nil {
 			t.Fatal(err)
 		}
-		u, err := h.e.Return(h.ctx, h.attempts(o.ID)[0].ID)
+		u, err := h.e.Return(h.ctx, h.attempts(o.ID)[0].ID, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestCancelURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.fovTenantSetting(`{"return_url_domains":["merchant.example"]}`)
-	if u, err := h.e.Return(h.ctx, h.attempts(o.ID)[0].ID); err != nil || !strings.HasPrefix(u, "https://merchant.example/return?") {
+	if u, err := h.e.Return(h.ctx, h.attempts(o.ID)[0].ID, ""); err != nil || !strings.HasPrefix(u, "https://merchant.example/return?") {
 		t.Errorf("cancel_url on a removed domain: %s %v", u, err)
 	}
 }

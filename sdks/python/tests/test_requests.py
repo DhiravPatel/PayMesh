@@ -202,9 +202,47 @@ def test_base_url_normalisation_and_path_escaping() -> None:
 
 
 def test_empty_path_param_rejected() -> None:
-    client, _, _ = make_client([])
+    client, server, _ = make_client([])
     with pytest.raises(ValueError):
         client.payments.retrieve("")
+    for bad in (".", ".."):
+        with pytest.raises(ValueError):
+            client.payments.retrieve(bad)
+        with pytest.raises(ValueError):
+            client.subscriptions.retry_charge("sub_1", bad)
+    assert server.requests == []
+
+
+def test_plain_http_refused_for_remote_hosts() -> None:
+    for url in ("http://payments.example.com", "http://10.0.0.5:8080/v1", "ftp://x", "payments.example.com"):
+        with pytest.raises(ValueError):
+            paymesh.Client(api_key="sk_test_123", base_url=url)
+        with pytest.raises(ValueError):
+            paymesh.AsyncClient(api_key="sk_test_123", base_url=url)
+    for url in ("http://localhost:8080", "http://127.0.0.1:9", "http://[::1]:8080", "https://payments.example.com"):
+        assert paymesh.Client(api_key="sk_test_123", base_url=url).base_url == url
+    client = paymesh.Client(api_key="sk_test_123", base_url="http://payments.internal", allow_insecure_http=True)
+    assert client.base_url == "http://payments.internal"
+
+
+def test_subscription_mandate_change() -> None:
+    sub = {
+        "id": "sub_1",
+        "object": "subscription",
+        "mandate_id": "mdt_1",
+        "pending_mandate": {"id": "mdt_2", "approve_by": "2027-01-07T00:00:00Z", "checkout_url": "https://checkout.example/cs_2"},
+    }
+    client, server, _ = make_client([json_response(200, sub), json_response(200, {"id": "sub_1", "object": "subscription"})])
+    s = client.subscriptions.change_mandate("sub_1", method={"type": "upi"}, max_amount=50000, return_url="https://m.example/done")
+    assert isinstance(s.pending_mandate, paymesh.SubscriptionPendingMandate)
+    assert s.pending_mandate.id == "mdt_2"
+    assert s.pending_mandate.checkout_url == "https://checkout.example/cs_2"
+    client.subscriptions.cancel_mandate_change("sub_1")
+    first, second = server.requests
+    assert first.method == "POST" and first.url.path == "/v1/subscriptions/sub_1/mandate_change"
+    assert json.loads(first.content) == {"method": {"type": "upi"}, "max_amount": 50000, "return_url": "https://m.example/done"}
+    assert first.headers["Idempotency-Key"]
+    assert second.method == "POST" and second.url.path == "/v1/subscriptions/sub_1/mandate_change/cancel"
 
 
 def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,6 +278,8 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.subscriptions.create(customer_id="cus_1", plan_id="plan_1", mandate_id="mdt_1"), "POST", "/v1/subscriptions"),
         (lambda c: c.subscriptions.cancel("sub_1", at_period_end=True), "POST", "/v1/subscriptions/sub_1/cancel"),
         (lambda c: c.subscriptions.retry_charge("sub_1", "sch_1"), "POST", "/v1/subscriptions/sub_1/charges/sch_1/retry"),
+        (lambda c: c.subscriptions.change_mandate("sub_1", mandate_id="mdt_2"), "POST", "/v1/subscriptions/sub_1/mandate_change"),
+        (lambda c: c.subscriptions.cancel_mandate_change("sub_1"), "POST", "/v1/subscriptions/sub_1/mandate_change/cancel"),
         (lambda c: c.subscriptions.preview_plan_change("sub_1", plan_id="plan_2"), "GET", "/v1/subscriptions/sub_1/plan_change_preview"),
         (lambda c: c.invoices.create("pay_1"), "POST", "/v1/payments/pay_1/invoice"),
         (lambda c: c.invoices.create("pay_1", place_of_supply="KA", buyer={"name": "Asha"}), "POST", "/v1/payments/pay_1/invoice"),

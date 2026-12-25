@@ -120,11 +120,12 @@ func TestSharedStoreUnreachableFallsBackToMemory(t *testing.T) {
 	if err := s.limitLogin(httptest.NewRecorder(), "ip|192.0.2.1"); err == nil {
 		t.Fatal("local login bucket not applied")
 	}
-	// Five decisions: the first failed statement starts the back-off, the others skip the
-	// database (or fail again on a very slow host); each is counted.
+	// Six decisions (the first sign-in also takes from its network's bucket): the first failed
+	// statement starts the back-off, the others skip the database (or fail again on a very slow
+	// host); each is counted.
 	fallbacks := reg.NewCounterVec(metrics.RateLimitFallbackTotal, "", "reason")
 	errs, skipped := fallbacks.With("error").Value()+fallbacks.With("timeout").Value(), fallbacks.With("backoff").Value()
-	if errs < 1 || errs+skipped != 5 {
+	if errs < 1 || errs+skipped != 6 {
 		t.Fatalf("fallbacks counted: %v failed, %v skipped", errs, skipped)
 	}
 }

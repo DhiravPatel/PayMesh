@@ -476,7 +476,8 @@ func List(ctx context.Context, d *db.DB, f Filter) ([]Record, bool, error) {
 			add("created_at < $%d", f.To)
 		}
 		if f.StartingAfter != "" {
-			add("seq < (SELECT seq FROM audit_events WHERE id = $%d)", f.StartingAfter)
+			// The cursor must be one of the tenant's own events: another tenant's id is no position.
+			add("seq < (SELECT seq FROM audit_events WHERE id = $%d AND tenant_id = $1)", f.StartingAfter)
 		}
 		q += fmt.Sprintf(" ORDER BY seq DESC LIMIT %d", f.Limit+1)
 		rows, err := tx.Query(ctx, q, args...)

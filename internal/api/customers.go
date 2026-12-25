@@ -155,6 +155,11 @@ func (s *Server) listCustomers(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	q := r.URL.Query()
+	// An exact e-mail or phone filter answers "is this the customer's address?": with masked
+	// values to start from, guessing would reveal what customers:read_pii protects.
+	if (q.Get("email") != "" || q.Get("phone") != "") && !httpx.Principal(r).Can(auth.ScopeCustomersPII) {
+		return apierr.New("permission_denied", "filtering customers by email or phone requires the customers:read_pii scope")
+	}
 	f := customers.ListFilter{Email: q.Get("email"), Phone: q.Get("phone"), Reference: q.Get("reference"),
 		Limit: pg.Limit, StartingAfter: pg.StartingAfter}
 	if f.CreatedGTE, f.CreatedLT, err = createdRange(r); err != nil {

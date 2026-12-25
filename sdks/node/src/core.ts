@@ -28,6 +28,11 @@ export interface PayMeshOptions {
   retryMaxDelay?: number;
   /** Override how the SDK waits between retries (useful in tests). */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Allow a plain `http://` base URL for a host other than localhost, 127.0.0.1 or ::1. Off by
+   * default: the secret key would travel in the clear. Only for a trusted network.
+   */
+  allowInsecureHttp?: boolean;
 }
 
 /** Per-call options; always the last argument of a resource method. */
@@ -106,6 +111,21 @@ function normaliseBaseUrl(url: string): string {
   return u;
 }
 
+/** Refuse plain http:// for a remote host unless the caller opted out. */
+function checkBaseUrl(url: string, allowInsecureHttp: boolean): void {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new PayMeshError({ message: `PayMesh: invalid baseUrl ${JSON.stringify(url)}` });
+  }
+  if (u.protocol === "https:") return;
+  if (u.protocol !== "http:") throw new PayMeshError({ message: `PayMesh: invalid baseUrl ${JSON.stringify(url)}` });
+  if (allowInsecureHttp || ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) return;
+  throw new PayMeshError({
+    message: `PayMesh: baseUrl ${JSON.stringify(url)} uses plain http for a remote host; use https (or allowInsecureHttp)`,
+  });
+}
 
 /** HTTP transport shared by all resources: auth, headers, idempotency, retries, timeouts, errors. */
 export class ApiClient {
@@ -126,6 +146,7 @@ export class ApiClient {
     if (!apiKey) throw new PayMeshError({ message: "PayMesh: an API key is required (e.g. sk_test_...)" });
     this.apiKey = apiKey;
     this.baseUrl = normaliseBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL);
+    checkBaseUrl(this.baseUrl, options.allowInsecureHttp ?? false);
     this.apiVersion = options.apiVersion ?? DEFAULT_API_VERSION;
     this.maxRetries = Math.max(0, options.maxRetries ?? 2);
     this.readTimeout = options.readTimeout ?? 10_000;

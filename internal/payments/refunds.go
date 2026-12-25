@@ -331,6 +331,10 @@ func CheckRefund(rp RefundParams) error {
 	return nil
 }
 
+// disputesWithMoney are the dispute statuses in which the provider has taken the money from the
+// merchant: a chargeback open, lost or accepted. Early warnings and won disputes take none.
+const disputesWithMoney = `('needs_response','under_review','lost','accepted')`
+
 // pickCharge resolves RefundParams.ProviderPaymentID to the attempt that took that charge. The
 // payment's own charge is refunded like a request without an id.
 func pickCharge(ctx context.Context, tx db.Tx, p *Payment, rp RefundParams) (*Attempt, RefundParams, error) {
@@ -421,9 +425,41 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 	if !duplicate {
 		refundable = p.AmountCaptured - p.AmountRefunded - p.AmountRefundPending
 	}
+	// A chargeback the merchant lost or accepted has given the customer the money back already;
+	// one still open has taken it from the merchant for now (where the provider allows refunds on
+	// disputed payments at all). Neither part can be refunded again. An early warning (an inquiry,
+	// warning_*) takes no money, and refunding then is what the networks advise. Each charge
+	// counts the disputes of its own money: the payment's own charge, a duplicate attempt, or a
+	// duplicate provider payment of the attempt. The caller holds the payment row, which a
+	// dispute that takes money locks too.
+	charge := "payment"
+	switch {
+	case dupID != "" && slices.Contains(att.DuplicateIDs, dupID):
+		charge = "provider_payment"
+	case duplicate:
+		charge = "attempt"
+	}
+	var chargedBack int64
+	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(d.amount),0) FROM disputes d
+		LEFT JOIN payment_attempts a ON a.id = d.attempt_id AND a.tenant_id = d.tenant_id
+		WHERE d.payment_id=$1 AND d.tenant_id=$2 AND upper(d.currency)=upper($3) AND d.status IN `+disputesWithMoney+`
+		AND CASE $4::text
+			WHEN 'payment' THEN NOT coalesce(a.duplicate_capture, false)
+				AND NOT coalesce(d.metadata->>'provider_payment_id','') = ANY(coalesce(a.duplicate_provider_payment_ids, '{}'))
+			WHEN 'provider_payment' THEN d.metadata->>'provider_payment_id' = $5
+			ELSE d.attempt_id = $6
+				AND NOT coalesce(d.metadata->>'provider_payment_id','') = ANY(coalesce(a.duplicate_provider_payment_ids, '{}')) END`,
+		p.ID, p.TenantID, att.Currency, charge, dupID, att.ID).Scan(&chargedBack); err != nil {
+		return nil, err
+	}
+	refundable -= chargedBack
 	amount := refundable
 	if rp.Amount != nil {
 		amount = *rp.Amount
+	}
+	if (amount <= 0 || refundable <= 0) && chargedBack > 0 {
+		return nil, apierr.New("payment_not_refundable", "payment %s was charged back: the customer has the money already", p.ID).
+			WithDetails(map[string]any{"reason": "charged_back"})
 	}
 	if amount <= 0 || refundable <= 0 {
 		return nil, apierr.New("payment_not_refundable", "nothing left to refund on payment %s", p.ID)
@@ -446,7 +482,7 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 	}
 	var disputed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM disputes WHERE payment_id=$1 AND tenant_id=$2
-		AND status NOT IN ('won','lost','accepted','warning_closed'))`, p.ID, p.TenantID).Scan(&disputed); err != nil {
+		AND status IN ('needs_response','under_review'))`, p.ID, p.TenantID).Scan(&disputed); err != nil {
 		return nil, err
 	}
 	if disputed && !caps.Refund.OnDisputed {

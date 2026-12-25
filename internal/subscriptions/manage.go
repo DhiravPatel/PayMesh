@@ -78,7 +78,7 @@ func (s *Service) Subscription(ctx context.Context, id string) (*checkout.Subscr
 			out.EndsAt = x.NextBillingAt
 		}
 		if t.Settings.SelfCancelOn() {
-			out.Cancel, out.CanKeep = selfCancel(x), x.CancelAtPeriodEnd && x.billing() && x.CancelReason == reasonCustomer
+			out.Cancel, out.CanKeep = selfCancel(x), x.CancelAtPeriodEnd && x.billing() && !x.closing() && x.CancelReason == reasonCustomer
 		}
 		list, err := charges(ctx, tx, x, `true`)
 		if err != nil {
@@ -117,14 +117,14 @@ func (s *Service) CustomerCancel(ctx context.Context, id, how string) error {
 				return false, err
 			}
 		}
-		return true, s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, EndsAt: &ends, ManageURL: s.manageURL(x.ID)})
+		return true, s.mail(ctx, tx, x, notify.Subscription{Amount: x.Amount, EndsAt: &ends, Owed: max(x.PendingAmount, 0), ManageURL: s.manageURL(x.ID)})
 	})
 }
 
 // CustomerKeep implements checkout.Subscriptions: it takes back the customer's own cancellation.
 func (s *Service) CustomerKeep(ctx context.Context, id string) error {
 	return s.byCustomer(ctx, id, "subscription.kept", func(tx db.Tx, x *sub) (bool, error) {
-		if !x.CancelAtPeriodEnd || x.CancelReason != reasonCustomer || !x.billing() {
+		if !x.CancelAtPeriodEnd || x.CancelReason != reasonCustomer || !x.billing() || x.closing() {
 			return false, nil
 		}
 		x.CancelAtPeriodEnd, x.CancelReason = false, ""

@@ -168,6 +168,26 @@ it('offers no proration when the mandate debits a fixed amount', async () => {
   expect(within(dialog).getByRole('radio', { name: 'New price from the next payment' })).toBeChecked();
 });
 
+it('moves to a yearly plan from the next billing date, without proration', async () => {
+  const user = userEvent.setup();
+  const YEARLY = { ...PLAN, id: 'plan_4', name: 'Gold yearly', amount: 499000, frequency: 'yearly' };
+  const { calls } = mockFetch({
+    ...base,
+    'GET /v1/plans': page(PLAN, YEARLY),
+    'GET /v1/subscriptions/sub_1': { body: SUB },
+    'GET /v1/mandates/mdt_1': { body: { ...MANDATE, max_amount: 500000 } },
+    'PATCH /v1/subscriptions/sub_1': { body: { ...SUB, plan_id: 'plan_4', amount: 499000, frequency: 'yearly' } },
+  });
+  renderApp('/subscriptions/sub_1');
+  await user.click(await screen.findByRole('button', { name: 'Change plan' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.selectOptions(await within(dialog).findByLabelText(/New plan/), 'plan_4');
+  expect(within(dialog).getByRole('radio', { name: /proration/ })).toBeDisabled();
+  expect(within(dialog).getByText(/billed yearly from the next billing date/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('button', { name: 'Change plan' }));
+  await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ plan_id: 'plan_4', proration: 'none' }));
+});
+
 it('shows what waits for the next payment and the lines of a charge paid by credit', async () => {
   const user = userEvent.setup();
   const lines = [
@@ -188,4 +208,51 @@ it('shows what waits for the next payment and the lines of a charge paid by cred
   expect(await screen.findByText('Paid by credit')).toBeInTheDocument();
   await user.click(screen.getByText(/4 lines/));
   expect(screen.getByRole('table', { name: 'Charge 1' })).toHaveTextContent('Credit carried to the next payment');
+});
+
+it('moves a subscription to a new mandate and shows the approval link until the customer approves', async () => {
+  const user = userEvent.setup();
+  const url = 'https://pay.example/checkout/mandate/mdt_2?token=t';
+  const moving = { ...SUB, pending_mandate: { id: 'mdt_2', approve_by: '2026-12-15T05:00:00.000Z', checkout_url: url } };
+  const { calls } = mockFetch({
+    ...base,
+    'GET /v1/subscriptions/sub_1': { body: SUB },
+    'GET /v1/mandates/mdt_1': { body: MANDATE },
+    'POST /v1/subscriptions/sub_1/mandate_change': { body: moving },
+  });
+  const { unmount } = renderApp('/subscriptions/sub_1');
+  await user.click(await screen.findByRole('button', { name: 'Change mandate' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('button', { name: 'Change mandate' }));
+  await waitFor(() => expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ method: { type: 'upi' } }));
+  unmount();
+
+  const after = mockFetch({
+    ...base,
+    'GET /v1/subscriptions/sub_1': { body: moving },
+    'GET /v1/mandates/mdt_1': { body: MANDATE },
+    'POST /v1/subscriptions/sub_1/mandate_change/cancel': { body: SUB },
+  });
+  renderApp('/subscriptions/sub_1');
+  expect(await screen.findByText(url)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Keep the current mandate' }));
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Keep the current mandate' }));
+  await waitFor(() => expect(after.calls.some((c) => c.method === 'POST' && c.url.pathname.endsWith('/mandate_change/cancel'))).toBe(true));
+});
+
+it('moves a subscription to a mandate the customer already gave', async () => {
+  const user = userEvent.setup();
+  const { calls } = mockFetch({
+    ...base,
+    'GET /v1/subscriptions/sub_1': { body: SUB },
+    'GET /v1/mandates/mdt_1': { body: MANDATE },
+    'POST /v1/subscriptions/sub_1/mandate_change': { body: { ...SUB, mandate_id: 'mdt_3' } },
+  });
+  renderApp('/subscriptions/sub_1');
+  await user.click(await screen.findByRole('button', { name: 'Change mandate' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.selectOptions(within(dialog).getByLabelText(/New mandate/), 'existing');
+  await user.type(within(dialog).getByLabelText(/Mandate ID/), 'mdt_3');
+  await user.click(within(dialog).getByRole('button', { name: 'Change mandate' }));
+  await waitFor(() => expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ mandate_id: 'mdt_3' }));
 });

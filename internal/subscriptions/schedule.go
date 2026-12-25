@@ -95,6 +95,14 @@ func (x *sub) schedule() {
 	x.NextBillingAt = &t
 }
 
+// reschedule moves x to frequency f from its next period on: the next period starts when it would
+// have, and the periods after it follow f. Periods already billed keep their dates.
+func (x *sub) reschedule(f string) {
+	a := periodStart(*x.AnchorAt, x.Frequency, x.Timezone, x.NextPeriod)
+	x.AnchorAt, x.NextPeriod, x.Frequency = &a, 0, f
+	x.schedule()
+}
+
 // start sets the first billing date when the mandate is approved; mandateStart is the first day
 // the mandate allows a debit.
 func (x *sub) start(now time.Time, mandateStart *time.Time) {

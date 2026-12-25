@@ -262,11 +262,12 @@ func writeEncryptedDump(ctx context.Context, bin, dsn string, env []string, k va
 const oldKeyUsage = "master key file that was active when the backup was taken, if the KEK has changed since ('paymesh keys rewrap'); it opens the backup and the restored data keys"
 
 func backupVerify(ctx context.Context, args []string) error {
-	fs := newFlags("backup verify", "<file.dump> [--scratch-database-url URL] [--old-master-key-file file] [-config file]")
+	fs := newFlags("backup verify", "<file.dump> [--scratch-database-url URL] [--old-master-key-file file] [--allow-unencrypted-legacy] [-config file]")
 	file := fs.String("config", "", "config file")
 	scratch := fs.String("scratch-database-url", "", "empty database to restore into (restore drill: invariants, audit chain, key check)")
 	pgRestore := fs.String("pg-restore", "", "path to pg_restore (default: from PATH)")
 	oldKey := fs.String("old-master-key-file", "", oldKeyUsage)
+	legacy := fs.Bool("allow-unencrypted-legacy", false, "restore an unencrypted paymesh-backup/1 archive of an earlier version into the scratch database (nothing proves it is unmodified)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -274,7 +275,9 @@ func backupVerify(ctx context.Context, args []string) error {
 		fs.Usage()
 		return errUsage
 	}
-	b, err := openBackup(fs.Arg(0))
+	// Checking a legacy archive only reads it. Restoring one, even into a scratch database, runs
+	// whatever an unauthenticated file says against a database server: only when the operator says so.
+	b, err := openBackup(fs.Arg(0), *scratch == "" || *legacy)
 	if err != nil {
 		return err
 	}
@@ -326,11 +329,12 @@ func backupVerify(ctx context.Context, args []string) error {
 }
 
 func backupRestore(ctx context.Context, args []string) error {
-	fs := newFlags("backup restore", "<file.dump> --database-url URL [--old-master-key-file file] [-config file]")
+	fs := newFlags("backup restore", "<file.dump> --database-url URL [--old-master-key-file file] [--allow-unencrypted-legacy] [-config file]")
 	file := fs.String("config", "", "config file")
 	target := fs.String("database-url", "", "EMPTY database to restore into (required; the configured database is never overwritten implicitly)")
 	pgRestore := fs.String("pg-restore", "", "path to pg_restore (default: from PATH)")
 	oldKey := fs.String("old-master-key-file", "", oldKeyUsage)
+	legacy := fs.Bool("allow-unencrypted-legacy", false, "restore an unencrypted paymesh-backup/1 archive of an earlier version (nothing proves it is unmodified)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -338,7 +342,7 @@ func backupRestore(ctx context.Context, args []string) error {
 		fs.Usage()
 		return errUsage
 	}
-	b, err := openBackup(fs.Arg(0))
+	b, err := openBackup(fs.Arg(0), *legacy)
 	if err != nil {
 		return err
 	}
@@ -380,8 +384,10 @@ type backupFile struct {
 func (b *backupFile) encrypted() bool { return b.hdr != nil }
 
 // openBackup reads the manifest and the archive header. The format is decided by the file, not
-// by the manifest.
-func openBackup(path string) (*backupFile, error) {
+// by the manifest. A plain paymesh-backup/1 archive is opened only with allowPlain: nothing
+// authenticates it (its manifest checksum can be rewritten by whoever can write the file), so
+// a restore takes one only when the operator says so.
+func openBackup(path string, allowPlain bool) (*backupFile, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("backup file: %w", err)
 	}
@@ -419,6 +425,9 @@ func openBackup(path string) (*backupFile, error) {
 		if m.Format != backupFormatV1 {
 			// An encrypted backup never turns into a plain archive: the file was replaced.
 			return nil, &exitError{code: 1, msg: fmt.Sprintf("%s is an UNENCRYPTED pg_dump archive, but its manifest says %q: refusing it (was the file replaced?)", path, m.Format)}
+		}
+		if !allowPlain {
+			return nil, &exitError{code: 1, msg: fmt.Sprintf("%s is an UNENCRYPTED %s backup from an earlier PayMesh version: nothing proves it is unmodified. Check where it came from; to restore it anyway, pass --allow-unencrypted-legacy", path, backupFormatV1)}
 		}
 		stderrf("warning: %s is an UNENCRYPTED %s backup from an earlier PayMesh version. It is read for compatibility, but nothing protects its confidentiality or proves it is unmodified beyond the manifest checksum. Restore-test it, then replace it with a new encrypted backup ('paymesh backup create') and delete it.\n", path, backupFormatV1)
 		return &backupFile{path: path, m: &m}, nil

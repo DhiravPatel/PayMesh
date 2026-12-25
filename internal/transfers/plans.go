@@ -40,6 +40,13 @@ const (
 	planActorID   = "transfer_plan"
 )
 
+// A plan whose payment has an open chargeback waits for the outcome (networks take up to about
+// four months), and fails when there is none by then.
+const (
+	planDisputeEvery  = 6 * time.Hour
+	planDisputeGiveUp = 150 * 24 * time.Hour
+)
+
 var _ payments.Plans = (*Service)(nil)
 
 // CheckPlan implements payments.Plans.
@@ -321,6 +328,10 @@ func (s *Service) carryOut(ctx context.Context, p *planRow) error {
 	if te := (tooEarly{}); errors.As(err, &te) {
 		// The provider takes the transfers a little after the capture: wait for it.
 		return s.reschedule(ctx, sc, p.PaymentID, te.until.Sub(s.now())+5*time.Second)
+	}
+	if errors.As(err, &disputeOpen{}) && s.now().Sub(p.CreatedAt.Time) < planDisputeGiveUp {
+		// The merchant may win the chargeback and get the money back: carry the plan out then.
+		return s.reschedule(ctx, sc, p.PaymentID, planDisputeEvery)
 	}
 	if ae, ok := apierr.As(err); ok && ae.Status() < 500 {
 		return s.endPlan(ctx, sc, p, "failed", ae.Message)

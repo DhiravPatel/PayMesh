@@ -63,6 +63,46 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
+// TestReplayOnlyToTheCaller: a stored response goes back only to the key or user that sent the
+// request (or a key of the same roll, which the API passes as another caller); records stored
+// before callers were kept replay to anybody, as before.
+func TestReplayOnlyToTheCaller(t *testing.T) {
+	d := testdb.New(t)
+	ctx := context.Background()
+	s := &Store{DB: d}
+	sc := db.Scope{TenantID: "ten_a", Environment: "test"}
+	h := RequestHash("POST", "/v1/refunds", []byte(`{"payment_id":"pay_1"}`))
+	if r, err := s.Begin(ctx, sc, "refund-order-1", "POST", "/v1/refunds", h, "key_a"); err != nil || r.Outcome != Proceed {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r, _ := s.Begin(ctx, sc, "refund-order-1", "POST", "/v1/refunds", h, "key_b"); r.Outcome != OtherCaller {
+		t.Fatalf("other caller while in progress: %+v", r)
+	}
+	if err := s.Complete(ctx, sc, "refund-order-1", 201, []byte(`{"id":"re_1"}`), "re_1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, callers := range [][]string{{"key_b"}, {"usr_x"}} {
+		if r, _ := s.Begin(ctx, sc, "refund-order-1", "POST", "/v1/refunds", h, callers...); r.Outcome != OtherCaller || r.Body != nil || r.ResourceID != "" {
+			t.Fatalf("replay to %v: %+v", callers, r)
+		}
+	}
+	for _, callers := range [][]string{{"key_a"}, {"key_new", "key_a", "key_new"}} {
+		if r, _ := s.Begin(ctx, sc, "refund-order-1", "POST", "/v1/refunds", h, callers...); r.Outcome != Replay || string(r.Body) != `{"id":"re_1"}` {
+			t.Fatalf("replay to %v: %+v", callers, r)
+		}
+	}
+	// A record from before callers were stored.
+	if _, err := s.Begin(ctx, sc, "old", "POST", "/v1/refunds", h); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Complete(ctx, sc, "old", 201, []byte(`{"id":"re_0"}`), "re_0"); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := s.Begin(ctx, sc, "old", "POST", "/v1/refunds", h, "key_b"); r.Outcome != Replay {
+		t.Fatalf("legacy record: %+v", r)
+	}
+}
+
 // TestSealedReplay: with a sealer the stored response is encrypted with the tenant's data key
 // (it can hold customer data for the whole retention period) and still replays byte for byte.
 func TestSealedReplay(t *testing.T) {

@@ -46,6 +46,7 @@ import type {
   SubscriptionCharge,
   SubscriptionCreateParams,
   SubscriptionListParams,
+  SubscriptionMandateChangeParams,
   SubscriptionUpdateParams,
   Payment,
   PaymentLink,
@@ -58,6 +59,7 @@ import type {
   PaymentPageListParams,
   PaymentPageOrder,
   PaymentPageOrderListParams,
+  PaymentPageOrderRestockParams,
   PaymentPageUpdateParams,
   QRCode,
   QRCodeCreateParams,
@@ -306,6 +308,14 @@ export class PaymentPageOrders extends APIResource {
   /** Newest first. Unpaid orders are kept. */
   list(params?: PaymentPageOrderListParams, options?: RequestOptions): PagePromise<PaymentPageOrder> {
     return this._list<PaymentPageOrder>("/v1/payment_page_orders", params, options);
+  }
+
+  /**
+   * Puts items of a paid order back into their stock, for example after a refund: each item's `sold` goes down and the
+   * order's lines count what went back (`restocked`), so nothing goes back twice. The order and its payment do not change.
+   */
+  restock(id: string, params: PaymentPageOrderRestockParams = {}, options?: RequestOptions): Promise<WithResponse<PaymentPageOrder>> {
+    return this._post<PaymentPageOrder>(`/v1/payment_page_orders/${seg(id)}/restock`, params, options);
   }
 }
 
@@ -613,6 +623,19 @@ export class Subscriptions extends APIResource {
   /** Bills the next period or retry now (test mode). */
   billNow(id: string, options?: RequestOptions): Promise<WithResponse<Subscription>> {
     return this._post<Subscription>(`/v1/subscriptions/${seg(id)}/bill_now`, undefined, options);
+  }
+
+  /**
+   * Moves the subscription to another mandate of the customer, or asks the customer to approve a
+   * new one (`method`). It debits its current mandate until the new one is active.
+   */
+  changeMandate(id: string, params: SubscriptionMandateChangeParams, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._post<Subscription>(`/v1/subscriptions/${seg(id)}/mandate_change`, params, options);
+  }
+
+  /** Drops a waiting mandate move; the subscription stays on its current mandate. */
+  cancelMandateChange(id: string, options?: RequestOptions): Promise<WithResponse<Subscription>> {
+    return this._post<Subscription>(`/v1/subscriptions/${seg(id)}/mandate_change/cancel`, undefined, options);
   }
 
   listCharges(id: string, params?: { limit?: number; starting_after?: string }, options?: RequestOptions): PagePromise<SubscriptionCharge> {

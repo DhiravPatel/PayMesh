@@ -281,6 +281,9 @@ export const paymentPages = {
   activate: (id: string, key?: string) => api.post<T.PaymentPage>(`/v1/payment_pages/${enc(id)}/activate`, {}, k(key)),
   orders: (q: ListQuery & { payment_page_id?: string; status?: string }, showPii = false) =>
     list<T.PaymentPageOrder>('/v1/payment_page_orders', { ...q, ...pii(showPii) }),
+  /** Puts items of a paid order back into stock; without lines, everything not back yet. */
+  restock: (id: string, lines: { item_id: string; quantity: number }[] | undefined, key?: string) =>
+    api.post<T.PaymentPageOrder>(`/v1/payment_page_orders/${enc(id)}/restock`, lines ? { lines } : {}, k(key)),
 };
 
 export interface BatchInput {
@@ -442,6 +445,10 @@ export const subscriptions = {
   action: (id: string, action: 'pause' | 'resume' | 'cancel' | 'bill_now', body: { at_period_end?: boolean } = {}, key?: string) =>
     api.post<T.Subscription>(`/v1/subscriptions/${enc(id)}/${action}`, body, k(key)),
   keep: (id: string, key?: string) => api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, { cancel_at_period_end: false }, k(key)),
+  /** Moves the subscription to an existing mandate, or asks the customer to approve a new one (`method`). */
+  changeMandate: (id: string, body: { mandate_id: string } | { method: MandateInput['method']; max_amount?: number }, key?: string) =>
+    api.post<T.Subscription>(`/v1/subscriptions/${enc(id)}/mandate_change`, body, k(key)),
+  cancelMandateChange: (id: string, key?: string) => api.post<T.Subscription>(`/v1/subscriptions/${enc(id)}/mandate_change/cancel`, {}, k(key)),
   /** `next_payment` adds the price difference for the rest of the period to the next payment. */
   changePlan: (id: string, body: { plan_id: string; proration: 'none' | 'next_payment' }, key?: string) =>
     api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, body, k(key)),

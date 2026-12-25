@@ -8,6 +8,7 @@ import (
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/ids"
 )
 
 // succeededCard creates a card payment the sandbox captures synchronously.
@@ -359,5 +360,97 @@ func TestRefundReversalBookkeeping(t *testing.T) {
 	h.assertRefundBookkeeping()
 	if evs := h.events(reversedID); count(evs, "refund.reversed") != 1 {
 		t.Fatalf("events %v", evs)
+	}
+}
+
+// A chargeback the merchant lost or accepted gave the customer the money back already: refunding
+// it as well would pay twice. An open dispute holds its amount too; a won one gives it back.
+func TestNoRefundOfChargedBackMoney(t *testing.T) {
+	h := newHarness(t)
+	h.addConn(0, nil)
+	h.deliverOff.Store(true)
+	dispute := func(o *Object, amount int64, status string) string {
+		t.Helper()
+		a := h.onlyAttempt(o.ID)
+		id := ids.New(ids.Dispute)
+		h.sql(`INSERT INTO disputes (id, tenant_id, environment, payment_id, attempt_id, connection_id, provider_dispute_id, amount, currency, reason, status)
+			VALUES ($1,$2,$3,$4,$5,$6,$1,$7,'INR','fraudulent',$8)`, id, h.s.TenantID, h.s.Environment, o.ID, a.ID, a.ConnectionID, amount, status)
+		return id
+	}
+	refund := func(o *Object, amount int64) error {
+		t.Helper()
+		p := RefundParams{PaymentID: o.ID}
+		if amount > 0 {
+			p.Amount = &amount
+		}
+		_, err := h.e.CreateRefund(h.ctx, h.s, p)
+		return err
+	}
+
+	lost := h.succeededCard(60000)
+	dispute(lost, 60000, "lost")
+	if ae, ok := apierr.As(refund(lost, 0)); !ok || ae.Code != "payment_not_refundable" || ae.Details["reason"] != "charged_back" {
+		t.Fatalf("refund of a lost chargeback: %v", ae)
+	}
+
+	part := h.succeededCard(60000)
+	dispute(part, 20000, "accepted")
+	if ae, ok := apierr.As(refund(part, 40001)); !ok || ae.Code != "refund_amount_exceeds_refundable" {
+		t.Fatalf("refund over the part not charged back: %v", ae)
+	}
+	if err := refund(part, 40000); err != nil {
+		t.Fatalf("refund of the rest: %v", err)
+	}
+
+	// An early warning (an inquiry) takes no money: refunding then is what the networks advise.
+	warned := h.succeededCard(60000)
+	dispute(warned, 60000, "warning_needs_response")
+	if err := refund(warned, 0); err != nil {
+		t.Fatalf("refund under an early warning: %v", err)
+	}
+	// A dispute counts in the payment's currency only (a stray record in another one is no
+	// chargeback of these minor units).
+	other := h.succeededCard(60000)
+	h.sql(`UPDATE disputes SET currency='USD' WHERE id=$1`, dispute(other, 20000, "lost"))
+	if err := refund(other, 60000); err != nil {
+		t.Fatalf("refund past a dispute in another currency: %v", err)
+	}
+
+	open := h.succeededCard(60000)
+	d := dispute(open, 60000, "needs_response")
+	if err := refund(open, 0); err == nil {
+		t.Fatal("refund of an open dispute")
+	}
+	h.sql(`UPDATE disputes SET status='won' WHERE id=$1`, d)
+	if err := refund(open, 0); err != nil {
+		t.Fatalf("refund after the dispute was won: %v", err)
+	}
+	h.assertRefundBookkeeping()
+}
+
+// A suspended account takes no new payments or mandates, whatever starts them (its API keys
+// stop already; hosted pages call the engine directly). Debits of approved mandates go on.
+func TestSuspendedAccountTakesNoPayments(t *testing.T) {
+	h := newHarness(t)
+	h.addConn(0, nil)
+	open := h.create(5000, upi("intent", ""))
+	h.sql(`UPDATE tenants SET status = 'suspended' WHERE id = $1`, h.s.TenantID)
+	h.e.Tenants.Invalidate(h.s.TenantID)
+	refused := func(what string, err error) {
+		t.Helper()
+		if ae, ok := apierr.As(err); !ok || ae.Code != "permission_denied" {
+			t.Fatalf("%s for a suspended account: %v", what, err)
+		}
+	}
+	_, err := h.e.Create(h.ctx, h.s, h.createParams(5000, card()))
+	refused("payment", err)
+	_, err = h.e.Confirm(h.ctx, h.s, open.ID, ConfirmParams{})
+	refused("confirm", err)
+	_, err = h.newMandate()
+	refused("mandate", err)
+	h.sql(`UPDATE tenants SET status = 'active' WHERE id = $1`, h.s.TenantID)
+	h.e.Tenants.Invalidate(h.s.TenantID)
+	if _, err := h.e.Create(h.ctx, h.s, h.createParams(5000, card())); err != nil {
+		t.Fatalf("payment after the suspension ended: %v", err)
 	}
 }

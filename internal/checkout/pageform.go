@@ -325,7 +325,7 @@ func (s *Service) handlePageOrder(w http.ResponseWriter, r *http.Request) error 
 		return s.showPage(w, r, p, held, f)
 	}
 	f.read(p, held)
-	if err := s.readCoupon(ctx, p, f); err != nil {
+	if err := s.readCoupon(ctx, p, f, codeClient(r)); err != nil {
 		return err
 	}
 	// "Apply" shows the discount; the customer continues with the button. It speaks only of the items
@@ -354,8 +354,9 @@ func (s *Service) handlePageOrder(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-// readCoupon checks the discount code of a submitted form, if the page accepts codes.
-func (s *Service) readCoupon(ctx context.Context, p *payPage, f *pageForm) error {
+// readCoupon checks the discount code of a submitted form, if the page accepts codes. client is
+// the buyer's address (codeClient) for the wrong-code budget.
+func (s *Service) readCoupon(ctx context.Context, p *payPage, f *pageForm, client string) error {
 	code := f.value("coupon", 40)
 	if !p.AllowCoupons || code == "" {
 		if f.values.Get("apply") != "" && p.AllowCoupons && f.errs["coupon"] == "" {
@@ -363,12 +364,18 @@ func (s *Service) readCoupon(ctx context.Context, p *payPage, f *pageForm) error
 		}
 		return nil
 	}
+	guard := p.TenantID + "|" + p.Environment
+	if !s.wrongCodes.reserve(guard, client, s.now()) {
+		f.fail("coupon", "Too many wrong discount codes were tried. Try again in a few minutes, or order without a code.")
+		return nil
+	}
 	c, _, err := s.couponByCode(ctx, p, code)
 	var bad errCode
 	if errors.As(err, &bad) {
-		f.fail("coupon", string(bad))
+		f.fail("coupon", string(bad)) // the reserved guess stays spent
 		return nil
 	}
+	s.wrongCodes.refund(guard, client, s.now()) // a valid code (or a failure that told nothing)
 	if err != nil {
 		return err
 	}

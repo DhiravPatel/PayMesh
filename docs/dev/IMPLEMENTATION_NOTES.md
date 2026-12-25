@@ -2717,3 +2717,139 @@ Migration 0059 (plans frequency check), `internal/subscriptions/schedule.go` (`p
 - **Not covered:** no daily pre-debit summary for the customer beyond what the bank sends; one invoice per paid day.
 - **Tests:** `TestDailySchedule`, `TestDailyPlan`, `TestDailyPlanRefusesCycledUPIMandate`, `TestMonthly`,
   `TestDailySubscriptionMail`, the SDK request tests and `Subscriptions.test.tsx`.
+
+### 10.71 Payment page items back into stock
+
+Migration 0060 (`payment_page_order_lines.restocked` with a check `0 <= restocked <= quantity`), `internal/checkout/restock.go`,
+guide `docs/guides/payment-pages.md#put-items-back-into-stock`.
+
+- **Explicit, not on refund.** A refund cannot tell which items it is for (partial refunds, a discount spread over the lines),
+  and a merchant may refund without getting the item back, so stock changes only through
+  `POST /v1/payment_page_orders/{id}/restock` (`payments:write` or `payment_links:write`). Without `lines` everything left goes
+  back.
+- **Nothing twice.** The order row is locked first (`FOR NO KEY UPDATE`), so restocks of one order queue; the remaining
+  quantity is read under that lock, and the check constraint backs it. Items are then locked in id order, as `countPageOrder`
+  does after locking the order and the page, so a payment and a restock cannot deadlock. `sold` never goes below 0.
+- **Only paid orders** (`409` otherwise): an open order's hold ends when its payment fails or its session closes.
+- **Unchanged:** the order's status, the payment, `orders_paid` and `amount_paid` (money, not items). Audited as
+  `payment_page_order.restock` with the lines; no webhook event (the caller made the change).
+- **Tests:** `TestRestockPageOrder` (incl. parallel restocks), the contract test, the SDK tests and `PaymentPages.test.tsx`.
+
+
+### 10.72 Security review fixes
+
+A review of authentication, tenant isolation, hosted pages, webhooks, money movement, secrets and deployment.
+What it changed (threat model T45 to T49, and T6, T7, T13, T22 corrected):
+
+- **Return links:** `Engine.ReturnLink` / `MandateReturnLink` add `rt=<exp>.<HMAC(TokenKey, id, exp)>` (2 h,
+  previous pepper accepted). `Return` and `MandateReturn` put the page token into the redirect only for a valid `rt`;
+  otherwise they redirect to the clean page, which needs its cookie. The provider SDK page uses the signed link too.
+- **ULIDs:** within one millisecond the random part grows by 1 + 48 random bits instead of 1 (still increasing; on an
+  80-bit overflow, about one in 2^32 ids per millisecond, a fresh random part).
+- **Chargebacks:** `newRefund` subtracts disputes not `won`/`warning_closed` from the refundable amount under the
+  payment lock; transfers refuse a payment with such a dispute.
+- **Webhook binding:** `notThisPayment` keeps a webhook from marking an attempt paid when it names another provider
+  order or less than the attempt's amount; an inquiry is queued instead (`resolving_by_inquiry` observation).
+- **Idempotency:** `idempotency_records.caller` (migration 0061) holds the first caller's actor id. `Begin` takes the
+  caller ids; another caller gets `OtherCaller` (`422 idempotency_key_reused`) before any hash, replay or resume. The
+  API retries once with the key's roll family. Records without a caller replay to anybody.
+- **Scopes:** test payment needs `checkout:write` too (+ live re-auth); live webhook endpoint create, URL change and
+  secret rotation need re-auth; customer `email`/`phone` filters need `customers:read_pii`; report recipients are
+  masked for test API keys; `tenantActive` refuses new payments, confirmations and mandate set-ups of a suspended
+  account (mandate executions excepted).
+- **Payment page codes:** `codeGuard` per service: 30 wrong codes per account and environment, one more per 30 s;
+  while empty no code is checked.
+- **Smaller:** the audit cursor is tenant-scoped; `backup restore` needs `--allow-unencrypted-legacy` for v1 archives;
+  dev mode without a pepper requires a localhost base URL; the Helm chart requires `trustedProxies` with an ingress and
+  the server warns once about an untrusted private proxy; Compose Prometheus drops `--web.enable-lifecycle`.
+- **Left as they are (documented):** sync with read scopes, invoice buyer data after erasure, Compose fallback
+  passwords of the optional local-only services, `gopkg.in/yaml.v3` (archived; moving needs a new module download).
+- **Tests:** `TestULIDNotGuessable`, `TestOwnRedirectsCarryTheCookie`, `TestMandatePage`, `TestNoRefundOfChargedBackMoney`,
+  `TestTransfersSplitAPayment`, `TestWebhookForAnotherOrderOrLessMoneyIsInquired`, `TestReplayOnlyToTheCaller`,
+  `TestLiveEndpointChangesNeedReauth`, `TestTestPaymentNeedsCheckoutWrite`, `TestCustomerPIIReadsAreAudited`,
+  `TestSuspendedAccountTakesNoPayments`, `TestPaymentPageCodeGuessing`, `TestCodeGuardRefills`, `TestListEnvironment`,
+  `TestBackupLegacyFormat`, `TestUntrustedProxyWarnedOnce`.
+
+### 10.73 Moving a subscription to another mandate
+
+- `subscriptions.pending_mandate_id`, `pending_owns_mandate`, `pending_mandate_until` (migration 0062; a partial
+  unique index keeps one subscription per pending mandate, like `subscriptions_one_per_mandate`).
+- `mandate_change` locks the mandate (existing) or creates it (`CreateMandate` with `OnCreate`), then the
+  subscription, in one transaction. `checkSwitch` refuses the same mandate, another customer's, a revoked or ended
+  one, a cycled UPI mandate for a schedule not kept in bank cycles, and what `checkMandate` refuses. A new UPI mandate
+  is `as_presented` when the subscription has no bank cycles. A replaced pending mandate PayMesh made is withdrawn.
+- `onMandate` looks up `pending_mandate_id` first. Active: `switchMandate` swaps `mandate_id`, `owns_mandate`,
+  `bank_cycles`, revokes an old mandate PayMesh made (after `revokeGrace`, 3 days, while a charge is `processing`;
+  a debit keeps its order id, so it is never sent again on the new mandate), pulls retries forward and resumes a
+  subscription paused for its mandate. Revoked/expired/failed: the move is dropped.
+- The current mandate ending while a move waits pauses the subscription (`mandate`) instead of ending it; `bill`
+  drops a move past `pending_mandate_until` (7 days) and then ends a subscription whose mandate is gone.
+- **Closing charge (security review, billing):** a `next_payment` proration followed by a cancellation at the period
+  end never reached a next payment, so the upgrade was free. `bill` now writes a last charge of `pending_amount`
+  (period start = end = the billing date) and clears `next_billing_at`; `settle` ends the subscription once no charge
+  is open (`closing()`). Plan, coupon, cycle and un-cancel changes and pause are refused meanwhile. The customer's
+  cancellation e-mail names the amount.
+- **Tests:** `TestMandateChange`, `TestMandateChangeCancelExpiryAndRefusals`, `TestMandateChangeOldMandateEndsFirst`,
+  `TestMandateChangeNeverApprovedAfterTheOldEnds`, `TestProrationOwedAtCancellation`; dashboard
+  `Subscriptions.test.tsx` (two mandate-change tests).
+
+### 10.74 Security review, second round
+
+Four read-only reviews (billing, files and exports, the first round's fixes, crypto, SDKs and denial of service);
+threat model T45 to T48 revised, T50 to T56 added.
+
+- **Webhooks:** `notThisPayment` also compares the reference's currency; Razorpay `noteReference` trusts
+  `notes[paymesh_ref]` only on payments with an `order_id`. A generic "attempt has an order, webhook none → inquire"
+  rule was not added: Cashfree and Stripe payment webhooks carry no order id, and Adyen has no inquiry.
+- **Chargebacks:** money-taking statuses only (`needs_response`, `under_review`, `lost`, `accepted`), same currency,
+  per charge (dispute insert records the provider payment id in `disputes.metadata`; older disputes count against
+  the main charge); dispute insert and status/amount updates lock the payment row. Transfer plans postpone by 6 h
+  while a chargeback is open (fail after 150 days, or on lost/accepted).
+- **Return links:** mandates until `ApproveBy` + 1 h (≥ 2 h, ≤ `MaxApproval` + 1 h; `CheckReturn` bounds by id
+  prefix); `handleMandateProvider` signs; Cashfree `fitURL` drops `rt` past 250 characters (logged).
+- **Mandate frequency:** `checkDebitFrequency` under the mandate lock in `Create`; calendar periods (IST for INR);
+  reuses `mandate_not_active` with `reason=frequency_exceeded`; test-mode subscription debits exempt
+  (`anyFrequency`); index `payments_mandate_executions` (migration 0063).
+- **Reconciliation:** non-`provider_api` runs queue `attempt.inquire` / bring `refunds.next_status_check_at`
+  forward instead of applying.
+- **Exports:** `MaxActive` 3 (transaction lock per tenant; report exports excluded), `MaxRange` 366 days.
+- **Denial of service:** stream caps (5/key, 20/tenant, seed 20k); `RateLimits.AuthFailure` peeked before
+  authentication, taken on refusal; `LoginNetwork` (/24, /48); a reserved Argon2 slot for known browsers; coupon
+  guard per client + per account with atomic `reserve`; memory limiter evicts fullest buckets.
+- **Keys and dev mode:** `deriveKey` returns nil without a pepper, so token and page keys are random per process;
+  `LocalOnly` requires a loopback listener; `sandbox start` defaults to `127.0.0.1:8080`.
+- **Smaller:** `backup verify --scratch-database-url` needs `--allow-unencrypted-legacy` for v1; Helm guard covers
+  LoadBalancer/NodePort and refuses `/0`; plugin `docs_url` https only (dashboard links only https); SDKs refuse
+  remote `http://` and `.`/`..` ids; subscription closing charge (§10.73).
+- **Not done:** binding purpose/owner into the KEK wrap AAD — needs a read-both release before a write-new one so a
+  binary rollback can still unwrap; export files still outside the storage quota.
+
+### 10.75 Changing a subscription's frequency
+
+- `planChange` accepts a plan of another frequency without proration, for a billing subscription with a next
+  billing date and no planned cancellation. `checkMandate` keeps the mandate rule (`covers`, and no daily plan on a
+  cycled UPI mandate).
+- `reschedule` re-anchors at the unshifted start of the next period (`periodStart(anchor, old, tz, next_period)`),
+  sets `next_period` 0 and the new frequency, then `schedule()` applies the bank-cycle shift. Earlier charges keep
+  their periods; `cycles` and `total_cycles` count payments of both plans. `save()` now writes `frequency`.
+- MRR is recomputed from the new price and frequency at the change, like a price change. The price e-mail says how
+  often it is paid (`NewFrequency`). `plan_change_preview` returns `frequency` and no proration for such a change.
+- **Tests:** `TestFrequencyChange`, dashboard `Subscriptions.test.tsx`.
+
+### 10.76 Security review, third round
+
+- **Mandate frequency:** `payments.debit_at` (0064) holds the debit date (now, or a later requested date);
+  `checkDebitFrequency` counts `coalesce(debit_at, created_at)`. Subscription debits (`OrderOnce`) are exempt.
+- **Auth limiter:** `acceptedCredentials` remembers a sha256 of credentials accepted in the last 15 minutes
+  (at most 100k); `authFailureGate` is skipped for them, so one bad client cannot lock out a shared address.
+- **Scopes:** coupons whose old or new `applies_to` lists `payment_pages` need a page scope (`allowPages`);
+  `exports.RequireRead` checks the read scope per object in exports, downloads and report schedules.
+- **Invoices:** `Make` and `CreditNote` attach the idempotency key inside their transaction.
+- **Transfers:** the used sum counts failed transfers with `codeUnconfirmed`.
+- **Mandate moves:** `revoke` skips a mandate a live subscription uses (or is moving to); create refuses a
+  pending mandate; `checkSwitch` refuses the pending id again; moving back to a mandate whose metadata names
+  the subscription keeps it owned; `nextDebit` (price plus positive pending amount) sets the limit;
+  `switchMandate` gives up a move to a mandate another subscription holds; `dropPending` ends a subscription
+  paused for its mandate when that mandate is gone.
+- **Tests:** `TestMandateChangeReview`, `TestPageCouponsNeedPageScope`, `TestExportNeedsReadScopes`,
+  `TestMandateFrequencyLimitsDebits`, `TestAuthFailuresLimitedPerAddress`, `TestTransferSeenAfterGivingUp`.

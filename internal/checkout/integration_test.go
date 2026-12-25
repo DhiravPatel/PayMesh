@@ -152,6 +152,11 @@ func (h *harness) addConn() string {
 	return id
 }
 
+// returnLink is the signed address the provider sends the customer back to, without the host.
+func (h *harness) returnLink(attemptID string) string {
+	return strings.TrimPrefix(h.e.ReturnLink(attemptID), testBase)
+}
+
 func (h *harness) advance(d time.Duration) {
 	h.t.Helper()
 	if _, err := h.sbx.AdvanceClock(h.ctx, h.s.TenantID, d); err != nil {

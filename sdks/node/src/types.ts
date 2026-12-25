@@ -1047,6 +1047,8 @@ export interface PaymentPageOrderLine {
   unit_amount: number;
   quantity: number;
   amount: number;
+  /** How many of `quantity` were put back into the item's stock. */
+  restocked: number;
 }
 
 /** What a discount code took off an order. The order's `amount` is after it. */
@@ -1092,6 +1094,12 @@ export interface PaymentPageOrder {
   paid_at?: Timestamp | null;
   livemode: boolean;
   created_at: Timestamp;
+}
+
+/** Without `lines`, everything of the order that is not back in stock yet goes back. */
+export interface PaymentPageOrderRestockParams {
+  /** At most the line's `quantity` minus its `restocked`, per item. */
+  lines?: { item_id: string; quantity: number }[];
 }
 
 export interface PaymentPageOrderListParams {
@@ -1815,10 +1823,21 @@ export interface Subscription {
   coupon_periods_left?: number;
   /** Splits every payment; absent when there is no plan. */
   transfers?: TransferPlanItem[];
+  /** The mandate the subscription moves to once the customer approves it; absent: no move is waiting. */
+  pending_mandate?: SubscriptionPendingMandate;
   metadata: Metadata;
   livemode: boolean;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+/** A mandate move waiting for the customer's approval. Until then the subscription debits `mandate_id`. */
+export interface SubscriptionPendingMandate {
+  id: string;
+  /** The move is dropped if the customer has not approved the mandate by then. */
+  approve_by: Timestamp;
+  /** Page where the customer approves the mandate. Returned for one subscription. */
+  checkout_url?: string;
 }
 
 /** One part of a subscription payment. A credit is negative. */
@@ -1840,6 +1859,8 @@ export interface PlanChangePreview {
   next_payment_amount: number;
   currency: string;
   next_billing_at?: Timestamp;
+  /** The frequency after the change; another one starts a new schedule at `next_billing_at`, without proration. */
+  frequency: Plan["frequency"];
 }
 
 /** One billed period of a subscription. */
@@ -1973,6 +1994,20 @@ export interface SubscriptionListParams {
 export interface SubscriptionCancelParams {
   at_period_end?: boolean;
   reason?: string;
+}
+
+/** Body of `POST /v1/subscriptions/{id}/mandate_change`. Give either `mandate_id` or `method`. */
+export interface SubscriptionMandateChangeParams {
+  /** An existing mandate of the customer (`mdt_...`). */
+  mandate_id?: string;
+  /** Asks the customer to approve a new mandate. */
+  method?: PaymentMethod;
+  /** Only with `method`: the limit for each debit, in minor units. Default: the amount of the subscription. */
+  max_amount?: number;
+  /** Only with `method`: force the connection of the new mandate. */
+  connection_id?: string;
+  /** Only with `method`. */
+  return_url?: string;
 }
 
 // ---------------------------------------------------------------------------------------------

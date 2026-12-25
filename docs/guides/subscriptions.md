@@ -151,8 +151,11 @@ a cancellation.
 ## Change, pause, cancel
 
 - **Change** (`PATCH /v1/subscriptions/{id}`): a new plan applies from the next billing date. It needs the
-  same currency and frequency, and a price the mandate allows. To charge or credit the rest of the running
-  period too, see [Change with proration](#change-with-proration).
+  same currency and a price the mandate allows. To charge or credit the rest of the running period too, see
+  [Change with proration](#change-with-proration). For a plan of another frequency, see
+  [Change the frequency](#change-the-frequency).
+- **Mandate** (`POST .../mandate_change`): moves the subscription to another mandate. See
+  [Change the mandate](#change-the-mandate).
 - **Split** (`PATCH` with `transfers`): replaces the [split plan](transfers.md#payment-pages-and-subscriptions) for
   payments that start from now on; `null` ends it.
 - **Pause** and **resume** (`POST .../pause`, `POST .../resume`): periods that start while you paused are not
@@ -203,6 +206,57 @@ Idempotency-Key: ...
   with `amount` 0 and no `payment_id`, and the rest carries over to the next payment.
 - Without `proration`, or with `"none"`, the new price simply applies from the next payment.
 - Refused when the mandate debits a fixed amount. Nothing is prorated during a trial.
+- Cancelled at the end of the period with a difference still owed: the next payment never comes, so the
+  difference alone is debited on the last day, as a last charge. The subscription ends once that charge is
+  settled, and until then nothing can be changed, paused or taken back. A customer who cancels on their
+  page is told the amount. A credit is not paid back.
+
+### Change the frequency
+
+A plan of another frequency, such as yearly instead of monthly, starts a new schedule on the next billing
+date:
+
+```http
+PATCH /v1/subscriptions/{id}
+Idempotency-Key: ...
+{ "plan_id": "plan_01JE..." }
+```
+
+- The running period keeps the dates and price it was paid for. The first payment of the new plan is on the
+  next billing date, and the periods after it follow the new frequency from that date.
+- Nothing is prorated: `proration: next_payment` is refused. `plan_change_preview` shows the new `frequency`.
+- The mandate must allow the new frequency: a monthly mandate allows monthly, quarterly, half-yearly and
+  yearly payments, not weekly or daily ones. For those, first
+  [move the subscription to another mandate](#change-the-mandate), for daily UPI payments an `as_presented` one.
+- Only for an `active` or `past_due` subscription with no cancellation planned. `total_cycles` counts the
+  payments of both plans.
+- With `notify_customer`, the customer is told the new price and how often it is paid.
+
+### Change the mandate
+
+The customer changes bank account, card or UPI app, or the mandate is about to end. Ask them for a new
+mandate:
+
+```http
+POST /v1/subscriptions/{id}/mandate_change
+Idempotency-Key: ...
+{ "method": { "type": "upi" }, "max_amount": 100000 }
+```
+
+The subscription returns `pending_mandate` with the new mandate's `id`, `approve_by` and, for one
+subscription, the `checkout_url` to send the customer. With `notify_customer`, PayMesh e-mails it.
+
+- Until the customer approves, the subscription goes on debiting its current mandate. Once the new mandate
+  is active, it is debited from the next debit on, and a mandate made for the subscription is revoked
+  (three days later when a debit on it may still be taken). A mandate you gave as `mandate_id` is not.
+- The customer has 7 days to approve. After that, or with `POST .../mandate_change/cancel`, the change is
+  dropped and the new mandate withdrawn. A new request replaces a waiting one.
+- If the current mandate ends while the change waits, the subscription is paused (`pause_reason`
+  `mandate`) instead of ending, and continues once the customer approves. It ends if they do not.
+- With `{"mandate_id": "mdt_..."}` instead of `method`, an existing mandate of the same customer is used:
+  at once when it is active, otherwise once the customer approves it. It must allow the subscription's
+  amount and frequency, and not be another subscription's.
+- A subscription that is still `incomplete` cannot change its mandate: cancel it and create a new one.
 
 ## Coupons
 
@@ -282,7 +336,6 @@ You need the `analytics:read` scope.
 ## Not possible yet
 
 - Paying a credit back. It only pays later payments; nothing is refunded when the subscription ends.
-- Changing the frequency or the mandate: cancel, and create a new subscription with `start_at`.
 - Taking the first payment together with the approval. The providers do not document it well enough to do
   it safely.
 - A UPI retry late in a month can use up the next month's debit. To avoid this, use an `as_presented`

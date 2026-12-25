@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -211,7 +213,7 @@ type recordingIdem struct {
 	keys []string
 }
 
-func (r *recordingIdem) Begin(_ context.Context, _ db.Scope, key, _, _ string, _ []byte) (idempotency.Result, error) {
+func (r *recordingIdem) Begin(_ context.Context, _ db.Scope, key, _, _ string, _ []byte, _ ...string) (idempotency.Result, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.keys = append(r.keys, key)
@@ -322,5 +324,26 @@ func TestHashTargetBindsPIIScope(t *testing.T) {
 	body := []byte(`{"amount":100}`)
 	if bytes.Equal(idempotency.RequestHash(q.Method, a, body), idempotency.RequestHash(q.Method, b, body)) {
 		t.Error("request hashes match across PII scopes")
+	}
+}
+
+// A proxy on a private address that forwards requests without being named in
+// PAYMESH_TRUSTED_PROXIES is reported once: all clients then share its rate limits.
+func TestUntrustedProxyWarnedOnce(t *testing.T) {
+	var logs bytes.Buffer
+	s := &Server{log: slog.New(slog.NewTextHandler(&logs, nil))}
+	r := httptest.NewRequest("GET", "/page/x", nil)
+	r.Header.Set("X-Forwarded-For", "203.0.113.7")
+	s.warnUntrustedProxy(r, netip.MustParseAddr("10.1.2.3"))
+	s.warnUntrustedProxy(r, netip.MustParseAddr("10.1.2.3"))
+	if n := strings.Count(logs.String(), "requests come through a proxy"); n != 1 {
+		t.Fatalf("%d warnings: %s", n, logs.String())
+	}
+	quiet := &Server{log: slog.New(slog.NewTextHandler(&logs, nil))}
+	quiet.warnUntrustedProxy(r, netip.MustParseAddr("198.51.100.4")) // a public client: no proxy
+	quiet.cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	quiet.warnUntrustedProxy(r, netip.MustParseAddr("10.1.2.3"))
+	if n := strings.Count(logs.String(), "requests come through a proxy"); n != 1 {
+		t.Fatalf("warned without reason: %s", logs.String())
 	}
 }

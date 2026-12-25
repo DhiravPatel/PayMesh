@@ -3,6 +3,7 @@ package adaptersdk
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -172,6 +173,13 @@ func (m Manifest) Validate() error {
 	for op, rl := range m.RateLimits {
 		if rl.RPS <= 0 || rl.Burst <= 0 {
 			errs = append(errs, fmt.Errorf("rate_limits.%s must have positive rps and burst", op))
+		}
+	}
+	if m.DocsURL != "" {
+		// The dashboard renders docs_url as a link: only a plain https URL.
+		u, err := url.Parse(m.DocsURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Opaque != "" {
+			errs = append(errs, fmt.Errorf("docs_url %q must be an https URL", m.DocsURL))
 		}
 	}
 	if m.DocsReviewedAt != "" {

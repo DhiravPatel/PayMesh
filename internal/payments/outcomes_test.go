@@ -10,6 +10,7 @@ import (
 	"github.com/paymesh/paymesh/adapters/all"
 	sdk "github.com/paymesh/paymesh/adapters/sdk"
 	"github.com/paymesh/paymesh/internal/apierr"
+	"github.com/paymesh/paymesh/internal/ids"
 )
 
 // outcomeProvider plays a provider whose captures finish by webhook and that can refuse to close
@@ -259,6 +260,30 @@ func TestProviderDuplicateRefund(t *testing.T) {
 		if ae, ok := apierr.As(err); !ok || ae.Code != "capability_not_supported" {
 			t.Fatalf("err %v", err)
 		}
+	})
+	t.Run("the duplicate was charged back", func(t *testing.T) {
+		h, _, o, own, dup := setup(t, false)
+		a := h.attempts(o.ID)[0]
+		dispute := func(pid string, amount int64) {
+			h.sql(`INSERT INTO disputes (id, tenant_id, environment, payment_id, attempt_id, connection_id, provider_dispute_id, amount, currency,
+				reason, status, metadata) VALUES ($1,$2,$3,$4,$5,$6,$1,$7,'INR','duplicate','lost',jsonb_build_object('provider_payment_id', $8::text))`,
+				ids.New(ids.Dispute), h.s.TenantID, h.s.Environment, o.ID, a.ID, a.ConnectionID, amount, pid)
+		}
+		dispute(dup, 50000)
+		_, err := h.e.CreateRefund(h.ctx, h.s, RefundParams{PaymentID: o.ID, ProviderPaymentID: dup})
+		if ae, ok := apierr.As(err); !ok || ae.Code != "payment_not_refundable" || ae.Details["reason"] != "charged_back" {
+			t.Fatalf("refund of a charged back duplicate: %v", err)
+		}
+		// The payment's own charge is untouched by the duplicate's chargeback, not by its own.
+		dispute(own, 10000)
+		_, err = h.e.CreateRefund(h.ctx, h.s, RefundParams{PaymentID: o.ID, Amount: ptr(int64(40001))})
+		if ae, ok := apierr.As(err); !ok || ae.Code != "refund_amount_exceeds_refundable" {
+			t.Fatalf("refund over the payment's own chargeback: %v", err)
+		}
+		if r, err := h.e.CreateRefund(h.ctx, h.s, RefundParams{PaymentID: o.ID, Amount: ptr(int64(40000))}); err != nil || r.Amount != 40000 {
+			t.Fatalf("refund of the payment: %+v %v", r, err)
+		}
+		h.assertRefundBookkeeping()
 	})
 }
 

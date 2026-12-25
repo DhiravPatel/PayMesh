@@ -172,6 +172,9 @@ func (u *Users) dummyVerify(pw string) { u.verifyPassword(dummyHash, pw) }
 // connections, the memory and the processor that payments need.
 var (
 	hashing = make(chan struct{}, max(2, runtime.GOMAXPROCS(0)/int(argonThreads)))
+	// knownHashing is one more place only a sign-in from a browser the account signed in from
+	// before may take (devices.go): strangers who keep the others busy cannot lock its owner out.
+	knownHashing = make(chan struct{}, 1)
 
 	// ErrBusy: too many passwords are being checked.
 	ErrBusy = &apierr.Error{Code: "service_unavailable", Message: "too many sign-ins at the moment; try again shortly", RetryAfter: 5}
@@ -182,17 +185,28 @@ var (
 const hashWait = 5 * time.Second
 
 // limited runs an Argon2id computation when one of the places is free.
-func limited(ctx context.Context, f func()) error {
+func limited(ctx context.Context, f func()) error { return limitedAs(ctx, false, f) }
+
+// limitedAs is limited; a known browser may also take the reserved place.
+func limitedAs(ctx context.Context, known bool, f func()) error {
+	reserved := knownHashing
+	if !known {
+		reserved = nil // a nil channel is never ready
+	}
 	t := time.NewTimer(hashWait)
 	defer t.Stop()
+	var place chan struct{}
 	select {
 	case hashing <- struct{}{}:
+		place = hashing
+	case reserved <- struct{}{}:
+		place = reserved
 	case <-t.C:
 		return ErrBusy
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	defer func() { <-hashing }()
+	defer func() { <-place }()
 	f()
 	return nil
 }
@@ -212,16 +226,20 @@ type passwordCheck struct {
 }
 
 // checkPassword compares pw with the hash of the account where (a condition on $1). It always costs
-// one Argon2id, so its time does not tell whether the account exists or has a password.
+// one Argon2id, so its time does not tell whether the account exists or has a password. A browser
+// the account signed in from before may use the reserved place (limitedAs).
 func (u *Users) checkPassword(ctx context.Context, where string, arg any, pw string) (c passwordCheck, err error) {
 	var stored *string
+	var known bool
 	err = u.DB.System(ctx, func(tx db.Tx) error {
-		return tx.QueryRow(ctx, `SELECT password_hash FROM users WHERE `+where, arg).Scan(&stored)
+		return tx.QueryRow(ctx, `SELECT password_hash, EXISTS (SELECT 1 FROM user_known_devices d WHERE d.user_id = users.id AND d.device_hash = $2)
+			FROM users WHERE `+where, arg, deviceHash(clientOf(ctx).Device)).Scan(&stored, &known)
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, err
 	}
-	err = limited(ctx, func() {
+	known = known && clientOf(ctx).Device != ""
+	err = limitedAs(ctx, known, func() {
 		if stored == nil {
 			u.dummyVerify(pw)
 			return

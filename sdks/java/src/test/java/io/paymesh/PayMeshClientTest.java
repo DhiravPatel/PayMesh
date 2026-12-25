@@ -1020,6 +1020,46 @@ class PayMeshClientTest {
     assertThrows(IllegalArgumentException.class, () -> PaymentCreateParams.builder().currency("INR").orderId("o").build());
   }
 
+  @Test
+  void refusesPlainHttpForRemoteHosts() {
+    for (String url : new String[] {"http://payments.example.com", "http://10.0.0.5:8080/v1", "ftp://x", "payments.example.com"}) {
+      assertThrows(IllegalArgumentException.class, () -> PayMeshClient.builder().apiKey("sk_test_123").baseUrl(url).build(), url);
+    }
+    for (String url : new String[] {"http://localhost:8080", "http://127.0.0.1:9", "http://[::1]:8080", "https://payments.example.com"}) {
+      PayMeshClient.builder().apiKey("sk_test_123").baseUrl(url).build();
+    }
+    PayMeshClient.builder().apiKey("sk_test_123").baseUrl("http://payments.internal").allowInsecureHttp(true).build();
+  }
+
+  @Test
+  void rejectsDotAndEmptyIdsInPaths() {
+    for (String id : new String[] {"", ".", ".."}) {
+      assertThrows(IllegalArgumentException.class, () -> client.payments().retrieve(id), id);
+      assertThrows(IllegalArgumentException.class, () -> client.subscriptions().retryCharge("sub_1", id), id);
+    }
+    assertEquals(0, server.requests.size());
+  }
+
+  @Test
+  void subscriptionMandateChange() {
+    server.json(200, "{\"id\":\"sub_1\",\"object\":\"subscription\",\"mandate_id\":\"mdt_1\",\"pending_mandate\":{\"id\":\"mdt_2\","
+            + "\"approve_by\":\"2027-01-07T00:00:00Z\",\"checkout_url\":\"https://checkout.example/cs_2\"}}")
+        .json(200, "{\"id\":\"sub_1\",\"object\":\"subscription\",\"mandate_id\":\"mdt_1\"}");
+    Map<String, Object> change = new LinkedHashMap<>();
+    change.put("method", Map.of("type", "upi"));
+    change.put("max_amount", 50000);
+    Subscription s = client.subscriptions().changeMandate("sub_1", change);
+    assertEquals("mdt_2", s.getPendingMandate().getId());
+    assertEquals("2027-01-07T00:00:00Z", s.getPendingMandate().getApproveBy());
+    assertEquals("https://checkout.example/cs_2", s.getPendingMandate().getCheckoutUrl());
+    assertNull(client.subscriptions().cancelMandateChange("sub_1").getPendingMandate());
+
+    assertEquals("POST /v1/subscriptions/sub_1/mandate_change", server.request(0).method + " " + server.request(0).path);
+    assertEquals("{\"method\":{\"type\":\"upi\"},\"max_amount\":50000}", server.request(0).body);
+    assertTrue(server.request(0).header("Idempotency-Key") != null);
+    assertEquals("POST /v1/subscriptions/sub_1/mandate_change/cancel", server.request(1).method + " " + server.request(1).path);
+  }
+
   // ---------------------------------------------------------------- retry policy (spec 13.1 #3, #4)
 
   @ParameterizedTest(name = "{0} {2} -> {3} attempts, {4}")

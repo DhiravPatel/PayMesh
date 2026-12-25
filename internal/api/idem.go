@@ -65,7 +65,16 @@ func (s *Server) idempotent(w http.ResponseWriter, r *http.Request, st *reqState
 	ctx := r.Context()
 	path := r.URL.Path
 	hash := idempotency.RequestHash(r.Method, hashTarget(r, p), body)
-	res, err := s.cfg.Idempotency.Begin(ctx, sc, key, r.Method, path, hash)
+	// The stored response goes back only to the caller that sent the request, or to a key rolled
+	// from the same key: another key or user of the tenant may hold fewer scopes, and a replay
+	// runs before the handler checks them.
+	res, err := s.cfg.Idempotency.Begin(ctx, sc, key, r.Method, path, hash, p.ActorID())
+	if err == nil && res.Outcome == idempotency.OtherCaller && p.Kind == auth.KindAPIKey && s.cfg.Keys != nil {
+		var family auth.RefundBudget
+		if family, err = s.cfg.Keys.RefundBudget(ctx, p.KeyID); err == nil {
+			res, err = s.cfg.Idempotency.Begin(ctx, sc, key, r.Method, path, hash, append([]string{p.ActorID()}, family.Keys...)...)
+		}
+	}
 	if err != nil {
 		httpx.Error(w, r, err)
 		return
@@ -84,6 +93,10 @@ func (s *Server) idempotent(w http.ResponseWriter, r *http.Request, st *reqState
 	case idempotency.Mismatch:
 		httpx.Error(w, r, apierr.Param("idempotency_key_reused", HeaderIdempotencyKey,
 			"this Idempotency-Key was used with a different request; use a new key"))
+		return
+	case idempotency.OtherCaller:
+		httpx.Error(w, r, apierr.Param("idempotency_key_reused", HeaderIdempotencyKey,
+			"this Idempotency-Key was used by another API key or user; use a new key"))
 		return
 	case idempotency.Resume:
 		s.resume(w, r, st, sc, key, res.ResourceID, body)

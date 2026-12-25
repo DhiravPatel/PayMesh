@@ -48,3 +48,31 @@ func TestCreatedAround(t *testing.T) {
 		}
 	}
 }
+
+// TestULIDNotGuessable: ids made in the same millisecond increase, but the gap between two of
+// them is random, so one id does not give away the next (the old code added exactly one).
+func TestULIDNotGuessable(t *testing.T) {
+	now := time.Date(2026, 12, 23, 7, 0, 0, 0, time.UTC)
+	prev := ULIDAt(now)
+	gaps := map[string]bool{}
+	for range 50 {
+		next := ULIDAt(now)
+		if next <= prev {
+			t.Fatalf("ids within one ms must increase: %s !< %s", prev, next)
+		}
+		gaps[next[20:]] = true
+		prev = next
+	}
+	if len(gaps) < 45 {
+		t.Fatalf("only %d distinct id tails in 50: the step is not random", len(gaps))
+	}
+	var r [10]byte
+	last := [10]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
+	if addStep(&r, last, []byte{0, 0, 0, 0, 0, 1}) || r != [10]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 3} {
+		t.Fatalf("addStep: %v", r)
+	}
+	full := [10]byte{255, 255, 255, 255, 255, 255, 255, 255, 255, 255}
+	if !addStep(&r, full, []byte{0, 0, 0, 0, 0, 0}) {
+		t.Fatal("80-bit overflow not reported")
+	}
+}

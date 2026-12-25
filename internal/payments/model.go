@@ -78,26 +78,29 @@ type RoutingOverride struct {
 
 // Payment is a payments row.
 type Payment struct {
-	ID                   string
-	TenantID             string
-	Environment          string
-	OrderID              string
-	Amount               int64
-	Currency             string
-	AmountCapturable     int64
-	AmountCaptured       int64
-	AmountRefunded       int64
-	AmountRefundPending  int64
-	Status               sm.PaymentStatus
-	OutcomeUncertain     bool
-	LateSuccess          bool
-	DuplicateDetected    bool
-	CaptureFailedAt      *time.Time // the provider took an accepted capture back
-	CaptureMethod        sdk.CaptureMethod
-	Method               *sdk.PaymentMethod // VPA removed (kept encrypted in Details)
-	CustomerID           string
-	MandateID            string
-	MandateRole          string // setup | execution
+	ID                  string
+	TenantID            string
+	Environment         string
+	OrderID             string
+	Amount              int64
+	Currency            string
+	AmountCapturable    int64
+	AmountCaptured      int64
+	AmountRefunded      int64
+	AmountRefundPending int64
+	Status              sm.PaymentStatus
+	OutcomeUncertain    bool
+	LateSuccess         bool
+	DuplicateDetected   bool
+	CaptureFailedAt     *time.Time // the provider took an accepted capture back
+	CaptureMethod       sdk.CaptureMethod
+	Method              *sdk.PaymentMethod // VPA removed (kept encrypted in Details)
+	CustomerID          string
+	MandateID           string
+	MandateRole         string // setup | execution
+	// DebitAt is when a mandate execution is debited (payments.debit_at): now, or the later date it
+	// was scheduled for.
+	DebitAt              *time.Time
 	TokenID              string
 	CheckoutSessionID    string
 	QRCodeID             string // a payment a customer made with a UPI QR code (RecordQRPayment)

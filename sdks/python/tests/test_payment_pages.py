@@ -310,3 +310,16 @@ async def test_async_discount_codes() -> None:
         await client.coupons.update("cpn_1", applies_to=["subscriptions"])
     assert server.body(0) == {"allow_coupons": False}
     assert server.body(1) == {"applies_to": ["subscriptions"]}
+
+
+def test_payment_page_order_restock() -> None:
+    back = {"id": "ppo_1", "object": "payment_page_order", "status": "paid",
+            "lines": [{"item_id": "ppi_1", "name": "Ticket", "unit_amount": 50000, "quantity": 2, "amount": 100000, "restocked": 1}]}
+    client, server, _ = make_client([json_response(200, back), json_response(200, back)])
+    order = client.payment_page_orders.restock("ppo_1", lines=[{"item_id": "ppi_1", "quantity": 1}], idempotency_key="rs-1")
+    assert order.lines[0].restocked == 1
+    client.payment_page_orders.restock("ppo_1")
+    assert [(x.method, x.url.path) for x in server.requests] == [("POST", "/v1/payment_page_orders/ppo_1/restock")] * 2
+    assert server.body(0) == {"lines": [{"item_id": "ppi_1", "quantity": 1}]}
+    assert server.requests[0].headers["Idempotency-Key"] == "rs-1"
+    assert server.body(1) == {}

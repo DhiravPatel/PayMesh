@@ -90,6 +90,29 @@ public final class SubscriptionService extends BaseService {
     return request("POST", path("/v1/subscriptions/%s/bill_now", id), null, opts, Subscription.class);
   }
 
+  /**
+   * Moves the subscription to another mandate. Give either {@code mandate_id} (an existing mandate of the customer) or
+   * {@code method} (asks the customer to approve a new one; with optional {@code max_amount}, {@code connection_id} and
+   * {@code return_url}). It debits its current mandate until the new one is active; a waiting move is in
+   * {@link Subscription#getPendingMandate()}.
+   */
+  public Subscription changeMandate(String id, Map<String, Object> params) {
+    return changeMandate(id, params, RequestOptions.NONE);
+  }
+
+  public Subscription changeMandate(String id, Map<String, Object> params, RequestOptions opts) {
+    return request("POST", path("/v1/subscriptions/%s/mandate_change", id), params, opts, Subscription.class);
+  }
+
+  /** Drops a waiting mandate move; the subscription stays on its current mandate. */
+  public Subscription cancelMandateChange(String id) {
+    return cancelMandateChange(id, RequestOptions.NONE);
+  }
+
+  public Subscription cancelMandateChange(String id, RequestOptions opts) {
+    return request("POST", path("/v1/subscriptions/%s/mandate_change/cancel", id), null, opts, Subscription.class);
+  }
+
   public Subscription cancel(String id, Map<String, Object> params) {
     return cancel(id, params, RequestOptions.NONE);
   }

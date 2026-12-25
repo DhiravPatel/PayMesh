@@ -43,6 +43,15 @@ var razorpayFamily = &family{
 // rzpNoteRef is the notes key the in-tree adapter reads the PayMesh reference from.
 const rzpNoteRef = "paymesh_ref"
 
+// rzpOrder is the order a payment of reference ref is made on. Every payment PayMesh starts on
+// Razorpay has an order, and the in-tree adapter reads the notes reference only from such a payment.
+func rzpOrder(ref string) string {
+	if ref == "" {
+		return ""
+	}
+	return "order_" + ref
+}
+
 type rzpEntity struct {
 	ID               string            `json:"id"`
 	Entity           string            `json:"entity"`
@@ -50,6 +59,7 @@ type rzpEntity struct {
 	Currency         string            `json:"currency,omitempty"`
 	Status           string            `json:"status,omitempty"`
 	PaymentID        string            `json:"payment_id,omitempty"`
+	OrderID          string            `json:"order_id,omitempty"`
 	Receipt          string            `json:"receipt,omitempty"`
 	ErrorCode        string            `json:"error_code,omitempty"`
 	ErrorReason      string            `json:"error_reason,omitempty"`
@@ -78,13 +88,13 @@ func rzpEncode(ev *event, k emitKey) ([]byte, error) {
 		out.Contains = []string{"refund", "payment"}
 		out.Payload["refund"] = rzpWrapped{rzpEntity{ID: d.ID, Entity: "refund", Amount: d.Amount, Currency: d.Currency,
 			Status: k.raw, PaymentID: d.ProviderPaymentID, Receipt: d.Reference, Notes: notes}}
-		out.Payload["payment"] = rzpWrapped{rzpEntity{ID: d.ProviderPaymentID, Entity: "payment",
+		out.Payload["payment"] = rzpWrapped{rzpEntity{ID: d.ProviderPaymentID, Entity: "payment", OrderID: rzpOrder(d.PaymentReference),
 			Notes: map[string]string{rzpNoteRef: d.PaymentReference}}}
 		return json.Marshal(out)
 	}
 	notes := extrasOf(d, xReference, xPaymentID, xCurrency, xFailureCode, xFailureMessage)
 	notes[rzpNoteRef] = d.Reference
-	p := rzpEntity{ID: d.ID, Entity: "payment", Amount: d.Amount, Currency: d.Currency, Status: k.raw,
+	p := rzpEntity{ID: d.ID, Entity: "payment", OrderID: rzpOrder(d.Reference), Amount: d.Amount, Currency: d.Currency, Status: k.raw,
 		ErrorReason: d.FailureCode, ErrorDescription: d.FailureMessage, Notes: notes}
 	if d.FailureCode != "" {
 		p.ErrorCode = "BAD_REQUEST_ERROR"

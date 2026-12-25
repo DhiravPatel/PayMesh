@@ -118,7 +118,7 @@ func TestBackupOpenAndUnlock(t *testing.T) {
 	plain := plainArchive(300 << 10)
 	path := f.encrypted("v2.dump", f.kek, plain)
 
-	b, err := openBackup(path)
+	b, err := openBackup(path, false)
 	if err != nil || !b.encrypted() || b.hdr.KEKID != f.kek.ID() {
 		t.Fatalf("open: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestBackupOpenAndUnlock(t *testing.T) {
 	t.Run("KEK changed since the backup", func(t *testing.T) {
 		newFile, newKEK := writeKeyFile(t, t.TempDir(), "new.key")
 		cfg := &config.Config{KEKProvider: "file", MasterKeyFile: newFile}
-		b, _ := openBackup(path)
+		b, _ := openBackup(path, false)
 		_, err := b.unlock(ctx, cfg, "")
 		msg := exitMsg(err)
 		if err == nil || !strings.Contains(msg, f.kek.ID()) || !strings.Contains(msg, newKEK.ID()) || !strings.Contains(msg, "--old-master-key-file") {
@@ -154,7 +154,7 @@ func TestBackupOpenAndUnlock(t *testing.T) {
 	t.Run("manifest does not match the file", func(t *testing.T) {
 		p := f.encrypted("mismatch.dump", f.kek, plain)
 		f.writeManifest(p, backupFormat, []byte("another file"))
-		b, _ := openBackup(p)
+		b, _ := openBackup(p, false)
 		if _, err := b.unlock(ctx, f.cfg, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -169,7 +169,7 @@ func TestBackupOpenAndUnlock(t *testing.T) {
 		raw[len(raw)/2] ^= 1
 		_ = os.WriteFile(p, raw, 0o600)
 		f.writeManifest(p, backupFormat, raw) // an attacker can rewrite the manifest too
-		b, _ := openBackup(p)
+		b, _ := openBackup(p, false)
 		if _, err := b.unlock(ctx, f.cfg, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +188,7 @@ func TestBackupOpenAndUnlock(t *testing.T) {
 		raw, _ := os.ReadFile(p)
 		raw[20] ^= 1 // salt
 		_ = os.WriteFile(p, raw, 0o600)
-		b, err := openBackup(p)
+		b, err := openBackup(p, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +208,19 @@ func TestBackupLegacyFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.writeManifest(p, backupFormatV1, plain)
-	b, err := openBackup(p)
+	// A restore takes it only when the operator says so: nothing proves it is unmodified.
+	if _, err := openBackup(p, false); !strings.Contains(exitMsg(err), "--allow-unencrypted-legacy") {
+		t.Fatalf("v1 without the flag: %v", err)
+	}
+	// The restore drill of verify restores it too: the same flag is needed.
+	scratch := []string{"--scratch-database-url", "postgres://localhost:1/paymesh_none", "--pg-restore", filepath.Join(f.dir, "no-pg-restore")}
+	if err := backupVerify(context.Background(), append(scratch, p)); !strings.Contains(exitMsg(err), "--allow-unencrypted-legacy") {
+		t.Fatalf("verify --scratch-database-url of v1 without the flag: %v", err)
+	}
+	if err := backupVerify(context.Background(), append(scratch, "--allow-unencrypted-legacy", p)); err == nil || strings.Contains(exitMsg(err), "UNENCRYPTED") {
+		t.Fatalf("verify --scratch-database-url --allow-unencrypted-legacy of v1: %v", err)
+	}
+	b, err := openBackup(p, true)
 	if err != nil || b.encrypted() {
 		t.Fatalf("open v1: %v", err)
 	}
@@ -226,16 +238,16 @@ func TestBackupLegacyFormat(t *testing.T) {
 	}
 
 	f.writeManifest(p, backupFormat, plain)
-	if _, err := openBackup(p); !strings.Contains(exitMsg(err), "UNENCRYPTED") {
+	if _, err := openBackup(p, true); !strings.Contains(exitMsg(err), "UNENCRYPTED") {
 		t.Fatalf("plain file with a v2 manifest: %v", err)
 	}
 	junk := filepath.Join(f.dir, "junk.dump")
 	_ = os.WriteFile(junk, []byte("not a backup at all"), 0o600)
 	f.writeManifest(junk, backupFormatV1, []byte("x"))
-	if _, err := openBackup(junk); !strings.Contains(exitMsg(err), "not a PayMesh backup") {
+	if _, err := openBackup(junk, true); !strings.Contains(exitMsg(err), "not a PayMesh backup") {
 		t.Fatalf("junk: %v", err)
 	}
-	if _, err := openBackup(filepath.Join(f.dir, "absent.dump")); err == nil {
+	if _, err := openBackup(filepath.Join(f.dir, "absent.dump"), true); err == nil {
 		t.Fatal("missing manifest accepted")
 	}
 }
@@ -265,7 +277,7 @@ func TestBackupPGRestoreStream(t *testing.T) {
 	plain := plainArchive(1<<20 + 12345)
 	open := func(name string) *backupFile {
 		t.Helper()
-		b, err := openBackup(f.encrypted(name, f.kek, plain))
+		b, err := openBackup(f.encrypted(name, f.kek, plain), false)
 		if err != nil {
 			t.Fatal(err)
 		}

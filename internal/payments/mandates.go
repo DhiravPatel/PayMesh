@@ -533,6 +533,9 @@ func (e *Engine) CreateMandate(ctx context.Context, s db.Scope, p CreateMandateP
 	if err := p.validate(s.Environment, e.now()); err != nil {
 		return nil, err
 	}
+	if err := e.tenantActive(ctx, s, false); err != nil {
+		return nil, err
+	}
 	if p.ReturnURL != "" {
 		t, err := e.Tenants.Get(ctx, s.TenantID)
 		if err != nil {
@@ -678,7 +681,7 @@ func (e *Engine) sendMandateOp(ctx context.Context, s db.Scope, opID string) err
 			req := &sdk.CreateMandateRequest{OperationID: op.ID, MandateID: m.ID, ProviderReference: m.ProviderReference,
 				IdempotencyKey: op.IdempotencyKey, Customer: &sdk.Customer{ID: cu.ID, Name: cu.Name, Email: cu.Email, Phone: cu.Phone},
 				Method: method, AmountRule: m.AmountRule, MaxAmount: sdk.Money{Amount: m.MaxAmount, Currency: m.Currency},
-				Frequency: m.Frequency, ReturnURL: e.BaseURL + "/checkout/mandate/" + m.ID + "/done", NotifyURL: e.Registry.NotifyURL(c), Deadline: now.Add(deadline)}
+				Frequency: m.Frequency, ReturnURL: e.MandateReturnLink(m.ID, m.ApproveBy), NotifyURL: e.Registry.NotifyURL(c), Deadline: now.Add(deadline)}
 			if m.StartAt != nil {
 				req.StartAt = *m.StartAt
 			}
@@ -1118,6 +1121,11 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 		Confirm: true, Metadata: xp.Metadata, IdempotencyKey: xp.IdempotencyKey, MandateID: m.ID,
 		MandateConnection: m.ConnectionID, ActorID: xp.ActorID, Channel: ChannelRecurring, OrderOnce: xp.OrderOnce,
 		TransferPlan: xp.TransferPlan, PlanChecked: xp.PlanChecked}
+	// Subscription billing is the only caller that uses order ids once (no API request can ask for
+	// it). Its schedule keeps one debit per period in the subscription's own time zone, with retries
+	// and bill_now in test mode; calendar periods here would refuse a month-end renewal that lands
+	// in the same IST month as the one before.
+	cp.anyFrequency = xp.OrderOnce
 	// Pre-debit notifications are the provider's: the payment stays open until its result is due.
 	cp.ExpiresAt, cp.DebitWindow = now.Add(window), window
 	if xp.DebitAt != nil {
@@ -1127,6 +1135,76 @@ func (e *Engine) ExecuteMandate(ctx context.Context, s db.Scope, id string, xp E
 		}
 	}
 	return e.Create(ctx, s, cp)
+}
+
+// indiaTime is where banks count the cycles of rupee mandates.
+var indiaTime = time.FixedZone("IST", 5*3600+1800)
+
+// debitPeriod is the frequency period of a mandate that holds t: a calendar day, week (Monday to
+// Sunday), month, quarter, half year or year, in India time for rupee mandates (where the banks
+// count them) and UTC otherwise. ok is false for as_presented, which has none.
+func debitPeriod(frequency, currency string, t time.Time) (start, end time.Time, ok bool) {
+	loc := time.UTC
+	if strings.EqualFold(currency, "INR") {
+		loc = indiaTime
+	}
+	l := t.In(loc)
+	day := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
+	months := 0
+	switch frequency {
+	case "daily":
+		return day, day.AddDate(0, 0, 1), true
+	case "weekly":
+		start = day.AddDate(0, 0, -((int(l.Weekday()) + 6) % 7))
+		return start, start.AddDate(0, 0, 7), true
+	case "monthly":
+		months = 1
+	case "quarterly":
+		months = 3
+	case "half_yearly":
+		months = 6
+	case "yearly":
+		months = 12
+	default:
+		return time.Time{}, time.Time{}, false
+	}
+	start = time.Date(l.Year(), time.Month((int(l.Month())-1)/months*months+1), 1, 0, 0, 0, 0, loc)
+	return start, start.AddDate(0, months, 0), true
+}
+
+// checkDebitFrequency keeps a mandate to the debits its customer approved: one per frequency
+// period. It locks the mandate, so two debits sent at once cannot both pass, and refuses a debit
+// at debit when another execution of the mandate made in the same period has not failed (failed,
+// cancelled and expired debits took no money, so a retry passes). An execution with the same
+// order id is left to the order id check when order ids are used once (sameOrderRefused): a
+// resend then names the existing payment.
+func checkDebitFrequency(ctx context.Context, tx db.Tx, s db.Scope, mandateID, orderID string, sameOrderRefused bool, debit time.Time) error {
+	m, err := loadMandate(ctx, tx, s, mandateID, true)
+	if errors.Is(err, ErrMandateNotFound) {
+		return apierr.Missing("mandate", mandateID)
+	}
+	if err != nil {
+		return err
+	}
+	start, end, ok := debitPeriod(m.Frequency, m.Currency, debit)
+	if !ok {
+		return nil
+	}
+	var other string
+	err = tx.QueryRow(ctx, `SELECT id FROM payments WHERE tenant_id=$1 AND environment=$2 AND mandate_id=$3 AND mandate_role='execution'
+		AND status NOT IN ('failed','cancelled','expired') AND coalesce(debit_at, created_at) >= $4 AND coalesce(debit_at, created_at) < $5
+		AND NOT ($6 AND order_id=$7)
+		ORDER BY created_at LIMIT 1`, s.TenantID, s.Environment, m.ID, start, end, sameOrderRefused, orderID).Scan(&other)
+	if errors.Is(db.NotFound(err), db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return apierr.New("mandate_not_active", "mandate %s allows one debit per %s period, and payment %s is the debit of the period %s to %s",
+		m.ID, strings.ReplaceAll(m.Frequency, "_", "-"), other, start.Format(time.DateOnly), end.Add(-time.Second).Format(time.DateOnly)).
+		WithDetails(map[string]any{"reason": "frequency_exceeded", "payment_id": other, "frequency": m.Frequency,
+			"period_start": start.UTC().Format(time.RFC3339), "period_end": end.UTC().Format(time.RFC3339)})
 }
 
 // LockMandate loads a mandate in the caller's transaction and keeps its status from changing
@@ -1307,8 +1385,10 @@ func (e *Engine) MandateScope(ctx context.Context, id string) (db.Scope, error) 
 }
 
 // MandateReturn handles the customer coming back from the provider's approval page: it asks the
-// provider and returns where the browser goes next. What the browser brings is not read.
-func (e *Engine) MandateReturn(ctx context.Context, id string) (string, error) {
+// provider and returns where the browser goes next. What the browser brings is not read. Only a
+// valid return signature (rt, see CheckReturn) puts the page token into the address; without
+// one the browser needs the page cookie.
+func (e *Engine) MandateReturn(ctx context.Context, id, rt string) (string, error) {
 	s, err := e.MandateScope(ctx, id)
 	if err != nil {
 		return "", err
@@ -1327,6 +1407,9 @@ func (e *Engine) MandateReturn(ctx context.Context, id string) (string, error) {
 	}
 	if u := e.MandateReturnURL(ctx, m); u != "" && m.Status != sdk.MandateRequiresCustomerAction {
 		return u, nil
+	}
+	if !e.CheckReturn(id, rt) {
+		return e.BaseURL + "/checkout/mandate/" + id, nil
 	}
 	return e.mandatePage(id), nil
 }

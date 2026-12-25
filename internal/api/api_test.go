@@ -250,7 +250,7 @@ type fakeStore struct {
 	unlocked int
 }
 
-func (f *fakeStore) Begin(ctx context.Context, sc db.Scope, key, method, path string, hash []byte) (idempotency.Result, error) {
+func (f *fakeStore) Begin(ctx context.Context, sc db.Scope, key, method, path string, hash []byte, _ ...string) (idempotency.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.begins++

@@ -149,6 +149,8 @@ type Preview struct {
 	NextPaymentAmount int64       `json:"next_payment_amount"`
 	Currency          string      `json:"currency"`
 	NextBillingAt     *stamp.Time `json:"next_billing_at,omitempty"`
+	// Frequency is the subscription's frequency after the change: a new one starts at next_billing_at.
+	Frequency string `json:"frequency"`
 }
 
 // previewChange is GET /v1/subscriptions/{id}/plan_change_preview?plan_id=: the lines a change with
@@ -176,8 +178,15 @@ func (s *Service) previewChange(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		} else {
-			var err error
-			if p, lines, err = s.planChange(ctx, tx, x, m, planID, ProrateNext); err != nil {
+			target, err := readPlan(ctx, tx, sc, planID)
+			if err != nil {
+				return err
+			}
+			how := ProrateNext
+			if target.Frequency != x.Frequency { // a new schedule: nothing to prorate
+				how = ProrateNone
+			}
+			if p, lines, err = s.planChange(ctx, tx, x, m, planID, how); err != nil {
 				return err
 			}
 			lines = nonNilLines(lines)
@@ -190,7 +199,7 @@ func (s *Service) previewChange(w http.ResponseWriter, r *http.Request) error {
 			next += d.Amount
 		}
 		out = Preview{Object: "plan_change_preview", PlanID: p.ID, Proration: lines, ProrationAmount: sum(lines), Currency: p.Currency,
-			NextPaymentAmount: max(0, next)}
+			NextPaymentAmount: max(0, next), Frequency: p.Frequency}
 		if x.billing() && !x.CancelAtPeriodEnd {
 			out.NextBillingAt = stamp.Ptr(x.NextBillingAt)
 		}

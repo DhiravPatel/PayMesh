@@ -227,3 +227,21 @@ func TestDiscountCodes(t *testing.T) {
 		t.Fatalf("%+v %v", plain, err)
 	}
 }
+
+func TestPaymentPageOrderRestock(t *testing.T) {
+	back := `{"id":"ppo_1","object":"payment_page_order","status":"paid","lines":[{"item_id":"ppi_1","name":"Ticket","unit_amount":50000,"quantity":2,"amount":100000,"restocked":1}]}`
+	f := newFake(t, fakeResponse{status: 200, body: back}, fakeResponse{status: 200, body: back})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	o, err := c.PaymentPageOrders.Restock(ctx, "ppo_1", &PaymentPageOrderRestockParams{Lines: []PaymentPageOrderRestockLine{{ItemID: "ppi_1", Quantity: 1}}})
+	if err != nil || o.Lines[0].Restocked != 1 {
+		t.Fatalf("%+v %v", o, err)
+	}
+	if _, err := c.PaymentPageOrders.Restock(ctx, "ppo_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	checkRequests(t, f, []wantRequest{
+		{"POST", "/v1/payment_page_orders/ppo_1/restock", "", `{"lines":[{"item_id":"ppi_1","quantity":1}]}`},
+		{"POST", "/v1/payment_page_orders/ppo_1/restock", "", `{}`},
+	})
+}

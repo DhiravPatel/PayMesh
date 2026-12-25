@@ -5,6 +5,11 @@ semantic versioning independently of the PayMesh API version.
 
 ## Unreleased
 
+- `Subscriptions.ChangeMandate` (`SubscriptionMandateChangeParams`) and `Subscriptions.CancelMandateChange`:
+  move a subscription to another mandate; `Subscription.PendingMandate` shows a move waiting for approval.
+- A base URL with plain `http://` for a host other than localhost, 127.0.0.1 or ::1 is refused: every
+  call returns the error and `Client.Err` reports it. `WithInsecureHTTP()` allows it on a trusted network.
+- An ID of `""`, `"."` or `".."` in a path is refused before anything is sent.
 - `Admin.GoLive.Get`: the go-live report (`GoLiveReport`): what the live environment and the server
   still need before real payments, item by item. Needs a live secret key.
 - `Admin.Connections.EnableSkippingCheck`, and `SkipCheck`/`SkipCheckReason` on `ConnectionCreateParams`:

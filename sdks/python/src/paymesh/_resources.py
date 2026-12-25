@@ -140,6 +140,7 @@ if TYPE_CHECKING:
         PlanUpdateParams,
         PlanChangePreviewParams,
         SubscriptionCancelParams,
+        SubscriptionMandateChangeParams,
         SubscriptionCreateParams,
         SubscriptionListParams,
         SubscriptionMetricsParams,
@@ -155,6 +156,7 @@ if TYPE_CHECKING:
         PaymentPageCreateParams,
         PaymentPageListParams,
         PaymentPageOrderListParams,
+        PaymentPageOrderRestockParams,
         PaymentPageUpdateParams,
         PaymentReviewParams,
         QRCodeCreateParams,
@@ -461,6 +463,14 @@ class PaymentPageOrders(SyncResource):
         """
         return self._list("/v1/payment_page_orders", params, PaymentPageOrder)
 
+    def restock(self, id: str, **params: Unpack[PaymentPageOrderRestockParams]) -> PaymentPageOrder:
+        """Puts items of a paid order back into their stock, for example after a refund: each item's
+        ``sold`` goes down and the order's lines count what went back (``restocked``), so nothing goes
+        back twice. Without ``lines``, everything not back yet goes back."""
+        return self._request(
+            "POST", "/v1/payment_page_orders/%s/restock" % _p(id), params, PaymentPageOrder
+        )
+
 
 class Batches(SyncResource):
     def create(self, **params: Unpack[BatchCreateParams]) -> Batch:
@@ -761,6 +771,20 @@ class Subscriptions(SyncResource):
     def bill_now(self, id: str, **params: Unpack[RequestOptions]) -> Subscription:
         """Bills the next period or retry now (test mode)."""
         return self._request("POST", "/v1/subscriptions/%s/bill_now" % _p(id), params, Subscription)
+
+    def change_mandate(
+        self, id: str, **params: Unpack[SubscriptionMandateChangeParams]
+    ) -> Subscription:
+        """Moves the subscription to another mandate of the customer, or asks the customer to
+        approve a new one (``method``). It debits its current mandate until the new one is active.
+        """
+        path = "/v1/subscriptions/%s/mandate_change" % _p(id)
+        return self._request("POST", path, params, Subscription)
+
+    def cancel_mandate_change(self, id: str, **params: Unpack[RequestOptions]) -> Subscription:
+        """Drops a waiting mandate move; the subscription stays on its current mandate."""
+        path = "/v1/subscriptions/%s/mandate_change/cancel" % _p(id)
+        return self._request("POST", path, params, Subscription)
 
     def list_charges(self, id: str, **params: Unpack[ListParams]) -> Page[SubscriptionCharge]:
         return self._list("/v1/subscriptions/%s/charges" % _p(id), params, SubscriptionCharge)

@@ -115,13 +115,24 @@ type webhookEvent struct {
 	} `json:"payload"`
 }
 
+// noteReference returns our reference from a payment's notes, but only for a payment made on an
+// order. Every payment PayMesh starts is on an order of its own (whose notes the server set), while
+// a payment made in checkout.js without order_id takes its notes from the customer's browser: such
+// a payment is matched by its own id only, so it cannot pass for another attempt or mandate.
+func noteReference(p payment) string {
+	if p.OrderID == "" {
+		return ""
+	}
+	return notesMap(p.Notes)[noteRef]
+}
+
 // registration returns the mandate reference when the event is about a registration payment.
 func (ev *webhookEvent) registration() string {
 	if o := ev.Payload.Order; o != nil && isRegistration(o.Entity.Receipt) {
 		return o.Entity.Receipt
 	}
 	if p := ev.Payload.Payment; p != nil {
-		if ref := notesMap(p.Entity.Notes)[noteRef]; isRegistration(ref) {
+		if ref := noteReference(p.Entity); isRegistration(ref) {
 			return ref
 		}
 	}
@@ -186,7 +197,7 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		p := ev.Payload.Payment.Entity
 		obs := paymentObservation(p, sdk.SourceWebhook, at)
 		ref := &sdk.PaymentRef{
-			ProviderReference: notesMap(p.Notes)[noteRef],
+			ProviderReference: noteReference(p),
 			ProviderPaymentID: p.ID,
 			ProviderOrderID:   p.OrderID,
 			Amount:            sdk.Money{Amount: p.Amount, Currency: p.Currency},
@@ -231,7 +242,7 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 		if ev.Payload.Payment != nil {
 			p := ev.Payload.Payment.Entity
 			ref.Payment.ProviderOrderID = p.OrderID
-			ref.Payment.ProviderReference = notesMap(p.Notes)[noteRef]
+			ref.Payment.ProviderReference = noteReference(p)
 		}
 		return []sdk.Observation{{Kind: sdk.ObsRefund, EventType: ev.Event, Refund: &obs, RefundRef: ref}}, nil
 	}
@@ -241,7 +252,7 @@ func (a *Adapter) ParseWebhook(_ context.Context, conn sdk.Connection, v sdk.Ver
 			ref := sdk.PaymentRef{ProviderPaymentID: d.PaymentID}
 			if ev.Payload.Payment != nil {
 				ref.ProviderOrderID = ev.Payload.Payment.Entity.OrderID
-				ref.ProviderReference = notesMap(ev.Payload.Payment.Entity.Notes)[noteRef]
+				ref.ProviderReference = noteReference(ev.Payload.Payment.Entity)
 			}
 			do := d.observation(st, at)
 			do.Payment = ref
@@ -261,6 +272,6 @@ func autoRefund(event string, p payment, r refund, at time.Time) sdk.Observation
 	p.Status = "refunded"
 	obs := paymentObservation(p, sdk.SourceWebhook, at)
 	return sdk.Observation{Kind: sdk.ObsPayment, EventType: event, Payment: &obs, PaymentRef: &sdk.PaymentRef{
-		ProviderReference: notesMap(p.Notes)[noteRef], ProviderPaymentID: p.ID, ProviderOrderID: p.OrderID,
+		ProviderReference: noteReference(p), ProviderPaymentID: p.ID, ProviderOrderID: p.OrderID,
 		Amount: sdk.Money{Amount: p.Amount, Currency: p.Currency}}}
 }

@@ -28,6 +28,36 @@ const JobBuild = "export.build"
 // DefaultRetention is how long a completed export can be downloaded.
 const DefaultRetention = 7 * 24 * time.Hour
 
+// Limits of requested exports: at most MaxActive queued or running at a time per tenant
+// environment (scheduled report exports not counted), each over at most MaxRange.
+const (
+	MaxActive = 3
+	MaxRange  = 366 * 24 * time.Hour
+)
+
+// systemReport is created_by of the exports of scheduled reports (internal/reports).
+const systemReport = "system:report"
+
+// checkActive refuses a requested export while MaxActive are queued or running. The lock makes
+// concurrent requests count one after the other.
+func checkActive(ctx context.Context, tx db.Tx, sc db.Scope) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('exports_active:' || $1 || ':' || $2, 0))`,
+		sc.TenantID, sc.Environment); err != nil {
+		return err
+	}
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM exports WHERE tenant_id=$1 AND environment=$2 AND status IN ('pending','running')
+		AND coalesce(created_by,'') <> $3`, sc.TenantID, sc.Environment, systemReport).Scan(&n); err != nil {
+		return err
+	}
+	if n >= MaxActive {
+		e := apierr.New("rate_limited", "%d exports are already queued or running; wait until one completes", n)
+		e.RetryAfter = 60
+		return e
+	}
+	return nil
+}
+
 // Stored statuses; the API renders pending as "queued" and succeeded as "completed".
 const (
 	statusPending   = "pending"
@@ -204,6 +234,8 @@ func (s *Service) Create(ctx context.Context, sc db.Scope, p CreateParams) (*Exp
 		return nil, apierr.Invalid("to", "to is required")
 	case !p.To.After(p.From):
 		return nil, apierr.Invalid("to", "to must be after from")
+	case p.To.Sub(p.From) > MaxRange:
+		return nil, apierr.Invalid("to", "an export covers at most 366 days; split a longer period into several exports")
 	}
 	if p.Filters.CustomerID != "" {
 		return nil, apierr.Invalid("filters.customer_id", "export one customer's data with POST /v1/customers/{id}/data_export")
@@ -228,6 +260,11 @@ func (s *Service) Create(ctx context.Context, sc db.Scope, p CreateParams) (*Exp
 	id := ids.New(ids.Export)
 	var out *Export
 	err = s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		if p.CreatedBy != systemReport {
+			if err := checkActive(ctx, tx, sc); err != nil {
+				return err
+			}
+		}
 		var err error
 		out, err = scanExport(tx.QueryRow(ctx, `INSERT INTO exports (id, tenant_id, environment, objects, format, period_from, period_to,
 				status, created_by, filters, include_pii)

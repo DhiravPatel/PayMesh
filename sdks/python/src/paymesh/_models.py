@@ -64,6 +64,7 @@ __all__ = [
     "Coupon",
     "Subscription",
     "SubscriptionLine",
+    "SubscriptionPendingMandate",
     "SubscriptionCharge",
     "PlanChangePreview",
     "Invoice",
@@ -788,6 +789,8 @@ class PaymentPageOrderLine(PayMeshObject):
     unit_amount: int
     quantity: int
     amount: int
+    restocked: int
+    """How many of ``quantity`` were put back into the item's stock."""
 
 
 class PaymentPageOrderDiscount(PayMeshObject):
@@ -1224,6 +1227,16 @@ class SubscriptionLine(PayMeshObject):
     period_end: Optional[str]
 
 
+class SubscriptionPendingMandate(PayMeshObject):
+    """A mandate move waiting for the customer's approval; until then the subscription debits
+    ``mandate_id``. The move is dropped at ``approve_by``. ``checkout_url`` is the page where the
+    customer approves the mandate (returned for one subscription)."""
+
+    id: str
+    approve_by: str
+    checkout_url: Optional[str]
+
+
 class Subscription(PayMeshObject):
     """A customer who is billed for a plan on a schedule.
 
@@ -1263,12 +1276,18 @@ class Subscription(PayMeshObject):
     coupon_periods_left: Optional[int]
     #: Splits every payment; ``None`` without a plan.
     transfers: Optional[List[TransferPlanItem]]
+    #: The mandate the subscription moves to once the customer approves it; ``None``: no move waits.
+    pending_mandate: Optional[SubscriptionPendingMandate]
     metadata: PayMeshObject
     livemode: bool
     created_at: str
     updated_at: str
 
-    _nested = {"pending_lines": SubscriptionLine, "transfers": TransferPlanItem}
+    _nested = {
+        "pending_lines": SubscriptionLine,
+        "transfers": TransferPlanItem,
+        "pending_mandate": SubscriptionPendingMandate,
+    }
 
 
 class SubscriptionCharge(PayMeshObject):
@@ -1319,6 +1338,8 @@ class PlanChangePreview(PayMeshObject):
     next_payment_amount: int
     currency: str
     next_billing_at: Optional[str]
+    #: The frequency after the change; another one starts a new schedule at ``next_billing_at``.
+    frequency: str
 
     _nested = {"proration": SubscriptionLine}
 

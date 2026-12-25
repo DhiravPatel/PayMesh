@@ -79,6 +79,8 @@ type CreateParams struct {
 	OrderOnce         bool      // refuse a used order_id even when the tenant allows reuse
 	ExpiresAt         time.Time // mandate execution: overrides ExpiresIn and the default
 	ActorID           string
+
+	anyFrequency bool // mandate execution: not held to one debit per frequency period
 }
 
 var (
@@ -339,10 +341,32 @@ func contains(xs []string, s string) bool {
 
 // Create creates a payment and, when confirm is true and a method is given, routes and sends
 // the first attempt synchronously. Declines are payment results, not errors.
+// tenantActive refuses to start money movement for a suspended account. API keys and sessions of
+// a suspended account stop working already; this stops what customers start on hosted pages
+// (links, payment pages, checkout sessions, mandate set-ups). Debits of mandates customers
+// approved earlier (execution) are scheduled by PayMesh and are not refused here.
+func (e *Engine) tenantActive(ctx context.Context, s db.Scope, execution bool) error {
+	if e.Tenants == nil || execution {
+		return nil
+	}
+	t, err := e.Tenants.Get(ctx, s.TenantID)
+	if err != nil {
+		return err
+	}
+	if t.Status != "active" {
+		return apierr.New("permission_denied", "this account is suspended and cannot take payments")
+	}
+	return nil
+}
+
 func (e *Engine) Create(ctx context.Context, s db.Scope, p CreateParams) (*Object, error) {
 	ctx, span := tracing.Start(ctx, "payments.create", tracing.String(tracing.AttrTenantID, s.TenantID),
 		tracing.String(tracing.AttrEnvironment, s.Environment))
-	obj, err := e.create(ctx, s, p)
+	var obj *Object
+	err := e.tenantActive(ctx, s, p.MandateID != "")
+	if err == nil {
+		obj, err = e.create(ctx, s, p)
+	}
 	if span != nil {
 		if p.Method != nil {
 			span.SetAttr(tracing.String(tracing.AttrMethodType, string(p.Method.Type)))
@@ -379,7 +403,11 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 		pay.Metadata["paymesh_sandbox_scenario"] = p.Scenario
 	}
 	if p.MandateID != "" {
-		pay.MandateRole = "execution"
+		debit := now
+		if p.DebitAt.After(now) {
+			debit = p.DebitAt
+		}
+		pay.MandateRole, pay.DebitAt = "execution", &debit
 	}
 	if p.Routing != nil && p.Routing.PolicyID != "" {
 		pay.RoutingPolicyID = p.Routing.PolicyID
@@ -403,6 +431,11 @@ func (e *Engine) create(ctx context.Context, s db.Scope, p CreateParams) (*Objec
 	}
 
 	err = e.DB.Tenant(ctx, s, func(tx db.Tx) error {
+		if p.MandateID != "" && !p.anyFrequency {
+			if err := checkDebitFrequency(ctx, tx, s, p.MandateID, p.OrderID, p.OrderOnce || t.Settings.OrderIDUniqueOn(), *pay.DebitAt); err != nil {
+				return err
+			}
+		}
 		if err := e.attachCustomer(ctx, tx, s, pay, d, p.Customer); err != nil {
 			return err
 		}
@@ -535,13 +568,13 @@ func insertPayment(ctx context.Context, tx db.Tx, p *Payment) error {
 	_, err := tx.Exec(ctx, `INSERT INTO payments (id, tenant_id, environment, order_id, amount, currency, status, capture_method,
 		method_type, method_options, customer_id, mandate_id, mandate_role, token_id, checkout_session_id, routing_policy_id,
 		routing_override, description, statement_descriptor, return_url, cancel_url, setup_future_usage, channel, details_enc,
-		expires_at, metadata, created_at, updated_at, next_expiry_check_at, qr_code_id, virtual_account_id)
+		expires_at, metadata, created_at, updated_at, next_expiry_check_at, qr_code_id, virtual_account_id, debit_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10,NULLIF($11,''),NULLIF($12,''),NULLIF($13,''),NULLIF($14,''),NULLIF($15,''),
-		NULLIF($16,''),$17,NULLIF($18,''),NULLIF($19,''),NULLIF($20,''),NULLIF($21,''),NULLIF($22,''),NULLIF($23,''),$24,$25,$26,$27,$27,$28,NULLIF($29,''),NULLIF($30,''))`,
+		NULLIF($16,''),$17,NULLIF($18,''),NULLIF($19,''),NULLIF($20,''),NULLIF($21,''),NULLIF($22,''),NULLIF($23,''),$24,$25,$26,$27,$27,$28,NULLIF($29,''),NULLIF($30,''),$31)`,
 		p.ID, p.TenantID, p.Environment, p.OrderID, p.Amount, p.Currency, string(p.Status), string(p.CaptureMethod),
 		string(p.MethodType()), method, p.CustomerID, p.MandateID, p.MandateRole, p.TokenID, p.CheckoutSessionID, p.RoutingPolicyID,
 		ro, p.Description, p.StatementDescriptor, p.ReturnURL, p.CancelURL, p.SetupFutureUsage, p.Channel, p.DetailsEnc,
-		p.ExpiresAt, jsonb(p.Metadata), p.CreatedAt, firstCheck, p.QRCodeID, p.VirtualAccountID)
+		p.ExpiresAt, jsonb(p.Metadata), p.CreatedAt, firstCheck, p.QRCodeID, p.VirtualAccountID, p.DebitAt)
 	if err == nil {
 		countPaymentCreated(tx, p)
 	}
@@ -607,7 +640,11 @@ type ConfirmParams struct {
 func (e *Engine) Confirm(ctx context.Context, s db.Scope, id string, cp ConfirmParams) (*Object, error) {
 	ctx, span := tracing.Start(ctx, "payments.confirm", tracing.String(tracing.AttrTenantID, s.TenantID),
 		tracing.String(tracing.AttrEnvironment, s.Environment), tracing.String(tracing.AttrPaymentID, id))
-	obj, err := e.confirmPayment(ctx, s, id, cp)
+	var obj *Object
+	err := e.tenantActive(ctx, s, false)
+	if err == nil {
+		obj, err = e.confirmPayment(ctx, s, id, cp)
+	}
 	if span != nil && obj != nil {
 		span.SetAttr(tracing.String(tracing.AttrPaymentStatus, obj.Status))
 	}

@@ -7,6 +7,11 @@ independently of the PayMesh API version.
 
 ### Added
 
+- `subscriptions.change_mandate()` and `subscriptions.cancel_mandate_change()`: move a subscription to
+  another mandate; `Subscription.pending_mandate` shows a move waiting for approval.
+- `Client`/`AsyncClient` raise `ValueError` for a plain `http://` `base_url` with a host other than
+  localhost, 127.0.0.1 or ::1; `allow_insecure_http=True` allows it on a trusted network.
+- A path ID of `"."` or `".."` raises `ValueError`.
 - `admin.go_live.get()`: the go-live report: what the live environment and the server still need
   before real payments, item by item. Needs a live secret key.
 - `admin.connections.enable(id, skip_check=True, skip_check_reason=...)`, and the same two fields on

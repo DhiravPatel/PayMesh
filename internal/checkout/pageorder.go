@@ -40,6 +40,8 @@ type OrderLine struct {
 	UnitAmount int64  `json:"unit_amount"`
 	Quantity   int    `json:"quantity"`
 	Amount     int64  `json:"amount"`
+	// Restocked is how many of Quantity were put back into the item's stock.
+	Restocked int `json:"restocked"`
 }
 
 // Answer is the customer's answer to one of the page's fields.
@@ -330,7 +332,7 @@ type order struct {
 
 // orderLines reads the lines of the orders that cond (over o, $3) picks, by session id.
 func orderLines(ctx context.Context, tx db.Tx, sc db.Scope, cond string, arg any) (map[string][]OrderLine, error) {
-	rows, err := tx.Query(ctx, `SELECT o.session_id, l.item_id, l.name, l.unit_amount, l.quantity, l.amount
+	rows, err := tx.Query(ctx, `SELECT o.session_id, l.item_id, l.name, l.unit_amount, l.quantity, l.amount, l.restocked
 		FROM payment_page_orders o JOIN payment_page_order_lines l ON l.order_id = o.id AND l.tenant_id = o.tenant_id
 		JOIN payment_page_items i ON i.id = l.item_id AND i.tenant_id = l.tenant_id
 		WHERE o.tenant_id = $1 AND o.environment = $2 AND `+cond+` ORDER BY i.position, i.id`, sc.TenantID, sc.Environment, arg)
@@ -342,7 +344,7 @@ func orderLines(ctx context.Context, tx db.Tx, sc db.Scope, cond string, arg any
 	for rows.Next() {
 		var session string
 		var l OrderLine
-		if err := rows.Scan(&session, &l.ItemID, &l.Name, &l.UnitAmount, &l.Quantity, &l.Amount); err != nil {
+		if err := rows.Scan(&session, &l.ItemID, &l.Name, &l.UnitAmount, &l.Quantity, &l.Amount, &l.Restocked); err != nil {
 			return nil, err
 		}
 		out[session] = append(out[session], l)

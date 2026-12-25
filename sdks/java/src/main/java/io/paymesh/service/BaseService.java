@@ -91,12 +91,18 @@ public abstract class BaseService {
     }
   }
 
-  /** Builds a path with URL-encoded IDs: {@code path("/v1/payments/%s/capture", id)}. */
+  /**
+   * Builds a path with URL-encoded IDs ({@code /} too): {@code path("/v1/payments/%s/capture", id)}. An ID of {@code .} or
+   * {@code ..} is refused: it would point the request at another route.
+   */
   protected static String path(String format, String... ids) {
     Object[] enc = new Object[ids.length];
     for (int i = 0; i < ids.length; i++) {
       if (ids[i] == null || ids[i].isEmpty()) {
         throw new IllegalArgumentException("id must not be empty");
+      }
+      if (ids[i].equals(".") || ids[i].equals("..")) {
+        throw new IllegalArgumentException("id must not be \"" + ids[i] + "\"");
       }
       enc[i] = QueryEncoder.encodeComponent(ids[i]);
     }

@@ -182,6 +182,15 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 				return s.end(ctx, tx, x, StatusCancelled, "customer_deleted")
 			}
 		}
+		if x.PendingMandateID != "" && x.PendingUntil != nil && !now.Before(*x.PendingUntil) {
+			// Not approved in time: the subscription stays on its mandate, or ends when that is gone.
+			if err := s.dropPending(ctx, tx, x); err != nil {
+				return err
+			}
+			if x.ended() {
+				return nil
+			}
+		}
 		switch x.Status {
 		case StatusIncomplete:
 			if !now.Before(x.CreatedAt.Add(approvalWindow)) {
@@ -254,6 +263,13 @@ func (s *Service) bill(ctx context.Context, sc db.Scope, id string, force bool) 
 		next := x.billing() && x.NextBillingAt != nil
 		if next && ((force && len(send) == 0 && !waiting) || !now.Before(*x.NextBillingAt)) {
 			switch {
+			case x.CancelAtPeriodEnd && x.PendingAmount > 0 && usable:
+				// A prorated plan change is owed: it is taken before the subscription ends (see settle).
+				c, err := s.closingCharge(ctx, tx, x)
+				if err != nil {
+					return err
+				}
+				send = append(send, x.debit(c, false))
 			case x.CancelAtPeriodEnd:
 				return s.end(ctx, tx, x, StatusCancelled, x.CancelReason)
 			case !usable:
@@ -399,6 +415,28 @@ func (s *Service) nextCharge(ctx context.Context, tx db.Tx, x *sub, now time.Tim
 		return c, s.settle(ctx, tx, x) // it can be the last
 	}
 	return c, s.newDebit(ctx, tx, x, c)
+}
+
+// closingCharge bills what a prorated plan change still owes when x is cancelled at the end of its
+// period: the change was to be paid with the next payment, which never comes. x then has no next
+// billing date and ends once the charge is settled.
+func (s *Service) closingCharge(ctx context.Context, tx db.Tx, x *sub) (*Charge, error) {
+	at := *x.NextBillingAt
+	x.Cycles++
+	lines, amount := x.PendingLines, x.PendingAmount
+	x.PendingAmount, x.PendingLines, x.NextBillingAt = 0, nil, nil
+	c, err := scanCharge(tx.QueryRow(ctx, `INSERT INTO subscription_charges (id, tenant_id, environment, subscription_id, plan_id, cycle,
+		period_start, period_end, amount, currency, status, lines) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,'processing',$10) RETURNING `+chargeCols,
+		ids.New(ids.SubscriptionCharge), x.TenantID, x.Environment, x.ID, x.PlanID, x.Cycles, at, amount, x.Currency, mustJSON(lines)))
+	if err != nil {
+		return nil, err
+	}
+	return c, s.newDebit(ctx, tx, x, c)
+}
+
+// closing reports whether x was cancelled at the end of its period and only waits for its closing charge.
+func (x *sub) closing() bool {
+	return x.CancelAtPeriodEnd && x.NextBillingAt == nil && x.billing()
 }
 
 // newDebit writes the next debit of a charge; send sends it after the transaction.
@@ -622,7 +660,7 @@ func (s *Service) settle(ctx context.Context, tx db.Tx, x *sub) error {
 		return s.end(ctx, tx, x, StatusCompleted, "")
 	case x.Status == StatusPaused:
 		return s.save(ctx, tx, x)
-	case unpaid > 0 && x.CancelAtPeriodEnd:
+	case unpaid > 0 && x.CancelAtPeriodEnd, x.closing() && open == 0:
 		return s.end(ctx, tx, x, StatusCancelled, x.CancelReason)
 	case unpaid > 0:
 		return s.setStatus(ctx, tx, x, StatusUnpaid)
@@ -685,6 +723,14 @@ func (s *Service) end(ctx context.Context, tx db.Tx, x *sub, status, reason stri
 			}
 		}
 	}
+	if x.PendingMandateID != "" { // the move to another mandate ends too
+		if x.PendingOwns {
+			if err := s.revokeLater(ctx, tx, x, x.PendingMandateID, time.Time{}); err != nil {
+				return err
+			}
+		}
+		x.PendingMandateID, x.PendingOwns, x.PendingUntil = "", false, nil
+	}
 	now := s.now()
 	x.NextBillingAt, x.PauseReason = nil, ""
 	if status == StatusCancelled {
@@ -704,8 +750,19 @@ func (s *Service) queueRevoke(ctx context.Context, tx db.Tx, x *sub) error {
 		Payload: map[string]string{"mandate_id": x.MandateID}, UniqueKey: JobRevoke + ":" + x.MandateID})
 }
 
-// revoke revokes the mandate of an ended subscription.
+// revoke revokes the mandate of an ended subscription, or one a subscription moved away from. A
+// mandate a live subscription uses again by then (moved back to it during the grace period) stays.
 func (s *Service) revoke(ctx context.Context, sc db.Scope, mandateID string) error {
+	var used bool
+	if err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM subscriptions WHERE tenant_id=$1 AND environment=$2
+			AND status NOT IN ('cancelled','completed') AND (mandate_id=$3 OR pending_mandate_id=$3))`, sc.TenantID, sc.Environment, mandateID).Scan(&used)
+	}); err != nil {
+		return err
+	}
+	if used {
+		return nil
+	}
 	_, err := s.Engine.RevokeMandate(ctx, sc, mandateID)
 	ae, ok := apierr.As(err)
 	switch {
@@ -724,7 +781,19 @@ func (s *Service) revoke(ctx context.Context, sc db.Scope, mandateID string) err
 func (s *Service) onMandate(ctx context.Context, tx db.Tx, m *payments.Mandate) error {
 	sc := m.Scope()
 	var id string
-	err := tx.QueryRow(ctx, `SELECT id FROM subscriptions WHERE mandate_id=$1 AND tenant_id=$2 AND environment=$3
+	err := tx.QueryRow(ctx, `SELECT id FROM subscriptions WHERE pending_mandate_id=$1 AND tenant_id=$2 AND environment=$3`,
+		m.ID, sc.TenantID, sc.Environment).Scan(&id)
+	if err == nil {
+		x, err := lockSub(ctx, tx, sc, id)
+		if err != nil {
+			return err
+		}
+		return s.onPendingMandate(ctx, tx, x, m)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM subscriptions WHERE mandate_id=$1 AND tenant_id=$2 AND environment=$3
 		ORDER BY (status NOT IN ('cancelled','completed')) DESC, created_at DESC LIMIT 1`, m.ID, sc.TenantID, sc.Environment).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -759,6 +828,18 @@ func (s *Service) onMandate(ctx context.Context, tx db.Tx, m *payments.Mandate) 
 			return s.setStatus(ctx, tx, x, StatusPaused)
 		}
 	case sdk.MandateRevoked, sdk.MandateExpired, sdk.MandateFailed:
+		if x.MandateID != m.ID {
+			return nil // a mandate the subscription moved away from
+		}
+		if !x.ended() && x.PendingMandateID != "" {
+			// The customer often ends the old mandate once they approved the new one, or before:
+			// the subscription waits for the new one (onPendingMandate).
+			if x.billing() {
+				x.PauseReason = "mandate"
+				return s.setStatus(ctx, tx, x, StatusPaused)
+			}
+			return nil
+		}
 		if !x.ended() {
 			return s.end(ctx, tx, x, StatusCancelled, "mandate_"+string(m.Status))
 		}

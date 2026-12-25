@@ -2,9 +2,14 @@ package subscriptions
 
 import (
 	"fmt"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/httpx"
 )
 
 func TestCoupons(t *testing.T) {
@@ -110,4 +115,27 @@ func TestCouponAppliesTo(t *testing.T) {
 		t.Fatalf("%v", both)
 	}
 	h.subscribe(`,"coupon":"page10"`)
+}
+
+// A key for subscriptions only cannot make or change codes that reduce payment page orders.
+func TestPageCouponsNeedPageScope(t *testing.T) {
+	h := newHarness(t)
+	as := func(want int, method, path, body string, scopes ...string) {
+		t.Helper()
+		p := &auth.Principal{Kind: auth.KindAPIKey, KeyKind: "restricted", TenantID: h.sc.TenantID, Environment: h.sc.Environment, Scopes: scopes}
+		w := httptest.NewRecorder()
+		h.mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(httpx.WithPrincipal(h.ctx, p)))
+		if w.Code != want {
+			t.Fatalf("%s %s %v: %d %s", method, path, scopes, w.Code, w.Body)
+		}
+	}
+	free := `{"code":"FREE","name":"Free","percent_off":10000,"duration":"once","applies_to":["payment_pages"]}`
+	as(403, "POST", "/v1/coupons", free, auth.ScopeMandatesWrite)
+	as(201, "POST", "/v1/coupons", free, auth.ScopeMandatesWrite, auth.ScopePaymentLinksWrite)
+	sub := h.call(201, "POST", "/v1/coupons", `{"code":"SUB5","name":"Five","percent_off":500,"duration":"once"}`)["id"].(string)
+	as(403, "PATCH", "/v1/coupons/"+sub, `{"applies_to":["payment_pages"]}`, auth.ScopeMandatesWrite)
+	as(200, "PATCH", "/v1/coupons/"+sub, `{"name":"Five off"}`, auth.ScopeMandatesWrite)
+	both := h.call(201, "POST", "/v1/coupons", `{"code":"BOTH","name":"Both","percent_off":500,"duration":"once","applies_to":["subscriptions","payment_pages"]}`)["id"].(string)
+	as(403, "PATCH", "/v1/coupons/"+both, `{"active":true}`, auth.ScopeMandatesWrite)
+	as(200, "PATCH", "/v1/coupons/"+both, `{"active":true}`, auth.ScopeMandatesWrite, auth.ScopePaymentsWrite)
 }

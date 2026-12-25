@@ -511,3 +511,47 @@ func TestReminder(t *testing.T) {
 		t.Fatalf("reminders after deadline move: %v", k)
 	}
 }
+
+// A dispute that takes the money waits for the payment row a refund holds, so the refund's count
+// of charged back money and the dispute cannot pass each other. It also records the provider
+// payment it names, which tells a chargeback of a duplicate capture from one of the payment.
+func TestDisputeWaitsForPaymentLock(t *testing.T) {
+	h := newHarness(t)
+	connID, attID, payID := h.seed("fakedisp")
+	c := h.conn(connID)
+	ref := sdk.PaymentRef{ProviderPaymentID: "prov_pay_" + attID[len(attID)-6:]}
+	done := make(chan error, 1)
+	err := h.d.Tenant(h.ctx, h.s, func(tx db.Tx) error {
+		_, err := tx.Exec(h.ctx, `INSERT INTO payments (id, tenant_id, environment, order_id, amount, amount_captured, currency, status,
+			capture_method, expires_at) VALUES ($1,$2,'test',$1,50000,50000,'INR','succeeded','automatic',now())`, payID, h.s.TenantID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.d.Tenant(h.ctx, h.s, func(tx db.Tx) error {
+		if _, err := tx.Exec(h.ctx, `SELECT 1 FROM payments WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, payID, h.s.TenantID); err != nil {
+			return err
+		}
+		go func() { done <- h.svc.Apply(h.ctx, c, obs("dp_lock", ref, sdk.DisputeNeedsResponse, time.Time{})) }()
+		select {
+		case err := <-done:
+			t.Fatalf("the dispute was stored while the payment was locked (err %v)", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var pid string
+	id := h.disputeID(connID, "dp_lock")
+	if err := h.d.TenantRead(h.ctx, h.s, func(tx db.Tx) error {
+		return tx.QueryRow(h.ctx, `SELECT metadata->>'provider_payment_id' FROM disputes WHERE id=$1 AND tenant_id=$2`, id, h.s.TenantID).Scan(&pid)
+	}); err != nil || pid != ref.ProviderPaymentID {
+		t.Fatalf("provider payment id %q, %v", pid, err)
+	}
+}

@@ -790,6 +790,8 @@ export interface Subscription {
   manage_url?: string;
   /** Page where the customer approves, while the subscription is incomplete. */
   checkout_url?: string;
+  /** The mandate the subscription moves to once the customer approves it; until then it debits `mandate_id`. */
+  pending_mandate?: { id: Id; approve_by: Timestamp; checkout_url?: string };
   /** Added to the next payment by prorated plan changes. Negative: a credit, which carries over. */
   pending_amount: number;
   pending_lines: SubscriptionLine[];
@@ -1773,7 +1775,8 @@ export interface PaymentPageOrder {
   amount: number;
   currency: string;
   discount?: PaymentPageOrderDiscount;
-  lines: { item_id: Id; name: string; unit_amount: number; quantity: number; amount: number }[];
+  /** `restocked`: how many of `quantity` were put back into the item's stock. */
+  lines: { item_id: Id; name: string; unit_amount: number; quantity: number; amount: number; restocked?: number }[];
   /** Masked without expand[]=customer_pii. */
   customer?: { name?: string; email?: string; phone?: string };
   /** With expand[]=customer_pii only. */

@@ -13,7 +13,6 @@ import (
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
-	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/payments"
@@ -117,9 +116,6 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 	ctx, sc := r.Context(), httpx.Scope(r)
 	i, err := s.Make(ctx, sc, id, &q, true, httpx.Principal(r).ActorID())
 	if err != nil {
-		return err
-	}
-	if err := s.DB.Tenant(ctx, sc, func(tx db.Tx) error { return idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), i.ID) }); err != nil {
 		return err
 	}
 	return s.respond(w, r, http.StatusCreated, i)
@@ -270,9 +266,6 @@ func (s *Service) createCreditNote(w http.ResponseWriter, r *http.Request) error
 	ctx, sc := r.Context(), httpx.Scope(r)
 	cn, err := s.CreditNote(ctx, sc, id, q.Amount, q.Reason, httpx.Principal(r).ActorID())
 	if err != nil {
-		return err
-	}
-	if err := s.DB.Tenant(ctx, sc, func(tx db.Tx) error { return idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), cn.ID) }); err != nil {
 		return err
 	}
 	return s.respond(w, r, http.StatusCreated, cn)

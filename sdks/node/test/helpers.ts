@@ -43,6 +43,7 @@ export function client(replies: MockReply[], options: PayMeshOptions = {}) {
   const sleeps: number[] = [];
   const paymesh = new PayMesh("sk_test_123", {
     baseUrl: "http://paymesh.test",
+    allowInsecureHttp: true,
     fetch: m.fetch,
     sleep: async (ms) => {
       sleeps.push(ms);

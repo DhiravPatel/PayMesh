@@ -240,7 +240,11 @@ func TestBackupRestoreIntoEmptyDatabase(t *testing.T) {
 	}
 	writeBackupCopy(t, dump, legacy, legacyRaw, map[string]any{"format": "paymesh-backup/1", "encryption": nil})
 	legacyScratch := newScratchDB(t)
-	out = cs.MustRun(5*time.Minute, "backup", "verify", legacy, "--scratch-database-url", legacyScratch.AppURL(""))
+	// Restoring an unauthenticated archive, even into a scratch database, needs the flag.
+	if out, err := cs.Run(5*time.Minute, "backup", "verify", legacy, "--scratch-database-url", legacyScratch.AppURL("")); err == nil || !strings.Contains(out, "--allow-unencrypted-legacy") {
+		t.Fatalf("backup verify restored a paymesh-backup/1 archive without --allow-unencrypted-legacy: %v\n%s", err, out)
+	}
+	out = cs.MustRun(5*time.Minute, "backup", "verify", legacy, "--scratch-database-url", legacyScratch.AppURL(""), "--allow-unencrypted-legacy")
 	if !strings.Contains(out, "UNENCRYPTED") || !strings.Contains(out, "restore drill passed") {
 		t.Fatalf("backup verify of a paymesh-backup/1 archive:\n%s", out)
 	}

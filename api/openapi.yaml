@@ -1800,13 +1800,13 @@ paths:
       - name: email
         in: query
         required: false
-        description: Exact match.
+        description: Exact match. Needs the customers:read_pii scope (403 otherwise).
         schema:
           type: string
       - name: phone
         in: query
         required: false
-        description: Exact match.
+        description: Exact match. Needs the customers:read_pii scope (403 otherwise).
         schema:
           type: string
       responses:
@@ -3311,6 +3311,75 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/payment_page_orders/{id}/restock:
+    post:
+      operationId: restockPaymentPageOrder
+      summary: Put an order's items back into stock
+      tags:
+      - Payment pages
+      x-paymesh-scopes:
+      - payments:write
+      description: |-
+        Puts items of a paid order back into their stock, for example after you refunded or cancelled it: each item's `sold` goes down so it can be sold again, and the order's lines count what went back in `restocked`, so nothing goes back twice. Without `lines`, everything of the order that is not back yet goes back. The order and its payment do not change; refund the payment separately. Answers `409` for an order that is not paid, or whose items are all back already. `payment_links:write` is accepted as well.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ppo_
+        description: Payment page order ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentPageOrderRestockRequest'
+      responses:
+        '200':
+          description: OK. The order, with the customer masked.
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPageOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -5933,6 +6002,7 @@ paths:
       description: |-
         A discount on the plan's price of subscriptions: `percent_off` or `amount_off`, for one payment, a number of payments or all of them.
         The terms never change once created. Give the coupon (its id or `code`) when creating or updating a subscription.
+        A coupon whose `applies_to` lists `payment_pages` also needs `payments:write` or `payment_links:write` (403 `permission_denied` otherwise).
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6110,6 +6180,7 @@ paths:
       - mandates:write
       description: |-
         Set `active` to `false` to stop new redemptions. Subscriptions that have the coupon keep it. The terms of a coupon never change.
+        A coupon whose `applies_to` lists (or listed) `payment_pages` also needs `payments:write` or `payment_links:write` (403 `permission_denied` otherwise).
       security:
       - secretKey: []
       - sessionCookie: []
@@ -6698,6 +6769,139 @@ paths:
       - mandates:write
       description: |-
         Sends the next retry, or bills the next period, without waiting for its date. Test mode only.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/mandate_change:
+    post:
+      operationId: changeSubscriptionMandate
+      summary: Move a subscription to another mandate
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        Moves the subscription to an existing mandate of the customer, or asks the customer to approve a new one (`method`). The subscription goes on debiting its current mandate until the new one is active, then debits the new one from the next debit on. A mandate PayMesh created for the subscription is revoked once it is replaced.
+        The customer has 7 days to approve a new mandate. A new request replaces a waiting one.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionMandateChangeRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/mandate_change/cancel:
+    post:
+      operationId: cancelSubscriptionMandateChange
+      summary: Drop a waiting mandate move
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - mandates:write
+      description: |-
+        The subscription stays on its current mandate. A new mandate created for the move is withdrawn.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -7777,7 +7981,9 @@ paths:
       x-paymesh-scopes:
       - events:read
       description: Long-lived Server-Sent Events stream used by `paymesh listen --forward-to` (ADR 0004). Test environment
-        keys receive test events only. Reverse proxies MUST disable response buffering for this path.
+        keys receive test events only. Reverse proxies MUST disable response buffering for this path. At most 5 streams
+        per API key or dashboard user and 20 per tenant and environment are open at once on each PayMesh instance; another
+        one is refused with 429 `rate_limited` until one closes.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -10437,6 +10643,7 @@ paths:
       - exports:write
       description: |-
         E-mails a summary of the business, or an export of the records, for the last day, week or month in the account's time zone, to members of the account. A summary needs recipients who may read analytics; an export, recipients who may make exports. At most 20 schedules in each mode.
+        An export schedule also needs the read scope of every object it exports (`payments:read` for payments, attempts, invoices and transfers; `refunds:read`, `events:read`, `disputes:read`, `customers:read`, `reconciliation:read`); 403 `permission_denied` otherwise, here and in updates.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -14244,7 +14451,11 @@ paths:
       - finance
       - auditor
       description: Requires an unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`. Asynchronous;
-        audited.
+        audited. The period (`from` to `to`) covers at most 366 days. At most 3 requested exports (customer data exports
+        included, scheduled report exports not) can be queued or running per environment; another returns 429 `rate_limited`
+        with `Retry-After`. A restricted caller also needs the read scope of every object exported (`payments:read` for
+        payments, attempts, invoices and transfers; `refunds:read`, `events:read`, `disputes:read`, `customers:read`,
+        `reconciliation:read`); 403 `permission_denied` otherwise.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -14414,6 +14625,7 @@ paths:
       - finance
       - auditor
       description: Streams the completed export (`csv` or `jsonl`). 409 `state_transition_invalid` while not completed.
+        Needs the read scopes of the export's objects, like creating it.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -22090,6 +22302,32 @@ components:
           minimum: 1
         amount:
           $ref: '#/components/schemas/Amount'
+        restocked:
+          type: integer
+          minimum: 0
+          description: How many of `quantity` were put back into the item's stock.
+    PaymentPageOrderRestockRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        lines:
+          type: array
+          maxItems: 20
+          description: What goes back, per item. Without it, everything that is not back yet.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - item_id
+            - quantity
+            properties:
+              item_id:
+                type: string
+                pattern: ^ppi_[0-9A-Za-z]+$
+              quantity:
+                type: integer
+                minimum: 1
+                description: At most the line's `quantity` minus its `restocked`.
     PaymentPageOrderDiscount:
       type: object
       description: What a discount code took off the order. The order's `amount` is after it.
@@ -23101,6 +23339,25 @@ components:
           type: integer
           minimum: 1
           description: 'Payments the coupon still reduces. Absent with `coupon_id`: all of them.'
+        pending_mandate:
+          type: object
+          description: 'The mandate the subscription moves to once the customer approves it. Until then it debits `mandate_id`. Absent: no move is waiting.'
+          required:
+          - id
+          - approve_by
+          properties:
+            id:
+              type: string
+              pattern: ^mdt_[0-9A-Za-z]+$
+            approve_by:
+              type: string
+              format: date-time
+              description: The move is dropped if the customer has not approved the mandate by then.
+            checkout_url:
+              type: string
+              format: uri
+              description: Page where the customer approves the mandate. Returned for one subscription.
+          additionalProperties: false
         metadata:
           $ref: '#/components/schemas/Metadata'
         livemode:
@@ -23163,6 +23420,30 @@ components:
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
+    SubscriptionMandateChangeRequest:
+      type: object
+      description: Give either `method`, to ask the customer for a new mandate, or `mandate_id`.
+      properties:
+        mandate_id:
+          type: string
+          pattern: ^mdt_[0-9A-Za-z]+$
+          description: An existing mandate of the customer. An active one is used from the next debit; a waiting one once the customer approves it.
+        method:
+          $ref: '#/components/schemas/PaymentMethod'
+        max_amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 'Only with `method`. The limit the customer approves for each debit, in minor units. Default: the amount of the subscription.'
+        connection_id:
+          type: string
+          pattern: ^conn_[0-9A-Za-z]+$
+          description: 'Only with `method`. Optional: force the connection of the new mandate.'
+        return_url:
+          type: string
+          format: uri
+          description: Only with `method`.
+      additionalProperties: false
     SubscriptionUpdateRequest:
       type: object
       properties:
@@ -23174,6 +23455,7 @@ components:
         plan_id:
           type: string
           pattern: ^plan_[0-9A-Za-z]+$
+          description: The new plan applies from the next billing date. A plan of another frequency starts a new schedule there (the running period keeps its dates; no proration); the mandate must allow that frequency, and the subscription must be active or past due with no cancellation planned.
         proration:
           type: string
           enum:
@@ -23230,6 +23512,7 @@ components:
       - proration_amount
       - next_payment_amount
       - currency
+      - frequency
       properties:
         object:
           type: string
@@ -23257,6 +23540,16 @@ components:
           type: string
           format: date-time
           description: 'When the next payment is made. Absent when none is planned.'
+        frequency:
+          type: string
+          description: The subscription's frequency after the change. Another frequency than now starts a new schedule at `next_billing_at`, and nothing is prorated.
+          enum:
+          - daily
+          - weekly
+          - monthly
+          - quarterly
+          - half_yearly
+          - yearly
     SubscriptionCancelRequest:
       type: object
       properties:
@@ -31662,8 +31955,10 @@ components:
           const: report_recipient
         name:
           type: string
+          description: Left out for a test-mode API key.
         email:
           type: string
+          description: Masked (`fi***@example.com`) for a test-mode API key, since members belong to both environments.
         role:
           type: string
     ReportRecipientList:

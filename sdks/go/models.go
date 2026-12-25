@@ -986,6 +986,20 @@ type Subscription struct {
 	CouponPeriodsLeft *int   `json:"coupon_periods_left,omitempty"`
 	// Transfers split every payment; nil when there is no plan.
 	Transfers []TransferPlanItem `json:"transfers,omitempty"`
+	// PendingMandate is the mandate the subscription moves to once the customer approves it;
+	// nil when no move is waiting.
+	PendingMandate *SubscriptionPendingMandate `json:"pending_mandate,omitempty"`
+}
+
+// SubscriptionPendingMandate is a mandate move waiting for the customer's approval. Until then
+// the subscription debits MandateID.
+type SubscriptionPendingMandate struct {
+	ID string `json:"id"`
+	// ApproveBy: the move is dropped if the customer has not approved the mandate by then.
+	ApproveBy time.Time `json:"approve_by"`
+	// CheckoutURL is the page where the customer approves the mandate (returned for one
+	// subscription).
+	CheckoutURL string `json:"checkout_url,omitempty"`
 }
 
 // SubscriptionCharge: one billed period of a subscription. Amount 0: a credit paid it (paid, no
@@ -1035,6 +1049,9 @@ type PlanChangePreview struct {
 	NextPaymentAmount int64              `json:"next_payment_amount"`
 	Currency          string             `json:"currency"`
 	NextBillingAt     *time.Time         `json:"next_billing_at,omitempty"`
+	// Frequency is the frequency after the change; another one starts a new schedule at
+	// NextBillingAt, without proration.
+	Frequency string `json:"frequency"`
 }
 
 // Subscription decodes data.object as a Subscription.

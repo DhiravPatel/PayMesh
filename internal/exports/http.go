@@ -120,6 +120,9 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := RequireRead(r, req.Objects); err != nil {
+		return err
+	}
 	var f Filters
 	if req.Filters != nil {
 		f = *req.Filters
@@ -193,6 +196,9 @@ func (s *Service) handleDownload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := RequireRead(r, e.Objects); err != nil { // another member's export, or scopes taken away since
+		return err
+	}
 	switch e.Status {
 	case statusSucceeded:
 	case statusExpired:
@@ -243,6 +249,25 @@ func (s *Service) handleDownload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		// Headers are sent; the truncated body is the only signal left to the client.
 		httpx.Logger(r.Context()).Error("exports: download interrupted", "export_id", e.ID, "error", err)
+	}
+	return nil
+}
+
+// readScope is what a caller needs to read the objects of an export: holding exports:write is not
+// enough to export what the caller could not list.
+var readScope = map[string]string{"payments": auth.ScopePaymentsRead, "refunds": auth.ScopeRefundsRead, "attempts": auth.ScopePaymentsRead,
+	"events": auth.ScopeEventsRead, "disputes": auth.ScopeDisputesRead, "customers": auth.ScopeCustomersRead,
+	"reconciliation_items": auth.ScopeReconRead, "invoices": auth.ScopePaymentsRead, "transfers": auth.ScopePaymentsRead,
+	"transfer_entries": auth.ScopePaymentsRead}
+
+// RequireRead refuses objects the caller may not read (unknown objects are left to validation).
+func RequireRead(r *http.Request, objects []string) error {
+	for _, o := range objects {
+		if sc, ok := readScope[o]; ok {
+			if err := httpx.Require(r, sc); err != nil {
+				return apierr.New("permission_denied", "exporting %s needs %s", o, sc)
+			}
+		}
 	}
 	return nil
 }

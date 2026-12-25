@@ -3113,6 +3113,23 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/v1/payment_page_orders/{id}/restock",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
       "method": "GET",
       "path": "/v1/payment_page_orders/{id}",
       "allowed": {
@@ -3938,6 +3955,40 @@
           "support",
           "read_only",
           "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/mandate_change/cancel",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/mandate_change",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance"
         ]
       }
     },

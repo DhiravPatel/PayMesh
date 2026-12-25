@@ -9,7 +9,9 @@ import (
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/audit"
 	"github.com/paymesh/paymesh/internal/auth"
+	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/exports"
 	"github.com/paymesh/paymesh/internal/httpx"
 	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
@@ -49,6 +51,9 @@ func (s *Service) handleRecipients(w http.ResponseWriter, r *http.Request) error
 		return apierr.Invalid("kind", "kind must be summary or export")
 	}
 	ctx, sc := r.Context(), httpx.Scope(r)
+	// Members belong to both environments: a test-mode API key (handed to developers and CI)
+	// sees their ids and roles, which a schedule needs, but not their e-mail addresses.
+	mask := httpx.Principal(r).Kind == auth.KindAPIKey && sc.Environment != "live"
 	out := []Recipient{}
 	err := s.DB.System(ctx, func(tx db.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT u.id, coalesce(u.name,''), u.email::text, m.role FROM memberships m JOIN users u ON u.id = m.user_id
@@ -63,6 +68,9 @@ func (s *Service) handleRecipients(w http.ResponseWriter, r *http.Request) error
 				return err
 			}
 			p := auth.Principal{Kind: auth.KindUser, Role: x.Role, TenantID: sc.TenantID, Environment: sc.Environment}
+			if mask {
+				x.Email, x.Name = customers.MaskEmail(x.Email), ""
+			}
 			if p.Can(scopeOf(kind)) {
 				out = append(out, x)
 			}
@@ -134,6 +142,9 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) error {
 	}
 	var in CreateParams
 	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if err := exports.RequireRead(r, in.Objects); err != nil {
 		return err
 	}
 	ctx, sc := r.Context(), httpx.Scope(r)
@@ -309,6 +320,9 @@ func (s *Service) handleUpdate(w http.ResponseWriter, r *http.Request) error {
 				return apierr.Invalid("status", "status must be active or paused")
 			}
 			x.Status = *in.Status
+		}
+		if err := exports.RequireRead(r, x.Objects); err != nil {
+			return err
 		}
 		if err := s.check(ctx, x, in.Recipients != nil); err != nil {
 			return err

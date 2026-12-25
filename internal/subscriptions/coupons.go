@@ -45,6 +45,17 @@ const (
 	AppliesPaymentPages  = "payment_pages" // internal/checkout/pagecoupon.go
 )
 
+// allowPages refuses a coupon for payment pages to a caller that cannot change payment pages: such a
+// code reduces what anyone pays on them.
+func allowPages(r *http.Request, appliesTo ...[]string) error {
+	for _, a := range appliesTo {
+		if slices.Contains(a, AppliesPaymentPages) && httpx.Require(r, auth.ScopePaymentsWrite) != nil && httpx.Require(r, auth.ScopePaymentLinksWrite) != nil {
+			return apierr.New("permission_denied", "a coupon for payment pages also needs payments:write or payment_links:write")
+		}
+	}
+	return nil
+}
+
 // checkAppliesTo validates applies_to and returns it without repeats.
 func checkAppliesTo(in []string) ([]string, error) {
 	var out []string
@@ -261,6 +272,9 @@ func (s *Service) createCoupon(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := allowPages(r, appliesTo); err != nil {
+		return err
+	}
 	if slices.Contains(appliesTo, AppliesPaymentPages) && strings.TrimSpace(req.Code) == "" {
 		return apierr.Invalid("code", "customers type a code on payment pages: give the coupon a code")
 	}
@@ -431,6 +445,14 @@ func (s *Service) updateCoupon(w http.ResponseWriter, r *http.Request) error {
 	ctx, sc := r.Context(), httpx.Scope(r)
 	var c *Coupon
 	err = s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		var before []string
+		if err := tx.QueryRow(ctx, `SELECT applies_to FROM coupons WHERE id=$1 AND tenant_id=$2 AND environment=$3 FOR UPDATE`,
+			id, sc.TenantID, sc.Environment).Scan(&before); err != nil {
+			return err
+		}
+		if err := allowPages(r, before, appliesTo); err != nil {
+			return err
+		}
 		var err error
 		if c, err = scanCoupon(tx.QueryRow(ctx, `UPDATE coupons SET name=coalesce($4,name), active=coalesce($5,active), metadata=coalesce($6::jsonb,metadata),
 			applies_to=coalesce($7::text[],applies_to) WHERE id=$1 AND tenant_id=$2 AND environment=$3 RETURNING `+couponCols,

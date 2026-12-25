@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -342,6 +343,15 @@ func TestCustomerPIIReadsAreAudited(t *testing.T) {
 	}
 	if ev = events(); len(ev) != 4 {
 		t.Fatalf("refused read audited: %v", ev)
+	}
+	// Nor can an exact e-mail or phone filter be used to guess the masked values.
+	for _, q := range []string{"email=" + url.QueryEscape(email), "phone=%2B919812345678"} {
+		if r = it.call("GET", "/v1/customers?"+q, "", rk...); r.code != 403 {
+			t.Fatalf("filter %s without customers:read_pii: %d %s", q, r.code, r.body)
+		}
+	}
+	if r = it.call("GET", "/v1/customers?reference=none", "", rk...); r.code != 200 {
+		t.Fatalf("reference filter: %d %s", r.code, r.body)
 	}
 }
 

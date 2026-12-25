@@ -52,6 +52,8 @@ type clientConfig struct {
 	writeTimeout time.Duration
 	backoffBase  time.Duration
 	backoffMax   time.Duration
+	// allowInsecureHTTP lets the base URL use plain http for a remote host.
+	allowInsecureHTTP bool
 }
 
 type requestConfig struct {
@@ -69,6 +71,13 @@ type requestConfig struct {
 // "https://payments.example.com". A trailing "/" or "/v1" is stripped.
 func WithBaseURL(u string) ClientOption {
 	return clientOptionFunc(func(c *clientConfig) { c.baseURL = normalizeBaseURL(u) })
+}
+
+// WithInsecureHTTP lets the base URL use plain http:// for a host other than localhost,
+// 127.0.0.1 or ::1. Without it such a client returns an error from every call. Only for a
+// trusted network: the secret key travels in the clear.
+func WithInsecureHTTP() ClientOption {
+	return clientOptionFunc(func(c *clientConfig) { c.allowInsecureHTTP = true })
 }
 
 // WithHTTPClient sets the *http.Client used for requests. Per-request timeouts are

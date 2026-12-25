@@ -415,6 +415,7 @@ Network failures return `*paymesh.ConnectionError`.
 | Option | Client (`NewClient`) | Per request |
 |---|---|---|
 | `WithBaseURL(url)` | yes | |
+| `WithInsecureHTTP()`: allow `http://` for a host other than localhost (refused otherwise: `Client.Err()` and every call report it) | yes | |
 | `WithHTTPClient(*http.Client)` | yes | |
 | `WithReadTimeout(d)`, `WithWriteTimeout(d)`, `WithRetryBackoff(base, max)` | yes | |
 | `WithIdempotencyKey(key)` | | yes |

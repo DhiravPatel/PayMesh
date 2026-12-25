@@ -249,6 +249,11 @@
         },
         "amount": {
           "$ref": "#/$defs/Amount"
+        },
+        "restocked": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of `quantity` were put back into the item's stock."
         }
       }
     }

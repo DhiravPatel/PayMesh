@@ -92,6 +92,37 @@ func TestTransfersSplitAPayment(t *testing.T) {
 	b.transfers(other, fmt.Sprintf(`{"transfers":[{"recipient_id":%q,"amount":100}]}`, s), 400)
 	b.call(201, "POST", "/v1/refunds", fmt.Sprintf(`{"payment_id":%q,"amount":1000}`, other))
 	b.transfers(other, fmt.Sprintf(`{"transfers":[{"recipient_id":%q,"amount":100}]}`, a), 409)
+	// A charged back payment is not sent on: the chargeback took the money back. Once won it is.
+	// An early warning (an inquiry) takes no money and stops nothing.
+	disputed, _ := b.pay(50000)
+	b.exec(`INSERT INTO disputes (id, tenant_id, environment, payment_id, attempt_id, connection_id, provider_dispute_id, amount, currency, reason, status)
+		SELECT 'dsp_01JDISPUTEDTRANSFER0000000', p.tenant_id, p.environment, p.id, a.id, a.connection_id, 'pd_xfr', 50000, 'INR', 'fraudulent', 'warning_needs_response'
+		FROM payments p JOIN payment_attempts a ON a.id = p.current_attempt_id WHERE p.id = $1`, disputed)
+	b.transfers(disputed, fmt.Sprintf(`{"transfers":[{"recipient_id":%q,"amount":100}]}`, a), 201)
+	for _, st := range []string{"needs_response", "lost"} {
+		b.exec(`UPDATE disputes SET status = $1 WHERE id = 'dsp_01JDISPUTEDTRANSFER0000000'`, st)
+		b.transfers(disputed, fmt.Sprintf(`{"transfers":[{"recipient_id":%q,"amount":100}]}`, a), 409)
+	}
+	b.exec(`UPDATE disputes SET status = 'won' WHERE id = 'dsp_01JDISPUTEDTRANSFER0000000'`)
+	b.transfers(disputed, fmt.Sprintf(`{"transfers":[{"recipient_id":%q,"amount":100}]}`, a), 201)
+	// A transfer plan of a payment with an open chargeback waits for the outcome instead of failing,
+	// and is carried out once the merchant wins.
+	planned := b.call(201, "POST", "/v1/payments", fmt.Sprintf(`{"amount":50000,"currency":"INR","order_id":"%s","payment_method":"card",
+		"return_url":"https://shop.example/r","transfers":[{"recipient_id":%q,"amount":100}]}`, orderID(), a),
+		"PayMesh-Sandbox-Scenario", "instant_success")["id"].(string)
+	b.exec(`INSERT INTO disputes (id, tenant_id, environment, payment_id, attempt_id, connection_id, provider_dispute_id, amount, currency, reason, status)
+		SELECT 'dsp_01JDISPUTEDPLAN00000000000', p.tenant_id, p.environment, p.id, a.id, a.connection_id, 'pd_plan', 50000, 'INR', 'fraudulent', 'needs_response'
+		FROM payments p JOIN payment_attempts a ON a.id = p.current_attempt_id WHERE p.id = $1`, planned)
+	if plan := b.planNow(planned); plan["status"] != "pending" {
+		t.Fatalf("plan of a disputed payment %v", plan)
+	}
+	if n := b.count(`SELECT count(*) FROM payment_transfer_plans WHERE payment_id = $1 AND check_at > now() + interval '5 hours'`, planned); n != 1 {
+		t.Fatal("the plan of a disputed payment is not postponed")
+	}
+	b.exec(`UPDATE disputes SET status = 'won' WHERE id = 'dsp_01JDISPUTEDPLAN00000000000'`)
+	if plan := b.planNow(planned); plan["status"] != "done" {
+		t.Fatalf("plan after the dispute was won %v", plan)
+	}
 }
 
 // A transfer the provider refuses fails; a pending one is read until it is processed; a refused reversal
@@ -213,6 +244,8 @@ func TestTransferSeenAfterGivingUp(t *testing.T) {
 	r := b.recipient("acc_seller")
 	id := b.transfers(pay, fmt.Sprintf(`{"transfers":[{"recipient_id":%q,"amount":70000}]}`, r), 201)[0]["id"].(string)
 	b.exec(`UPDATE transfers SET status = 'failed', failure_code = 'provider_unconfirmed', failure_message = 'x', provider_transfer_id = NULL WHERE id = $1`, id)
+	// It may still turn up made, so its amount stays used meanwhile.
+	b.transfers(pay, fmt.Sprintf(`{"transfers":[{"recipient_id":%q,"amount":40000}]}`, r), 400)
 	var connID string
 	if err := b.d.System(b.ctx, func(tx db.Tx) error {
 		return tx.QueryRow(b.ctx, `SELECT connection_id FROM transfers WHERE id = $1`, id).Scan(&connID)

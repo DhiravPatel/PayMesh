@@ -79,6 +79,7 @@ def make_client(
     client = paymesh.Client(
         api_key="sk_test_123",
         base_url="http://paymesh.test",
+        allow_insecure_http=True,
         http_client=httpx.Client(transport=httpx.MockTransport(server)),
         **kwargs,
     )
@@ -98,6 +99,7 @@ def make_async_client(
     client = paymesh.AsyncClient(
         api_key="sk_test_123",
         base_url="http://paymesh.test",
+        allow_insecure_http=True,
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(server)),
         **kwargs,
     )

@@ -117,10 +117,13 @@ The manifest (`<file>.manifest.json`) records `format` (`paymesh-backup/2`), `en
 the format and the key, and the cryptographic checks decide whether the file is intact. Keep the
 manifest next to the file; `verify` and `restore` require it.
 
-Backups written by earlier versions (`paymesh-backup/1`, a plain pg_dump archive) are still read:
-`verify` and `restore` print a warning that the file is unencrypted and rely on the manifest
-checksum alone. Restore-test them, then replace them with new encrypted backups and delete them. A
-plain archive whose manifest says `paymesh-backup/2` is refused.
+Backups written by earlier versions (`paymesh-backup/1`, a plain pg_dump archive) are still read,
+with a warning that the file is unencrypted. Only the manifest checksum covers them, and whoever
+can write the backup storage can rewrite that too. `verify` checks them. `restore`, and `verify
+--scratch-database-url` (which restores them into the scratch database), refuse them unless you pass
+`--allow-unencrypted-legacy`:
+check where the file came from first. Restore-test them, then replace them with new encrypted
+backups and delete them. A plain archive whose manifest says `paymesh-backup/2` is always refused.
 
 #### Keys needed for a restore
 

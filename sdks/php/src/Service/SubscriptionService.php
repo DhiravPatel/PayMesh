@@ -59,6 +59,23 @@ final class SubscriptionService extends AbstractService
         return $this->request('POST', self::path('/v1/subscriptions/%s/bill_now', $id), [], $opts);
     }
 
+    /**
+     * Moves the subscription to another mandate. Give either 'mandate_id' (an existing mandate of the customer)
+     * or 'method' (asks the customer to approve a new one; with optional 'max_amount', 'connection_id' and
+     * 'return_url'). It debits its current mandate until the new one is active; a waiting move is in
+     * pending_mandate.
+     */
+    public function changeMandate(string $id, array $params, array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/subscriptions/%s/mandate_change', $id), $params, $opts);
+    }
+
+    /** Drops a waiting mandate move; the subscription stays on its current mandate. */
+    public function cancelMandateChange(string $id, array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/subscriptions/%s/mandate_change/cancel', $id), [], $opts);
+    }
+
     /** ['at_period_end' => true] cancels on the next billing date instead of now. */
     public function cancel(string $id, array $params = [], array $opts = []): PayMeshObject
     {

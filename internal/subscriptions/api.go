@@ -54,6 +54,8 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/subscriptions/{id}/resume", s.unpause)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/cancel", s.cancel)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/bill_now", s.billNow)
+	httpx.Route(m, "POST /v1/subscriptions/{id}/mandate_change", s.changeMandate)
+	httpx.Route(m, "POST /v1/subscriptions/{id}/mandate_change/cancel", s.cancelMandateChange)
 	httpx.Route(m, "GET /v1/subscriptions/{id}/charges", s.listCharges)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/charges/{charge_id}/retry", s.retryCharge)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/charges/{charge_id}/void", s.voidCharge)
@@ -428,6 +430,14 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		if err := checkMandate(m, caps, plan.Amount, plan.Currency, plan.Frequency); err != nil {
 			return err
 		}
+		var waited bool // another subscription is moving to it (the mandate is locked)
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM subscriptions WHERE tenant_id=$1 AND environment=$2 AND pending_mandate_id=$3
+			AND status NOT IN ('cancelled','completed'))`, sc.TenantID, sc.Environment, m.ID).Scan(&waited); err != nil {
+			return err
+		}
+		if waited {
+			return apierr.Invalid("mandate_id", "mandate %s already has a subscription; every subscription needs its own mandate", m.ID)
+		}
 		meta := req.Metadata
 		if meta == nil {
 			meta = map[string]string{}
@@ -542,6 +552,13 @@ func (s *Service) Get(ctx context.Context, sc db.Scope, id string) (*Object, err
 		url = m.CheckoutURL
 	}
 	o := x.object(url)
+	if o.PendingMandate != nil {
+		m, err := s.Engine.GetMandate(ctx, sc, o.PendingMandate.ID)
+		if err != nil {
+			return nil, err
+		}
+		o.PendingMandate.CheckoutURL = m.CheckoutURL
+	}
 	return &o, nil
 }
 
@@ -703,7 +720,13 @@ func (s *Service) planChange(ctx context.Context, tx db.Tx, x *sub, m *payments.
 		return nil, nil, apierr.Invalid("plan_id", "plan %s takes no new subscriptions", p.ID)
 	}
 	if p.Frequency != x.Frequency {
-		return nil, nil, apierr.Invalid("plan_id", "the new plan must be %s too; cancel the subscription and create a new one to change the frequency", x.Frequency)
+		// A new schedule starts at the next billing date: the running period stays as it was paid.
+		switch {
+		case proration == ProrateNext:
+			return nil, nil, apierr.Invalid("proration", "a change from %s to %s starts a new schedule at the next billing date and cannot be prorated", x.Frequency, p.Frequency)
+		case !x.billing() || x.CancelAtPeriodEnd || x.NextBillingAt == nil || x.AnchorAt == nil:
+			return nil, nil, apierr.Transition("subscription %s has no next period to start the %s schedule from", x.ID, p.Frequency)
+		}
 	}
 	_, caps, err := s.Engine.LockMandate(ctx, tx, x.scope(), m.ID)
 	if err != nil {
@@ -775,6 +798,9 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 		if x.ended() {
 			return apierr.Transition("subscription %s is %s", x.ID, x.Status)
 		}
+		if x.closing() && (req.PlanID != nil || req.CancelAtPeriodEnd != nil || len(req.Coupon) > 0 || req.TotalCycles != nil) {
+			return apierr.Transition("subscription %s has ended its last period and only waits for its last payment", x.ID)
+		}
 		// The coupon first, so that the e-mails below quote the next payment with it.
 		switch strings.TrimSpace(string(req.Coupon)) {
 		case "":
@@ -819,8 +845,12 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				paid, name := x.Amount, x.PlanName
 				x.PeriodAmount, x.PeriodPlan = &paid, name
 			}
-			changed := x.Amount != p.Amount || len(lines) > 0
+			newFrequency := p.Frequency != x.Frequency
+			changed := x.Amount != p.Amount || len(lines) > 0 || newFrequency
 			x.PlanID, x.PlanName, x.Amount = p.ID, p.Name, p.Amount
+			if newFrequency {
+				x.reschedule(p.Frequency)
+			}
 			x.PendingAmount += sum(lines)
 			x.PendingLines = append(x.PendingLines, lines...)
 			if len(lines) > 0 { // the rest of the period is now paid at the new price
@@ -831,7 +861,8 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				if err != nil {
 					return err
 				}
-				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: p.Amount, Next: next, NewPrice: x.NextBillingAt, ManageURL: s.manageURL(x.ID)}); err != nil {
+				if err := s.mail(ctx, tx, x, notify.Subscription{Amount: p.Amount, Next: next, NewPrice: x.NextBillingAt, NewFrequency: newFrequency,
+					ManageURL: s.manageURL(x.ID)}); err != nil {
 					return err
 				}
 			}
@@ -864,8 +895,8 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Service) pause(w http.ResponseWriter, r *http.Request) error {
 	return s.change(w, r, &struct{}{}, "paused", func(ctx context.Context, tx db.Tx, x *sub, _ *payments.Mandate) error {
-		if !x.billing() {
-			return apierr.Transition("subscription %s is %s; only active and past_due subscriptions can be paused", x.ID, x.Status)
+		if !x.billing() || x.closing() {
+			return apierr.Transition("subscription %s is %s; only active and past_due subscriptions with a next period can be paused", x.ID, x.Status)
 		}
 		x.PauseReason = "merchant"
 		return s.setStatus(ctx, tx, x, StatusPaused)

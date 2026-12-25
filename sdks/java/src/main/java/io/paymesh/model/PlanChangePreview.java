@@ -11,6 +11,7 @@ public class PlanChangePreview extends ApiResource {
   private Long nextPaymentAmount;
   private String currency;
   private String nextBillingAt;
+  private String frequency;
 
   public String getObject() {
     return object;
@@ -40,5 +41,10 @@ public class PlanChangePreview extends ApiResource {
 
   public String getNextBillingAt() {
     return nextBillingAt;
+  }
+
+  /** The frequency after the change; another one starts a new schedule at the next billing date, without proration. */
+  public String getFrequency() {
+    return frequency;
   }
 }

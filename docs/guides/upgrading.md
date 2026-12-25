@@ -552,6 +552,112 @@ Migration 0059 replaces a check constraint on `plans`, a small table; it runs at
   `subscription.*` events, can now be `daily`: accept it where you list the values.
 - Nothing changes for existing plans.
 
+## Payment page items go back into stock (migration 0060)
+
+Migration 0060 adds a column with a default and a check to `payment_page_order_lines`; the check reads the table
+once, which takes a moment on millions of order lines.
+
+- `POST /v1/payment_page_orders/{id}/restock` (and **Return to stock** on a page's orders) puts items of a paid order
+  back into stock. See [payment pages](payment-pages.md#put-items-back-into-stock).
+- Order lines, also in `payment_page_order.paid` events, carry `restocked` (0 until items go back).
+
+## Security hardening (migration 0061)
+
+Migration 0061 adds a nullable column to `idempotency_records` (no table rewrite). This release changes some
+behaviour on purpose:
+
+- **Idempotent replays go only to the original caller.** A request that repeats an `Idempotency-Key` gets the stored
+  response only from the API key or user that first sent it (or a key rolled from that key). Another caller gets `422
+  idempotency_key_reused`. Records stored before the upgrade replay as before.
+- **Return links are signed.** The address a provider sends the customer back to carries an `rt` signature that lasts
+  2 hours. Without one (old links of payments started before the upgrade, or a copied clean address), the customer
+  lands on the page only in the browser that holds the page cookie; others see the "open the link you were sent"
+  page. The payment itself is not affected.
+- **Refunds and transfers respect chargebacks.** Lost, accepted and open disputes reduce what can be refunded
+  (`payment_not_refundable` with `reason: charged_back`). A disputed payment is not transferred until the dispute is
+  won.
+- **Webhooks for another order are checked.** A provider webhook that would mark an attempt paid but names another
+  provider order, or less money than the attempt, is not applied; PayMesh asks the provider instead.
+- **More checks on some routes.** `POST /v1/admin/connections/{id}/test_payment` needs `checkout:write` as well as
+  `connections:write`, and in live a recent re-authentication. Creating a live webhook endpoint, rotating its secret
+  or changing its URL needs a recent re-authentication from dashboard users. Filtering customers by `email` or
+  `phone` needs `customers:read_pii`. `GET /v1/admin/report_recipients` masks e-mail addresses for test-mode API keys.
+- **Suspended accounts take no new payments**, whatever starts them (hosted pages included).
+- **Payment pages budget wrong discount codes** per client and per account: see [known limitations](../operations/known-limitations.md#security-and-privacy).
+- **Operations:** `paymesh backup restore` refuses an unencrypted `paymesh-backup/1` archive unless you pass
+  `--allow-unencrypted-legacy`. The Helm chart fails with `ingress.enabled` and no `config.trustedProxies`. In
+  development mode, `serve` refuses to start without `PAYMESH_SECRET_PEPPER` unless `PAYMESH_PUBLIC_BASE_URL` is
+  localhost. The Compose Prometheus no longer enables its lifecycle endpoints.
+
+## Moving a subscription to another mandate (migration 0062)
+
+Migration 0062 adds three nullable or defaulted columns and a partial unique index to `subscriptions`; the index
+build reads the table once.
+
+- `POST /v1/subscriptions/{id}/mandate_change` and `.../mandate_change/cancel` move a subscription to another
+  mandate. See [subscriptions](subscriptions.md#change-the-mandate).
+- Subscriptions, also in `subscription.*` events, carry `pending_mandate` while a move waits for the customer.
+- A subscription whose mandate is revoked while a move waits is paused (`pause_reason: mandate`) instead of
+  cancelled, and cancelled only if the new mandate is not approved.
+- A subscription cancelled at the end of its period with a prorated difference still owed (`pending_amount` above 0)
+  now debits that difference on the last day, as a last charge, and ends once it is settled. Until then
+  `next_billing_at` is absent and the subscription cannot be changed, paused or un-cancelled.
+
+## Security hardening, second round (migration 0063)
+
+Migration 0063 builds an index on `payments` (mandate debits). On a large installation, build it beforehand as
+described in [Migrations that build indexes](#migrations-that-build-indexes):
+
+```sql
+SELECT format('CREATE INDEX CONCURRENTLY %I ON %s (tenant_id, environment, mandate_id, created_at) WHERE mandate_role = ''execution''',
+  inhrelid::regclass || '_mandate_executions', inhrelid::regclass) FROM pg_inherits WHERE inhparent = 'payments'::regclass \gexec
+```
+
+Behaviour that changes on purpose:
+
+- **One mandate debit per frequency period.** `POST /v1/mandates/{id}/executions` answers `409 mandate_not_active`
+  with `details.reason: frequency_exceeded` while another debit of the period has not failed. `as_presented`
+  mandates are not affected. See [`mandate_not_active`](../reference/errors/mandate_not_active.md).
+- **Refunds and transfers** count only chargebacks that took money, in the payment's currency: early warnings
+  no longer block a refund. Transfer plans of a payment with an open chargeback wait instead of failing.
+- **Webhooks** in another currency than the attempt's are not applied; PayMesh asks the provider. Razorpay
+  payments made without an order no longer match an attempt through their notes.
+- **Reconciliation file runs** no longer change payment or refund state; they ask the provider and leave the
+  item open.
+- **Limits:** `GET /v1/events/stream` allows 5 streams per key or user and 20 per account (429 beyond);
+  refused credentials are limited to 30 a minute per address; `POST /v1/exports` allows 3 queued or running
+  exports and 366 days; sign-in is also limited per network.
+- **Mandate return links** last until the approval deadline plus 1 hour; the provider SDK page uses one too.
+- **Operations:** `paymesh backup verify --scratch-database-url` needs `--allow-unencrypted-legacy` for a
+  `paymesh-backup/1` archive. The Helm chart also refuses a LoadBalancer or NodePort service without
+  `config.trustedProxies` (or `service.externalTrafficPolicy: Local`), and any `/0` trusted range. Development
+  mode without a pepper needs a loopback `PAYMESH_HTTP_ADDR` too; `paymesh sandbox start` now listens on
+  `127.0.0.1:8080` unless you set it. Plugin manifests need an https `docs_url`.
+- **SDKs:** all five refuse an `http://` base URL for hosts other than localhost (opt out with
+  `allowInsecureHttp` or your language's equivalent), and empty, `.` or `..` ids.
+
+## Changing a subscription's frequency
+
+No migration. `PATCH /v1/subscriptions/{id}` now accepts a `plan_id` of another frequency (it answered 400
+before): see [subscriptions](subscriptions.md#change-the-frequency). `plan_change_preview` returns `frequency`.
+
+## Changes with migration 0064 (security review, third round)
+
+Migration 0064 adds `payments.debit_at` (a column without a default; no table rewrite).
+
+- **Mandate debits** are counted toward the one-per-period limit by their debit date, so a scheduled debit
+  dated in the next period counts there. Subscription debits are no longer held to the limit.
+- **Coupons** that apply to `payment_pages` need `payments:write` or `payment_links:write` as well as
+  `mandates:write`, to create or update. Restricted keys that made such coupons need the extra scope.
+- **Exports:** `POST /v1/admin/exports`, its download, and export report schedules need the read scope of
+  each exported object (for example `customers:read` to export customers). 403 `permission_denied` otherwise.
+- **Invoices and credit notes** made with an `Idempotency-Key` record it in the same transaction, so a retry
+  after a crash returns the first one.
+- **Transfers** whose outcome stayed unknown keep counting toward the payment's amount.
+- **Refused credentials** no longer lock out a key accepted in the last 15 minutes from the same address.
+- **Subscription mandate moves:** a mandate another subscription is moving to cannot be used for a new
+  subscription; the new mandate must cover the next payment including an owed prorated change.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

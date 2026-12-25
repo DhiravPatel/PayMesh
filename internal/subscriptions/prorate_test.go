@@ -160,3 +160,55 @@ func TestProrationOfPeriodBilledEarly(t *testing.T) {
 		t.Fatalf("%v", o)
 	}
 }
+
+// An upgrade owed with the next payment, then a cancellation at the end of the period: the next
+// payment never comes, so what the upgrade owes is taken on the last day, before the end.
+func TestProrationOwedAtCancellation(t *testing.T) {
+	h := newHarness(t)
+	id := h.subscribe(`,"max_amount":100000`)
+	h.run()
+	path := "/v1/subscriptions/" + id
+	dearer := h.newPlan(80000, "monthly")
+	h.goTo("2027-01-27T10:00:00+05:30")
+	h.call(200, "PATCH", path, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, dearer))
+	if c := h.post(id, "cancel", "later", h.e.PageToken(id)); c != 303 {
+		t.Fatalf("customer cancel: %d", c)
+	}
+	h.goTo("2027-02-11T10:00:00+05:30")
+	h.debits(2)
+	list := h.charges(id)
+	c := list[len(list)-1]
+	if c.Amount != 14565 || len(c.Lines) != 2 || c.Status != ChargePaid {
+		t.Fatalf("closing charge %+v", c)
+	}
+	o := h.get(id)
+	if o["status"] != StatusCancelled || o["cancellation_reason"] != "requested_by_customer" || o["pending_amount"] != 0.0 {
+		t.Fatalf("after the closing charge: %v", o)
+	}
+	h.wait(40 * day)
+	h.debits(2)
+
+	// The merchant's cancellation at the period end collects it too, and while the last payment is
+	// open nothing can be changed or taken back.
+	id = h.subscribe(`,"max_amount":200000`)
+	h.run()
+	path = "/v1/subscriptions/" + id
+	h.wait(10 * day)
+	h.call(200, "PATCH", path, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, dearer))
+	h.call(200, "POST", path+"/cancel", `{"at_period_end":true}`)
+	h.p.mu.Lock()
+	h.p.result = processing // the debit stays open
+	h.p.mu.Unlock()
+	h.wait(25 * day)
+	if o := h.get(id); o["status"] == StatusCancelled || o["next_billing_at"] != nil || o["cancel_at_period_end"] != true {
+		t.Fatalf("while the closing charge is open: %v", o)
+	}
+	h.call(409, "PATCH", path, `{"cancel_at_period_end":false}`)
+	h.call(409, "POST", path+"/pause", "")
+	h.call(200, "PATCH", path, `{"metadata":{"k":"v"}}`)
+	list = h.charges(id)
+	h.resolve(list[len(list)-1].PaymentID, ok)
+	if o := h.get(id); o["status"] != StatusCancelled || o["cancellation_reason"] != "requested_by_merchant" {
+		t.Fatalf("after the closing charge was paid: %v", o)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/auth"
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/httpx"
@@ -34,6 +35,17 @@ const (
 	streamMaxAge    = 10 * time.Minute
 	streamPage      = 200
 	outboxChannel   = "paymesh_outbox"
+	// streamSeedLimit bounds the ids a new stream marks as seen (a minute of events); a tenant
+	// writing more than that per minute may see a few older events once on connect.
+	streamSeedLimit = 20000
+)
+
+// Open streams per process: each one runs a query on every wake-up of its tenant, so one key
+// opening hundreds would turn each outbox notification into hundreds of queries. The caps are per
+// process; with N replicas a caller can hold up to N times as many.
+var (
+	streamsPerCaller = 5  // per API key or dashboard user
+	streamsPerScope  = 20 // per tenant and environment
 )
 
 // hub multiplexes one LISTEN connection to the open streams.
@@ -43,6 +55,7 @@ type hub struct {
 	subs   map[*subscriber]struct{}
 	cancel context.CancelFunc
 	done   chan struct{}
+	open   map[string]int // open streams by "scope|..." and "caller|..." key
 }
 
 type subscriber struct {
@@ -50,7 +63,54 @@ type subscriber struct {
 	wake   chan struct{}
 }
 
-func newHub(s *Service) *hub { return &hub{s: s, subs: map[*subscriber]struct{}{}} }
+func newHub(s *Service) *hub {
+	return &hub{s: s, subs: map[*subscriber]struct{}{}, open: map[string]int{}}
+}
+
+// admit takes a stream place of the scope and of the caller (an empty caller is only counted in
+// the scope). release gives both back; ok is false when either is full.
+func (h *hub) admit(scope, caller string) (release func(), ok bool) {
+	keys := []string{"scope|" + scope}
+	limits := []int{streamsPerScope}
+	if caller != "" {
+		keys, limits = append(keys, "caller|"+caller), append(limits, streamsPerCaller)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, k := range keys {
+		if h.open[k] >= limits[i] {
+			return nil, false
+		}
+	}
+	for _, k := range keys {
+		h.open[k]++
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			for _, k := range keys {
+				if h.open[k]--; h.open[k] <= 0 {
+					delete(h.open, k)
+				}
+			}
+		})
+	}, true
+}
+
+// streamCaller identifies the credential of a stream for its cap.
+func streamCaller(p *auth.Principal) string {
+	switch {
+	case p == nil:
+		return ""
+	case p.KeyID != "":
+		return "key|" + p.KeyID
+	case p.UserID != "":
+		return "user|" + p.UserID
+	}
+	return ""
+}
 
 func (h *hub) subscribe(tenant string) *subscriber {
 	sub := &subscriber{tenant: tenant, wake: make(chan struct{}, 1)}
@@ -200,7 +260,7 @@ func (s *Service) seedStream(ctx context.Context, sc db.Scope, st *streamState, 
 			q += ` AND (created_at, id) <= ($4, $5)`
 			args = append(args, st.cursor, upTo)
 		}
-		rows, err := tx.Query(ctx, q+` LIMIT 100000`, args...)
+		rows, err := tx.Query(ctx, q+` LIMIT `+itoa(streamSeedLimit), args...)
 		if err != nil {
 			return err
 		}
@@ -228,6 +288,13 @@ func (s *Service) streamEvents(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	sc := httpx.Scope(r)
+	release, ok := s.hub.admit(sc.TenantID+"|"+sc.Environment, streamCaller(httpx.Principal(r)))
+	if !ok {
+		e := apierr.New("rate_limited", "too many event streams are open for this key or account; close one and retry")
+		e.RetryAfter = 5
+		return e
+	}
+	defer release()
 	ctx := r.Context()
 	rc := http.NewResponseController(w)
 	st := &streamState{cursor: s.now(), seen: map[string]time.Time{}}

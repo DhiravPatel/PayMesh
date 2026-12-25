@@ -210,7 +210,8 @@ type Result struct {
 	Method       string
 	ActualFee    *int64
 	EstimatedFee *int64
-	Auto         *Action
+	// Auto is applied only by provider_api runs; a file run asks the provider instead.
+	Auto *Action
 	// AutoResolved and AutoError record the outcome of applying Auto.
 	AutoResolved bool
 	AutoError    string

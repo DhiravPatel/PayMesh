@@ -162,7 +162,9 @@ func (s *Service) paymentProvider(w http.ResponseWriter, r *http.Request, v *pag
 		redirectPage(w, r, back)
 		return nil
 	}
-	return s.renderProvider(w, v, p.NextAction, back, s.basePath()+"/checkout/return/"+p.CurrentAttemptID+"/done")
+	// The SDK's end goes to the signed return link: the customer here holds the page secret already.
+	done := s.basePath() + strings.TrimPrefix(s.engine.ReturnLink(p.CurrentAttemptID), s.engine.BaseURL)
+	return s.renderProvider(w, v, p.NextAction, back, done)
 }
 
 // providerAccess authorises a provider page with the cookie or, when the browser keeps none, the

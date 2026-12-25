@@ -871,8 +871,14 @@ func (s *Service) matchAndFinish(ctx context.Context, run *Run, conn *registry.C
 	}
 	results = append(results, missing...)
 	for i := range results {
-		if results[i].Auto != nil {
+		switch {
+		case results[i].Auto == nil:
+		case run.Source == "provider_api":
 			s.autoResolve(ctx, conn, &results[i])
+		default:
+			// A file is only as trustworthy as whoever uploaded it: it never changes payment or
+			// refund state. The provider is asked instead and the item stays open for review.
+			s.requestInquiry(ctx, sc, &results[i])
 		}
 	}
 	sum := summarize(results, txns, payouts, int64(pending), run.Checkpoint.Import, run.Source == "file")
@@ -909,6 +915,31 @@ func (s *Service) autoResolve(ctx context.Context, conn *registry.Conn, r *Resul
 	if !r.AutoResolved {
 		r.AutoError = "the state machine kept state " + state
 	}
+}
+
+// jobAttemptInquire is payments.JobAttemptInquire (one status inquiry of an attempt).
+const jobAttemptInquire = "attempt.inquire"
+
+// requestInquiry asks for a provider status check of the object a file run disagrees with:
+// an attempt inquiry job, or an earlier due check of a refund still in flight. The answer goes
+// through the state machine like any other provider observation.
+func (s *Service) requestInquiry(ctx context.Context, sc db.Scope, r *Result) {
+	err := s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		if r.Auto.Kind == "refund" {
+			_, err := tx.Exec(ctx, `UPDATE refunds SET next_status_check_at=now() WHERE id=$1 AND tenant_id=$2 AND environment=$3
+				AND status IN ('processing','unknown')`, r.Auto.Refund.ID, sc.TenantID, sc.Environment)
+			return err
+		}
+		id := r.Auto.Attempt.ID
+		return jobs.Enqueue(ctx, tx, jobs.Spec{Kind: jobAttemptInquire, TenantID: sc.TenantID, Environment: sc.Environment,
+			Payload: map[string]string{"attempt_id": id}, UniqueKey: "attempt.inquire:" + id})
+	})
+	if err != nil {
+		r.AutoError = "a file run does not change state, and the provider status check could not be requested"
+		s.Log.Warn("reconciliation: status check request failed", "subject", r.Subject, "error", err)
+		return
+	}
+	r.AutoError = "a file run does not change state; a provider status check was requested"
 }
 
 func (s *Service) currentState(ctx context.Context, sc db.Scope, a *Action) (string, error) {

@@ -1059,13 +1059,15 @@ func (s *Service) handlePaymentStatus(w http.ResponseWriter, r *http.Request) er
 
 // handleReturn is GET and POST /checkout/return/{attempt_id}/done: the provider redirect back. What the
 // browser brings (PayU posts its result) is not read: it proves nothing. The engine
-// queries the provider and returns where to send the customer.
+// queries the provider and returns where to send the customer. Only the signed return link
+// (its rt query parameter) opens the hosted page in a browser without the page cookie: an
+// attempt id alone is no key.
 func (s *Service) handleReturn(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("attempt_id")
 	if !ids.Valid(id, ids.Attempt) {
 		return notFoundPage()
 	}
-	to, err := s.engine.Return(r.Context(), id)
+	to, err := s.engine.Return(r.Context(), id, r.URL.Query().Get(payments.ReturnParam))
 	if err != nil {
 		return err
 	}

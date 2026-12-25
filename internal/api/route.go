@@ -43,7 +43,26 @@ func (s *Server) route(pattern string, pol RoutePolicy, h http.Handler) http.Han
 			client.Device = c.Value
 		}
 		r = r.WithContext(auth.WithClient(r.Context(), client))
+		// An address that keeps sending refused credentials is turned away before they are looked
+		// up: each lookup costs a database query.
+		block, presented := "", pol.Auth != AuthNone && s.presentsCredential(r, pol)
+		var cred [16]byte
+		if presented {
+			block, cred = clientBlock(r), s.credentialID(r, pol)
+			if !s.accepted.known(cred) { // one that authenticated lately is never turned away here
+				if err := s.authFailureGate(w, block); err != nil {
+					httpx.Error(w, r, err)
+					return
+				}
+			}
+		}
 		p, err := s.authenticate(r, pol)
+		if presented && err == nil && p != nil {
+			s.accepted.add(cred)
+		}
+		if presented && block != "" && (refusedCredential(err) || (err == nil && p == nil && pol.Auth == AuthOptional)) {
+			s.authFailures.take(block, s.cfg.RateLimits.AuthFailure)
+		}
 		if err == nil {
 			err = sessionGate(p, pattern)
 		}

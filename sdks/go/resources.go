@@ -839,6 +839,20 @@ type SubscriptionCancelParams struct {
 	Reason      string `json:"reason,omitempty"`
 }
 
+// SubscriptionMandateChangeParams is the body of POST /v1/subscriptions/{id}/mandate_change. Give
+// either MandateID or Method.
+type SubscriptionMandateChangeParams struct {
+	Params `json:"-"`
+	// MandateID is an existing mandate of the customer (mdt_...).
+	MandateID string `json:"mandate_id,omitempty"`
+	// Method asks the customer to approve a new mandate. MaxAmount, ConnectionID and ReturnURL
+	// go only with Method; MaxAmount defaults to the amount of the subscription.
+	Method       *PaymentMethod `json:"method,omitempty"`
+	MaxAmount    int64          `json:"max_amount,omitempty"`
+	ConnectionID string         `json:"connection_id,omitempty"`
+	ReturnURL    string         `json:"return_url,omitempty"`
+}
+
 // Create subscribes a customer to a plan.
 func (s *SubscriptionsService) Create(ctx context.Context, params *SubscriptionCreateParams, opts ...RequestOption) (*Subscription, error) {
 	return doObj[Subscription](ctx, s.c, http.MethodPost, "/v1/subscriptions", nil, params, opts)
@@ -896,6 +910,17 @@ func (s *SubscriptionsService) Resume(ctx context.Context, id string, opts ...Re
 // BillNow bills the next period or retry now (test mode).
 func (s *SubscriptionsService) BillNow(ctx context.Context, id string, opts ...RequestOption) (*Subscription, error) {
 	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/bill_now", id), nil, nil, opts)
+}
+
+// ChangeMandate moves a subscription to another mandate of the customer, or asks the customer
+// to approve a new one. The subscription debits its current mandate until the new one is active.
+func (s *SubscriptionsService) ChangeMandate(ctx context.Context, id string, params *SubscriptionMandateChangeParams, opts ...RequestOption) (*Subscription, error) {
+	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/mandate_change", id), nil, params, opts)
+}
+
+// CancelMandateChange drops a waiting mandate move; the subscription stays on its mandate.
+func (s *SubscriptionsService) CancelMandateChange(ctx context.Context, id string, opts ...RequestOption) (*Subscription, error) {
+	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/mandate_change/cancel", id), nil, nil, opts)
 }
 
 // RetryCharge debits an unpaid charge again.

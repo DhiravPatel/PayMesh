@@ -157,6 +157,12 @@ type sub struct {
 	// TransferPlan splits each payment once it is captured; a payment takes the plan of when it starts.
 	TransferPlan []payments.PlanItem
 
+	// PendingMandateID replaces MandateID once the customer approves it, until PendingUntil;
+	// PendingOwns: PayMesh created it for the move (mandatechange.go).
+	PendingMandateID string
+	PendingOwns      bool
+	PendingUntil     *time.Time
+
 	hold *time.Time // the billing job does not look at it earlier (not stored)
 }
 
@@ -171,7 +177,7 @@ const subCols = `s.id, s.tenant_id, s.environment, s.customer_id, s.plan_id, s.m
 	s.frequency, s.timezone, s.start_at, s.trial_days, s.anchor_at, s.next_period, s.next_billing_at, s.current_period_start, s.current_period_end,
 	s.total_cycles, s.cycles, s.cancel_at_period_end, s.cancelled_at, coalesce(s.cancellation_reason,''), coalesce(s.pause_reason,''),
 	s.notify_customer, s.emailed_at, s.next_run_at, s.metadata, s.version, s.created_at, s.updated_at, p.name, s.pending_amount, s.pending_lines, s.period_amount, coalesce(s.period_plan,''),
-	coalesce(s.coupon_id,''), s.coupon_periods_left, s.mrr, s.transfer_plan`
+	coalesce(s.coupon_id,''), s.coupon_periods_left, s.mrr, s.transfer_plan, coalesce(s.pending_mandate_id,''), s.pending_owns_mandate, s.pending_mandate_until`
 
 const subFrom = ` FROM subscriptions s JOIN plans p ON p.id = s.plan_id AND p.tenant_id = s.tenant_id `
 
@@ -181,7 +187,8 @@ func scanSub(row pgx.Row) (*sub, error) {
 	if err := row.Scan(&x.ID, &x.TenantID, &x.Environment, &x.CustomerID, &x.PlanID, &x.MandateID, &x.OwnsMandate, &x.BankCycles, &x.Status, &x.Amount, &x.Currency,
 		&x.Frequency, &x.Timezone, &x.StartAt, &x.TrialDays, &x.AnchorAt, &x.NextPeriod, &x.NextBillingAt, &x.PeriodStart, &x.PeriodEnd,
 		&x.TotalCycles, &x.Cycles, &x.CancelAtPeriodEnd, &x.CancelledAt, &x.CancelReason, &x.PauseReason,
-		&x.Notify, &x.EmailedAt, &x.NextRunAt, &meta, &x.Version, &x.CreatedAt, &x.UpdatedAt, &x.PlanName, &x.PendingAmount, &pending, &x.PeriodAmount, &x.PeriodPlan, &x.CouponID, &x.CouponLeft, &x.MRR, &plan); err != nil {
+		&x.Notify, &x.EmailedAt, &x.NextRunAt, &meta, &x.Version, &x.CreatedAt, &x.UpdatedAt, &x.PlanName, &x.PendingAmount, &pending, &x.PeriodAmount, &x.PeriodPlan, &x.CouponID, &x.CouponLeft, &x.MRR, &plan,
+		&x.PendingMandateID, &x.PendingOwns, &x.PendingUntil); err != nil {
 		return nil, db.NotFound(err)
 	}
 	if err := json.Unmarshal(pending, &x.PendingLines); err != nil {
@@ -223,6 +230,7 @@ func (s *Service) save(ctx context.Context, tx db.Tx, x *sub) error {
 	if x.billing() || x.Status == StatusPaused && x.CancelAtPeriodEnd {
 		earliest(x.NextBillingAt)
 	}
+	earliest(x.PendingUntil) // the move to another mandate runs out
 	if x.Status != StatusPaused {
 		var t *time.Time
 		if err := tx.QueryRow(ctx, `SELECT min(next_attempt_at) FROM subscription_charges WHERE subscription_id = $1 AND tenant_id = $2
@@ -241,11 +249,14 @@ func (s *Service) save(ctx context.Context, tx db.Tx, x *sub) error {
 	tag, err := tx.Exec(ctx, `UPDATE subscriptions SET plan_id=$3, status=$4, amount=$5, anchor_at=$6, next_period=$7, next_billing_at=$8,
 		current_period_start=$9, current_period_end=$10, cycles=$11, cancel_at_period_end=$12, cancelled_at=$13, cancellation_reason=NULLIF($14,''),
 		pause_reason=NULLIF($15,''), emailed_at=$16, next_run_at=$17, metadata=$18, version=$19, total_cycles=$20, pending_amount=$21, pending_lines=$22, period_amount=$23,
-		period_plan=NULLIF($24,''), coupon_id=NULLIF($25,''), coupon_periods_left=$26, mrr=$27, transfer_plan=$28
+		period_plan=NULLIF($24,''), coupon_id=NULLIF($25,''), coupon_periods_left=$26, mrr=$27, transfer_plan=$28,
+		mandate_id=$29, owns_mandate=$30, bank_cycles=$31, pending_mandate_id=NULLIF($32,''), pending_owns_mandate=$33, pending_mandate_until=$34,
+		frequency=$35
 		WHERE id=$1 AND tenant_id=$2`, x.ID, x.TenantID, x.PlanID, x.Status, x.Amount, x.AnchorAt, x.NextPeriod, x.NextBillingAt, x.PeriodStart,
 		x.PeriodEnd, x.Cycles, x.CancelAtPeriodEnd, x.CancelledAt, x.CancelReason, x.PauseReason, x.EmailedAt, x.NextRunAt,
 		mustJSON(x.Metadata), x.Version, x.TotalCycles, x.PendingAmount, mustJSON(nonNilLines(x.PendingLines)), x.PeriodAmount, x.PeriodPlan,
-		x.CouponID, x.CouponLeft, x.MRR, planJSON(x.TransferPlan))
+		x.CouponID, x.CouponLeft, x.MRR, planJSON(x.TransferPlan), x.MandateID, x.OwnsMandate, x.BankCycles, x.PendingMandateID, x.PendingOwns, x.PendingUntil,
+		x.Frequency)
 	if err == nil && tag.RowsAffected() != 1 {
 		err = errors.New("subscription row not found")
 	}
@@ -318,6 +329,17 @@ type Object struct {
 	UpdatedAt         stamp.Time `json:"updated_at"`
 	// Transfers splits each payment once it is captured (a split plan), by percent.
 	Transfers []payments.PlanItem `json:"transfers,omitempty"`
+	// PendingMandate is the mandate the subscription moves to once the customer approves it.
+	PendingMandate *PendingMandate `json:"pending_mandate,omitempty"`
+}
+
+// PendingMandate is a mandate a subscription moves to (POST /v1/subscriptions/{id}/mandate_change).
+type PendingMandate struct {
+	ID string `json:"id"`
+	// ApproveBy: the move is given up when the customer has not approved it by then.
+	ApproveBy stamp.Time `json:"approve_by"`
+	// CheckoutURL is where the customer approves it (on reads, not in events).
+	CheckoutURL string `json:"checkout_url,omitempty"`
 }
 
 func nonNilLines(l []Line) []Line {
@@ -335,6 +357,9 @@ func (x *sub) object(checkoutURL string) Object {
 		CancellationReason: x.CancelReason, PauseReason: x.PauseReason, NotifyCustomer: x.Notify, CheckoutURL: checkoutURL,
 		Metadata: x.Metadata, PendingAmount: x.PendingAmount, PendingLines: nonNilLines(x.PendingLines), CouponID: x.CouponID, CouponPeriodsLeft: x.CouponLeft, Livemode: x.Environment == "live",
 		CreatedAt: stamp.At(x.CreatedAt), UpdatedAt: stamp.At(x.UpdatedAt), Transfers: x.TransferPlan}
+	if x.PendingMandateID != "" && x.PendingUntil != nil {
+		o.PendingMandate = &PendingMandate{ID: x.PendingMandateID, ApproveBy: stamp.At(*x.PendingUntil)}
+	}
 	if x.billing() && !x.CancelAtPeriodEnd {
 		o.NextBillingAt = stamp.Ptr(x.NextBillingAt)
 	}

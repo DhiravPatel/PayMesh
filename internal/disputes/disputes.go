@@ -359,13 +359,22 @@ func (s *Service) insert(ctx context.Context, tx db.Tx, conn *registry.Conn, obs
 	if sm.DisputeClosed(status) {
 		closed = &now
 	}
+	if err := lockPayment(ctx, tx, conn.Scope(), m.PaymentID); err != nil {
+		return nil, false, err
+	}
+	// The provider payment the dispute names tells a dispute of a duplicate capture of the
+	// attempt from one of its own charge (refunds count each against its own money).
+	meta := map[string]string{}
+	if obs.Payment.ProviderPaymentID != "" {
+		meta["provider_payment_id"] = obs.Payment.ProviderPaymentID
+	}
 	id := ids.New(ids.Dispute)
 	tag, err := tx.Exec(ctx, `INSERT INTO disputes (id, tenant_id, environment, payment_id, attempt_id, connection_id, provider_dispute_id,
-		amount, currency, reason, network_reason_code, status, provider_status_raw, evidence_due_by, closed_at, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12,$13,$14,$15,$16,$16)
+		amount, currency, reason, network_reason_code, status, provider_status_raw, evidence_due_by, closed_at, created_at, updated_at, metadata)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),$12,$13,$14,$15,$16,$16,$17)
 		ON CONFLICT (connection_id, provider_dispute_id) DO NOTHING`,
 		id, conn.TenantID, string(conn.Environment), m.PaymentID, m.ID, conn.ID, obs.ProviderDisputeID, amount, currency,
-		normalizeReason(obs.Reason), obs.NetworkReasonCode, string(status), string(obs.Status), due, closed, now)
+		normalizeReason(obs.Reason), obs.NetworkReasonCode, string(status), string(obs.Status), due, closed, now, mustJSON(meta))
 	if err != nil {
 		return nil, false, err
 	}
@@ -439,7 +448,23 @@ func (s *Service) update(ctx context.Context, tx db.Tx, conn *registry.Conn, d *
 	if len(prev) == 0 {
 		return nil
 	}
+	_, status := prev["status"]
+	_, amount := prev["amount"]
+	if status || amount {
+		if err := lockPayment(ctx, tx, conn.Scope(), d.PaymentID); err != nil {
+			return err
+		}
+	}
 	return s.save(ctx, tx, conn, d, &next, prev)
+}
+
+// lockPayment takes the payment row lock that refunds and transfers are made under, so a refund
+// and a dispute that takes the same money back are serialized: whichever comes second sees the
+// other. Disputes lock their own row first; nothing locks a dispute while holding a payment.
+func lockPayment(ctx context.Context, tx db.Tx, sc db.Scope, paymentID string) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM payments WHERE id=$1 AND tenant_id=$2 AND environment=$3 FOR UPDATE`,
+		paymentID, sc.TenantID, sc.Environment)
+	return err
 }
 
 // save persists a changed dispute, bumps its version and emits dispute.updated, or

@@ -5,6 +5,11 @@ the PayMesh API version.
 
 ## Unreleased
 
+- `subscriptions.changeMandate` (`SubscriptionMandateChangeParams`) and `subscriptions.cancelMandateChange`:
+  move a subscription to another mandate; `Subscription.pending_mandate` shows a move waiting for approval.
+- The constructor throws for a plain `http://` `baseUrl` with a host other than localhost, 127.0.0.1 or
+  ::1; `allowInsecureHttp: true` allows it on a trusted network.
+- An id of `"."` or `".."` throws a `TypeError` (fetch would resolve it to another endpoint).
 - `admin.goLive.get()`: the go-live report (`GoLiveReport`): what the live environment and the server
   still need before real payments, item by item. Needs a live secret key.
 - `admin.connections.enableSkippingCheck`, and `skip_check`/`skip_check_reason` on

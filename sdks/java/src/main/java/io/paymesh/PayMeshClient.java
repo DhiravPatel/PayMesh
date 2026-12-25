@@ -26,6 +26,8 @@ import io.paymesh.service.RefundService;
 import io.paymesh.service.TransferRecipientService;
 import io.paymesh.service.TransferService;
 import io.paymesh.service.VirtualAccountService;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -250,6 +252,7 @@ public final class PayMeshClient {
     private HttpClient httpClient;
     private Sleeper sleeper = Sleeper.DEFAULT;
     private final Map<String, String> headers = new LinkedHashMap<>();
+    private boolean allowInsecureHttp;
 
     /** Secret ({@code sk_...}) or restricted ({@code rk_...}) key. */
     public Builder apiKey(String apiKey) {
@@ -263,6 +266,15 @@ public final class PayMeshClient {
      */
     public Builder baseUrl(String baseUrl) {
       this.baseUrl = baseUrl;
+      return this;
+    }
+
+    /**
+     * Allows a plain {@code http://} base URL for a host other than localhost, 127.0.0.1 or ::1 (default false: the secret key
+     * would travel in the clear). Only for a trusted network.
+     */
+    public Builder allowInsecureHttp(boolean allowInsecureHttp) {
+      this.allowInsecureHttp = allowInsecureHttp;
       return this;
     }
 
@@ -308,6 +320,26 @@ public final class PayMeshClient {
       return this;
     }
 
+    /** Refuses plain http:// for a remote host unless {@code allowInsecureHttp} is set. */
+    static void checkInsecureHttp(String baseUrl, boolean allowInsecureHttp) {
+      String host;
+      try {
+        host = new URI(baseUrl.trim()).getHost();
+      } catch (URISyntaxException e) {
+        throw new IllegalArgumentException("baseUrl must be an http(s) URL", e);
+      }
+      if (host == null || host.isEmpty()) {
+        throw new IllegalArgumentException("baseUrl must be an http(s) URL");
+      }
+      if (allowInsecureHttp || !baseUrl.startsWith("http://")) {
+        return;
+      }
+      if (!(host.equals("localhost") || host.equals("127.0.0.1") || host.equals("[::1]") || host.equals("::1"))) {
+        throw new IllegalArgumentException(
+            "baseUrl " + baseUrl + " uses plain http for a remote host; use https (or allowInsecureHttp(true))");
+      }
+    }
+
     static Duration positive(Duration d, String name) {
       if (d == null || d.isZero() || d.isNegative()) {
         throw new IllegalArgumentException(name + " must be a positive duration");
@@ -343,6 +375,7 @@ public final class PayMeshClient {
       if (baseUrl == null || !(baseUrl.startsWith("http://") || baseUrl.startsWith("https://"))) {
         throw new IllegalArgumentException("baseUrl must be an http(s) URL");
       }
+      checkInsecureHttp(baseUrl, allowInsecureHttp);
       return new PayMeshClient(this);
     }
   }

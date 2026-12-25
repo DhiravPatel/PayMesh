@@ -14,6 +14,7 @@ import (
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/customers"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/notify"
 	"github.com/paymesh/paymesh/internal/outbox"
@@ -474,6 +475,19 @@ func (s *Service) Make(ctx context.Context, sc db.Scope, paymentID string, q *Re
 	}
 	var out *Invoice
 	err := s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
+		if err := s.make(ctx, tx, sc, paymentID, q, manual, by, &out); err != nil || out == nil {
+			return err
+		}
+		// In the same transaction: a retry of the request finds the invoice instead of issuing another.
+		return idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), out.ID)
+	})
+	return out, err
+}
+
+func (s *Service) make(ctx context.Context, tx db.Tx, sc db.Scope, paymentID string, q *Request, manual bool, by string, result **Invoice) error {
+	var out *Invoice
+	defer func() { *result = out }()
+	{
 		f, err := s.facts(ctx, tx, sc, paymentID, false)
 		if err != nil {
 			return err
@@ -558,8 +572,7 @@ func (s *Service) Make(ctx context.Context, sc db.Scope, paymentID string, q *Re
 		}
 		s.mail(ctx, tx, f, out)
 		return s.credit(ctx, tx, f, out)
-	})
-	return out, err
+	}
 }
 
 func registeredBuyer(b Party) bool { return b.TaxID != "" && tax.ValidGSTIN(b.TaxID) }

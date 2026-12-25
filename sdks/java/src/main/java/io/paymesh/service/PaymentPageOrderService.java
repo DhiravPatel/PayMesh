@@ -34,4 +34,17 @@ public final class PaymentPageOrderService extends BaseService {
   public PagedList<PaymentPageOrder> list(Map<String, Object> params, RequestOptions opts) {
     return list("/v1/payment_page_orders", params, opts, PaymentPageOrder.class);
   }
+
+  /**
+   * Puts items of a paid order back into their stock, for example after a refund: each item's {@code sold} goes down and
+   * the order's lines count what went back ({@code restocked}), so nothing goes back twice. Params: {@code lines}, a list
+   * of {@code {item_id, quantity}}; without it (or with {@code null} params), everything not back yet goes back.
+   */
+  public PaymentPageOrder restock(String id, Map<String, Object> params) {
+    return restock(id, params, RequestOptions.NONE);
+  }
+
+  public PaymentPageOrder restock(String id, Map<String, Object> params, RequestOptions opts) {
+    return request("POST", path("/v1/payment_page_orders/%s/restock", id), params == null ? Map.of() : params, opts, PaymentPageOrder.class);
+  }
 }

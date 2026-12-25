@@ -317,9 +317,24 @@ func TestOwnRedirectsCarryTheCookie(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w = b.get("/checkout/return/" + atts[0].ID)
+		w = b.get(h.returnLink(atts[0].ID))
 		if w.Code != http.StatusOK || !strings.HasPrefix(b.address(), "/checkout/pay/"+p.ID) || len(b.hops) != 3 || strings.Contains(b.address(), "token=") == cookies {
 			t.Fatalf("return (cookies %v): %d %v", cookies, w.Code, b.hops)
+		}
+		// The attempt id alone is no key: without the signed link the browser needs the cookie.
+		w = h.do("GET", "/checkout/return/"+atts[0].ID+"/done", nil, nil)
+		if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != testBase+"/checkout/pay/"+p.ID || len(w.Result().Cookies()) != 0 {
+			t.Fatalf("unsigned return: %d %s", w.Code, loc)
+		}
+		h.e.Now = func() time.Time { return time.Now().Add(-payments.ReturnWindow - time.Minute) }
+		old := h.returnLink(atts[0].ID)
+		h.e.Now = nil
+		other, _ := url.Parse(h.returnLink(atts[0].ID))
+		forged := "/checkout/return/" + atts[0].ID + "/done?rt=" + url.QueryEscape(strings.Replace(other.Query().Get("rt"), ".", "0.", 1))
+		for _, bad := range []string{old, forged, "/checkout/return/" + atts[0].ID + "?rt=" + url.QueryEscape(other.Query().Get("rt")+"x")} {
+			if w := h.do("GET", bad, nil, nil); strings.Contains(w.Header().Get("Location"), "token=") || len(w.Result().Cookies()) != 0 {
+				t.Fatalf("return link %s hands out the token: %s", bad, w.Header().Get("Location"))
+			}
 		}
 	}
 
@@ -458,7 +473,7 @@ func TestReturnURLDomains(t *testing.T) {
 	// The domain is removed: what exists still works, without sending anybody there.
 	allow(`["other.example"]`)
 	b := h.browser(true)
-	w := b.get("/checkout/return/" + atts[0].ID)
+	w := b.get(h.returnLink(atts[0].ID))
 	if w.Code != http.StatusOK || b.address() != "/checkout/pay/"+p.ID || strings.Contains(w.Body.String(), "shop.example") {
 		t.Fatalf("return to a removed domain: %d %v %s", w.Code, b.hops, w.Body)
 	}

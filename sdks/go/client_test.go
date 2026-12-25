@@ -599,6 +599,86 @@ func TestSubscriptionProration(t *testing.T) {
 	}
 }
 
+func TestSubscriptionMandateChange(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: `{"id":"sub_1","object":"subscription","mandate_id":"mdt_1","pending_mandate":{"id":"mdt_2","approve_by":"2027-01-07T00:00:00Z","checkout_url":"https://checkout.example/cs_2"}}`},
+		fakeResponse{status: 200, body: `{"id":"sub_1","object":"subscription","mandate_id":"mdt_3"}`},
+		fakeResponse{status: 200, body: `{"id":"sub_1","object":"subscription","mandate_id":"mdt_1"}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	s, err := c.Subscriptions.ChangeMandate(ctx, "sub_1", &SubscriptionMandateChangeParams{Method: &PaymentMethod{Type: MethodUPI}, MaxAmount: 50000, ReturnURL: "https://m.example/done"})
+	if err != nil || s.PendingMandate == nil || s.PendingMandate.ID != "mdt_2" || s.PendingMandate.CheckoutURL != "https://checkout.example/cs_2" || s.PendingMandate.ApproveBy.Year() != 2027 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if s, err = c.Subscriptions.ChangeMandate(ctx, "sub_1", &SubscriptionMandateChangeParams{MandateID: "mdt_3"}); err != nil || s.PendingMandate != nil || s.MandateID != "mdt_3" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if _, err = c.Subscriptions.CancelMandateChange(ctx, "sub_1"); err != nil {
+		t.Fatal(err)
+	}
+	r := f.reqs()
+	for i, want := range []struct{ path, body string }{
+		{"/v1/subscriptions/sub_1/mandate_change", `{"method":{"type":"upi"},"max_amount":50000,"return_url":"https://m.example/done"}`},
+		{"/v1/subscriptions/sub_1/mandate_change", `{"mandate_id":"mdt_3"}`},
+		{"/v1/subscriptions/sub_1/mandate_change/cancel", `{}`},
+	} {
+		if len(r) <= i || r[i].Method != "POST" || r[i].Path != want.path || r[i].Body != want.body || r[i].Header.Get("Idempotency-Key") == "" {
+			t.Fatalf("request %d: %+v, want %+v", i, r, want)
+		}
+	}
+}
+
+func TestPathSegmentsRejected(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: paymentJSON})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	for _, id := range []string{"", ".", ".."} {
+		if _, err := c.Payments.Retrieve(ctx, id, nil); !errors.Is(err, errBadSegment) {
+			t.Fatalf("%q: %v", id, err)
+		}
+		if _, err := c.Subscriptions.RetryCharge(ctx, "sub_1", id); !errors.Is(err, errBadSegment) {
+			t.Fatalf("%q: %v", id, err)
+		}
+	}
+	if len(f.reqs()) != 0 {
+		t.Fatalf("sent %+v", f.reqs())
+	}
+	// "/" and dots inside an ID are escaped, not refused.
+	if _, err := c.Payments.Retrieve(ctx, "../refunds", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Payments.Retrieve(ctx, "pay_1..", nil); err != nil {
+		t.Fatal(err)
+	}
+	r := f.reqs()
+	if len(r) != 2 || r[0].Path != "/v1/payments/../refunds" || r[1].Path != "/v1/payments/pay_1.." {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestInsecureBaseURLRefused(t *testing.T) {
+	for _, u := range []string{"http://payments.example.com", "http://10.0.0.5:8080/v1", "ftp://x", "payments.example.com"} {
+		c := NewClient("sk_test_123", WithBaseURL(u))
+		if c.Err() == nil {
+			t.Fatalf("%s accepted", u)
+		}
+		if _, err := c.Payments.Retrieve(context.Background(), "pay_1", nil); err != c.Err() {
+			t.Fatalf("%s: %v", u, err)
+		}
+	}
+	for _, u := range []string{"", "http://localhost:8080", "http://127.0.0.1:9", "http://[::1]:8080", "https://payments.example.com"} {
+		opts := []ClientOption{}
+		if u != "" {
+			opts = append(opts, WithBaseURL(u))
+		}
+		if err := NewClient("sk_test_123", opts...).Err(); err != nil {
+			t.Fatalf("%q: %v", u, err)
+		}
+	}
+	if err := NewClient("sk_test_123", WithBaseURL("http://payments.internal"), WithInsecureHTTP()).Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCoupons(t *testing.T) {
 	coupon := `{"id":"cpn_1","object":"coupon","code":"WELCOME10","name":"Welcome","percent_off":1000,"duration":"repeating","duration_periods":2,"times_redeemed":0,"active":true,"metadata":{},"livemode":false,"created_at":"2026-12-01T00:00:00Z"}`
 	f := newFake(t, fakeResponse{status: 201, body: coupon},

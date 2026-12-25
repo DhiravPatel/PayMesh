@@ -354,3 +354,105 @@ func TestInvoiceExport(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Requested exports are bounded: a period of at most MaxRange and at most MaxActive queued or
+// running per environment. Scheduled report exports are not counted.
+func TestExportLimits(t *testing.T) {
+	d := testdb.New(t)
+	key, err := vault.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kek, err := vault.NewLocalKEK(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vault.New(d, kek)
+	e := &env{t: t, ctx: context.Background(), d: d, v: v, sc: db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_expl"), Environment: "test"}}
+	e.s = New(d, v, files.New(d, v), nil)
+	e.mux = http.NewServeMux()
+	e.s.Routes(e.mux)
+	finance := user(e.sc, auth.RoleFinance)
+	now := time.Now().UTC()
+	p := CreateParams{Objects: []string{"payments"}, Format: "csv", From: now.Add(-time.Hour), To: now, CreatedBy: "usr_1"}
+
+	long := p
+	long.From = now.Add(-MaxRange - time.Hour)
+	if _, err := e.s.Create(e.ctx, e.sc, long); err == nil {
+		t.Fatal("export over more than a year accepted")
+	}
+	var first *Export
+	for i := range MaxActive {
+		x, err := e.s.Create(e.ctx, e.sc, p)
+		if err != nil {
+			t.Fatalf("export %d: %v", i, err)
+		}
+		if first == nil {
+			first = x
+		}
+	}
+	body := `{"objects":["payments"],"format":"csv","from":` + jsonNum(now.Add(-time.Hour).Unix()) + `,"to":` + jsonNum(now.Unix()) + `}`
+	if rec := e.call(finance, http.MethodPost, "/v1/admin/exports", body); rec.Code != http.StatusTooManyRequests ||
+		!strings.Contains(rec.Body.String(), `"rate_limited"`) {
+		t.Fatalf("export over the limit: %d %s", rec.Code, rec.Body)
+	}
+	cus := ids.New(ids.Customer)
+	e.exec(`INSERT INTO customers (id, tenant_id, environment, reference, created_at) VALUES ($1,$2,'test','l-1',now())`, cus, e.sc.TenantID)
+	if _, err := e.s.CreateCustomerData(e.ctx, e.sc, cus, "usr_1", nil); err == nil || !strings.Contains(err.Error(), "rate_limited") {
+		t.Fatalf("customer data export over the limit: %v", err)
+	}
+	rep := p
+	rep.CreatedBy = systemReport
+	if _, err := e.s.Create(e.ctx, e.sc, rep); err != nil {
+		t.Fatalf("report export: %v", err)
+	}
+	// A completed export frees its place.
+	if err := e.s.Build(e.ctx, e.sc, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.call(finance, http.MethodPost, "/v1/admin/exports", body); rec.Code != http.StatusCreated {
+		t.Fatalf("export after one completed: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// exports:write alone exports nothing: a restricted key needs the read scope of each object.
+func TestExportNeedsReadScopes(t *testing.T) {
+	d := testdb.New(t)
+	key, err := vault.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kek, err := vault.NewLocalKEK(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vault.New(d, kek)
+	e := &env{t: t, ctx: context.Background(), d: d, v: v, sc: db.Scope{TenantID: testdb.SeedTenant(t, d, "ten_exps"), Environment: "test"}}
+	e.s = New(d, v, files.New(d, v), nil)
+	e.mux = http.NewServeMux()
+	e.s.Routes(e.mux)
+	restricted := func(scopes ...string) *auth.Principal {
+		return &auth.Principal{Kind: auth.KindAPIKey, KeyKind: "restricted", TenantID: e.sc.TenantID, Environment: e.sc.Environment, Scopes: scopes}
+	}
+	now := time.Now().UTC()
+	body := func(objects string) string {
+		return fmt.Sprintf(`{"objects":[%s],"format":"csv","from":%q,"to":%q}`, objects, now.Add(-time.Hour).Format(time.RFC3339), now.Format(time.RFC3339))
+	}
+	if rec := e.call(restricted(auth.ScopeExports), "POST", "/v1/admin/exports", body(`"payments"`)); rec.Code != http.StatusForbidden {
+		t.Fatalf("exports:write alone: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.call(restricted(auth.ScopeExports, auth.ScopePaymentsRead), "POST", "/v1/admin/exports", body(`"payments","disputes"`)); rec.Code != http.StatusForbidden {
+		t.Fatalf("disputes without disputes:read: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.call(restricted(auth.ScopeExports, auth.ScopePaymentsRead), "POST", "/v1/admin/exports", body(`"payments","transfers"`))
+	if rec.Code != http.StatusAccepted && rec.Code != http.StatusCreated {
+		t.Fatalf("with payments:read: %d %s", rec.Code, rec.Body)
+	}
+	var o struct{ ID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &o); err != nil || o.ID == "" {
+		t.Fatalf("%v %s", err, rec.Body)
+	}
+	if rec := e.call(restricted(auth.ScopeExports), "GET", "/v1/admin/exports/"+o.ID+"/download", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("download without the read scope: %d %s", rec.Code, rec.Body)
+	}
+}

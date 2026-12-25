@@ -90,28 +90,23 @@ var (
 	lastRand [10]byte
 )
 
-// New returns prefix + a 26-character ULID. Within the same millisecond the random part is
-// incremented, so IDs from one process are strictly increasing.
+// New returns prefix + a 26-character ULID. Within the same millisecond the random part grows
+// by a fresh random step (1 to 2^48), so IDs from one process are strictly increasing yet the
+// next one cannot be guessed from the last: an id is never a capability, but it must not be
+// enumerable either.
 func New(prefix string) string { return prefix + ULIDAt(time.Now()) }
 
 // ULIDAt returns a ULID string for time t.
 func ULIDAt(t time.Time) string {
 	ms := uint64(t.UnixMilli())
+	var fresh [16]byte // 10 bytes for a new random part, 6 for the step
+	if _, err := rand.Read(fresh[:]); err != nil {
+		panic("ids: crypto/rand failed: " + err.Error())
+	}
 	mu.Lock()
 	var r [10]byte
-	if ms == lastMS {
-		r = lastRand
-		for i := 9; i >= 0; i-- { // increment 80-bit big-endian
-			r[i]++
-			if r[i] != 0 {
-				break
-			}
-		}
-	} else {
-		if _, err := rand.Read(r[:]); err != nil {
-			mu.Unlock()
-			panic("ids: crypto/rand failed: " + err.Error())
-		}
+	if ms != lastMS || addStep(&r, lastRand, fresh[10:]) {
+		copy(r[:], fresh[:10])
 		lastMS = ms
 	}
 	lastRand = r
@@ -126,6 +121,21 @@ func ULIDAt(t time.Time) string {
 	b[5] = byte(ms)
 	copy(b[6:], r[:])
 	return encode(b)
+}
+
+// addStep sets r to last + step + 1 (step is 48 random bits, big-endian) and reports whether the
+// 80-bit sum overflowed. On overflow (about one in 2^32 ids in one millisecond) the caller
+// starts again from a fresh random part, giving up the order for that one id.
+func addStep(r *[10]byte, last [10]byte, step []byte) (overflow bool) {
+	var add [10]byte
+	copy(add[4:], step)
+	carry := uint16(1)
+	for i := 9; i >= 0; i-- {
+		sum := uint16(last[i]) + uint16(add[i]) + carry
+		r[i] = byte(sum)
+		carry = sum >> 8
+	}
+	return carry != 0
 }
 
 func encode(b [16]byte) string {

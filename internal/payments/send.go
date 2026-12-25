@@ -113,7 +113,7 @@ func (e *Engine) prepare(ctx context.Context, tx db.Tx, t *tenant.Tenant, p *Pay
 	req := &sdk.CreatePaymentRequest{OperationID: op.ID, AttemptID: a.ID, ProviderReference: a.ProviderReference,
 		IdempotencyKey: op.IdempotencyKey, Amount: sdk.Money{Amount: p.Amount, Currency: p.Currency}, Method: method,
 		CaptureMethod: p.CaptureMethod, Customer: d.Customer, Description: p.Description,
-		ReturnURL: e.BaseURL + "/checkout/return/" + a.ID + "/done", NotifyURL: e.Registry.NotifyURL(conn), ExpiresAt: p.ExpiresAt,
+		ReturnURL: e.ReturnLink(a.ID), NotifyURL: e.Registry.NotifyURL(conn), ExpiresAt: p.ExpiresAt,
 		BrowserInfo: d.BrowserInfo, Deadline: now.Add(pr.deadline), Scenario: p.Metadata["paymesh_sandbox_scenario"],
 		RequestThreeDS: a.ThreeDSRequested, SetupFutureUsage: p.SetupFutureUsage, StatementDescriptor: p.StatementDescriptor,
 		BillingAddress: (*sdk.Address)(d.Billing), ShippingAddress: (*sdk.Address)(d.Shipping)}

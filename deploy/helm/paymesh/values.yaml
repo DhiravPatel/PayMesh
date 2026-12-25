@@ -95,6 +95,10 @@ config:
   # -- PAYMESH_INBOUND_PAYLOAD_RETENTION.
   inboundPayloadRetention: 720h
   # -- PAYMESH_TRUSTED_PROXIES: CIDRs of the ingress controller / load balancer allowed to set X-Forwarded-For.
+  # Required with ingress.enabled, and with service.type LoadBalancer or NodePort unless
+  # service.externalTrafficPolicy is Local (the chart fails without it): otherwise every request seems to come from
+  # the ingress pod or a node and the per-address rate limits of the public pages become a single bucket for
+  # everybody. A /0 entry (0.0.0.0/0, ::/0) is refused: it would let any client choose its own address.
   trustedProxies: ""
   # -- PAYMESH_RATE_LIMIT_STORE: postgres (default here) shares the API and sign-in rate limits between all
   # api replicas through PostgreSQL (one small statement per limited request; per-pod fallback if the database
@@ -296,6 +300,9 @@ service:
   type: ClusterIP
   port: 80
   annotations: {}
+  # -- With type LoadBalancer or NodePort: Local keeps the client address on connections a pass-through load
+  # balancer forwards (then config.trustedProxies is not needed). Empty: the Kubernetes default (Cluster).
+  externalTrafficPolicy: ""
 
 ingress:
   enabled: false

@@ -34,6 +34,7 @@ public class Subscription extends ApiResource {
   private String couponId;
   private Integer couponPeriodsLeft;
   private List<TransferPlanItem> transfers;
+  private SubscriptionPendingMandate pendingMandate;
   private Map<String, String> metadata;
   private boolean livemode;
   private String createdAt;
@@ -159,6 +160,11 @@ public class Subscription extends ApiResource {
   /** Splits every payment; null without a plan. */
   public List<TransferPlanItem> getTransfers() {
     return transfers;
+  }
+
+  /** The mandate the subscription moves to once the customer approves it; null when no move is waiting. */
+  public SubscriptionPendingMandate getPendingMandate() {
+    return pendingMandate;
   }
 
   public Map<String, String> getMetadata() {

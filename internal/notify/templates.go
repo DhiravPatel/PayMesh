@@ -307,10 +307,19 @@ type Subscription struct {
 	EndsAt    *time.Time // cancelled by the customer: the last day
 	Continues *time.Time // the merchant took the customer's cancellation back: the next payment
 	NewPrice  *time.Time // Amount is a new price, from this date
-	Limit     int64      // approval: the most that one payment can take
-	ManageURL string     // the customer's subscription page
+	// NewFrequency, with NewPrice: the subscription is paid every Frequency from that date on.
+	NewFrequency bool
+	Limit        int64  // approval: the most that one payment can take
+	ManageURL    string // the customer's subscription page
 	// Next is the amount of the next payment when a discount or a credit makes it differ from Amount.
 	Next *int64
+	// Owed, with EndsAt: what a plan change still owes, taken on the last day.
+	Owed int64
+}
+
+// everyWord is the period of a frequency, after "every".
+func everyWord(frequency string) string {
+	return map[string]string{"daily": "day", "weekly": "week", "monthly": "month", "quarterly": "3 months", "half_yearly": "6 months", "yearly": "year"}[frequency]
 }
 
 // Subscription queues the message.
@@ -362,16 +371,29 @@ func (in Subscription) message() (Message, error) {
 		return msg, nil
 	case in.NewPrice != nil:
 		msg.Subject = "The price of your subscription to " + tenant + " changes"
+		if in.NewFrequency {
+			msg.Text = fmt.Sprintf("Hello,\n\nyour subscription changes: %s from %s costs %s every %s from %s.%s\n%s", plan, tenant, amount, everyWord(in.Frequency),
+				date(in.NewPrice), nextNote, manage)
+			return msg, nil
+		}
 		msg.Text = fmt.Sprintf("Hello,\n\nthe price of your subscription changes: %s from %s costs %s from %s.%s\n%s", plan, tenant, amount, date(in.NewPrice), nextNote, manage)
 		return msg, nil
 	case in.EndsAt != nil:
 		msg.Subject = "Your subscription to " + tenant + " was cancelled"
-		msg.Text = fmt.Sprintf("Hello,\n\nyour subscription was cancelled: %s from %s. It ends on %s, and no new payment is taken after that.\n%s",
-			plan, tenant, date(in.EndsAt), manage)
+		owed := ""
+		if in.Owed > 0 {
+			v, err := sdk.FormatDecimal(in.Owed, in.Currency)
+			if err != nil {
+				return Message{}, err
+			}
+			owed = fmt.Sprintf(" On that day %s %s is taken: the price difference of your plan change, which was to be paid with the next payment.", in.Currency, v)
+		}
+		msg.Text = fmt.Sprintf("Hello,\n\nyour subscription was cancelled: %s from %s. It ends on %s, and no new payment is taken after that.%s\n%s",
+			plan, tenant, date(in.EndsAt), owed, manage)
 		return msg, nil
 	}
 	if !in.Failed {
-		every := map[string]string{"daily": "day", "weekly": "week", "monthly": "month", "quarterly": "3 months", "half_yearly": "6 months", "yearly": "year"}[in.Frequency]
+		every := everyWord(in.Frequency)
 		limit := ""
 		if in.Limit > in.Amount {
 			most, err := sdk.FormatDecimal(in.Limit, in.Currency)

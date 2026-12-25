@@ -91,6 +91,7 @@ class Client(BaseClient):
         tenant: Optional[str] = None,
         default_headers: Optional[Mapping[str, str]] = None,
         http_client: Optional[httpx.Client] = None,
+        allow_insecure_http: bool = False,
     ) -> None:
         super().__init__(
             api_key,
@@ -101,6 +102,7 @@ class Client(BaseClient):
             write_timeout=write_timeout,
             tenant=tenant,
             default_headers=default_headers,
+            allow_insecure_http=allow_insecure_http,
         )
         self._owns_http = http_client is None
         self._http = http_client if http_client is not None else httpx.Client()
@@ -222,6 +224,7 @@ class AsyncClient(BaseClient):
         tenant: Optional[str] = None,
         default_headers: Optional[Mapping[str, str]] = None,
         http_client: Optional[httpx.AsyncClient] = None,
+        allow_insecure_http: bool = False,
     ) -> None:
         super().__init__(
             api_key,
@@ -232,6 +235,7 @@ class AsyncClient(BaseClient):
             write_timeout=write_timeout,
             tenant=tenant,
             default_headers=default_headers,
+            allow_insecure_http=allow_insecure_http,
         )
         self._owns_http = http_client is None
         self._http = http_client if http_client is not None else httpx.AsyncClient()

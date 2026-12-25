@@ -54,6 +54,8 @@ type Client struct {
 
 	apiKey string
 	cfg    clientConfig
+	// cfgErr is a construction error (a refused base URL); every call returns it.
+	cfgErr error
 
 	// sleep and jitter are replaceable in tests.
 	sleep  func(ctx context.Context, d time.Duration) error
@@ -61,7 +63,9 @@ type Client struct {
 }
 
 // NewClient creates a client authenticating with a secret (sk_...) or restricted
-// (rk_...) key.
+// (rk_...) key. A base URL with plain http:// for a remote host is refused unless
+// WithInsecureHTTP is given: every call of such a client returns the error, and Err reports it
+// right away.
 func NewClient(apiKey string, opts ...ClientOption) *Client {
 	c := &Client{
 		apiKey: apiKey,
@@ -83,6 +87,7 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 			o.applyClient(&c.cfg)
 		}
 	}
+	c.cfgErr = checkBaseURL(c.cfg.baseURL, c.cfg.allowInsecureHTTP)
 	c.Payments = &PaymentsService{c}
 	c.Checkout = &CheckoutService{Sessions: &CheckoutSessionsService{c}}
 	c.Refunds = &RefundsService{c}
@@ -107,6 +112,9 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 	return c
 }
 
+// Err reports a configuration error found by NewClient, such as a refused base URL.
+func (c *Client) Err() error { return c.cfgErr }
+
 // Params is embedded in every request-body params struct. Extra holds additional
 // top-level fields not (yet) modelled by the SDK; they are merged into the JSON body.
 type Params struct {
@@ -119,6 +127,12 @@ type extraParamser interface{ extraParams() map[string]any }
 
 // call performs one logical API call, including retries.
 func (c *Client) call(ctx context.Context, method, path string, query url.Values, body any, out any, opts []RequestOption) error {
+	if c.cfgErr != nil {
+		return c.cfgErr
+	}
+	if strings.Contains(path, badSegment) {
+		return errBadSegment
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -357,12 +371,41 @@ func newUUID() string {
 	return string(s[:])
 }
 
+// badSegment marks a path built from an empty, "." or ".." ID. url.PathEscape never emits a
+// NUL byte, so call can spot it and fail before sending anything.
+const badSegment = "\x00"
+
+// errBadSegment is returned for an ID that would change the path ("", "." or "..").
+var errBadSegment = errors.New(`paymesh: an ID in the path must not be empty, "." or ".."`)
+
 func pathf(format string, ids ...string) string {
 	args := make([]any, len(ids))
 	for i, id := range ids {
-		args[i] = url.PathEscape(id)
+		if id == "" || id == "." || id == ".." {
+			args[i] = badSegment
+			continue
+		}
+		args[i] = url.PathEscape(id) // escapes "/" as %2F
 	}
 	return fmt.Sprintf(format, args...)
+}
+
+// checkBaseURL refuses plain http:// for a host other than the local machine, so a secret key
+// is never sent in the clear by mistake. WithInsecureHTTP turns the check off.
+func checkBaseURL(raw string, allowInsecure bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("paymesh: invalid base URL %q", raw)
+	}
+	if u.Scheme == "https" || allowInsecure {
+		return nil
+	}
+	switch h := u.Hostname(); h {
+	case "localhost", "127.0.0.1", "::1":
+		return nil
+	default:
+		return fmt.Errorf("paymesh: base URL %q uses plain http for a remote host; use https (or WithInsecureHTTP)", raw)
+	}
 }
 
 // doObj performs a call decoding into a new T; it returns nil on error.

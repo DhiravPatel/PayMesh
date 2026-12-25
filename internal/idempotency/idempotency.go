@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,9 @@ const (
 	// Resume: a previous request with this key crashed after creating a resource whose outcome
 	// may not be final; the caller returns the resource's current state (04 §4.1.3).
 	Resume
+	// OtherCaller: the key was first used by another API key or user, which may hold scopes this
+	// caller lacks → 422 idempotency_key_reused, and nothing of the stored request is shown.
+	OtherCaller
 )
 
 // Result of Begin.
@@ -94,8 +98,15 @@ func RequestHash(method, path string, body []byte) []byte {
 	return h.Sum(nil)
 }
 
-// Begin claims a key for a request.
-func (s *Store) Begin(ctx context.Context, sc db.Scope, key, method, path string, hash []byte) (Result, error) {
+// Begin claims a key for a request. callers are the ids of the API key or user sending it: the
+// first is stored with a new record, and an existing record answers only a request from one
+// of them (OtherCaller otherwise). Without callers, and for records stored without one, any
+// caller of the tenant and environment matches.
+func (s *Store) Begin(ctx context.Context, sc db.Scope, key, method, path string, hash []byte, callers ...string) (Result, error) {
+	var caller *string
+	if len(callers) > 0 && callers[0] != "" {
+		caller = &callers[0]
+	}
 	lock := s.Lock
 	if lock <= 0 {
 		lock = 2 * time.Minute
@@ -106,10 +117,10 @@ func (s *Store) Begin(ctx context.Context, sc db.Scope, key, method, path string
 	}
 	var res Result
 	err := s.DB.Tenant(ctx, sc, func(tx db.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO idempotency_records (tenant_id, environment, key, request_hash, method, path, state, locked_until, expires_at)
-			VALUES ($1,$2,$3,$4,$5,$6,'in_progress', now() + $7::interval, now() + $8::interval)
+		tag, err := tx.Exec(ctx, `INSERT INTO idempotency_records (tenant_id, environment, key, request_hash, method, path, state, locked_until, expires_at, caller)
+			VALUES ($1,$2,$3,$4,$5,$6,'in_progress', now() + $7::interval, now() + $8::interval, $9)
 			ON CONFLICT (tenant_id, environment, key) DO NOTHING`,
-			sc.TenantID, sc.Environment, key, hash, method, path, interval(lock), interval(ret))
+			sc.TenantID, sc.Environment, key, hash, method, path, interval(lock), interval(ret), caller)
 		if err != nil {
 			return err
 		}
@@ -124,9 +135,10 @@ func (s *Store) Begin(ctx context.Context, sc db.Scope, key, method, path string
 		var resource *string
 		var lockedUntil *time.Time
 		var expired bool
-		err = tx.QueryRow(ctx, `SELECT request_hash, state, response_status, response_body, response_enc, resource_id, locked_until, expires_at < now()
+		var storedCaller *string
+		err = tx.QueryRow(ctx, `SELECT request_hash, state, response_status, response_body, response_enc, resource_id, locked_until, expires_at < now(), caller
 			FROM idempotency_records WHERE tenant_id = $1 AND environment = $2 AND key = $3 FOR UPDATE`,
-			sc.TenantID, sc.Environment, key).Scan(&storedHash, &state, &status, &body, &sealed, &resource, &lockedUntil, &expired)
+			sc.TenantID, sc.Environment, key).Scan(&storedHash, &state, &status, &body, &sealed, &resource, &lockedUntil, &expired, &storedCaller)
 		if err != nil {
 			return err
 		}
@@ -134,11 +146,15 @@ func (s *Store) Begin(ctx context.Context, sc db.Scope, key, method, path string
 			// Past retention: treat as a fresh key.
 			_, err := tx.Exec(ctx, `UPDATE idempotency_records SET request_hash = $4, method = $5, path = $6, state = 'in_progress',
 				response_status = NULL, response_body = NULL, response_enc = NULL, resource_id = NULL, locked_until = now() + $7::interval,
-				created_at = now(), expires_at = now() + $8::interval
+				created_at = now(), expires_at = now() + $8::interval, caller = $9
 				WHERE tenant_id = $1 AND environment = $2 AND key = $3`,
-				sc.TenantID, sc.Environment, key, hash, method, path, interval(lock), interval(ret))
+				sc.TenantID, sc.Environment, key, hash, method, path, interval(lock), interval(ret), caller)
 			res = Result{Outcome: Proceed}
 			return err
+		}
+		if storedCaller != nil && len(callers) > 0 && !slices.Contains(callers, *storedCaller) {
+			res = Result{Outcome: OtherCaller}
+			return nil
 		}
 		if !bytes.Equal(storedHash, hash) {
 			res = Result{Outcome: Mismatch}

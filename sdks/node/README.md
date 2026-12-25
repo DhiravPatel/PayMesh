@@ -425,7 +425,8 @@ await paymesh.payments.create(params, {
 
 ```ts
 new PayMesh(apiKey, {
-  baseUrl: "http://localhost:8080", // default; a trailing /v1 is accepted
+  baseUrl: "http://localhost:8080", // default; a trailing /v1 is accepted. http:// only for localhost
+  allowInsecureHttp: false, // true allows http:// for other hosts (secret keys then travel in clear)
   apiVersion: "2026-12-01",
   maxRetries: 2,
   readTimeout: 10_000,

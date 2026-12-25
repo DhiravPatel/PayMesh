@@ -172,6 +172,9 @@ func (e *Engine) RenewMandate(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if err := e.tenantActive(ctx, s, false); err != nil {
+		return err
+	}
 	opID := ""
 	if err := e.DB.Tenant(ctx, s, func(tx db.Tx) error {
 		m, err := loadMandate(ctx, tx, s, id, true)

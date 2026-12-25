@@ -9,17 +9,20 @@ import { PageHeader } from '../../components/Misc';
 import { EmptyState, Pagination, QueryState } from '../../components/States';
 import { Table } from '../../components/Table';
 import { formatDateTime } from '../../lib/format';
+import { useCan } from '../../lib/permissions';
 
 export default function CustomersList() {
   const [email, setEmail] = useState('');
   const [reference, setReference] = useState('');
-  const filters = { email: email.trim() || undefined, reference: reference.trim() || undefined };
+  // Searching by exact e-mail needs the personal-data permission (the server refuses it otherwise).
+  const canPii = useCan('customers:read_pii');
+  const filters = { email: (canPii && email.trim()) || undefined, reference: reference.trim() || undefined };
   const list = useCursorList<Customer>(['customers', 'list', filters], (c) => customers.list({ ...filters, ...c }));
   return (
     <>
       <PageHeader title="Customers" subtitle="Contact details are masked unless your role has the customers:read_pii permission." />
       <div className="filters__form filters__form--inline" role="search" aria-label="Customer filters">
-        <TextField label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        {canPii && <TextField label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />}
         <TextField label="Reference" value={reference} onChange={(e) => setReference(e.target.value)} />
       </div>
       <QueryState query={list} isEmpty={list.items.length === 0} empty={<EmptyState title="No customers found">Your server creates customers with POST /v1/customers, or with the customer field of a payment.</EmptyState>}>

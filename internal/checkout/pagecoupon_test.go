@@ -1,11 +1,13 @@
 package checkout
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/paymesh/paymesh/internal/db"
 	"github.com/paymesh/paymesh/internal/ids"
@@ -244,4 +246,60 @@ func (h *harness) holdRow(query string, args ...any) (release func()) {
 	release = func() { once.Do(func() { close(done) }) }
 	h.t.Cleanup(release)
 	return release
+}
+
+// Discount codes cannot be guessed one request at a time: after a budget of wrong codes the page
+// stops checking the client's codes, valid ones too (otherwise its answers still tell), and
+// starts again as the budget refills. Buyers can still order without a code.
+func TestPaymentPageCodeGuessing(t *testing.T) {
+	h := newHarness(t)
+	h.addConn()
+	p := h.newPage(CreatePageParams{AllowCoupons: true, CustomerFields: &CustomerFields{}, Items: []PageItemInput{{Name: "Fee", Amount: 10000}}})
+	h.coupon("SAVE20", 2000, 0)
+	for i := range clientCodeBurst {
+		if _, status, body := h.order(p, url.Values{"coupon": {fmt.Sprintf("GUESS%d", i)}}); status != 422 || !strings.Contains(body, "not valid") {
+			t.Fatalf("guess %d: %d", i, status)
+		}
+	}
+	if _, status, body := h.order(p, url.Values{"coupon": {"SAVE20"}}); status != 422 || !strings.Contains(body, "Too many wrong discount codes") {
+		t.Fatalf("a valid code after the budget is spent: %d", status)
+	}
+	if cs, status, _ := h.order(p, url.Values{}); status != http.StatusSeeOther || h.session(cs).Amount != 10000 {
+		t.Fatalf("an order without a code: %d", status)
+	}
+	h.offset.Add(int64(2 * clientCodeEvery))
+	if cs, status, _ := h.order(p, url.Values{"coupon": {"SAVE20"}}); status != http.StatusSeeOther || h.session(cs).Amount != 8000 {
+		t.Fatalf("the valid code once the budget refilled: %d", status)
+	}
+}
+
+func TestCodeGuardRefills(t *testing.T) {
+	g := newCodeGuard()
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	for range clientCodeBurst {
+		if !g.reserve("t", "a", now) {
+			t.Fatal("closed early")
+		}
+	}
+	if g.reserve("t", "a", now) || !g.reserve("t", "b", now) || !g.reserve("u", "a", now) {
+		t.Fatal("the budget is per account and client")
+	}
+	if !g.reserve("t", "a", now.Add(clientCodeEvery)) {
+		t.Fatal("no refill")
+	}
+	// A valid code gives its guess back.
+	g.refund("t", "a", now.Add(clientCodeEvery))
+	if !g.reserve("t", "a", now.Add(clientCodeEvery)) || g.reserve("t", "a", now.Add(clientCodeEvery)) {
+		t.Fatal("refund")
+	}
+	// The account's backstop stops guesses from every client.
+	g2 := newCodeGuard()
+	for i := range tenantCodeBurst {
+		if !g2.reserve("t", fmt.Sprint(i), now) {
+			t.Fatalf("closed early at %d", i)
+		}
+	}
+	if g2.reserve("t", "fresh", now) {
+		t.Fatal("no account-wide backstop")
+	}
 }

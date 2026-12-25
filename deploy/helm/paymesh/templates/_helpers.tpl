@@ -68,6 +68,17 @@ app.kubernetes.io/component: {{ .component }}
 {{- if not .Values.config.publicBaseUrl -}}
 {{- fail "config.publicBaseUrl is required (PAYMESH_PUBLIC_BASE_URL)" -}}
 {{- end -}}
+{{- if and .Values.ingress.enabled (not .Values.config.trustedProxies) -}}
+{{- fail "config.trustedProxies is required with ingress.enabled: set the CIDRs of the ingress controller pods (for example the pod network, 10.0.0.0/8). Without it every request seems to come from the ingress, so the per-address rate limits of the public checkout pages become one bucket that anybody can empty for all customers" -}}
+{{- end -}}
+{{- if and (has .Values.service.type (list "LoadBalancer" "NodePort")) (not .Values.config.trustedProxies) (ne (toString .Values.service.externalTrafficPolicy) "Local") -}}
+{{- fail (printf "service.type %s needs the client address: set config.trustedProxies to the CIDRs of a load balancer that sets X-Forwarded-For, or service.externalTrafficPolicy: Local for one that passes connections through. Otherwise every request seems to come from a node, so the per-address rate limits of the public checkout pages become one bucket that anybody can empty for all customers" .Values.service.type) -}}
+{{- end -}}
+{{- range $p := splitList "," (toString .Values.config.trustedProxies) -}}
+{{- if regexMatch "/0+$" (trim $p) -}}
+{{- fail (printf "config.trustedProxies must not contain %s: it trusts X-Forwarded-For from every address, so anybody can pick the client address PayMesh rate-limits and records. List only the CIDRs of your ingress controller or load balancer" (trim $p)) -}}
+{{- end -}}
+{{- end -}}
 {{- if not .Values.secrets.existingSecret -}}
 {{- $_ := required "secrets.databaseUrl is required when secrets.existingSecret is empty" .Values.secrets.databaseUrl -}}
 {{- $_ := required "secrets.masterKey (base64 of 32 bytes) is required when secrets.existingSecret is empty" .Values.secrets.masterKey -}}

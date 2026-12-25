@@ -19,6 +19,11 @@ import { ProviderSetup } from './ProviderSetup';
 import { SettingsFields, draftToSettings, hasNestedSettings, missingSettings } from './SettingsFields';
 import type { SettingsDraft } from './SettingsFields';
 
+/** A manifest's docs link is shown only when it is an https URL (plugins supply their own). */
+function isHttpsUrl(v: string | undefined): v is string {
+  return !!v && /^https:\/\/[^\s/]/i.test(v);
+}
+
 const STEPS = ['Provider', 'Credentials', 'Methods & limits', 'Fees', 'Review'] as const;
 
 interface LimitDraft {
@@ -238,7 +243,7 @@ export default function AddConnectionWizard() {
                       {a.plugin && a.plugin.state !== 'up' && (
                         <span className="small">Its connections cannot take payments until it is back. Your operator can see why in the PayMesh logs.</span>
                       )}
-                      {a.docs_url && (
+                      {isHttpsUrl(a.docs_url) && (
                         <a href={a.docs_url} target="_blank" rel="noreferrer noopener" className="small">
                           Adapter docs
                         </a>

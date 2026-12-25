@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import PayMesh, { DEFAULT_API_VERSION, VERSION } from "../src/index.js";
+import PayMesh, { DEFAULT_API_VERSION, PayMeshError, VERSION } from "../src/index.js";
 import { UUID_V4, client, payment } from "./helpers.js";
 
 describe("request building", () => {
@@ -148,6 +148,22 @@ describe("request building", () => {
     await paymesh.payments.retrieve("pay/../x");
     expect(calls[0]!.url.pathname).toBe("/v1/payments/pay%2F..%2Fx");
     expect(() => paymesh.payments.retrieve("")).toThrow(TypeError);
+    for (const id of [".", ".."]) {
+      expect(() => paymesh.payments.retrieve(id)).toThrow(TypeError);
+      expect(() => paymesh.refunds.cancel(id)).toThrow(TypeError);
+      expect(() => paymesh.subscriptions.retryCharge("sub_1", id)).toThrow(TypeError);
+    }
+    expect(calls).toHaveLength(1);
+  });
+
+  it("refuses plain http for a remote host unless allowInsecureHttp is set", () => {
+    for (const baseUrl of ["http://payments.example.com", "http://10.0.0.5:8080/v1", "ftp://x", "payments.example.com"]) {
+      expect(() => new PayMesh("sk_test_x", { baseUrl })).toThrow(PayMeshError);
+    }
+    for (const baseUrl of ["http://localhost:8080", "http://127.0.0.1:9", "http://[::1]:8080", "https://payments.example.com"]) {
+      expect(new PayMesh("sk_test_x", { baseUrl }).baseUrl).toBe(baseUrl);
+    }
+    expect(new PayMesh("sk_test_x", { baseUrl: "http://payments.internal", allowInsecureHttp: true }).baseUrl).toBe("http://payments.internal");
   });
 
   it("uses 10 s timeouts for reads and 30 s for writes by default", () => {
@@ -213,6 +229,8 @@ describe("resource routes", () => {
     ["paymentPages.activate", (p) => p.paymentPages.activate("ppg_1"), "POST", "/v1/payment_pages/ppg_1/activate", {}],
     ["paymentPages.deactivate", (p) => p.paymentPages.deactivate("ppg_1"), "POST", "/v1/payment_pages/ppg_1/deactivate", {}],
     ["paymentPageOrders.retrieve", (p) => p.paymentPageOrders.retrieve("ppo_1"), "GET", "/v1/payment_page_orders/ppo_1"],
+    ["paymentPageOrders.restock lines", (p) => p.paymentPageOrders.restock("ppo_1", { lines: [{ item_id: "ppi_1", quantity: 1 }] }), "POST", "/v1/payment_page_orders/ppo_1/restock", { lines: [{ item_id: "ppi_1", quantity: 1 }] }],
+    ["paymentPageOrders.restock all", (p) => p.paymentPageOrders.restock("ppo_1"), "POST", "/v1/payment_page_orders/ppo_1/restock", {}],
     ["batches.create payment links", (p) => p.batches.create({ type: "payment_links", name: "December", rows: [{ amount: 100, currency: "INR", reference: "INV-1" }, { amount: 200, currency: "INR", reminder_days: [3], customer_notify: { email: "a@b.c" } }] }), "POST", "/v1/batches", { type: "payment_links", name: "December", rows: [{ amount: 100, currency: "INR", reference: "INV-1" }, { amount: 200, currency: "INR", reminder_days: [3], customer_notify: { email: "a@b.c" } }] }],
     ["batches.create refunds", (p) => p.batches.create({ type: "refunds", rows: [{ payment_id: "pay_1" }, { order_id: "order_2", amount: 500, reason: "duplicate", refund_reference: "R-2" }] }), "POST", "/v1/batches", { type: "refunds", rows: [{ payment_id: "pay_1" }, { order_id: "order_2", amount: 500, reason: "duplicate", refund_reference: "R-2" }] }],
     ["batches.retrieve", (p) => p.batches.retrieve("bat_1"), "GET", "/v1/batches/bat_1"],
@@ -259,6 +277,9 @@ describe("resource routes", () => {
     ["subscriptions.update removes the coupon", (p) => p.subscriptions.update("sub_1", { coupon: null }), "PATCH", "/v1/subscriptions/sub_1", { coupon: null }],
     ["subscriptions.create", (p) => p.subscriptions.create({ customer_id: "cus_1", plan_id: "plan_1", method: { type: "upi" } }), "POST", "/v1/subscriptions"],
     ["subscriptions.cancel", (p) => p.subscriptions.cancel("sub_1", { at_period_end: true }), "POST", "/v1/subscriptions/sub_1/cancel"],
+    ["subscriptions.changeMandate to an existing mandate", (p) => p.subscriptions.changeMandate("sub_1", { mandate_id: "mdt_2" }), "POST", "/v1/subscriptions/sub_1/mandate_change", { mandate_id: "mdt_2" }],
+    ["subscriptions.changeMandate to a new mandate", (p) => p.subscriptions.changeMandate("sub_1", { method: { type: "upi" }, max_amount: 50000, return_url: "https://m.example/done" }), "POST", "/v1/subscriptions/sub_1/mandate_change", { method: { type: "upi" }, max_amount: 50000, return_url: "https://m.example/done" }],
+    ["subscriptions.cancelMandateChange", (p) => p.subscriptions.cancelMandateChange("sub_1"), "POST", "/v1/subscriptions/sub_1/mandate_change/cancel", {}],
     ["subscriptions.retryCharge", (p) => p.subscriptions.retryCharge("sub_1", "sch_1"), "POST", "/v1/subscriptions/sub_1/charges/sch_1/retry"],
     ["subscriptions.update with proration", (p) => p.subscriptions.update("sub_1", { plan_id: "plan_2", proration: "next_payment" }), "PATCH", "/v1/subscriptions/sub_1", { plan_id: "plan_2", proration: "next_payment" }],
     ["invoices.create", (p) => p.invoices.create("pay_1", { place_of_supply: "KA" }), "POST", "/v1/payments/pay_1/invoice", { place_of_supply: "KA" }],

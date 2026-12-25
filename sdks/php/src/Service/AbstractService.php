@@ -52,9 +52,18 @@ abstract class AbstractService
         );
     }
 
-    /** Builds a path, URL-encoding each ID: path('/v1/payments/%s/capture', $id). */
+    /**
+     * Builds a path, URL-encoding each ID ("/" too): path('/v1/payments/%s/capture', $id).
+     * An empty, "." or ".." ID is refused: it would point the request at another route.
+     */
     protected static function path(string $format, string ...$ids): string
     {
+        foreach ($ids as $id) {
+            if ($id === '' || $id === '.' || $id === '..') {
+                throw new \InvalidArgumentException(sprintf('Invalid PayMesh ID in the path: "%s"', $id));
+            }
+        }
+
         return vsprintf($format, array_map('rawurlencode', $ids));
     }
 }

@@ -116,7 +116,7 @@ it('knows the types and states of batches, and the reasons of refunds', () => {
 it('calls routes that exist', () => {
   const endpoints = readFileSync('src/api/endpoints.ts', 'utf8');
   const used = new Set(Array.from(endpoints.matchAll(/['`](\/v1\/(?:payment_pages|payment_page_orders|batches)[^'`]*)['`]/g), (m) => m[1]!.replace(/\$\{enc\(id\)\}/, '{id}')));
-  expect(used.size).toBe(9);
+  expect(used.size).toBe(10);
   for (const path of used) expect(openapi).toContain(`\n  ${path}:\n`);
 });
 

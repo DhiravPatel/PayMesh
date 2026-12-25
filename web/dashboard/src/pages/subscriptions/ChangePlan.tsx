@@ -56,11 +56,15 @@ export function ChangePlan({ open, onClose, sub, coupon }: { open: boolean; onCl
   const [planId, setPlanId] = useState('');
   const [proration, setProration] = useState<Proration>('next_payment');
   const q = useQuery({ queryKey: ['plans', 'active'], queryFn: () => plans.list({ active: true, limit: 100 }), enabled: open });
-  const list = (q.data?.data ?? []).filter((p) => p.id !== sub.plan_id && p.currency === sub.currency && p.frequency === sub.frequency);
+  // Plans of the same frequency first: another frequency starts a new schedule and cannot be prorated.
+  const list = (q.data?.data ?? [])
+    .filter((p) => p.id !== sub.plan_id && p.currency === sub.currency)
+    .sort((a, b) => Number(a.frequency !== sub.frequency) - Number(b.frequency !== sub.frequency));
   const plan = list.find((p) => p.id === planId) ?? list[0];
+  const newFrequency = Boolean(plan) && plan!.frequency !== sub.frequency;
   const m = useQuery({ queryKey: ['mandates', 'detail', sub.mandate_id], queryFn: () => mandates.get(sub.mandate_id), enabled: open });
   const fixed = m.data?.amount_rule === 'fixed';
-  const choice: Proration = fixed ? 'none' : proration;
+  const choice: Proration = fixed || newFrequency ? 'none' : proration;
   const preview = useQuery({
     queryKey: ['subscriptions', 'preview', sub.id, plan?.id],
     queryFn: () => subscriptions.previewChange(sub.id, plan!.id),
@@ -87,7 +91,9 @@ export function ChangePlan({ open, onClose, sub, coupon }: { open: boolean; onCl
       label: 'Apply the price difference to the next payment (proration)',
       hint: fixed
         ? 'Not possible: the mandate debits a fixed amount.'
-        : 'The unused time of this period is credited and the rest is charged at the new price. The mandate allows one debit a period, so this waits for the next payment.',
+        : newFrequency
+          ? 'Not possible with another frequency: the new schedule starts on the next billing date.'
+          : 'The unused time of this period is credited and the rest is charged at the new price. The mandate allows one debit a period, so this waits for the next payment.',
     },
     { value: 'none', label: 'New price from the next payment', hint: 'The period that is running stays as it is.' },
   ];
@@ -96,7 +102,7 @@ export function ChangePlan({ open, onClose, sub, coupon }: { open: boolean; onCl
     <Dialog open={open} onClose={onClose} title="Change plan" busy={change.isPending} error={change.error ?? preview.error ?? q.error}>
       {q.isSuccess && list.length === 0 ? (
         <p>
-          No other active plan is billed {humanize(sub.frequency).toLowerCase()} in {sub.currency}. <Link to="/subscriptions/plans">Create a plan</Link>
+          No other active plan is billed in {sub.currency}. <Link to="/subscriptions/plans">Create a plan</Link>
         </p>
       ) : (
         <form onSubmit={submit} className="form">
@@ -116,7 +122,7 @@ export function ChangePlan({ open, onClose, sub, coupon }: { open: boolean; onCl
                   name={name}
                   value={c.value}
                   checked={choice === c.value}
-                  disabled={c.value === 'next_payment' && fixed}
+                  disabled={c.value === 'next_payment' && (fixed || newFrequency)}
                   onChange={() => setProration(c.value)}
                   aria-describedby={`${name}-${c.value}-hint`}
                 />
@@ -128,6 +134,12 @@ export function ChangePlan({ open, onClose, sub, coupon }: { open: boolean; onCl
             ))}
           </fieldset>
           <div aria-live="polite">
+            {newFrequency && plan && (
+              <p>
+                The subscription is billed {humanize(plan.frequency).toLowerCase()} from the next billing date{when}. The period that is running keeps its dates. The mandate must
+                allow {humanize(plan.frequency).toLowerCase()} payments.
+              </p>
+            )}
             {choice === 'next_payment' && preview.isPending && plan && <p className="muted">Working out the price difference…</p>}
             {choice === 'next_payment' && p && (p.proration.length === 0 ? (
               <p>No period is running, so there is nothing to prorate.</p>

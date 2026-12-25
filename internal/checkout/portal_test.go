@@ -310,4 +310,6 @@ func TestCustomerPortalDetails(t *testing.T) {
 	}
 }
 
-func httpxPage(limit int, after string) httpx.Page { return httpx.Page{Limit: limit, StartingAfter: after} }
+func httpxPage(limit int, after string) httpx.Page {
+	return httpx.Page{Limit: limit, StartingAfter: after}
+}

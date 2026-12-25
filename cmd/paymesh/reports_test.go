@@ -143,7 +143,8 @@ func TestScheduledReports(t *testing.T) {
 	for _, bad := range []string{`"frequency":"weekly"`, `"frequency":"monthly","month_day":30`, `"frequency":"daily","weekday":1`, `"frequency":"hourly"`} {
 		b.call(400, "POST", "/v1/admin/report_schedules", fmt.Sprintf(`{"name":"x","kind":"summary",%s,"recipients":[%q]}`, bad, fin))
 	}
-	for kind, want := range map[string][]string{"summary": {"admin@localhost", "fin@example.com", "ro@example.com"}, "export": {"admin@localhost", "fin@example.com"}} {
+	// A test-mode API key sees members masked: they belong to both environments.
+	for kind, want := range map[string][]string{"summary": {"ad***@localhost", "fi***@example.com", "ro***@example.com"}, "export": {"ad***@localhost", "fi***@example.com"}} {
 		var got []string
 		for _, m := range b.call(200, "GET", "/v1/admin/report_recipients?kind="+kind, "")["data"].([]any) {
 			got = append(got, m.(map[string]any)["email"].(string))

@@ -111,6 +111,22 @@ final class PaymentPageAndBatchTest extends TestCase
         self::assertTrue($this->http->requests[1]->hasHeader('Idempotency-Key'));
     }
 
+    public function testPaymentPageOrderRestock(): void
+    {
+        $client = $this->client();
+        $order = self::order('ppo_1');
+        $order['lines'][0]['restocked'] = 1;
+        $this->http->queueJson(200, $order);
+        $this->http->queueJson(200, $order);
+        $o = $client->paymentPageOrders->restock('ppo_1', ['lines' => [['item_id' => 'ppi_1', 'quantity' => 1]]]);
+        self::assertSame(1, $o->lines[0]->restocked);
+        $client->paymentPageOrders->restock('ppo_1');
+        self::assertSame(['POST /v1/payment_page_orders/ppo_1/restock', 'POST /v1/payment_page_orders/ppo_1/restock'], $this->lines());
+        self::assertSame('{"lines":[{"item_id":"ppi_1","quantity":1}]}', $this->body(0));
+        self::assertSame('{}', $this->body(1));
+        self::assertTrue($this->http->requests[0]->hasHeader('Idempotency-Key'));
+    }
+
     public function testPaymentPageOrders(): void
     {
         $client = $this->client();

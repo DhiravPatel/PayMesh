@@ -109,6 +109,18 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 	})
 }
 
+// warnUntrustedProxy logs once when a proxy on a private or loopback address forwards requests
+// (X-Forwarded-For) but PAYMESH_TRUSTED_PROXIES does not name it: every client then seems to be
+// that proxy, and the per-address rate limits of the public pages become one shared bucket.
+func (s *Server) warnUntrustedProxy(r *http.Request, ip netip.Addr) {
+	if len(s.cfg.TrustedProxies) > 0 || !ip.IsValid() || !(ip.IsPrivate() || ip.IsLoopback()) ||
+		r.Header.Get("X-Forwarded-For") == "" || s.proxyWarned.Swap(true) {
+		return
+	}
+	s.log.Warn("requests come through a proxy that PAYMESH_TRUSTED_PROXIES does not name: every client seems to be the proxy, so per-address rate limits are shared by all clients; set PAYMESH_TRUSTED_PROXIES to the proxy's CIDRs",
+		"proxy", ip.String())
+}
+
 var clientRequestIDRe = regexp.MustCompile(`^[\x21-\x7e]{1,200}$`)
 
 // requestContext assigns the request id, resolves the client IP and installs the request
@@ -117,6 +129,7 @@ func (s *Server) requestContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st := &reqState{id: ids.New(ids.Request), start: s.cfg.Now()}
 		st.ip = clientIP(r, s.cfg.TrustedProxies)
+		s.warnUntrustedProxy(r, st.ip)
 		w.Header().Set(HeaderRequestID, st.id)
 		if c := r.Header.Get("X-Request-Id"); c != "" && clientRequestIDRe.MatchString(c) {
 			w.Header().Set(HeaderClientRequestID, c)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -137,11 +138,29 @@ func cmdSandboxStart(ctx context.Context, args []string) error {
 }
 
 // deriveKey derives a purpose-specific key from the secret pepper, so every replica computes
-// the same key and no extra secret needs configuring.
+// the same key and no extra secret needs configuring. Without a pepper it is nil: an HMAC under an
+// empty (or the KEK-id development) key could be computed by anybody, so the caller uses a random
+// per-process key instead (secretOrRandom; api.Config.PageKey does so itself).
 func deriveKey(pepper []byte, purpose string) []byte {
+	if len(pepper) == 0 {
+		return nil
+	}
 	m := hmac.New(sha256.New, pepper)
 	m.Write([]byte("paymesh:" + purpose))
 	return m.Sum(nil)
+}
+
+// secretOrRandom is key, or 32 random bytes when key is nil (no secret pepper): tokens it signs
+// then do not survive a restart, and separate api and worker processes do not accept each other's.
+func secretOrRandom(key []byte) ([]byte, error) {
+	if key != nil {
+		return key, nil
+	}
+	key = make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	return key, nil
 }
 
 // replicaID names this process in shared state (breaker snapshots, job claims in logs).
@@ -226,7 +245,14 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 		if !c.Development() {
 			return fail(errors.New("PAYMESH_SECRET_PEPPER is required in production (API keys, risk counters and page tokens are keyed by it)"))
 		}
-		log.Warn("PAYMESH_SECRET_PEPPER is not set: using a development pepper derived from the KEK id")
+		// The development pepper is derived from the KEK id, which backups and the data_keys table
+		// show: anybody with either could compute API key verifiers and page tokens. Fine on a
+		// laptop; a server others can reach must have a real pepper even in development mode.
+		if !c.LocalOnly() {
+			return fail(errors.New("PAYMESH_SECRET_PEPPER is required unless PAYMESH_PUBLIC_BASE_URL is localhost and PAYMESH_HTTP_ADDR listens on loopback only (127.0.0.1:<port>), in development mode too (the development pepper can be computed from the KEK id)"))
+		}
+		log.Warn("PAYMESH_SECRET_PEPPER is not set: using a development pepper derived from the KEK id (localhost only); " +
+			"page tokens and links use a key of this process and stop working when it restarts")
 	}
 	backfillPepperIDs(ctx, c, d, peps, log)
 	s.mail = newMailer(c, s.v, log)
@@ -256,8 +282,13 @@ func build(ctx context.Context, c *config.Config, log *slog.Logger) (*stack, err
 	s.tenants = &tenant.Cache{DB: s.lookup, TTL: 10 * time.Second}
 	enterprise := edition.Func(s.ed, edition.FeatureAdvancedRouting)
 
-	s.eng = payments.New(d, s.v, s.reg, s.mon, &risk.Engine{Facts: facts}, facts, s.tenants, c.BaseURL(),
-		deriveKey(peps.Current, "payment-page-token"), log)
+	// Page tokens are keyed by PAYMESH_SECRET_PEPPER only, never by the development pepper (the KEK
+	// id can be read from backups): without one they are signed by a key of this process.
+	tokenKey, err := secretOrRandom(deriveKey(c.SecretPepper, "payment-page-token"))
+	if err != nil {
+		return fail(err)
+	}
+	s.eng = payments.New(d, s.v, s.reg, s.mon, &risk.Engine{Facts: facts}, facts, s.tenants, c.BaseURL(), tokenKey, log)
 	s.eng.PreviousTokenKey = previousKey(peps, "payment-page-token") // links already sent keep working
 	s.eng.Enterprise = enterprise
 
@@ -506,7 +537,8 @@ func (s *stack) apiServer() (*api.Server, error) {
 			s.analytic, s.exports, s.alerts, s.messages, s.batches, s.reports, s.qr, s.va, s.xfr, licenseModule{s.ed}},
 		Logger:  s.log,
 		Version: version,
-		PageKey: deriveKey(peps.Current, "api-page-key"),
+		// Without PAYMESH_SECRET_PEPPER nil: the server uses a random key of this process.
+		PageKey: deriveKey(s.c.SecretPepper, "api-page-key"),
 		// Simulator pages rendered before a pepper rotation still submit.
 		PreviousPageKey: previousKey(peps, "api-page-key"),
 		ReadyChecks: map[string]func(ctx context.Context) error{

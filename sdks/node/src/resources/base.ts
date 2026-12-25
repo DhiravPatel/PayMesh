@@ -1,9 +1,13 @@
 import type { ApiClient, HttpMethod, RequestOptions, WithResponse } from "../core.js";
 import { paginate, type PagePromise } from "../pagination.js";
 
-/** Encode a path segment (IDs are opaque strings). */
+/**
+ * Encode a path segment (IDs are opaque strings). "." and ".." are refused: fetch would resolve
+ * them and send the request to another endpoint. encodeURIComponent escapes "/".
+ */
 export function seg(id: string): string {
   if (typeof id !== "string" || id === "") throw new TypeError("PayMesh: a non-empty id is required");
+  if (id === "." || id === "..") throw new TypeError(`PayMesh: ${JSON.stringify(id)} is not a valid id`);
   return encodeURIComponent(id);
 }
 

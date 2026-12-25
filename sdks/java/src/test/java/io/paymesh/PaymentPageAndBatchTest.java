@@ -197,6 +197,19 @@ class PaymentPageAndBatchTest {
   }
 
   @Test
+  void paymentPageOrderRestock() {
+    String back = "{\"id\":\"ppo_1\",\"object\":\"payment_page_order\",\"status\":\"paid\",\"lines\":[{\"item_id\":\"ppi_1\","
+        + "\"name\":\"Ticket\",\"unit_amount\":50000,\"quantity\":2,\"amount\":100000,\"restocked\":1}]}";
+    server.json(200, back).json(200, back);
+    PaymentPageOrder o = client.paymentPageOrders().restock("ppo_1", map("lines", List.of(map("item_id", "ppi_1", "quantity", 1))));
+    assertEquals(1, o.getLines().get(0).getRestocked());
+    client.paymentPageOrders().restock("ppo_1", null);
+    assertEquals("POST /v1/payment_page_orders/ppo_1/restock", line(0));
+    assertEquals("{\"lines\":[{\"item_id\":\"ppi_1\",\"quantity\":1}]}", server.request(0).body);
+    assertEquals("{}", server.request(1).body);
+  }
+
+  @Test
   void discountCodes() {
     String coupon = "{\"id\":\"cpn_1\",\"object\":\"coupon\",\"code\":\"FAIR10\",\"name\":\"Fair\",\"percent_off\":1000,\"duration\":\"once\","
         + "\"times_redeemed\":0,\"active\":true,\"applies_to\":[\"subscriptions\",\"payment_pages\"],\"metadata\":{},\"livemode\":false,"

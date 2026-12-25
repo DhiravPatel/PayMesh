@@ -1,8 +1,10 @@
 package cashfree
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -51,6 +53,39 @@ func TestOptionalFieldsNeverLoseASale(t *testing.T) {
 	body, _ = sentOrder(t, map[string]string{"default_customer_phone": "8888888888"}, func(r *sdk.CreatePaymentRequest) { r.Customer.Phone = "123" })
 	if body["customer_details"].(map[string]any)["customer_phone"] != "8888888888" {
 		t.Fatalf("invalid phone not replaced: %v", body)
+	}
+}
+
+// PayMesh's signed return link can be longer than Cashfree's return_url: it then goes without its
+// signature (the customer still comes back), and the shortening is logged, without the signature.
+func TestLongReturnLinkLosesItsSignatureLoudly(t *testing.T) {
+	base := "https://paymesh.test/" + strings.Repeat("p", 180) + "/checkout/return/att_01JX/done"
+	link := base + "?rt=1766500000.abcdefghijklmnopqrstuvwxyz012345"
+	if len(base) > maxURL || len(link) <= maxURL {
+		t.Fatalf("lengths %d %d", len(base), len(link))
+	}
+	var logs bytes.Buffer
+	ps := testkit.NewProviderServer(t)
+	ps.Handle("POST", "/pg/orders", testkit.JSON(200, orderJSON("ACTIVE")))
+	req := createReq(sdk.PaymentMethod{Type: sdk.MethodCard})
+	req.ReturnURL = link
+	if _, err := New(WithLogger(slog.New(slog.NewTextHandler(&logs, nil)))).CreatePayment(context.Background(), newConn(ps, nil), req); err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(ps.Calls()[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if got := body["order_meta"].(map[string]any)["return_url"]; got != base {
+		t.Fatalf("return_url %v", got)
+	}
+	if l := logs.String(); !strings.Contains(l, "return_url too long") || strings.Contains(l, "abcdefghij") {
+		t.Fatalf("log %q", l)
+	}
+	for in, want := range map[string]string{"https://a.test/x?rt=1": "https://a.test/x?rt=1", link: base, "https://a.test/" + strings.Repeat("y", 260): ""} {
+		if got := fitURL(in); got != want {
+			t.Errorf("fitURL(%.40q) = %.40q", in, got)
+		}
 	}
 }
 

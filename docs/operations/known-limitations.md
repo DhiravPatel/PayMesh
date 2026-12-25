@@ -59,8 +59,12 @@ updated with every release.
   payment already shows the full price. Reactivation is per subscription: a customer who comes back with a new
   subscription counts as new.
 - **Credits of prorated plan changes do not reduce an earlier invoice.** The credit appears on the next payment's
-  invoice, shared out over its lines; a payment that a credit pays in full gets no invoice. A pending
-  difference is dropped when a subscription ends. **[Legal review]**
+  invoice, shared out over its lines; a payment that a credit pays in full gets no invoice. A pending credit is
+  dropped when a subscription ends. A difference still owed is debited on the last day of a subscription cancelled at
+  the period end, but dropped when it is cancelled at once or its mandate ends. **[Legal review]**
+- **[Moving a subscription to another mandate](../guides/subscriptions.md#change-the-mandate)** needs the customer's
+  approval within 7 days, and is not possible while the subscription is `incomplete`. A debit already sent on the old
+  mandate can still be taken during the 3 days before PayMesh revokes it.
 - **Razorpay hides UPI mandates from accounts without `save_vpa`.** PayMesh then takes a paid approval as
   active after 30 minutes, and does not notice a lost cancellation webhook.
 - **Cashfree's INR 1 approval payments** can show up in reconciliation as missing in PayMesh. The
@@ -190,7 +194,8 @@ addition:
 - **Payment links.** Payments already in flight when a link reaches `max_uses` can still
   complete, so `uses` can exceed `max_uses` by those payments.
 - **[Payment pages](../guides/payment-pages.md).** A payment PayMesh had given up on that succeeds later can sell
-  more of an item than its `stock`; it is logged. Refunds do not restock. An account can take an address (`slug`)
+  more of an item than its `stock`; it is logged. Refunds do not restock by themselves:
+  [put the items back](../guides/payment-pages.md#put-items-back-into-stock). An account can take an address (`slug`)
   that another account of the installation wanted. A discount code cannot be limited to one use per customer, since buyers on a page are guests.
 - **[Batches](../guides/bulk-operations.md) make four rows at a time**, so a batch of 1,000 refunds still takes a
   quarter of the time of 1,000 refunds; refunds of one payment wait for each other. A batch created with an API key carries on with the key that replaced
@@ -208,6 +213,46 @@ addition:
   records. Payments in flight lose the customer data failover would need. Payment data given
   inline without a customer object is removed only by the retention period, not by a DELETE.
   An erasure that is interrupted is completed in the background.
+- **Invoices keep the buyer's details after an erasure.** The buyer's name, GSTIN and address on
+  issued [invoices](../guides/invoices.md) stay readable (to `customers:read_pii` holders) after
+  `DELETE /v1/customers/{id}`: tax law requires keeping issued invoices as they were issued.
+- **A provider's return link opens the page for a while.** The signed address a provider sends the
+  customer back to works in any browser for 2 hours after a payment starts, and for a mandate until its
+  approval deadline plus 1 hour (at most 30 days); after that, and without the signature, only the
+  browser holding the page cookie gets in. A copy from browser history meanwhile is a key to the page.
+  Cashfree takes return addresses of at most 250 characters: with a very long public base URL the
+  signature is left out (and logged).
+- **Read scopes can ask the provider for news.** `POST /v1/payments/{id}/sync` and
+  `POST /v1/refunds/{id}/sync` accept `payments:read`. They only bring PayMesh's copy in line
+  with the provider (at most once per 10 seconds per payment), and never move money.
+- **Wrong discount codes are budgeted per client and per account.** A client address gets 10 wrong
+  codes, then one a minute; the whole account 300, then one per 10 seconds (per instance). Guesses from
+  many addresses can spend the account's budget, and then codes, valid ones too, wait until it refills;
+  orders without a code still work.
+- **Limits kept in memory are per instance.** Event streams (5 per key or user, 20 per account), refused
+  credentials (30 a minute per address: an address over it is refused even with a valid key, unless that key was accepted in the last 15 minutes) and, with
+  the memory store, the other rate limits multiply with the number of instances. Clients behind a proxy
+  that `PAYMESH_TRUSTED_PROXIES` does not name share one address.
+- **Requested exports:** at most 3 queued or running per environment, each over at most 366 days. Export
+  files do not count toward the file storage quota; they expire after 7 days.
+- **Mandates take one debit per frequency period**, counted by each debit's date (a scheduled debit's later
+  date; India time for INR mandates, UTC otherwise). A late retry of a debit that slips into the next calendar
+  period waits until that period's own debit has failed or the period after. Subscription debits are not held
+  to it: their schedule keeps one per period, and a closing or catch-up charge may share a period.
+- **A transfer whose outcome stayed unknown** keeps counting toward its payment's amount until it is resolved,
+  so a new transfer of the same money is refused meanwhile.
+- **Reconciliation files never resolve items by themselves.** A file run asks the provider for the status
+  of each mismatch and leaves the item open; resolve it by hand where the provider cannot be asked.
+- **Without `PAYMESH_SECRET_PEPPER` (development only)** page tokens, invoice, receipt and mandate links and
+  simulator pages stop working when the process restarts, and separate api and worker processes do not
+  accept each other's. Development mode without a pepper listens only on a loopback address.
+- **Wrapped data keys share one fixed authenticated-data label.** A wrapped key moved to another row by
+  someone with database write access only makes decryption fail, since every value's own label binds the
+  tenant, object, field and key version. Binding purpose and owner into the wrap needs a release that reads
+  both forms before one that writes the new one (rollback safety).
+- **A suspended account still debits approved mandates.** Suspension stops API keys,
+  sessions, new payments and mandate set-ups; debits of mandates customers approved earlier
+  continue, and customers can still open their portal and cancel.
 - **[Customer portal](../guides/customer-portal.md) links lead to longer-lived pages.** Expiring or revoking a
   portal does not end the subscription, receipt and invoice page links it showed. The customer cannot add a
   payment method there.

@@ -52,6 +52,9 @@ func (s *Service) CreateCustomerData(ctx context.Context, sc db.Scope, customerI
 		if !exists {
 			return apierr.Missing("customer", customerID)
 		}
+		if err := checkActive(ctx, tx, sc); err != nil {
+			return err
+		}
 		var err error
 		out, err = scanExport(tx.QueryRow(ctx, `INSERT INTO exports (id, tenant_id, environment, objects, format, period_from, period_to,
 				status, created_by, filters, include_pii)

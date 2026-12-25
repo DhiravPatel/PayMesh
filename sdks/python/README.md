@@ -451,7 +451,8 @@ Client options:
 ```python
 client = paymesh.Client(
     api_key="sk_test_...",               # default: $PAYMESH_SECRET_KEY
-    base_url="https://paymesh.internal",   # default: http://localhost:8080 (a trailing /v1 is accepted)
+    base_url="https://paymesh.internal",   # default: http://localhost:8080 (a trailing /v1 is accepted; http:// only for localhost)
+    allow_insecure_http=False,           # True allows http:// for other hosts
     api_version="2026-12-01",            # pinned PayMesh-Version
     max_retries=2,
     read_timeout=10.0,                   # GET

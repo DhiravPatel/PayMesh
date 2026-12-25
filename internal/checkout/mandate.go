@@ -195,7 +195,10 @@ func (s *Service) handleMandateProvider(w http.ResponseWriter, r *http.Request) 
 		redirectPage(w, r, back)
 		return nil
 	}
-	return s.renderProvider(w, s.mandateView(t, m), m.NextAction, back, page.path+"/done")
+	// The SDK's end goes to the signed return link, as for payments: a browser that keeps no page
+	// cookie still gets back to the page with its secret.
+	done := s.basePath() + strings.TrimPrefix(s.engine.MandateReturnLink(m.ID, m.ApproveBy), s.engine.BaseURL)
+	return s.renderProvider(w, s.mandateView(t, m), m.NextAction, back, done)
 }
 
 // mandateStatus has the fields of a payment status that page.js compares.
@@ -238,13 +241,14 @@ func (s *Service) handleMandateStatus(w http.ResponseWriter, r *http.Request) er
 }
 
 // handleMandateReturn is GET and POST /checkout/mandate/{mandate_id}/done: the engine asks the
-// provider and says where the browser goes.
+// provider and says where the browser goes. As in handleReturn, only the signed return link
+// opens the page without its cookie.
 func (s *Service) handleMandateReturn(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("mandate_id")
 	if !ids.Valid(id, ids.Mandate) {
 		return notFoundPage()
 	}
-	to, err := s.engine.MandateReturn(r.Context(), id)
+	to, err := s.engine.MandateReturn(r.Context(), id, r.URL.Query().Get(payments.ReturnParam))
 	if err != nil {
 		return err
 	}

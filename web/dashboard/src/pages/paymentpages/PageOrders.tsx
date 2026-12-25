@@ -16,14 +16,16 @@ import type { Cell } from '../../lib/csv';
 import { formatCount, formatDateTime } from '../../lib/format';
 import { formatMoney, minorToDecimalString } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
+import { RestockDialog, restockable } from './RestockDialog';
 
 /** The most orders that one file can have. */
 export const MAX_EXPORT = 5000;
 
 const STATUS_LABELS: Record<string, string> = { paid: 'Paid', open: 'Not paid' };
 
-/** "2 × Place, 1 × Apron". */
-export const itemsOf = (o: PaymentPageOrder) => o.lines.map((l) => `${formatCount(l.quantity)} × ${l.name}`).join(', ');
+/** "2 × Place (1 back in stock), 1 × Apron". */
+export const itemsOf = (o: PaymentPageOrder) =>
+  o.lines.map((l) => `${formatCount(l.quantity)} × ${l.name}${l.restocked ? ` (${formatCount(l.restocked)} back in stock)` : ''}`).join(', ');
 
 /** The orders as a file, with a column for each question that was answered. `amount` is what was paid, after a discount. */
 export function ordersTable(orders: PaymentPageOrder[]): Cell[][] {
@@ -54,6 +56,8 @@ export function ordersTable(orders: PaymentPageOrder[]): Cell[][] {
 export function PageOrders({ page: p }: { page: PaymentPage }) {
   const toast = useToast();
   const canPii = useCan('customers:read_pii');
+  const canManage = useCan('payment_links:manage');
+  const [restocking, setRestocking] = useState<PaymentPageOrder | null>(null);
   const [status, setStatus] = useState('');
   const [wantPii, setWantPii] = useState(false);
   const showPii = wantPii && canPii;
@@ -180,10 +184,24 @@ export function PageOrders({ page: p }: { page: PaymentPage }) {
                   '—'
                 ),
             },
+            ...(canManage
+              ? [
+                  {
+                    header: <span className="sr-only">Actions</span>,
+                    cell: (o: PaymentPageOrder) =>
+                      restockable(o).length > 0 && (
+                        <Button size="sm" onClick={() => setRestocking(o)}>
+                          Return to stock<span className="sr-only"> for order {o.id}</span>
+                        </Button>
+                      ),
+                  },
+                ]
+              : []),
           ]}
         />
         <Pagination page={list.page} hasPrev={list.hasPrev} hasNext={list.hasNext} onPrev={list.prev} onNext={list.next} isFetching={list.isFetching} />
       </QueryState>
+      {restocking && <RestockDialog key={restocking.id} order={restocking} onClose={() => setRestocking(null)} />}
     </Section>
   );
 }

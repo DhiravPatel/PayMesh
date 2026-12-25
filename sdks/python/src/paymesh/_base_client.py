@@ -13,7 +13,7 @@ import random
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Type
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -45,10 +45,31 @@ RETRYABLE_TRANSPORT_ERRORS: Tuple[Type[Exception], ...] = (
 
 
 def path_param(value: str) -> str:
-    """URL-encode one path segment."""
+    """URL-encode one path segment ("/" too). "." and ".." are refused: they would change the path."""
     if not isinstance(value, str) or not value:
         raise ValueError("path parameters must be non-empty strings, got %r" % (value,))
+    if value in (".", ".."):
+        raise ValueError("path parameters must not be %r" % (value,))
     return quote(value, safe="")
+
+
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def check_base_url(url: str, allow_insecure_http: bool) -> None:
+    """Refuse plain http:// for a remote host unless ``allow_insecure_http`` is set."""
+    try:
+        parsed = urlsplit(url)
+        scheme, host = parsed.scheme, parsed.hostname
+    except ValueError:
+        scheme, host = "", None
+    if scheme not in ("http", "https") or not host:
+        raise ValueError("invalid base_url %r" % (url,))
+    if scheme == "http" and not allow_insecure_http and host not in _LOCAL_HOSTS:
+        raise ValueError(
+            "base_url %r uses plain http for a remote host; use https "
+            "(or allow_insecure_http=True)" % (url,)
+        )
 
 
 def _wire_key(key: str) -> str:
@@ -192,6 +213,7 @@ class BaseClient:
         write_timeout: float = DEFAULT_WRITE_TIMEOUT,
         tenant: Optional[str] = None,
         default_headers: Optional[Mapping[str, str]] = None,
+        allow_insecure_http: bool = False,
     ) -> None:
         if api_key is None:
             api_key = os.environ.get("PAYMESH_SECRET_KEY")
@@ -203,6 +225,7 @@ class BaseClient:
             raise ValueError("max_retries must be >= 0")
         self.api_key = api_key
         self.base_url = self._normalise_base_url(base_url or DEFAULT_BASE_URL)
+        check_base_url(self.base_url, allow_insecure_http)
         self.api_version = api_version
         self.max_retries = max_retries
         self.read_timeout = read_timeout

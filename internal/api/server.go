@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/paymesh/paymesh/adapters/all"
@@ -53,7 +54,7 @@ type Module interface {
 
 // IdempotencyStore is the idempotency record store (*idempotency.Store in production).
 type IdempotencyStore interface {
-	Begin(ctx context.Context, sc db.Scope, key, method, path string, hash []byte) (idempotency.Result, error)
+	Begin(ctx context.Context, sc db.Scope, key, method, path string, hash []byte, callers ...string) (idempotency.Result, error)
 	Complete(ctx context.Context, sc db.Scope, key string, status int, body []byte, resourceID string) error
 	Release(ctx context.Context, sc db.Scope, key string) error
 	Unlock(ctx context.Context, sc db.Scope, key string) error
@@ -85,6 +86,14 @@ type RateLimits struct {
 	// burst 10 (brute-force protection, 09 §9.5; the account lockout in internal/auth is the
 	// second layer).
 	Login RateLimit
+	// LoginNetwork is per client network (IPv4 /24, IPv6 /48) on the same routes as the per-IP
+	// Login bucket: default 60/min, burst 100.
+	LoginNetwork RateLimit
+	// AuthFailure is per client IP (IPv6 /64) for requests whose credential (API key, session
+	// cookie, checkout client secret) was refused: default 30/min, burst 30. Once it is spent the
+	// address's credentials are refused before they are looked up. Always in process memory:
+	// a shared-store round trip would cost the database what the bucket saves it.
+	AuthFailure RateLimit
 	// Disabled turns API rate limiting off (load tests). Login limiting stays on.
 	Disabled bool
 	// Store is where the buckets live (PAYMESH_RATE_LIMIT_STORE): RateLimitStoreMemory (default,
@@ -199,8 +208,10 @@ const CurrentAPIVersion = "2026-12-01"
 
 // Server is the HTTP server handler.
 type Server struct {
-	cfg           Config
-	log           *slog.Logger
+	cfg Config
+	log *slog.Logger
+	// proxyWarned: the X-Forwarded-For warning of requestContext is logged once.
+	proxyWarned   atomic.Bool
 	mux           *http.ServeMux
 	handler       http.Handler
 	policies      map[string]RoutePolicy
@@ -212,6 +223,8 @@ type Server struct {
 	limiter       *bucketLimiter
 	loginLimiter  *bucketLimiter
 	publicLimiter *bucketLimiter
+	authFailures  *rateLimiter // memory only (RateLimits.AuthFailure)
+	accepted      *acceptedCredentials
 	reqlog        *requestLogWriter
 	sec           securityMetrics
 	denials       *denialLog // nil without a database
@@ -266,6 +279,12 @@ func New(cfg Config) (*Server, error) {
 	if rl.Login.Rate <= 0 {
 		rl.Login = RateLimit{Rate: 10.0 / 60, Burst: 10}
 	}
+	if rl.LoginNetwork.Rate <= 0 {
+		rl.LoginNetwork = RateLimit{Rate: 1, Burst: 100}
+	}
+	if rl.AuthFailure.Rate <= 0 {
+		rl.AuthFailure = RateLimit{Rate: 0.5, Burst: 30}
+	}
 	switch rl.Store {
 	case "":
 		rl.Store = RateLimitStoreMemory
@@ -304,6 +323,8 @@ func New(cfg Config) (*Server, error) {
 	s.limiter = newBucketLimiter("api", cfg.Now, shared)
 	s.loginLimiter = newBucketLimiter("login", cfg.Now, shared)
 	s.publicLimiter = newBucketLimiter("public", cfg.Now, shared)
+	s.authFailures = newRateLimiter(cfg.Now)
+	s.accepted = newAcceptedCredentials(cfg.Now)
 	if cfg.DB != nil {
 		s.denials = newDenialLog(cfg.DB, s.log)
 		pool := cfg.DB.Pool

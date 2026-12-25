@@ -93,6 +93,7 @@ public class PaymentPageOrder extends ApiResource {
     private long unitAmount;
     private int quantity;
     private long amount;
+    private int restocked;
 
     public String getItemId() {
       return itemId;
@@ -112,6 +113,11 @@ public class PaymentPageOrder extends ApiResource {
 
     public long getAmount() {
       return amount;
+    }
+
+    /** How many of {@link #getQuantity()} were put back into the item's stock. */
+    public int getRestocked() {
+      return restocked;
     }
   }
 

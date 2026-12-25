@@ -392,4 +392,56 @@ describe('orders', () => {
     ]);
     expect(calls[calls.length - 1]!.url.searchParams.get('status')).toBe('paid');
   });
+
+  it('returns items of a paid order to stock, part of them first, and then offers no more', async () => {
+    const user = userEvent.setup();
+    const back = { ...ORDER, lines: [{ ...ORDER.lines[0]!, restocked: 1 }, ORDER.lines[1]!] };
+    let current: PaymentPageOrder = ORDER;
+    const { calls } = mockFetch({
+      ...base,
+      'GET /v1/payment_page_orders': () => list(current, { ...ORDER, id: 'ppo_2', status: 'open', payment_id: undefined, paid_at: null }),
+      'POST /v1/payment_page_orders/ppo_1/restock': () => {
+        current = back;
+        return { body: back };
+      },
+    });
+    renderApp('/payment-pages/ppg_1');
+    const orders = await screen.findByRole('region', { name: 'Orders' });
+    await within(orders).findAllByText('A***');
+    expect(within(orders).queryByRole('button', { name: 'Return to stock for order ppo_2' })).not.toBeInTheDocument(); // not paid
+    await user.click(within(orders).getByRole('button', { name: 'Return to stock for order ppo_1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Return items to stock' });
+    const place = within(dialog).getByLabelText('Place');
+    expect(place).toHaveValue('2');
+    expect(within(dialog).getByLabelText('Donation')).toHaveValue('1');
+    await user.clear(place);
+    await user.type(place, '3');
+    expect(within(dialog).getByText('Enter 0 to 2')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Return to stock' })).toBeDisabled();
+    await user.clear(place);
+    await user.type(place, '1');
+    await user.clear(within(dialog).getByLabelText('Donation'));
+    await user.type(within(dialog).getByLabelText('Donation'), '0');
+    await user.click(within(dialog).getByRole('button', { name: 'Return to stock' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const post = calls.find((c) => c.method === 'POST' && c.url.pathname === '/v1/payment_page_orders/ppo_1/restock')!;
+    expect(post.body).toEqual({ lines: [{ item_id: 'ppi_1', quantity: 1 }] });
+    expect(post.headers.get('Idempotency-Key')).toBeTruthy();
+    const row = (await within(orders).findByText(/1 back in stock/)).closest('tr')!;
+    expect(row).toHaveTextContent('2 × Place (1 back in stock), 1 × Donation');
+
+    // The next time, only what is left is offered.
+    await user.click(within(row).getByRole('button', { name: 'Return to stock for order ppo_1' }));
+    const again = await screen.findByRole('dialog', { name: 'Return items to stock' });
+    expect(within(again).getByLabelText('Place')).toHaveValue('1');
+    expect(within(again).getByText('2 ordered, 1 back already.')).toBeInTheDocument();
+  });
+
+  it('does not offer returning items to stock to read-only roles', async () => {
+    mockFetch({ ...base, 'GET /v1/auth/session': as('support') });
+    renderApp('/payment-pages/ppg_1');
+    const orders = await screen.findByRole('region', { name: 'Orders' });
+    expect(await within(orders).findByText('A***')).toBeInTheDocument();
+    expect(within(orders).queryByRole('button', { name: /Return to stock/ })).not.toBeInTheDocument();
+  });
 });

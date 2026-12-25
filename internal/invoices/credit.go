@@ -7,6 +7,7 @@ import (
 
 	"github.com/paymesh/paymesh/internal/apierr"
 	"github.com/paymesh/paymesh/internal/db"
+	"github.com/paymesh/paymesh/internal/idempotency"
 	"github.com/paymesh/paymesh/internal/ids"
 	"github.com/paymesh/paymesh/internal/payments"
 )
@@ -207,8 +208,11 @@ func (s *Service) CreditNote(ctx context.Context, sc db.Scope, invoiceID string,
 		if err != nil {
 			return err
 		}
-		out, err = s.creditNote(ctx, tx, f, inv, amount, "", strings.TrimSpace(reason), by)
-		return err
+		if out, err = s.creditNote(ctx, tx, f, inv, amount, "", strings.TrimSpace(reason), by); err != nil {
+			return err
+		}
+		// In the same transaction: a retry of the request finds the note instead of issuing another.
+		return idempotency.AttachResource(ctx, tx, sc, idempotency.Key(ctx), out.ID)
 	})
 	return out, err
 }

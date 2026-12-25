@@ -409,6 +409,15 @@ type tooEarly struct{ until time.Time }
 
 func (e tooEarly) Error() string { return "transfers: too early for the provider" }
 
+// DisputesWithMoney are the dispute statuses in which the provider has taken the money from the
+// merchant (a chargeback open, lost or accepted). Early warnings and won disputes take none.
+const DisputesWithMoney = `('needs_response','under_review','lost','accepted')`
+
+// disputeOpen: the payment's money is held by an open chargeback, which the merchant may win yet.
+type disputeOpen struct{}
+
+func (disputeOpen) Error() string { return "transfers: the payment has an open chargeback" }
+
 func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Require(r, auth.ScopePaymentsWrite); err != nil {
 		return err
@@ -865,6 +874,21 @@ func (s *Service) makeTransfers(ctx context.Context, sc db.Scope, paymentID stri
 		if pay.refunded > 0 || pay.refundPending > 0 {
 			return apierr.Transition("the payment has refunds: providers do not transfer a payment once a refund has started")
 		}
+		// A chargeback (open, lost or accepted) has taken the money back, for now or for good:
+		// sending it on to recipients as well would pay it out twice. An early warning (an
+		// inquiry, warning_*) takes no money.
+		var disputed, lost bool
+		if err := tx.QueryRow(ctx, `SELECT count(*) > 0, coalesce(bool_or(status IN ('lost','accepted')), false) FROM disputes
+			WHERE payment_id=$1 AND tenant_id=$2 AND status IN `+DisputesWithMoney, paymentID, sc.TenantID).Scan(&disputed, &lost); err != nil {
+			return err
+		}
+		if disputed {
+			e := apierr.Transition("the payment is disputed: it can be transferred only once the dispute is won")
+			if !lost {
+				return e.Wrap(disputeOpen{})
+			}
+			return e
+		}
 		if conn, err = s.Registry.Get(ctx, sc, pay.connectionID); err != nil {
 			if errors.Is(err, registry.ErrNotFound) {
 				return apierr.Transition("the payment's connection is gone")
@@ -926,9 +950,11 @@ func (s *Service) makeTransfers(ctx context.Context, sc db.Scope, paymentID stri
 				return apierr.Invalid(fmt.Sprintf("transfers[%d].recipient_id", i), "the recipient belongs to another connection than the one that captured the payment")
 			}
 		}
+		// A transfer PayMesh stopped waiting for (provider_unconfirmed) may still have been made, and
+		// then comes back as made: its amount stays used.
 		var used int64
 		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount - amount_reversed), 0) FROM transfers WHERE payment_id = $1 AND tenant_id = $2
-			AND environment = $3 AND status <> 'failed'`, paymentID, sc.TenantID, sc.Environment).Scan(&used); err != nil {
+			AND environment = $3 AND (status <> 'failed' OR failure_code = $4)`, paymentID, sc.TenantID, sc.Environment, codeUnconfirmed).Scan(&used); err != nil {
 			return err
 		}
 		if used+want > pay.captured {

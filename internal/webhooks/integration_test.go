@@ -1105,3 +1105,32 @@ func TestWorkerEndToEnd(t *testing.T) {
 		t.Fatal("runner did not stop after Close")
 	}
 }
+
+// Where live events go, and the secret that proves them, need a recent re-authentication from a
+// dashboard user, as live API keys do; test endpoints and API keys do not.
+func TestLiveEndpointChangesNeedReauth(t *testing.T) {
+	h := newHarness(t)
+	live := &auth.Principal{Kind: auth.KindUser, UserID: "usr_1", Role: auth.RoleOwner, TenantID: h.sc.TenantID, Environment: "live"}
+	ep := ids.New(ids.WebhookEndpoint)
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/v1/admin/webhook_endpoints", map[string]any{"url": "https://hooks.example/live", "events": []string{"*"}}},
+		{"POST", "/v1/admin/webhook_endpoints/" + ep + "/rotate_secret", map[string]any{}},
+		{"PATCH", "/v1/admin/webhook_endpoints/" + ep, map[string]any{"url": "https://hooks.example/other"}},
+	} {
+		if code, out := h.call(c.method, c.path, c.body, live); code != 403 || out["error"].(map[string]any)["code"] != "reauthentication_required" {
+			t.Fatalf("%s %s without re-authentication: %d %v", c.method, c.path, code, out)
+		}
+	}
+	now := h.now()
+	live.ReauthAt = &now
+	if code, out := h.call("POST", "/v1/admin/webhook_endpoints/"+ep+"/rotate_secret", map[string]any{}, live); code != 404 {
+		t.Fatalf("after re-authentication: %d %v", code, out)
+	}
+	test := &auth.Principal{Kind: auth.KindUser, UserID: "usr_1", Role: auth.RoleOwner, TenantID: h.sc.TenantID, Environment: "test"}
+	if code, out := h.call("POST", "/v1/admin/webhook_endpoints/"+ep+"/rotate_secret", map[string]any{}, test); code != 404 {
+		t.Fatalf("test endpoint: %d %v", code, out)
+	}
+}

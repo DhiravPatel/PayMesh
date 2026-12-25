@@ -186,6 +186,100 @@ func TestMandateDebitAtProvider(t *testing.T) {
 	}
 }
 
+// A mandate takes one debit per frequency period, also through the API: a second debit in the
+// period is refused while the first has not failed. A failed debit took no money and is retried;
+// a resend of the same order names the existing payment; as_presented mandates have no period.
+func TestMandateFrequencyLimitsDebits(t *testing.T) {
+	h, p := newMandateHarness(t)
+	p.caps = func(c *sdk.MandateCaps) { c.ScheduleAhead = 45 * 24 * time.Hour }
+	h.addConn(0, nil)
+	m := h.activeMandate(p)
+	debit := func(order string) (*Object, error) {
+		return h.e.ExecuteMandate(h.ctx, h.s, m, ExecuteParams{Amount: 25000, OrderID: order})
+	}
+	first, err := debit("ord_freq_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = debit(ids.New("ord_"))
+	if ae, ok := apierr.As(err); !ok || ae.Code != "mandate_not_active" || ae.Details["reason"] != "frequency_exceeded" || ae.Details["payment_id"] != first.ID {
+		t.Fatalf("a second debit this month: %v", err)
+	}
+	// A resend of the same order (order ids are used once by default) names the existing debit.
+	_, err = debit("ord_freq_1")
+	if ae, ok := apierr.As(err); !ok || ae.Code != "order_id_duplicate" || ae.Details["payment_id"] != first.ID {
+		t.Fatalf("a resend of the debit: %v", err)
+	}
+	// The first debit fails: its retry is no second debit.
+	p.set(func() { p.debit = sdk.AttemptFailed })
+	h.inquireAll(first.ID)
+	wantStatus(t, h.get(first.ID), "failed")
+	p.set(func() { p.debit = sdk.AttemptProcessing })
+	if _, err := debit(ids.New("ord_")); err != nil {
+		t.Fatalf("the retry of a failed debit: %v", err)
+	}
+	if _, err := debit(ids.New("ord_")); code(err) != "mandate_not_active" {
+		t.Fatalf("a debit after the retry: %v", err)
+	}
+	// Subscription billing (order ids used once) keeps its own schedule: bill_now, retries, a
+	// month-end renewal in the subscription's time zone.
+	if _, err := h.e.ExecuteMandate(h.ctx, h.s, m, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_"), OrderOnce: true}); err != nil {
+		t.Fatalf("subscription debit: %v", err)
+	}
+
+	// A debit scheduled for next month counts in next month, not in the month it was made.
+	ist := time.FixedZone("IST", 5*3600+1800)
+	now := time.Now().In(ist)
+	nextMonth := time.Date(now.Year(), now.Month()+1, 2, 12, 0, 0, 0, ist)
+	later := h.activeMandate(p)
+	if _, err := h.e.ExecuteMandate(h.ctx, h.s, later, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_"), DebitAt: &nextMonth}); err != nil {
+		t.Fatalf("a debit scheduled for next month: %v", err)
+	}
+	if _, err := h.e.ExecuteMandate(h.ctx, h.s, later, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_")}); err != nil {
+		t.Fatalf("this month's debit beside one scheduled for next month: %v", err)
+	}
+	again := nextMonth.Add(24 * time.Hour)
+	if _, err := h.e.ExecuteMandate(h.ctx, h.s, later, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_"), DebitAt: &again}); code(err) != "mandate_not_active" {
+		t.Fatalf("a second debit scheduled for next month: %v", err)
+	}
+
+	free := h.activeMandate(p, func(c *CreateMandateParams) { c.Frequency = "as_presented" })
+	for range 2 {
+		if _, err := h.e.ExecuteMandate(h.ctx, h.s, free, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_")}); err != nil {
+			t.Fatalf("as_presented: %v", err)
+		}
+	}
+}
+
+func TestDebitPeriod(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	at := time.Date(2026, 12, 23, 23, 0, 0, 0, ist) // a Wednesday, 17:30 UTC
+	for _, c := range []struct {
+		freq, cur  string
+		start, end time.Time
+	}{
+		{"daily", "INR", time.Date(2026, 12, 23, 0, 0, 0, 0, ist), time.Date(2026, 12, 24, 0, 0, 0, 0, ist)},
+		{"weekly", "INR", time.Date(2026, 12, 21, 0, 0, 0, 0, ist), time.Date(2026, 12, 28, 0, 0, 0, 0, ist)},
+		{"monthly", "INR", time.Date(2026, 12, 1, 0, 0, 0, 0, ist), time.Date(2027, 1, 1, 0, 0, 0, 0, ist)},
+		{"quarterly", "INR", time.Date(2026, 10, 1, 0, 0, 0, 0, ist), time.Date(2027, 1, 1, 0, 0, 0, 0, ist)},
+		{"half_yearly", "INR", time.Date(2026, 7, 1, 0, 0, 0, 0, ist), time.Date(2027, 1, 1, 0, 0, 0, 0, ist)},
+		{"yearly", "INR", time.Date(2026, 1, 1, 0, 0, 0, 0, ist), time.Date(2027, 1, 1, 0, 0, 0, 0, ist)},
+		{"daily", "USD", time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)},
+	} {
+		s, e, ok := debitPeriod(c.freq, c.cur, at)
+		if !ok || !s.Equal(c.start) || !e.Equal(c.end) {
+			t.Errorf("%s %s: %v to %v (%v)", c.freq, c.cur, s, e, ok)
+		}
+	}
+	if _, _, ok := debitPeriod("as_presented", "INR", at); ok {
+		t.Error("as_presented has a period")
+	}
+	// Sunday ends the week.
+	if s, _, _ := debitPeriod("weekly", "INR", time.Date(2026, 12, 27, 12, 0, 0, 0, ist)); !s.Equal(time.Date(2026, 12, 21, 0, 0, 0, 0, ist)) {
+		t.Errorf("Sunday's week starts %v", s)
+	}
+}
+
 func TestMandateStartAndEnd(t *testing.T) {
 	h, p := newMandateHarness(t)
 	p.caps = func(c *sdk.MandateCaps) { c.ScheduleAhead = 30 * 24 * time.Hour }
@@ -607,7 +701,7 @@ func TestMandateStaleAnswer(t *testing.T) {
 func TestMandateDebitAfterReview(t *testing.T) {
 	h, p := newMandateHarness(t)
 	h.addConn(0, nil)
-	m := h.activeMandate(p)
+	m := h.activeMandate(p, func(c *CreateMandateParams) { c.Frequency = "as_presented" }) // two debits today
 	h.riskRules(`{"rules":[{"id":"all","when":{"field":"amount","op":"gt","value":1},"action":"review"}]}`)
 	for _, paused := range []bool{false, true} {
 		o, err := h.e.ExecuteMandate(h.ctx, h.s, m, ExecuteParams{Amount: 25000, OrderID: ids.New("ord_")})

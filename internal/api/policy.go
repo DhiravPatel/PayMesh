@@ -83,8 +83,10 @@ type PublicLimit struct {
 
 // IdempotencyAllowlist lists the mutating POST routes on which Idempotency-Key is optional
 // rather than required (REQ-IDM-001 requires it on every POST that creates or mutates; these
-// are read-like computations or provider probes with no PayMesh side effect, matching the
-// OpenAPI contract's IdempotencyKeyOptional parameter).
+// are read-like computations or provider probes, matching the OpenAPI contract's
+// IdempotencyKeyOptional parameter). The two sync routes record what the provider answers, and
+// read scopes may call them on purpose: they only bring PayMesh's copy in line with the
+// provider (rate limited per payment), they never move money.
 var IdempotencyAllowlist = []string{
 	"POST /v1/payments/{id}/sync",
 	"POST /v1/refunds/{id}/sync",

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -244,6 +246,11 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/charges/"+charge+"/void", "")
 	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/pause", "")
 	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/resume", "")
+	if got := a.call(200, "POST", "/v1/subscriptions/"+subscription+"/mandate_change", `{"method":{"type":"upi"},"max_amount":9000,"connection_id":"`+conn+`",
+		"return_url":"https://shop.example/m"}`); got["pending_mandate"] == nil {
+		t.Fatalf("mandate change not pending: %v", got)
+	}
+	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/mandate_change/cancel", "")
 	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/cancel", `{"at_period_end":true,"reason":"r"}`)
 	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/cancel", "")
 	a.call(200, "GET", "/v1/subscriptions?limit=3&status=active,cancelled&customer_id="+cus, "")
@@ -310,6 +317,42 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 		t.Fatalf("orders %v", orders)
 	}
 	a.call(200, "GET", "/v1/payment_page_orders/"+str(orders[0].(map[string]any), "id")+"?expand%5B%5D=customer_pii", "")
+	a.call(409, "POST", "/v1/payment_page_orders/"+str(orders[0].(map[string]any), "id")+"/restock", `{"lines":[{"item_id":"`+item+`","quantity":1}]}`) // open orders hold no stock
+	// A paid order goes back into stock.
+	{
+		r := httptest.NewRequest("POST", "/page/contract-workshop-2", strings.NewReader("qty_"+item+"=2&email=c@example.com"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		loc, err := url.Parse(w.Header().Get("Location"))
+		if w.Code != http.StatusSeeOther || err != nil {
+			t.Fatalf("paid page order: %d %v", w.Code, err)
+		}
+		pcs, secret := path.Base(loc.Path), loc.Query().Get("client_secret")
+		pay := a.call(200, "POST", "/v1/checkout/sessions/"+pcs+"/pay", `{"payment_method":"upi"}`, "Authorization", "", "PayMesh-Client-Secret", secret)
+		pid := str(pay["payment"].(map[string]any), "id")
+		var sim, attempt string
+		if err := d.System(ctx, func(tx db.Tx) error {
+			return tx.QueryRow(ctx, `SELECT o.id, a.id FROM sandbox_objects o JOIN payment_attempts a ON a.id = o.data->>'attempt_id'
+				WHERE a.payment_id = $1 AND o.kind = 'payment' ORDER BY o.created_at DESC LIMIT 1`, pid).Scan(&sim, &attempt)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.sbx.SimAct(ctx, sim, "approve"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.eng.Inquire(ctx, db.Scope{TenantID: tenantID, Environment: "test"}, attempt, ""); err != nil {
+			t.Fatal(err)
+		}
+		paidOrder := a.call(200, "GET", "/v1/payment_page_orders?status=paid&payment_id="+pid, "")["data"].([]any)
+		if len(paidOrder) != 1 {
+			t.Fatalf("paid page order %v", paidOrder)
+		}
+		if open := a.call(200, "GET", "/v1/payment_page_orders?status=open&payment_id="+pid, "")["data"].([]any); len(open) != 0 {
+			t.Fatalf("status=open lists a paid order: %v", open)
+		}
+		a.call(200, "POST", "/v1/payment_page_orders/"+str(paidOrder[0].(map[string]any), "id")+"/restock", `{"lines":[{"item_id":"`+item+`","quantity":1}]}`)
+	}
 	batch := str(a.call(201, "POST", "/v1/batches", `{"type":"payment_links","name":"June","rows":[{"amount":100,"currency":"INR"},{"amount":200,"currency":"INR"}]}`), "id")
 	a.call(201, "POST", "/v1/batches", `{"type":"refunds","rows":[{"payment_id":"`+paid+`","amount":10,"currency":"INR","reason":"other","speed":"normal","refund_reference":"b-1","metadata":{"k":"v"}},{"order_id":"o-1"}]}`)
 	a.call(200, "GET", "/v1/batches/"+batch, "")
@@ -423,7 +466,7 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 		{"/v1/admin/audit_events", []string{"actor=none", "action=none.none", "object_id=none", "from=" + future, "to=" + past}},
 		{"/v1/payment_links", nil},
 		{"/v1/payment_pages", []string{"status=inactive"}},
-		{"/v1/payment_page_orders", []string{"payment_page_id=ppg_none", "payment_id=pay_none", "status=paid", "created[gte]=" + future, "created[lt]=" + past}},
+		{"/v1/payment_page_orders", []string{"payment_page_id=ppg_none", "payment_id=pay_none", "created[gte]=" + future, "created[lt]=" + past}},
 		{"/v1/batches", []string{"status=running"}},
 		{"/v1/batches/" + batch + "/rows", []string{"status=failed"}},
 		{"/v1/admin/api_keys", nil},

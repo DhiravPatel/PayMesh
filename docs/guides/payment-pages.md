@@ -61,7 +61,27 @@ The answer has the page's public `url`, `/page/pottery-workshop`. Add `?expand[]
 Only a payment that PayMesh had already given up on, and that the provider completes later, can sell more than the
 stock. PayMesh logs a warning; refund it if you cannot deliver.
 
-A refund does not put items back into stock: raise `stock` if you can sell them again.
+### Put items back into stock
+
+A refund does not change the stock by itself. When you refund or cancel an order and can sell its items again, put
+them back:
+
+```http
+POST /v1/payment_page_orders/ppo_01JD.../restock
+Idempotency-Key: ...
+{ "lines": [{ "item_id": "ppi_01JD...", "quantity": 1 }] }
+```
+
+- Each item's `sold` goes down by the quantity, so the page can sell it again; an item without `stock` only counts
+  fewer sales.
+- Without `lines`, everything of the order that is not back yet goes back.
+- The order's lines show how much went back in `restocked`. At most the ordered quantity goes back, in one call or
+  several, so nothing goes back twice, also when two people click at once.
+- Only paid orders: an unpaid order holds nothing once its payment fails (`409`).
+- The order and its payment do not change: refund the payment separately. The page's `orders_paid` and `amount_paid`
+  stay as they are.
+- It needs `payments:write` or `payment_links:write`, and is audited as `payment_page_order.restock`.
+- In the dashboard: the page's **Orders**, **Return to stock** on a paid order.
 
 ## Discount codes
 

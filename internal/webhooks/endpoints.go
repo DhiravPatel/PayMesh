@@ -174,8 +174,21 @@ type createEndpointRequest struct {
 	MaxConcurrency *int     `json:"max_concurrency"`
 }
 
+// liveReauth: where live events go, and the secret that proves them, are as sensitive as live
+// API keys. A dashboard user must have re-authenticated recently to change them (API keys are
+// exempt, as everywhere).
+func (s *Service) liveReauth(r *http.Request) error {
+	if httpx.Scope(r).Environment != "live" {
+		return nil
+	}
+	return httpx.RequireReauth(r, s.now())
+}
+
 func (s *Service) createEndpoint(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Require(r, auth.ScopeWebhooksWrite); err != nil {
+		return err
+	}
+	if err := s.liveReauth(r); err != nil {
 		return err
 	}
 	var req createEndpointRequest
@@ -354,6 +367,9 @@ func (s *Service) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
 	changes := map[string]any{}
 	var url string
 	if req.URL != nil {
+		if err := s.liveReauth(r); err != nil {
+			return err
+		}
 		if url, err = s.checkURL(ctx, *req.URL, sc.Environment); err != nil {
 			return err
 		}
@@ -477,6 +493,9 @@ type rotateSecretRequest struct {
 
 func (s *Service) rotateSecret(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Require(r, auth.ScopeWebhooksWrite); err != nil {
+		return err
+	}
+	if err := s.liveReauth(r); err != nil {
 		return err
 	}
 	id, err := httpx.IDParam(r, "id", ids.WebhookEndpoint)

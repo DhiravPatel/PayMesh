@@ -21,6 +21,7 @@ import (
 	"github.com/paymesh/paymesh/internal/jobs"
 	"github.com/paymesh/paymesh/internal/metrics"
 	"github.com/paymesh/paymesh/internal/metrics/metricstest"
+	"github.com/paymesh/paymesh/internal/payments"
 	"github.com/paymesh/paymesh/internal/registry"
 	"github.com/paymesh/paymesh/internal/testdb"
 	"github.com/paymesh/paymesh/internal/vault"
@@ -213,20 +214,23 @@ func TestFileRun(t *testing.T) {
 			t.Errorf("count %s = %d, want %d (summary %+v)", k, sum.Counts[k], v, sum.Counts)
 		}
 	}
-	if sum.AutoResolved != 2 || sum.Open != 3 || sum.Records != 5 || sum.FeesActual != 200 || sum.FeesEstimated != 200 {
+	if sum.AutoResolved != 0 || sum.Open != 5 || sum.Records != 5 || sum.FeesActual != 200 || sum.FeesEstimated != 200 {
 		t.Errorf("summary %+v", sum)
 	}
 	if sum.Import == nil || sum.Import.Accepted != 5 || sum.Import.Rejected != 1 || sum.Import.FileID != f.ID {
 		t.Errorf("import report %+v", sum.Import)
 	}
-	// TST-RCN-002/003: the unknown attempt and the late success were applied through the state
-	// machine with source reconciliation.
-	if src := e.obs.sources(); len(src) != 2 || src[0] != sdk.SourceReconciliation || src[1] != sdk.SourceReconciliation {
-		t.Fatalf("observations %v", src)
+	// An uploaded file never changes payment state: the unknown attempt and the late success
+	// are left for review and the provider is asked about them instead.
+	if src := e.obs.sources(); len(src) != 0 {
+		t.Fatalf("a file run applied observations %v", src)
 	}
-	for _, id := range []string{a2, a5} {
-		if n := e.count(`SELECT count(*) FROM payment_attempts WHERE id=$1 AND status='succeeded'`, id); n != 1 {
-			t.Errorf("attempt %s not resolved", id)
+	for id, st := range map[string]string{a2: "unknown", a5: "failed"} {
+		if n := e.count(`SELECT count(*) FROM payment_attempts WHERE id=$1 AND status=$2`, id, st); n != 1 {
+			t.Errorf("attempt %s changed by a file run", id)
+		}
+		if n := e.count(`SELECT count(*) FROM jobs WHERE kind=$1 AND unique_key=$2`, jobAttemptInquire, "attempt.inquire:"+id); n != 1 {
+			t.Errorf("no status inquiry for attempt %s", id)
 		}
 	}
 	items := e.items(run.ID)
@@ -234,8 +238,9 @@ func TestFileRun(t *testing.T) {
 		t.Errorf("matched item %+v", it)
 	}
 	for _, it := range items[OutcomeStatusMismatch] {
-		if it.Status != ItemAutoResolved || it.Resolution != ResolutionAcceptProvider {
-			t.Errorf("auto item %+v", it)
+		ar, _ := it.Details["auto_resolution"].(map[string]any)
+		if it.Status != ItemOpen || ar["applied"] != false {
+			t.Errorf("status mismatch item %+v", it)
 		}
 	}
 	if it := items[OutcomeMissingAtProvider][0]; it.ObjectID != a3 || it.Status != ItemOpen {
@@ -244,7 +249,7 @@ func TestFileRun(t *testing.T) {
 	if it := items[OutcomeAmountMismatch][0]; it.AmountDifference == nil || *it.AmountDifference != -100 {
 		t.Errorf("amount mismatch %+v", it)
 	}
-	if n := e.count(`SELECT count(*) FROM outbox_events WHERE type=$1`, EventDiscrepancy); n != 3 {
+	if n := e.count(`SELECT count(*) FROM outbox_events WHERE type=$1`, EventDiscrepancy); n != 5 {
 		t.Errorf("discrepancy events %d", n)
 	}
 	if n := e.count(`SELECT count(*) FROM outbox_events WHERE type=$1 AND object_id=$2`, EventCompleted, run.ID); n != 1 {
@@ -268,13 +273,13 @@ func TestFileRun(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM recon_records`); n != 5 {
 		t.Errorf("records after re-import %d", n)
 	}
-	if run2.Summary.Counts[OutcomeMatched] != 3 || run2.Summary.Open != 3 {
+	if run2.Summary.Counts[OutcomeMatched] != 1 || run2.Summary.Open != 5 {
 		t.Errorf("second run %+v", run2.Summary)
 	}
-	if n := e.count(`SELECT count(*) FROM reconciliation_items WHERE status='open'`); n != 3 {
+	if n := e.count(`SELECT count(*) FROM reconciliation_items WHERE status='open'`); n != 5 {
 		t.Errorf("open items %d", n)
 	}
-	if n := e.count(`SELECT count(*) FROM reconciliation_items WHERE run_id=$1 AND resolution='superseded'`, run.ID); n != 3 {
+	if n := e.count(`SELECT count(*) FROM reconciliation_items WHERE run_id=$1 AND resolution='superseded'`, run.ID); n != 5 {
 		t.Errorf("superseded %d", n)
 	}
 
@@ -340,5 +345,37 @@ func TestProviderAPIRun(t *testing.T) {
 	if _, err := e.s.CreateRun(e.ctx, e.sc, CreateParams{ConnectionID: e.conn, Source: "provider_api", PeriodStart: day,
 		PeriodEnd: day.AddDate(0, 0, -1)}); err == nil {
 		t.Fatal("inverted period accepted")
+	}
+}
+
+// TST-RCN-002: a provider_api run applies a verified provider outcome through the state machine
+// with source reconciliation and closes the item.
+func TestProviderAPIRunAutoResolves(t *testing.T) {
+	e := newEnv(t)
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
+	at := day.Add(12 * time.Hour)
+	a := e.attempt("ref_u", "unknown", 1000, at)
+	e.exec(`INSERT INTO sandbox_objects (id, tenant_id, environment, connection_id, kind, reference, amount, currency, state, scenario,
+			data, created_at, updated_at)
+		VALUES ('sbx_pay_u',$1,$2,$3,'payment','ref_u',1000,'INR','succeeded','success','{"captured":1000,"fee":20}',$4,$4)`,
+		e.sc.TenantID, e.sc.Environment, e.conn, at)
+	run := e.run(CreateParams{Source: "provider_api", PeriodStart: day, PeriodEnd: day})
+	if run.Summary.Counts[OutcomeStatusMismatch] != 1 || run.Summary.AutoResolved != 1 {
+		t.Fatalf("summary %+v", run.Summary)
+	}
+	if src := e.obs.sources(); len(src) != 1 || src[0] != sdk.SourceReconciliation {
+		t.Fatalf("observations %v", src)
+	}
+	if n := e.count(`SELECT count(*) FROM payment_attempts WHERE id=$1 AND status='succeeded'`, a); n != 1 {
+		t.Error("attempt not resolved")
+	}
+	if it := e.items(run.ID)[OutcomeStatusMismatch][0]; it.Status != ItemAutoResolved || it.Resolution != ResolutionAcceptProvider {
+		t.Errorf("auto item %+v", it)
+	}
+}
+
+func TestInquiryJobKind(t *testing.T) {
+	if jobAttemptInquire != payments.JobAttemptInquire {
+		t.Fatalf("job kind %q, the payment engine handles %q", jobAttemptInquire, payments.JobAttemptInquire)
 	}
 }

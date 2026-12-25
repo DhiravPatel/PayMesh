@@ -811,6 +811,34 @@ func TestParseWebhookEvents(t *testing.T) {
 	}
 }
 
+// A payment made in checkout.js without an order takes its notes from the customer's browser:
+// its paymesh_ref is not used to find an attempt, a mandate registration or a refunded payment.
+func TestParseWebhookOrderlessPaymentNotesIgnored(t *testing.T) {
+	orderless := map[string]any{"order_id": nil, "notes": map[string]any{noteRef: attemptRef}}
+	o := parse(t, eventBody("payment.captured", map[string]any{"payment": map[string]any{"entity": paymentJSON("pay_evil", "captured", orderless)}}))[0]
+	if o.Kind != sdk.ObsPayment || o.PaymentRef.ProviderReference != "" || o.PaymentRef.ProviderPaymentID != "pay_evil" || o.PaymentRef.ProviderOrderID != "" {
+		t.Fatalf("orderless payment: %+v", o.PaymentRef)
+	}
+	if o.PaymentRef.Amount.Currency != "INR" || o.PaymentRef.Amount.Amount != 250000 {
+		t.Fatalf("orderless payment money: %+v", o.PaymentRef.Amount)
+	}
+	o = parse(t, eventBody("refund.processed", map[string]any{"refund": map[string]any{"entity": refundJSON("rfnd_1", "processed")},
+		"payment": map[string]any{"entity": paymentJSON("pay_evil", "refunded", orderless)}}))[0]
+	if o.RefundRef.Payment.ProviderReference != "" {
+		t.Fatalf("orderless refund: %+v", o.RefundRef.Payment)
+	}
+	reg := map[string]any{"order_id": nil, "notes": map[string]any{noteRef: "mdt_ref_1"}, "token_id": "token_evil"}
+	o = parse(t, eventBody("payment.captured", map[string]any{"payment": map[string]any{"entity": paymentJSON("pay_evil", "captured", reg)}}))[0]
+	if o.Kind == sdk.ObsMandate {
+		t.Fatalf("an orderless payment registered a mandate: %+v", o.MandateRef)
+	}
+	// The same payment on an order is ours.
+	o = parse(t, eventBody("payment.captured", map[string]any{"payment": map[string]any{"entity": paymentJSON("pay_1", "captured", nil)}}))[0]
+	if o.PaymentRef.ProviderReference != attemptRef {
+		t.Fatalf("payment on an order: %+v", o.PaymentRef)
+	}
+}
+
 func TestParseWebhookMalformed(t *testing.T) {
 	a := New()
 	for _, body := range [][]byte{[]byte(`not json`), eventBody("payment.captured", map[string]any{}), eventBody("refund.processed", map[string]any{"refund": "x"})} {

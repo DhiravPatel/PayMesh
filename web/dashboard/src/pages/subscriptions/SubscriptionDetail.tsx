@@ -18,6 +18,7 @@ import { formatMoney } from '../../lib/money';
 import { useCan } from '../../lib/permissions';
 import { useApiMutation } from '../../lib/useApiMutation';
 import { SplitPlanSection } from '../transfers/SplitPlanSection';
+import { ChangeMandate } from './ChangeMandate';
 import { ChangePlan, Lines } from './ChangePlan';
 
 type Action = 'pause' | 'resume' | 'cancel' | 'cancel_later';
@@ -34,7 +35,7 @@ const EFFECTS: Record<Action, string> = {
   pause: 'Nothing is debited until you resume. Billing dates in between are not billed later.',
   resume: 'Billing continues on the next billing date.',
   cancel: 'No more debits are sent, and approval given for this subscription is revoked. A debit already sent can still go through. This cannot be undone.',
-  cancel_later: 'The customer keeps the period they paid for. Nothing more is debited.',
+  cancel_later: 'The customer keeps the period they paid for. No new period is debited.',
 };
 
 /** Gives the subscription a coupon from its next payment. A mandate for a fixed amount cannot take one. */
@@ -83,6 +84,8 @@ export default function SubscriptionDetail() {
   const [pending, setPending] = useState<Action | null>(null);
   const [pendingCharge, setPendingCharge] = useState<ChargeAction | null>(null);
   const [changing, setChanging] = useState(false);
+  const [movingMandate, setMovingMandate] = useState(false);
+  const [droppingMove, setDroppingMove] = useState(false);
   const [coupon, setCoupon] = useState<'apply' | 'remove' | null>(null);
   const canManage = useCan('mandates:manage');
   const q = useQuery({
@@ -105,6 +108,7 @@ export default function SubscriptionDetail() {
   });
   const bill = useApiMutation({ fn: (_: 'bill', key) => subscriptions.action(id, 'bill_now', {}, key), invalidate, successMessage: 'Debit sent.' });
   const removeCoupon = useApiMutation({ fn: (_: 'remove', key) => subscriptions.setCoupon(id, null, key), invalidate, successMessage: 'Coupon removed.' });
+  const dropMove = useApiMutation({ fn: (_: 'drop', key) => subscriptions.cancelMandateChange(id, key), invalidate, successMessage: 'The subscription stays on its mandate.' });
   const keep = useApiMutation({ fn: (_: 'keep', key) => subscriptions.keep(id, key), invalidate, successMessage: 'The subscription continues.' });
   const actCharge = useApiMutation({
     fn: (a: ChargeAction, key) => subscriptions.chargeAction(id, a.charge.id, a.action, key),
@@ -137,6 +141,7 @@ export default function SubscriptionDetail() {
                 </Button>
               )}
               <Button onClick={() => setChanging(true)}>Change plan</Button>
+              {s.status !== 'incomplete' && <Button onClick={() => setMovingMandate(true)}>Change mandate</Button>}
               {billing && <Button onClick={() => setPending('pause')}>Pause</Button>}
               {s.status === 'paused' && s.pause_reason !== 'mandate' && <Button onClick={() => setPending('resume')}>Resume</Button>}
               {billing && s.next_billing_at && <Button onClick={() => setPending('cancel_later')}>Cancel at period end</Button>}
@@ -154,7 +159,29 @@ export default function SubscriptionDetail() {
       />
       {s.status === 'unpaid' && <Callout tone="warning">Every try to debit the customer failed, so billing stopped. Send the customer the payment link, or retry or void the unpaid charge.</Callout>}
       {s.pause_reason === 'mandate' && <Callout tone="warning">The mandate is paused. Billing continues when it is active again.</Callout>}
-      {s.cancel_at_period_end && !ended && <Callout tone="warning">This subscription ends on its next billing date.</Callout>}
+      {s.cancel_at_period_end && !ended && (
+        <Callout tone="warning">
+          This subscription ends on its next billing date.{s.pending_amount > 0 && ' What the plan change still owes is debited that day.'}
+        </Callout>
+      )}
+      {s.pending_mandate && !ended && (
+        <Section
+          title="New mandate waiting for approval"
+          id="subscription-pending-mandate"
+          actions={canManage && <Button onClick={() => setDroppingMove(true)}>Keep the current mandate</Button>}
+        >
+          <p>
+            The subscription moves to <Link to={`/mandates/${s.pending_mandate.id}`} className="mono">{s.pending_mandate.id}</Link> once the customer approves it, by{' '}
+            {formatDateTime(s.pending_mandate.approve_by)}. Until then it debits its current mandate.
+          </p>
+          {s.pending_mandate.checkout_url && (
+            <div className="secret-box">
+              <span className="mono break">{s.pending_mandate.checkout_url}</span>
+              <CopyButton value={s.pending_mandate.checkout_url} label="Copy link" />
+            </div>
+          )}
+        </Section>
+      )}
       {s.checkout_url && (
         <Section title="Approval link" id="subscription-approval">
           <p>Send this link to the customer. Billing starts after they approve. It works for 30 days.</p>
@@ -296,6 +323,15 @@ export default function SubscriptionDetail() {
       </Section>
       <ChangePlan open={changing} onClose={() => setChanging(false)} sub={s} coupon={s.coupon_id ? cq.data : undefined} />
       <ApplyCoupon open={coupon === 'apply'} onClose={() => setCoupon(null)} sub={s} />
+      <ChangeMandate open={movingMandate} onClose={() => setMovingMandate(false)} sub={s} />
+      <ConfirmDialog
+        open={droppingMove}
+        onClose={() => setDroppingMove(false)}
+        title="Keep the current mandate"
+        confirmLabel="Keep the current mandate"
+        onConfirm={() => dropMove.mutateAsync('drop')}
+        effect={<p>The new mandate is no longer used for this subscription. One PayMesh made for the change is withdrawn, so the customer cannot approve it any more.</p>}
+      />
       <ConfirmDialog
         open={coupon === 'remove'}
         onClose={() => setCoupon(null)}
@@ -311,7 +347,12 @@ export default function SubscriptionDetail() {
         tone={pending === 'resume' ? 'primary' : 'danger'}
         confirmLabel={pending ? LABELS[pending] : 'Confirm'}
         onConfirm={() => act.mutateAsync(pending!)}
-        effect={<p>{pending ? EFFECTS[pending] : ''}</p>}
+        effect={
+          <p>
+            {pending ? EFFECTS[pending] : ''}
+            {pending === 'cancel_later' && s.pending_amount > 0 && ` Only what the plan change still owes, ${formatMoney(s.pending_amount, s.currency)}, is debited on the last day.`}
+          </p>
+        }
       />
       <ConfirmDialog
         open={pendingCharge !== null}

@@ -33,6 +33,8 @@ use Psr\Http\Message\StreamFactoryInterface;
  *  - stream_factory  Psr\Http\Message\StreamFactoryInterface
  *  - headers         array<string,string> extra headers on every request
  *  - sleeper         callable(float $seconds): void  (backoff sleep; for tests)
+ *  - allow_insecure_http bool  allow a plain http:// base_url for a host other than localhost,
+ *                            127.0.0.1 or ::1 (default false: the secret key would travel in the clear)
  *
  * Timeouts are applied per request when the HTTP client is Guzzle 7 (the default when installed,
  * or your own Guzzle client) or implements PayMesh\HttpClient\TimeoutAwareClientInterface. PSR-18
@@ -85,11 +87,13 @@ final class Client
         if (str_starts_with($apiKey, 'pk_')) {
             throw new \InvalidArgumentException('Publishable keys (pk_…) are for checkout.js only; use a secret or restricted key');
         }
-        $unknown = array_diff(array_keys($config), ['base_url', 'api_version', 'tenant', 'max_retries', 'timeout', 'read_timeout', 'write_timeout', 'http_client', 'request_factory', 'stream_factory', 'headers', 'sleeper']);
+        $unknown = array_diff(array_keys($config), ['base_url', 'api_version', 'tenant', 'max_retries', 'timeout', 'read_timeout', 'write_timeout', 'http_client', 'request_factory', 'stream_factory', 'headers', 'sleeper', 'allow_insecure_http']);
         if ($unknown !== []) {
             throw new \InvalidArgumentException('Unknown PayMesh client option(s): ' . implode(', ', $unknown));
         }
 
+        $baseUrl = (string) ($config['base_url'] ?? self::DEFAULT_BASE_URL);
+        self::checkBaseUrl($baseUrl, (bool) ($config['allow_insecure_http'] ?? false));
         $timeout = isset($config['timeout']) ? self::seconds($config['timeout'], 'timeout') : null;
         $readTimeout = self::seconds($config['read_timeout'] ?? $timeout ?? 10.0, 'read_timeout');
         $writeTimeout = self::seconds($config['write_timeout'] ?? $timeout ?? 30.0, 'write_timeout');
@@ -106,7 +110,7 @@ final class Client
 
         $this->requestor = new ApiRequestor(
             apiKey: $apiKey,
-            baseUrl: (string) ($config['base_url'] ?? self::DEFAULT_BASE_URL),
+            baseUrl: $baseUrl,
             apiVersion: (string) ($config['api_version'] ?? self::DEFAULT_API_VERSION),
             maxRetries: max(0, (int) ($config['max_retries'] ?? 2)),
             httpClient: $httpClient,
@@ -156,6 +160,22 @@ final class Client
         [$body, $response] = $this->requestor->request($method, $path, $params, $opts);
 
         return PayMeshObject::constructFrom($body, $response);
+    }
+
+    /** Refuses plain http:// for a remote host unless allow_insecure_http is set. */
+    private static function checkBaseUrl(string $url, bool $allowInsecureHttp): void
+    {
+        $parts = parse_url(trim($url));
+        $scheme = is_array($parts) ? strtolower((string) ($parts['scheme'] ?? '')) : '';
+        $host = is_array($parts) ? strtolower((string) ($parts['host'] ?? '')) : '';
+        if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
+            throw new \InvalidArgumentException("Invalid PayMesh base_url: {$url}");
+        }
+        if ($scheme === 'http' && !$allowInsecureHttp && !in_array($host, ['localhost', '127.0.0.1', '[::1]', '::1'], true)) {
+            throw new \InvalidArgumentException(
+                "PayMesh base_url {$url} uses plain http for a remote host; use https (or allow_insecure_http)"
+            );
+        }
     }
 
     private static function seconds(mixed $value, string $option): float

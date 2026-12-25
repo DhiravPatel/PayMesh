@@ -278,6 +278,9 @@ func Load(o Options) (*Config, error) {
 			l.preset["DATA_DIR"] = filepath.Join(home, ".paymesh")
 			l.preset["MASTER_KEY_FILE"] = filepath.Join(home, ".paymesh", "master.key")
 		}
+		// A sandbox on a developer's machine listens on loopback only unless told otherwise: it
+		// runs without PAYMESH_SECRET_PEPPER, which only a server nobody else reaches may do.
+		l.preset["HTTP_ADDR"] = "127.0.0.1:8080"
 		if _, port, err := net.SplitHostPort(l.get("HTTP_ADDR", ":8080")); err == nil {
 			l.preset["PUBLIC_BASE_URL"] = "http://localhost:" + port
 		}
@@ -596,6 +599,24 @@ type Error struct{ Problems []string }
 
 func (e *Error) Error() string {
 	return "invalid configuration:\n  - " + strings.Join(e.Problems, "\n  - ")
+}
+
+// LocalOnly reports whether nobody else can reach the server: the public base URL names this
+// machine (localhost or a loopback address) and PAYMESH_HTTP_ADDR listens on a loopback address
+// only (127.0.0.1, ::1 or localhost; ":8080" listens on every interface).
+func (c *Config) LocalOnly() bool {
+	if c.PublicBaseURL == nil || !isLocalHost(c.PublicBaseURL.Hostname()) {
+		return false
+	}
+	host, _, err := net.SplitHostPort(c.HTTPAddr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.IsLoopback()
 }
 
 func isLocalHost(h string) bool {

@@ -24,8 +24,18 @@ type testPaymentRequest struct {
 // to prove that the connection works. In live mode it takes real money. A connection that is
 // disabled_for_new_payments can be tested before customers use it.
 func (s *Service) handleTestPayment(w http.ResponseWriter, r *http.Request) error {
+	// It opens a checkout session customers could pay, through a connection routing may not
+	// use yet: both permissions are needed, and in live a recent re-authentication too.
 	if err := httpx.Require(r, auth.ScopeConnectionsWrite); err != nil {
 		return err
+	}
+	if err := httpx.Require(r, auth.ScopeCheckoutWrite); err != nil {
+		return err
+	}
+	if httpx.Scope(r).Environment == "live" {
+		if err := httpx.RequireReauth(r, s.now()); err != nil {
+			return err
+		}
 	}
 	id, err := httpx.IDParam(r, "id", ids.Connection)
 	if err != nil {

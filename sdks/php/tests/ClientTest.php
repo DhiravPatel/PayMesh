@@ -777,6 +777,54 @@ final class ClientTest extends TestCase
         new Client('sk_test_123', ['baseUrl' => 'x', 'http_client' => new MockHttpClient()]);
     }
 
+    public function testRefusesPlainHttpForRemoteHosts(): void
+    {
+        foreach (['http://payments.example.com', 'http://10.0.0.5:8080/v1', 'ftp://x', 'payments.example.com'] as $url) {
+            try {
+                $this->client(['base_url' => $url]);
+                self::fail('accepted ' . $url);
+            } catch (\InvalidArgumentException) {
+            }
+        }
+        foreach (['http://localhost:8080', 'http://127.0.0.1:9', 'http://[::1]:8080', 'https://payments.example.com'] as $url) {
+            self::assertInstanceOf(Client::class, $this->client(['base_url' => $url]));
+        }
+        self::assertInstanceOf(Client::class, $this->client(['base_url' => 'http://payments.internal', 'allow_insecure_http' => true]));
+    }
+
+    public function testRejectsDotAndEmptyIdsInPaths(): void
+    {
+        $client = $this->client();
+        foreach (['', '.', '..'] as $id) {
+            foreach ([fn () => $client->payments->retrieve($id), fn () => $client->subscriptions->retryCharge('sub_1', $id)] as $call) {
+                try {
+                    $call();
+                    self::fail('accepted ' . json_encode($id));
+                } catch (\InvalidArgumentException) {
+                }
+            }
+        }
+        self::assertSame([], $this->http->requests);
+    }
+
+    public function testSubscriptionMandateChange(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(200, ['id' => 'sub_1', 'object' => 'subscription', 'mandate_id' => 'mdt_1', 'pending_mandate' => ['id' => 'mdt_2', 'approve_by' => '2027-01-07T00:00:00Z', 'checkout_url' => 'https://checkout.example/cs_2']]);
+        $this->http->queueJson(200, ['id' => 'sub_1', 'object' => 'subscription', 'mandate_id' => 'mdt_1']);
+
+        $s = $client->subscriptions->changeMandate('sub_1', ['method' => ['type' => 'upi'], 'max_amount' => 50000]);
+        self::assertSame('mdt_2', $s->pending_mandate->id);
+        self::assertSame('https://checkout.example/cs_2', $s->pending_mandate->checkout_url);
+        self::assertNull($client->subscriptions->cancelMandateChange('sub_1')->pending_mandate);
+
+        $r = $this->http->requests;
+        self::assertSame('POST /v1/subscriptions/sub_1/mandate_change', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('{"method":{"type":"upi"},"max_amount":50000}', (string) $r[0]->getBody());
+        self::assertNotSame('', $r[0]->getHeaderLine('Idempotency-Key'));
+        self::assertSame('POST /v1/subscriptions/sub_1/mandate_change/cancel', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
+    }
+
     public function testObjectsAreReadOnlyAndKeepUnknownFields(): void
     {
         $client = $this->client();

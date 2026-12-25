@@ -33,6 +33,29 @@ describe('Add connection: provider step', () => {
     expect(within(down).getByText('Plugin down')).toBeInTheDocument();
     expect(within(down).getByText(/cannot take payments until it is back/)).toBeInTheDocument();
   });
+
+  it('links adapter docs only when docs_url is an https URL', async () => {
+    mockFetch({
+      'GET /v1/auth/session': { body: SESSION },
+      'GET /v1/admin/adapters': {
+        body: {
+          object: 'list',
+          data: [
+            adapter({ docs_url: 'https://razorpay.com/docs/api/' }),
+            adapter({ code: 'evilpay', display_name: 'EvilPay', docs_url: 'javascript:alert(document.cookie)' }),
+            adapter({ code: 'oldpay', display_name: 'OldPay', docs_url: 'http://docs.oldpay.example/' }),
+          ],
+        },
+      },
+    });
+    renderApp('/providers/new');
+    const safe = (await screen.findByText('Razorpay')).closest('label')!;
+    expect(within(safe).getByRole('link', { name: 'Adapter docs' })).toHaveAttribute('href', 'https://razorpay.com/docs/api/');
+    for (const name of ['EvilPay', 'OldPay']) {
+      const row = screen.getByText(name).closest('label')!;
+      expect(within(row).queryByRole('link', { name: 'Adapter docs' })).not.toBeInTheDocument();
+    }
+  });
 });
 
 const ADYEN = adapter({

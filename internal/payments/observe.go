@@ -263,7 +263,7 @@ func (e *Engine) observePayment(ctx context.Context, conn *registry.Conn, o sdk.
 			// own the attempt and retry the event shortly.
 			return &jobs.RetryAfter{After: 5 * time.Second, Reason: "attempt not sent yet"}
 		}
-		out, err := e.apply(ctx, tx, t, p, atts, a, applyInput{Obs: obs, Res: failover.Classify(obs, nil), Source: obs.Source})
+		out, err := e.apply(ctx, tx, t, p, atts, a, applyInput{Obs: obs, Res: failover.Classify(obs, nil), Source: obs.Source, Paid: ref.Amount})
 		if err != nil {
 			return err
 		}
@@ -433,7 +433,7 @@ func (e *Engine) observeRefund(ctx context.Context, conn *registry.Conn, o sdk.O
 // The URL needs no credential, so the provider is asked only while the outcome is open (neither
 // the attempt nor the payment is final) and at most once per payment per 10 s per instance
 // (the Sync limiter, under its own key); other landings answer from PayMesh's state.
-func (e *Engine) Return(ctx context.Context, attemptID string) (string, error) {
+func (e *Engine) Return(ctx context.Context, attemptID, rt string) (string, error) {
 	var s db.Scope
 	var paymentID string
 	var attemptStatus sdk.AttemptState
@@ -471,7 +471,12 @@ func (e *Engine) Return(ctx context.Context, attemptID string) (string, error) {
 	case sm.PaymentRequiresCustomerAction:
 		hint = "requires_customer_action"
 	}
-	hosted := e.BaseURL + "/checkout/pay/" + p.ID + "?token=" + url.QueryEscape(e.PageToken(p.ID))
+	// The page token goes into the address only for a signed, unexpired return link: anybody can
+	// name an attempt id. Without one the browser needs the page cookie.
+	hosted := e.BaseURL + "/checkout/pay/" + p.ID
+	if e.CheckReturn(attemptID, rt) {
+		hosted += "?token=" + url.QueryEscape(e.PageToken(p.ID))
+	}
 	target := p.ReturnURL
 	if p.cancelledByCustomer() && p.CancelURL != "" {
 		target = p.CancelURL

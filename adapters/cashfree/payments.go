@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -27,6 +28,20 @@ var customerIDRe = regexp.MustCompile(`^[A-Za-z0-9]{3,50}$`)
 
 // maxURL is the longest return_url and notify_url [Verified 2026-12-08: OrderMeta].
 const maxURL = 250
+
+// fitURL is the return_url Cashfree gets for u. PayMesh's return link carries a signature in its
+// query (?rt=…, about 45 characters) that can push a long base URL over maxURL: then the link goes
+// without it, and the customer still comes back, to a page that opens for the browser holding its
+// cookie. A link too long even so is left out (the page's own polling sees the result).
+func fitURL(u string) string {
+	if len(u) <= maxURL {
+		return u
+	}
+	if base, _, ok := strings.Cut(u, "?"); ok && len(base) <= maxURL {
+		return base
+	}
+	return ""
+}
 
 type customerDetails struct {
 	CustomerID    string `json:"customer_id"`
@@ -188,6 +203,12 @@ func (a *Adapter) CreatePayment(ctx context.Context, conn sdk.Connection, req sd
 	if err != nil {
 		return sdk.PaymentObservation{}, err
 	}
+	if body.OrderMeta.ReturnURL != req.ReturnURL && a.logger != nil {
+		// Not the URL itself: its query is a signature.
+		a.logger.WarnContext(ctx, "cashfree return_url too long: shortened or left out", slog.String("provider", Code),
+			slog.Int("length", len(req.ReturnURL)), slog.Int("sent_length", len(body.OrderMeta.ReturnURL)), slog.Int("max", maxURL),
+			slog.String("attempt_id", req.AttemptID))
+	}
 	key := req.IdempotencyKey
 	if key == "" {
 		key = req.OperationID
@@ -278,9 +299,7 @@ func orderBody(conn sdk.Connection, req sdk.CreatePaymentRequest) (createOrderBo
 	if strings.EqualFold(body.OrderNote, "preauth_transaction") { // simulates a pre-authorisation in the sandbox
 		body.OrderNote = ""
 	}
-	if len(req.ReturnURL) <= maxURL {
-		body.OrderMeta.ReturnURL = req.ReturnURL
-	}
+	body.OrderMeta.ReturnURL = fitURL(req.ReturnURL)
 	notify := req.NotifyURL
 	if notify == "" {
 		notify = conn.NotifyURL
