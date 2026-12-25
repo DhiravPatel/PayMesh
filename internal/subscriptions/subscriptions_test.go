@@ -45,6 +45,7 @@ type provider struct {
 	checkout sdk.PaymentObservation // of payments the customer makes
 	paid     int                    // such payments
 	revoked  int
+	refunds  int
 }
 
 func (p *provider) Capabilities(ctx context.Context, c sdk.Connection) (sdk.Capabilities, error) {
@@ -107,6 +108,14 @@ func (p *provider) GetPayment(_ context.Context, _ sdk.Connection, r sdk.Payment
 		o.AmountAuthorized, o.AmountCaptured = 49900, 49900
 	}
 	return o, nil
+}
+
+func (p *provider) CreateRefund(_ context.Context, _ sdk.Connection, r sdk.CreateRefundRequest) (sdk.RefundObservation, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.refunds++
+	return sdk.RefundObservation{State: sdk.RefundSucceeded, ProviderRefundID: fmt.Sprintf("rfnd_%d", p.refunds), Amount: r.Amount,
+		ObservedAt: time.Now(), Source: sdk.SourceSyncResponse}, nil
 }
 
 func declined(code sdk.FailureCode) sdk.PaymentObservation {

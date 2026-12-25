@@ -396,7 +396,7 @@ func (s *Service) nextCharge(ctx context.Context, tx db.Tx, x *sub, now time.Tim
 		paidAt += d.Amount
 		x.useCoupon()
 	}
-	x.PendingAmount, x.PendingLines, x.PeriodAmount, x.PeriodPlan = carry, nil, &paidAt, x.PlanName
+	x.PendingAmount, x.PendingLines, x.PeriodAmount, x.PeriodPlan, x.PeriodFrequency = carry, nil, &paidAt, x.PlanName, x.Frequency
 	if carry < 0 {
 		x.PendingLines = []Line{{Description: "Credit from an earlier payment", Amount: carry}}
 	}

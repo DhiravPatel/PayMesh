@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -317,4 +318,68 @@ func capabilitiesFor(ctx context.Context, a *registry.Adapter, conn sdk.Connecti
 		return caps, err
 	}
 	return caps, sdk.CheckInterfaces(a.Provider, caps)
+}
+
+// settingsChecker is implemented by adapters that check setting values beyond their settings
+// schema (Cashfree's hosted_checkout_url must be on a Cashfree host). It returns a message per
+// invalid setting.
+type settingsChecker interface {
+	CheckSettings(conn sdk.Connection) map[string]string
+}
+
+// checkAdapterSettings runs the adapter's own settings check, if it has one.
+func checkAdapterSettings(a *registry.Adapter, conn sdk.Connection) []issue {
+	ch, ok := a.Provider.(settingsChecker)
+	if !ok {
+		return nil
+	}
+	bad := ch.CheckSettings(conn)
+	var issues []issue
+	for _, k := range slices.Sorted(maps.Keys(bad)) {
+		issues = append(issues, issue{"settings." + k, "invalid_value", bad[k]})
+	}
+	return issues
+}
+
+// sensitiveSettingName: a setting whose value is not written to the audit log, should an adapter
+// ever declare one (credentials live in the vault, never in settings).
+func sensitiveSettingName(k string) bool {
+	k = strings.ToLower(k)
+	for _, w := range []string{"secret", "password", "token", "credential", "private", "api_key"} {
+		if strings.Contains(k, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// settingsDiff returns the settings that differ between old and new, with their old and new
+// values (null for absent) for the audit log; a sensitive one is listed without values.
+func settingsDiff(old, next map[string]any) map[string]any {
+	out := map[string]any{}
+	keys := map[string]bool{}
+	for k := range old {
+		keys[k] = true
+	}
+	for k := range next {
+		keys[k] = true
+	}
+	for k := range keys {
+		ov, oOK := old[k]
+		nv, nOK := next[k]
+		if oOK == nOK && string(mustJSON(ov)) == string(mustJSON(nv)) {
+			continue
+		}
+		if sensitiveSettingName(k) {
+			out[k] = map[string]any{"changed": true}
+			continue
+		}
+		out[k] = map[string]any{"old": ov, "new": nv}
+	}
+	return out
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
 }

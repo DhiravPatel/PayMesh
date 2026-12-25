@@ -316,6 +316,9 @@ func (s *Service) redeliver(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if err := requireReadableEvent(r, ev.Type); err != nil {
+			return err
+		}
 		if _, err := s.loadEndpoint(ctx, tx, sc, req.EndpointID, false); err != nil {
 			return err
 		}

@@ -350,6 +350,14 @@ func (s *Service) insert(ctx context.Context, tx db.Tx, conn *registry.Conn, obs
 	if currency == "" {
 		currency = m.Currency
 	}
+	if !strings.EqualFold(currency, m.Currency) {
+		// Stored as reported (the provider's own record), but the amount cannot be compared with
+		// the charge: refunds treat a dispute that takes money in another currency as taking the
+		// whole charge (internal/payments), and transfers are refused while any such dispute holds money.
+		s.log.Warn("dispute currency differs from the charge's; it blocks refunds of the whole charge",
+			"provider_dispute_id", obs.ProviderDisputeID, "payment_id", m.PaymentID, "attempt_id", m.ID,
+			"dispute_currency", currency, "charge_currency", m.Currency)
+	}
 	var due, closed *time.Time
 	if !obs.EvidenceDueBy.IsZero() {
 		t := obs.EvidenceDueBy.UTC()

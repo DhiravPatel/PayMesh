@@ -449,6 +449,9 @@ export const subscriptions = {
   changeMandate: (id: string, body: { mandate_id: string } | { method: MandateInput['method']; max_amount?: number }, key?: string) =>
     api.post<T.Subscription>(`/v1/subscriptions/${enc(id)}/mandate_change`, body, k(key)),
   cancelMandateChange: (id: string, key?: string) => api.post<T.Subscription>(`/v1/subscriptions/${enc(id)}/mandate_change/cancel`, {}, k(key)),
+  /** Refunds the credit an ended subscription had left (all of it without `amount`) from its payments. */
+  refundCredit: (id: string, body: { amount?: number } = {}, key?: string) =>
+    api.post<T.SubscriptionCreditRefund>(`/v1/subscriptions/${enc(id)}/refund_credit`, body, k(key)),
   /** `next_payment` adds the price difference for the rest of the period to the next payment. */
   changePlan: (id: string, body: { plan_id: string; proration: 'none' | 'next_payment' }, key?: string) =>
     api.patch<T.Subscription>(`/v1/subscriptions/${enc(id)}`, body, k(key)),

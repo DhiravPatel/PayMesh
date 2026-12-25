@@ -972,13 +972,11 @@
       "allowed": {
         "live": [
           "owner",
-          "admin",
-          "developer"
+          "admin"
         ],
         "test": [
           "owner",
-          "admin",
-          "developer"
+          "admin"
         ]
       }
     },
@@ -988,13 +986,11 @@
       "allowed": {
         "live": [
           "owner",
-          "admin",
-          "developer"
+          "admin"
         ],
         "test": [
           "owner",
-          "admin",
-          "developer"
+          "admin"
         ]
       }
     },
@@ -1028,13 +1024,11 @@
       "allowed": {
         "live": [
           "owner",
-          "admin",
-          "developer"
+          "admin"
         ],
         "test": [
           "owner",
-          "admin",
-          "developer"
+          "admin"
         ]
       }
     },
@@ -4030,6 +4024,25 @@
           "support",
           "read_only",
           "auditor"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/subscriptions/{id}/refund_credit",
+      "allowed": {
+        "live": [
+          "owner",
+          "admin",
+          "finance",
+          "support"
+        ],
+        "test": [
+          "owner",
+          "admin",
+          "developer",
+          "finance",
+          "support"
         ]
       }
     },

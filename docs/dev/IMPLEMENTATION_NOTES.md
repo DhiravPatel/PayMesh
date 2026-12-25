@@ -2853,3 +2853,36 @@ threat model T45 to T48 revised, T50 to T56 added.
   paused for its mandate when that mandate is gone.
 - **Tests:** `TestMandateChangeReview`, `TestPageCouponsNeedPageScope`, `TestExportNeedsReadScopes`,
   `TestMandateFrequencyLimitsDebits`, `TestAuthFailuresLimitedPerAddress`, `TestTransferSeenAfterGivingUp`.
+
+### 10.77 Refunding a subscription's credit
+
+- `POST /v1/subscriptions/{id}/refund_credit` (credit.go) refunds the credit an ended subscription had left
+  (`-pending_amount`), from its paid charges newest first. Each refund is `Engine.CreateRefund` with the new
+  `RefundParams.UpTo` (refund what is refundable, at most UpTo); payments that cannot be refunded
+  (`payment_not_refundable`, `refund_window_expired`) are skipped, any other error stops and the answer lists
+  what was made.
+- `subscription_credit_refunds` (0065) links each refund to the subscription. `refundable_credit` is computed in
+  `subCols` (only for ended subscriptions with a credit): credit minus linked refunds that are not failed,
+  cancelled or reversed, so a refund that fails gives its part back without a hook.
+- The link is written in `RefundParams.Within`, in the transaction that locks the payment, after locking the
+  subscription (payment → subscription, the order of the debit hooks); the refund is dropped if it exceeds the
+  credit left, so concurrent or retried requests never refund more than the credit.
+- Refund controls: `api.RefundMaker` modules get `Server.RefundControls` (scope, support limit, key budget,
+  live re-authentication), the same code `POST /v1/refunds` now uses; without it the endpoint refuses.
+- **Tests:** `TestRefundCredit`, contract test call, dashboard `Subscriptions.test.tsx`, SDK request tests.
+
+### 10.78 Security review, fourth round
+
+- **Receipts:** `PaymentInvoice` and the receipt's invoice link are gone; invoices are reached only through
+  PII-gated paths. Caddy drops `rt`. Subscription page actions are exactly `cancel` or `keep`.
+- **Refunds:** `checkActorRefunds` sums every currency; a money-taking dispute in another currency counts as the
+  whole captured amount of its charge (logged at ingest). `shareOfRefund` takes floor(t·(before+this)/captured) −
+  floor(t·before/captured), before being earlier succeeded refunds of the charge with `reverse_transfers`.
+- **Subscriptions:** `period_frequency` (0065) is the frequency the running period was billed at; `planChange`
+  refuses `next_payment` while it differs from `frequency`, and the preview shows no proration then.
+- **Messages:** `requireManage` (webhooks:write + customers:read_pii + mandates:write + live re-auth).
+- **Connections:** live re-auth for settings/methods/experimental changes, audit with old and new values, adapter
+  hook `CheckSettings`; Cashfree `hosted_checkout_url` limited to Cashfree hosts.
+- **Events:** `eventscopes.go` maps event types to read scopes; endpoints, lists, streams, gets and redeliveries
+  respect them. **Users:** `invite_url` only when the invitation is not delivered by mail.
+

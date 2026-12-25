@@ -209,7 +209,8 @@ Idempotency-Key: ...
 - Cancelled at the end of the period with a difference still owed: the next payment never comes, so the
   difference alone is debited on the last day, as a last charge. The subscription ends once that charge is
   settled, and until then nothing can be changed, paused or taken back. A customer who cancels on their
-  page is told the amount. A credit is not paid back.
+  page is told the amount. A credit left when the subscription ends can be
+  [refunded](#refund-a-credit).
 
 ### Change the frequency
 
@@ -225,6 +226,8 @@ Idempotency-Key: ...
 - The running period keeps the dates and price it was paid for. The first payment of the new plan is on the
   next billing date, and the periods after it follow the new frequency from that date.
 - Nothing is prorated: `proration: next_payment` is refused. `plan_change_preview` shows the new `frequency`.
+  Until the first period of the new schedule is billed, later plan changes cannot be prorated either: the
+  running period was paid at the old frequency's price.
 - The mandate must allow the new frequency: a monthly mandate allows monthly, quarterly, half-yearly and
   yearly payments, not weekly or daily ones. For those, first
   [move the subscription to another mandate](#change-the-mandate), for daily UPI payments an `as_presented` one.
@@ -257,6 +260,25 @@ subscription, the `checkout_url` to send the customer. With `notify_customer`, P
   at once when it is active, otherwise once the customer approves it. It must allow the subscription's
   amount and frequency, and not be another subscription's.
 - A subscription that is still `incomplete` cannot change its mandate: cancel it and create a new one.
+
+### Refund a credit
+
+A credit pays the next payments while the subscription lives. When it is cancelled or completed with a
+credit left, `refundable_credit` shows it, and it can be paid back to the customer:
+
+```http
+POST /v1/subscriptions/{id}/refund_credit
+Idempotency-Key: ...
+{ "amount": 10000 }
+```
+
+- Without `amount`, all of `refundable_credit` is refunded. The paid charges are refunded newest first, each
+  as far as it can be: a payment already refunded, charged back or past the provider's refund window is
+  skipped. The answer lists the refunds and what is still left.
+- Needs `refunds:write`. The refunds count toward the key's or the user's refund limits and, in live, toward the
+  amount above which the dashboard asks for the password again. Each carries `metadata.subscription_id`.
+- A refund that fails, is cancelled or is reversed gives its part of the credit back to `refundable_credit`.
+- In the dashboard, an ended subscription with a credit shows **Refund credit**.
 
 ## Coupons
 
@@ -335,7 +357,6 @@ You need the `analytics:read` scope.
 
 ## Not possible yet
 
-- Paying a credit back. It only pays later payments; nothing is refunded when the subscription ends.
 - Taking the first payment together with the approval. The providers do not document it well enough to do
   it safely.
 - A UPI retry late in a month can use up the next month's debit. To avoid this, use an `as_presented`

@@ -205,6 +205,9 @@ func (s *Service) createEndpoint(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := requireReadablePatterns(r, events); err != nil {
+		return err
+	}
 	if req.APIVersion != "" && !validAPIVersion(req.APIVersion) {
 		return apierr.Invalid("api_version", "api_version must be a dated version such as 2026-12-01")
 	}
@@ -425,6 +428,13 @@ func (s *Service) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
 		}
 		if req.MaxConcurrency != nil {
 			e.MaxConcurrency = *req.MaxConcurrency
+		}
+		// The endpoint receives what it subscribes to: whoever chooses its events or its URL
+		// must be able to read every resource those events carry.
+		if req.URL != nil || req.Events != nil {
+			if err := requireReadablePatterns(r, e.Events); err != nil {
+				return err
+			}
 		}
 		if len(changes) > 0 {
 			e, err = scanEndpoint(tx.QueryRow(ctx, `UPDATE webhook_endpoints SET url = $2, events = $3, api_version = $4,

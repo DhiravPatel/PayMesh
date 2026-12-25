@@ -62,8 +62,9 @@
 	}
 
 	# Access log without secrets or personal data: query parameters that carry a hosted-checkout client secret, a
-	# payment page token or customer search terms are removed, and so are credential headers (Caddy already
-	# redacts Authorization and Cookie by default; this keeps them out even with log_credentials).
+	# payment page token, a signed return link (rt) or customer search terms are removed, and so are credential
+	# headers (Caddy already redacts Authorization and Cookie by default; this keeps them out even with
+	# log_credentials).
 	log {
 		output stdout
 		format filter {
@@ -72,6 +73,7 @@
 				request>uri query {
 					delete client_secret
 					delete token
+					delete rt
 					delete email
 					delete phone
 					delete value

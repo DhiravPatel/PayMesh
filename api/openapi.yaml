@@ -6955,6 +6955,76 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/subscriptions/{id}/refund_credit:
+    post:
+      operationId: refundSubscriptionCredit
+      summary: Refund the credit of an ended subscription
+      tags:
+      - Subscriptions
+      x-paymesh-scopes:
+      - refunds:write
+      description: |-
+        Pays back the credit a cancelled or completed subscription had left (`refundable_credit`), by refunding its paid charges, newest first, each as far as it can be refunded. Refunds carry `metadata.subscription_id` and count toward the caller's refund limits like `POST /v1/refunds`. A refund that later fails, is cancelled or reversed gives its part of the credit back.
+        409 `state_transition_invalid` while the subscription is live (its credit pays its next payments) or when no credit is left; 422 `refund_amount_exceeds_refundable` for more than the credit left; 422 `payment_not_refundable` when nothing is left to refund on its payments. When a refund fails part way, the answer lists those that were made.
+      security:
+      - secretKey: []
+      - sessionCookie: []
+        csrfToken: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub_
+        description: Subscription ID.
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/PayMeshVersion'
+      - $ref: '#/components/parameters/XRequestId'
+      - $ref: '#/components/parameters/PayMeshTenant'
+      - $ref: '#/components/parameters/PayMeshEnvironment'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionCreditRefundRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            PayMesh-Request-Id:
+              $ref: '#/components/headers/PayMesh-Request-Id'
+            PayMesh-Client-Request-Id:
+              $ref: '#/components/headers/PayMesh-Client-Request-Id'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            PayMesh-Idempotent-Replayed:
+              $ref: '#/components/headers/PayMesh-Idempotent-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionCreditRefund'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/subscriptions/{id}/charges:
     get:
       operationId: listSubscriptionCharges
@@ -7816,7 +7886,7 @@ paths:
       - Events
       x-paymesh-scopes:
       - events:read
-      description: Same event objects that are sent to webhooks, retained 30 days. Use to recover missed webhooks.
+      description: Same event objects that are sent to webhooks, retained 30 days. Use to recover missed webhooks. Only events of resources the caller can read are listed (`payments:read` for payment events, `customers:read` for customer events, and so on).
       security:
       - secretKey: []
       - sessionCookie: []
@@ -7885,6 +7955,7 @@ paths:
       - Events
       x-paymesh-scopes:
       - events:read
+      description: Also needs the read scope of the event's resource (`payments:read` for payment events, and so on); otherwise 403 `permission_denied`.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -7983,7 +8054,7 @@ paths:
       description: Long-lived Server-Sent Events stream used by `paymesh listen --forward-to` (ADR 0004). Test environment
         keys receive test events only. Reverse proxies MUST disable response buffering for this path. At most 5 streams
         per API key or dashboard user and 20 per tenant and environment are open at once on each PayMesh instance; another
-        one is refused with 429 `rate_limited` until one closes.
+        one is refused with 429 `rate_limited` until one closes. Only events of resources the caller can read are streamed.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -8373,6 +8444,8 @@ paths:
       - Administration
       x-paymesh-scopes:
       - connections:write
+      description: |-
+        In live, a dashboard user must have re-authenticated recently (`reauthentication_required`) to change provider settings (reconciliation settings such as `settlement_days` excepted), `enabled_methods` or `allow_experimental`, as when creating a connection. The audit event records the old and new values of what changed. Cashfree's `hosted_checkout_url` must be on a Cashfree host of the connection's environment.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -10335,7 +10408,11 @@ paths:
       - Administration
       x-paymesh-scopes:
       - webhooks:write
+      - customers:read_pii
+      - mandates:write
       description: |-
+        Needs `customers:read_pii` and `mandates:write` besides `webhooks:write`: the endpoint receives customers' full phone numbers and subscription manage links. In live, a dashboard user must have re-authenticated recently (`reauthentication_required`), as for webhook endpoints.
+
         Registers your endpoint for SMS or WhatsApp messages to customers (one per channel and environment). PayMesh posts each message there as JSON (CustomerMessagePayload), signed like a webhook (`PayMesh-Signature` with the returned `secret`); your endpoint sends it with your provider and answers 2xx. Other statuses are retried for about a day (4xx other than 408 and 429 are final). `kinds` chooses which messages: payment links and their reminders (to `customer_notify.phone`), subscription notices (with `notify_customer`) and receipts, to the customer's phone number. Messages are sent in test mode too, to your test endpoint.
       security:
       - secretKey: []
@@ -10392,7 +10469,9 @@ paths:
       - Administration
       x-paymesh-scopes:
       - webhooks:write
-      description: 'Change its kinds, or pause it (`status`).'
+      - customers:read_pii
+      - mandates:write
+      description: 'Change its kinds, or pause it (`status`). Needs `customers:read_pii` and `mandates:write` besides `webhooks:write`, and in live recent re-authentication of a dashboard user.'
       security:
       - secretKey: []
       - sessionCookie: []
@@ -10454,7 +10533,9 @@ paths:
       - Administration
       x-paymesh-scopes:
       - webhooks:write
-      description: 'Messages still queued for it are given up.'
+      - customers:read_pii
+      - mandates:write
+      description: 'Messages still queued for it are given up. Needs `customers:read_pii` and `mandates:write` besides `webhooks:write`, and in live recent re-authentication of a dashboard user.'
       security:
       - secretKey: []
       - sessionCookie: []
@@ -11404,7 +11485,7 @@ paths:
       - Administration
       x-paymesh-scopes:
       - webhooks:write
-      description: Returns `secret` (`whsec_...`) once.
+      description: Returns `secret` (`whsec_...`) once. The caller must also hold the read scope of every resource whose events `events` matches (`payments:read` for `payment.*`, `customers:read` for `customer.updated`, every read scope for `*`), or it gets 403 `permission_denied`.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -11576,6 +11657,7 @@ paths:
       - Administration
       x-paymesh-scopes:
       - webhooks:write
+      description: Changing `url` or `events` needs the read scope of every resource whose events the endpoint then receives, as on create (403 `permission_denied`).
       security:
       - secretKey: []
       - sessionCookie: []
@@ -12021,7 +12103,7 @@ paths:
       - Administration
       x-paymesh-scopes:
       - webhooks:write
-      description: Manual redelivery with the same event ID; audited.
+      description: Manual redelivery with the same event ID; audited. Needs the read scope of the event's resource as well (403 `permission_denied`).
       security:
       - secretKey: []
       - sessionCookie: []
@@ -13853,11 +13935,12 @@ paths:
       - admin
       description: Requires a live unrestricted secret key or a dashboard role listed in `x-paymesh-dashboard-roles`,
         with recent re-authentication. Test-mode API keys are refused, since users, roles and tenant settings apply to
-        both environments. Always answers with an invitation (`status` `invited`, a one-time `invite_url` valid 72
-        hours), whether or not the address already has a PayMesh account. A new address gets an account whose password
-        the invitee chooses on the invitation page; an existing account joins only when its owner accepts with the
-        account's current password. Nothing about an existing account is returned. `invite_emailed` is true when the
-        server also e-mails the link.
+        both environments. Always answers with an invitation (`status` `invited`, valid 72 hours), whether or not the
+        address already has a PayMesh account. A new address gets an account whose password the invitee chooses on the
+        invitation page; an existing account joins only when its owner accepts with the account's current password.
+        Nothing about an existing account is returned. When the server e-mails the link (`invite_emailed` true), it goes
+        to the invited address only and the response has no `invite_url`; when e-mail is off (or only written to files
+        in development), the response carries the one-time `invite_url` for you to pass on.
       security:
       - secretKey: []
       - sessionCookie: []
@@ -19956,7 +20039,7 @@ components:
                   format: int64
                 refunded_in_window:
                   type: integer
-                  description: What the caller already refunded in the window.
+                  description: What the caller already refunded in the window, in minor units summed across currencies.
                   format: int64
                 window_hours:
                   type: integer
@@ -23221,6 +23304,7 @@ components:
       - notify_customer
       - pending_amount
       - pending_lines
+      - refundable_credit
       - metadata
       - livemode
       - created_at
@@ -23326,6 +23410,11 @@ components:
           type: integer
           format: int64
           description: 'Added to the next payment, in minor units: what prorated plan changes owe. Negative: a credit, which can pay whole payments and carries over.'
+        refundable_credit:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 'The credit a cancelled or completed subscription had left (a negative `pending_amount`) that is not refunded yet; see `POST /v1/subscriptions/{id}/refund_credit`. 0 for a live subscription, whose credit pays its next payments.'
         pending_lines:
           type: array
           description: 'Why: they add up to `pending_amount`.'
@@ -23420,6 +23509,54 @@ components:
         metadata:
           $ref: '#/components/schemas/Metadata'
       additionalProperties: false
+    SubscriptionCreditRefundRequest:
+      type: object
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 'In minor units, at most `refundable_credit`. Absent: all of it.'
+        reason:
+          type: string
+          enum:
+          - requested_by_customer
+          - duplicate
+          - fraudulent
+          - order_cancelled
+          - other
+          default: requested_by_customer
+      additionalProperties: false
+    SubscriptionCreditRefund:
+      type: object
+      required:
+      - object
+      - subscription_id
+      - amount
+      - currency
+      - refunds
+      - refundable_credit
+      properties:
+        object:
+          type: string
+          const: subscription_credit_refund
+        subscription_id:
+          type: string
+          pattern: ^sub_[0-9A-Za-z]+$
+        amount:
+          type: integer
+          format: int64
+          description: What the refunds below pay back, in minor units.
+        currency:
+          type: string
+        refunds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Refund'
+        refundable_credit:
+          type: integer
+          format: int64
+          description: The credit still left to refund.
     SubscriptionMandateChangeRequest:
       type: object
       description: Give either `method`, to ask the customer for a new mandate, or `mandate_id`.
@@ -28008,7 +28145,7 @@ components:
           - integer
           - 'null'
           format: int64
-          description: Most the key may refund over any rolling 24 hours, per currency, in minor units (09 §9.3); null
+          description: Most the key may refund over any rolling 24 hours, in minor units summed across currencies (09 §9.3); null
             when the key has no limit. A roll keeps it, and the refunds of the keys a key was rolled from count towards
             it. Change it with `PATCH /v1/admin/api_keys/{id}`.
         display:
@@ -28069,8 +28206,8 @@ components:
           format: int64
           minimum: 0
           maximum: 1000000000000000
-          description: Optional cap, in minor units, on the refunds the key may create over any rolling 24 hours, per
-            currency (09 §9.3). Refunds that would take the key's total of the last 24 hours (pending, processing,
+          description: Optional cap, in minor units, on the refunds the key may create over any rolling 24 hours, all
+            currencies together (09 §9.3). Refunds that would take the key's total of the last 24 hours (pending, processing,
             unknown and succeeded refunds) above it are refused with `permission_denied`. Secret and restricted keys
             only; omit for no limit. A roll keeps it; change it with `PATCH /v1/admin/api_keys/{id}`.
       additionalProperties: false
@@ -28089,8 +28226,8 @@ components:
           format: int64
           minimum: 0
           maximum: 1000000000000000
-          description: New cap, in minor units, on the refunds the key may create over any rolling 24 hours, per
-            currency; `null` removes it. Secret and restricted keys only. It applies to the next refund; refunds the
+          description: New cap, in minor units, on the refunds the key may create over any rolling 24 hours, all
+            currencies together; `null` removes it. Secret and restricted keys only. It applies to the next refund; refunds the
             key made in the last 24 hours count towards it.
         ip_allowlist:
           type: array
@@ -28154,7 +28291,7 @@ components:
           - integer
           - 'null'
           format: int64
-          description: Rolling 24-hour refund maximum for the `support` role (minor units, same currency; failed
+          description: Rolling 24-hour refund maximum for the `support` role (minor units, all currencies together; failed
             and cancelled refunds do not count); null when unset (support cannot refund).
         status:
           type: string
@@ -28174,10 +28311,10 @@ components:
           description: 'RFC 3339 UTC timestamp with millisecond precision, e.g. `2026-11-29T07:00:00.000Z`.'
         invite_url:
           type: string
-          description: 'Only on creation: the link that accepts the invitation.'
+          description: 'Only on creation, and only when the server does not e-mail the invitation: the link that accepts it.'
         invite_emailed:
           type: boolean
-          description: 'Only on creation: the link was also e-mailed.'
+          description: 'Only on creation: the link was e-mailed to the invited address (and `invite_url` is left out).'
     UserCreateRequest:
       type: object
       required:

@@ -205,8 +205,8 @@ type RefundParams struct {
 	ProviderPaymentID string
 	// ActorID is the user or API key creating the refund (refunds.created_by).
 	ActorID string
-	// RefundLimit caps what ActorID may refund over any 24 hours (RefundWindow), per currency
-	// and environment: the membership's refund_limit for a support user (09 §9.4) or the
+	// RefundLimit caps what ActorID may refund over any 24 hours (RefundWindow), per environment,
+	// in minor units summed across every currency (one budget, not one per currency): the membership's refund_limit for a support user (09 §9.4) or the
 	// key's daily_refund_limit (09 §9.3). Nil means no limit.
 	RefundLimit *int64
 	// RefundLimitHolder names whose limit it is in the error message ("your", "this API key's").
@@ -222,6 +222,9 @@ type RefundParams struct {
 	// ReverseTransfers takes the payment's transfers back in proportion to the refund once it has
 	// succeeded (internal/transfers). The payment must have transfers; a duplicate charge has none.
 	ReverseTransfers bool
+	// UpTo, with Amount nil and when positive, refunds what is refundable but at most UpTo
+	// (internal/subscriptions refunds a credit over several payments).
+	UpTo int64
 	// Within, when set, runs in the transaction that creates the refund, before anything is sent:
 	// the refund exists only if it succeeds (internal/batches).
 	Within func(ctx context.Context, tx db.Tx, refundID string) error
@@ -430,8 +433,10 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 	// disputed payments at all). Neither part can be refunded again. An early warning (an inquiry,
 	// warning_*) takes no money, and refunding then is what the networks advise. Each charge
 	// counts the disputes of its own money: the payment's own charge, a duplicate attempt, or a
-	// duplicate provider payment of the attempt. The caller holds the payment row, which a
-	// dispute that takes money locks too.
+	// duplicate provider payment of the attempt. A dispute reported in another currency than the
+	// charge's (a provider using its settlement currency, say) cannot be compared with the charge,
+	// so it counts as the whole captured amount of that charge: refunding again could pay the
+	// customer twice. The caller holds the payment row, which a dispute that takes money locks too.
 	charge := "payment"
 	switch {
 	case dupID != "" && slices.Contains(att.DuplicateIDs, dupID):
@@ -440,22 +445,24 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 		charge = "attempt"
 	}
 	var chargedBack int64
-	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(d.amount),0) FROM disputes d
+	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(CASE WHEN upper(d.currency)=upper($3) THEN d.amount ELSE $7::bigint END),0) FROM disputes d
 		LEFT JOIN payment_attempts a ON a.id = d.attempt_id AND a.tenant_id = d.tenant_id
-		WHERE d.payment_id=$1 AND d.tenant_id=$2 AND upper(d.currency)=upper($3) AND d.status IN `+disputesWithMoney+`
+		WHERE d.payment_id=$1 AND d.tenant_id=$2 AND d.status IN `+disputesWithMoney+`
 		AND CASE $4::text
 			WHEN 'payment' THEN NOT coalesce(a.duplicate_capture, false)
 				AND NOT coalesce(d.metadata->>'provider_payment_id','') = ANY(coalesce(a.duplicate_provider_payment_ids, '{}'))
 			WHEN 'provider_payment' THEN d.metadata->>'provider_payment_id' = $5
 			ELSE d.attempt_id = $6
 				AND NOT coalesce(d.metadata->>'provider_payment_id','') = ANY(coalesce(a.duplicate_provider_payment_ids, '{}')) END`,
-		p.ID, p.TenantID, att.Currency, charge, dupID, att.ID).Scan(&chargedBack); err != nil {
+		p.ID, p.TenantID, att.Currency, charge, dupID, att.ID, captured).Scan(&chargedBack); err != nil {
 		return nil, err
 	}
 	refundable -= chargedBack
 	amount := refundable
 	if rp.Amount != nil {
 		amount = *rp.Amount
+	} else if rp.UpTo > 0 && amount > rp.UpTo {
+		amount = rp.UpTo
 	}
 	if (amount <= 0 || refundable <= 0) && chargedBack > 0 {
 		return nil, apierr.New("payment_not_refundable", "payment %s was charged back: the customer has the money already", p.ID).
@@ -536,8 +543,10 @@ func (e *Engine) newRefund(ctx context.Context, tx db.Tx, p *Payment, att *Attem
 // (RefundParams) in the payment-locking transaction. The payment row lock covers one payment
 // only, so the actor's refunds are serialised with a transaction-scoped advisory lock before
 // they are summed: parallel refunds on different payments cannot both fit in the same budget.
-// The sum counts every refund the actor created in the window, in the payment's currency,
-// that is not failed or cancelled (pending, processing, unknown and succeeded all hold money).
+// The sum counts every refund the actor created in the window, in any currency, that is not
+// failed or cancelled (pending, processing, unknown and succeeded all hold money): the limit is
+// one budget in minor units whatever the currency, so a second currency gets no fresh budget, and
+// the lock is per actor and environment, not per currency.
 func checkActorRefunds(ctx context.Context, tx db.Tx, p *Payment, rp RefundParams, amount int64) error {
 	reauth := rp.ReauthThreshold > 0 && !rp.Reauthenticated
 	if rp.ActorID == "" || (rp.RefundLimit == nil && !reauth) {
@@ -565,16 +574,16 @@ func checkActorRefunds(ctx context.Context, tx db.Tx, p *Payment, rp RefundParam
 	// transaction that held the lock before committed.
 	var recent int64
 	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(amount),0) FROM refunds
-		WHERE tenant_id = $1 AND environment = $2 AND created_by = ANY($3) AND currency = $4
-		AND status NOT IN ('failed','cancelled') AND created_at > now() - make_interval(secs => $5)`,
-		p.TenantID, p.Environment, actors, p.Currency, RefundWindow.Seconds()).Scan(&recent); err != nil {
+		WHERE tenant_id = $1 AND environment = $2 AND created_by = ANY($3)
+		AND status NOT IN ('failed','cancelled') AND created_at > now() - make_interval(secs => $4)`,
+		p.TenantID, p.Environment, actors, RefundWindow.Seconds()).Scan(&recent); err != nil {
 		return err
 	}
 	if rp.RefundLimit != nil && recent+amount > *rp.RefundLimit {
-		return apierr.New("permission_denied", "amount exceeds %s refund limit of %d per 24 hours: refunds in %s created in the last 24 hours already total %d, %d left (minor units)",
-			holder, *rp.RefundLimit, p.Currency, recent, max(0, *rp.RefundLimit-recent)).
+		return apierr.New("permission_denied", "amount exceeds %s refund limit of %d per 24 hours: refunds created in the last 24 hours already total %d, %d left (minor units, all currencies together)",
+			holder, *rp.RefundLimit, recent, max(0, *rp.RefundLimit-recent)).
 			WithDetails(map[string]any{"refund_limit": *rp.RefundLimit, "window_hours": int(RefundWindow / time.Hour),
-				"refunded_in_window": recent, "currency": p.Currency})
+				"refunded_in_window": recent})
 	}
 	if reauth && recent+amount > rp.ReauthThreshold {
 		return apierr.New("reauthentication_required", "confirm your password to continue: your refunds in the last 24 hours would exceed the re-authentication threshold")

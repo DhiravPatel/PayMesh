@@ -31,6 +31,7 @@ public class Subscription extends ApiResource {
   private String manageUrl;
   private Long pendingAmount;
   private List<SubscriptionLine> pendingLines;
+  private long refundableCredit;
   private String couponId;
   private Integer couponPeriodsLeft;
   private List<TransferPlanItem> transfers;
@@ -140,6 +141,11 @@ public class Subscription extends ApiResource {
   /** Added to the next payment by prorated plan changes. Negative: a credit, which carries over. */
   public Long getPendingAmount() {
     return pendingAmount;
+  }
+
+  /** The credit an ended subscription had left that is not refunded yet; 0 while it lives. */
+  public long getRefundableCredit() {
+    return refundableCredit;
   }
 
   /** Why: they add up to the pending amount. */

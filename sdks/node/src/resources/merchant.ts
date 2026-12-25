@@ -47,6 +47,8 @@ import type {
   SubscriptionCreateParams,
   SubscriptionListParams,
   SubscriptionMandateChangeParams,
+  SubscriptionCreditRefund,
+  SubscriptionCreditRefundParams,
   SubscriptionUpdateParams,
   Payment,
   PaymentLink,
@@ -631,6 +633,14 @@ export class Subscriptions extends APIResource {
    */
   changeMandate(id: string, params: SubscriptionMandateChangeParams, options?: RequestOptions): Promise<WithResponse<Subscription>> {
     return this._post<Subscription>(`/v1/subscriptions/${seg(id)}/mandate_change`, params, options);
+  }
+
+  /**
+   * Refunds the credit a cancelled or completed subscription had left from its paid charges, newest
+   * first. The refunds count toward the key's refund limits.
+   */
+  refundCredit(id: string, params: SubscriptionCreditRefundParams = {}, options?: RequestOptions): Promise<WithResponse<SubscriptionCreditRefund>> {
+    return this._post<SubscriptionCreditRefund>(`/v1/subscriptions/${seg(id)}/refund_credit`, params, options);
   }
 
   /** Drops a waiting mandate move; the subscription stays on its current mandate. */

@@ -150,8 +150,8 @@ func (s *Service) handleSubscriptionPage(w http.ResponseWriter, r *http.Request)
 // handleSubscriptionChange is POST .../cancel and .../keep. The token in the form proves that our
 // page sent it.
 func (s *Service) handleSubscriptionChange(w http.ResponseWriter, r *http.Request) error {
-	id, token := r.PathValue("sub_id"), r.PostFormValue("token")
-	if s.Subscriptions == nil || !ids.Valid(id, ids.Subscription) {
+	id, token, action := r.PathValue("sub_id"), r.PostFormValue("token"), r.PathValue("action")
+	if s.Subscriptions == nil || !ids.Valid(id, ids.Subscription) || (action != "cancel" && action != "keep") {
 		return notFoundPage()
 	}
 	if err := s.checkToken(id, token); err != nil {
@@ -159,7 +159,7 @@ func (s *Service) handleSubscriptionChange(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	var err error
-	if r.PathValue("action") == "keep" {
+	if action == "keep" {
 		err = s.Subscriptions.CustomerKeep(r.Context(), id)
 	} else {
 		err = s.Subscriptions.CustomerCancel(r.Context(), id, r.PostFormValue("how"))

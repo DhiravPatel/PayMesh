@@ -11,8 +11,10 @@ account can tell.
 
 1. PayMesh creates an order (`POST /pg/orders`) with `order_id` = the attempt ID.
 2. The customer pays in Cashfree's checkout, opened by the Cashfree JS SDK with the
-   `payment_session_id`. Cashfree has no plain checkout URL; `hosted_checkout_url` lets you use your
-   own page for it.
+   `payment_session_id`. Cashfree has no plain checkout URL; `hosted_checkout_url` lets you name a
+   Cashfree-hosted page for it. It must be on Cashfree's hosts for the environment
+   (`sandbox.cashfree.com` or `payments-test.cashfree.com` in test, `api.cashfree.com` or
+   `payments.cashfree.com` in live); any other URL is refused, and one stored earlier is ignored.
 3. A webhook or a status inquiry (`GET` order and its payments) gives the result.
 
 API version: header `x-api-version: 2023-08-01` (setting `api_version`). The newest is 2026-01-01.

@@ -60,8 +60,6 @@ type InvoiceDetails struct{ Name, TaxID, Line1, City, State, PostalCode string }
 type Invoices interface {
 	InvoicePage(ctx context.Context, id string) (*InvoicePage, error)
 	CompleteInvoice(ctx context.Context, id string, d InvoiceDetails) error
-	// PaymentInvoice is the page of a payment's invoice, or "".
-	PaymentInvoice(ctx context.Context, sc db.Scope, paymentID string) string
 	CheckToken(id, token string) bool
 	Token(id string) string
 }

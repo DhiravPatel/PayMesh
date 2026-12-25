@@ -81,6 +81,28 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 			return err
 		}
 	}
+	sc := httpx.Scope(r)
+	rp := payments.RefundParams{PaymentID: req.PaymentID, ProviderPaymentID: req.ProviderPayment, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
+		RefundReference: req.RefundReference, Metadata: req.Metadata, IdempotencyKey: IdempotencyKey(r.Context()), ReverseTransfers: req.ReverseTransfers}
+	if err := s.RefundControls(r, &rp); err != nil {
+		return err
+	}
+	o, err := s.cfg.Payments.CreateRefund(r.Context(), sc, rp)
+	if err != nil {
+		return err
+	}
+	s.audit(r, "refund.created", "refund", o.ID, map[string]any{"payment_id": o.PaymentID, "amount": o.Amount,
+		"currency": o.Currency, "reason": o.Reason, "status": o.Status, "reverse_transfers": req.ReverseTransfers})
+	httpx.Created(w, o)
+	return nil
+}
+
+// RefundControls sets who makes the refunds of request r and the limits they are held to; the engine
+// enforces them over the actor's refunds of the last 24 hours. It refuses a caller who may not refund.
+func (s *Server) RefundControls(r *http.Request, rp *payments.RefundParams) error {
+	if err := httpx.Require(r, auth.ScopeRefundsWrite); err != nil {
+		return err
+	}
 	p, err := requireMerchant(r)
 	if err != nil {
 		return err
@@ -89,11 +111,7 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 	if p.Role == auth.RoleSupport && p.RefundLimit == nil {
 		return apierr.New("permission_denied", "the support role can refund only up to a limit set on your membership, and none is set; ask an owner or admin to set refund_limit")
 	}
-	sc := httpx.Scope(r)
-	// The engine enforces both limits below over the actor's refunds of the last 24 hours.
-	rp := payments.RefundParams{PaymentID: req.PaymentID, ProviderPaymentID: req.ProviderPayment, Amount: req.Amount, Reason: req.Reason, Speed: req.Speed,
-		RefundReference: req.RefundReference, Metadata: req.Metadata, IdempotencyKey: IdempotencyKey(r.Context()),
-		ActorID: p.ActorID(), RefundLimit: p.RefundLimit, ReverseTransfers: req.ReverseTransfers}
+	rp.ActorID, rp.RefundLimit, rp.RefundBudgetActors, rp.RefundLimitHolder = p.ActorID(), p.RefundLimit, nil, ""
 	if p.Kind == auth.KindAPIKey && s.cfg.Keys != nil {
 		// 09 §9.3 "refund limits per day per key", shared with the keys it was rolled from.
 		budget, err := s.cfg.Keys.RefundBudget(r.Context(), p.KeyID)
@@ -103,14 +121,7 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request, req refundReques
 		rp.RefundLimit, rp.RefundBudgetActors = budget.Limit, budget.Keys
 		rp.RefundLimitHolder = "this API key's"
 	}
-	s.refundReauth(r, p, &rp)
-	o, err := s.cfg.Payments.CreateRefund(r.Context(), sc, rp)
-	if err != nil {
-		return err
-	}
-	s.audit(r, "refund.created", "refund", o.ID, map[string]any{"payment_id": o.PaymentID, "amount": o.Amount,
-		"currency": o.Currency, "reason": o.Reason, "status": o.Status, "reverse_transfers": req.ReverseTransfers})
-	httpx.Created(w, o)
+	s.refundReauth(r, p, rp)
 	return nil
 }
 

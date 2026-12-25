@@ -413,6 +413,16 @@ type TimelineEntry struct {
 // ---- refund ----
 
 // Refund is a refund object (04 §4.5.1).
+// SubscriptionCreditRefund is the answer of SubscriptionsService.RefundCredit.
+type SubscriptionCreditRefund struct {
+	Object           string    `json:"object"`
+	SubscriptionID   string    `json:"subscription_id"`
+	Amount           int64     `json:"amount"` // what Refunds pay back
+	Currency         string    `json:"currency"`
+	Refunds          []*Refund `json:"refunds"`
+	RefundableCredit int64     `json:"refundable_credit"` // still left to refund
+}
+
 type Refund struct {
 	ID               string       `json:"id"`
 	Object           string       `json:"object"`
@@ -981,6 +991,9 @@ type Subscription struct {
 	// PendingAmount is added to the next payment (a credit when negative); PendingLines say why.
 	PendingAmount int64              `json:"pending_amount"`
 	PendingLines  []SubscriptionLine `json:"pending_lines"`
+	// RefundableCredit is the credit an ended subscription had left that is not refunded yet
+	// (SubscriptionsService.RefundCredit); 0 while it lives.
+	RefundableCredit int64 `json:"refundable_credit"`
 	// CouponID reduces the next payments: CouponPeriodsLeft of them, or all when it is nil.
 	CouponID          string `json:"coupon_id,omitempty"`
 	CouponPeriodsLeft *int   `json:"coupon_periods_left,omitempty"`

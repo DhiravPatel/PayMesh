@@ -112,6 +112,26 @@ func (s *Service) listEndpoints(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// manageScopes are what changing a message endpoint takes. The endpoint receives customers' full
+// phone numbers (customers:read_pii) and subscription manage links that can cancel or change a
+// subscription (mandates:write), so webhooks:write alone (the developer role holds it in live) is
+// not enough: whoever can point the endpoint elsewhere can read both.
+var manageScopes = []string{auth.ScopeWebhooksWrite, auth.ScopeCustomersPII, auth.ScopeMandatesWrite}
+
+// requireManage checks the scopes to create, update or delete a message endpoint and, in live,
+// recent re-authentication of a dashboard user, as for webhook endpoints (API keys are exempt).
+func (s *Service) requireManage(r *http.Request) error {
+	for _, sc := range manageScopes {
+		if err := httpx.Require(r, sc); err != nil {
+			return err
+		}
+	}
+	if httpx.Scope(r).Environment != "live" {
+		return nil
+	}
+	return httpx.RequireReauth(r, s.now())
+}
+
 type createRequest struct {
 	URL     string   `json:"url"`
 	Channel string   `json:"channel"`
@@ -120,7 +140,7 @@ type createRequest struct {
 
 // createEndpoint registers the endpoint of a channel. Its signing secret is shown once.
 func (s *Service) createEndpoint(w http.ResponseWriter, r *http.Request) error {
-	if err := httpx.Require(r, auth.ScopeWebhooksWrite); err != nil {
+	if err := s.requireManage(r); err != nil {
 		return err
 	}
 	if !s.Enabled() {
@@ -181,7 +201,7 @@ type updateRequest struct {
 }
 
 func (s *Service) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
-	if err := httpx.Require(r, auth.ScopeWebhooksWrite); err != nil {
+	if err := s.requireManage(r); err != nil {
 		return err
 	}
 	id, err := httpx.IDParam(r, "id", ids.MessageEndpoint)
@@ -222,7 +242,7 @@ func (s *Service) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Service) deleteEndpoint(w http.ResponseWriter, r *http.Request) error {
-	if err := httpx.Require(r, auth.ScopeWebhooksWrite); err != nil {
+	if err := s.requireManage(r); err != nil {
 		return err
 	}
 	id, err := httpx.IDParam(r, "id", ids.MessageEndpoint)

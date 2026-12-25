@@ -256,3 +256,20 @@ it('moves a subscription to a mandate the customer already gave', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Change mandate' }));
   await waitFor(() => expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ mandate_id: 'mdt_3' }));
 });
+
+it('refunds the credit an ended subscription had left', async () => {
+  const user = userEvent.setup();
+  const ended = { ...SUB, status: 'cancelled', cancelled_at: at, next_billing_at: undefined, pending_amount: -24145, refundable_credit: 24145 };
+  const { calls } = mockFetch({
+    ...base,
+    'GET /v1/subscriptions/sub_1': { body: ended },
+    'POST /v1/subscriptions/sub_1/refund_credit': {
+      body: { object: 'subscription_credit_refund', subscription_id: 'sub_1', amount: 24145, currency: 'INR', refunds: [], refundable_credit: 0 },
+    },
+  });
+  renderApp('/subscriptions/sub_1');
+  await user.click(await screen.findByRole('button', { name: 'Refund credit' }));
+  expect(screen.getByText(/of credit left when the subscription ended/)).toHaveTextContent('241.45');
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Refund .*241\.45$/ }));
+  await waitFor(() => expect(calls.find((c) => c.method === 'POST')!.body).toEqual({}));
+});

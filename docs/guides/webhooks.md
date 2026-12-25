@@ -37,7 +37,9 @@ The response contains `secret` (`whsec_...`) **once**. Store it like a password.
 - The hostname must exist when you register it, so `merchant.example` above is refused: use your
   own. For an app on your own machine, `paymesh listen` needs no endpoint
   ([local development](#local-development)).
-- `events` accepts wildcards such as `payment.*`.
+- `events` accepts wildcards such as `payment.*`. A restricted key may only subscribe to events of resources
+  it can read: `payment.*` needs `payments:read`, `subscription.*` needs `mandates:read`, and `*` needs every
+  read scope (403 `permission_denied` otherwise). Listing, reading and redelivering events follows the same rule.
 - Events are rendered in the endpoint's `api_version`.
 
 Other operations: `GET|PATCH|DELETE /v1/admin/webhook_endpoints/{id}`,

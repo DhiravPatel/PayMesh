@@ -186,7 +186,8 @@ addition:
   unverifiable. Rows written by a process without the master key are unsigned until a later
   signed row covers them.
 - **Refund limits.** A platform key acting on sub-tenants has a separate budget in each
-  sub-tenant; the limit is in minor units whatever the currency. A change of a key's limit applies to refunds that start
+  sub-tenant; the limit (and the live re-authentication threshold) is one budget in minor units, summed across
+  currencies, so refunds in several currencies share it. A change of a key's limit applies to refunds that start
   after it; one already being checked keeps the old limit.
 - **Webhook replay after 400 days.** A provider scheme without a signed timestamp can be replayed
   once its dedupe tombstone expires; it can only re-apply facts the payment already moved past.
@@ -241,6 +242,12 @@ addition:
   to it: their schedule keeps one per period, and a closing or catch-up charge may share a period.
 - **A transfer whose outcome stayed unknown** keeps counting toward its payment's amount until it is resolved,
   so a new transfer of the same money is refused meanwhile.
+- **A customer who cancels while a payment is being retried** (`past_due`) does not pay that period: the retry
+  is voided. They could end the mandate at their bank with the same effect. Ask for it with a payment link.
+- **Credit refunds stop at the first error** other than a payment that cannot be refunded; the answer lists the
+  refunds made and `refundable_credit` what is left. A connection without partial refunds cannot refund part of
+  a payment.
+- **A dispute in another currency than its charge** blocks refunds of the whole charge until it is won.
 - **Reconciliation files never resolve items by themselves.** A file run asks the provider for the status
   of each mismatch and leaves the item open; resolve it by hand where the provider cannot be asked.
 - **Without `PAYMESH_SECRET_PEPPER` (development only)** page tokens, invoice, receipt and mandate links and

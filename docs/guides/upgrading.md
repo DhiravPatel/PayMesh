@@ -658,6 +658,32 @@ Migration 0064 adds `payments.debit_at` (a column without a default; no table re
 - **Subscription mandate moves:** a mandate another subscription is moving to cannot be used for a new
   subscription; the new mandate must cover the next payment including an owed prorated change.
 
+## Changes with migration 0065 (credit refunds, security review, fourth round)
+
+Migration 0065 adds the table `subscription_credit_refunds` and the column `subscriptions.period_frequency` (no
+default; no table rewrite).
+
+- **New:** `POST /v1/subscriptions/{id}/refund_credit` and `refundable_credit` on subscriptions: see
+  [subscriptions](subscriptions.md#refund-a-credit).
+- **Subscriptions:** after a change of frequency, prorated plan changes are refused until the first period of
+  the new schedule is billed.
+- **Refund limits** of keys and support users, and the live re-authentication threshold, are one budget summed
+  across currencies. The limit error no longer has `details.currency`.
+- **Disputes** reported in another currency than their charge block refunds of the whole charge.
+- **Transfer reversals** of partial refunds use the cumulative share: they may take back 1 minor unit more than
+  before, never more than the refunded share of the transfer.
+- **Receipt pages** no longer link to the invoice. Send invoice pages from the API or the portal.
+- **Customer message endpoints:** creating, updating or deleting one needs `customers:read_pii` and
+  `mandates:write` too, and in live a recent password confirmation. The developer role can only test them.
+- **Connections:** in live, changing settings, `enabled_methods` or `allow_experimental` needs a recent password
+  confirmation (`reauthentication_required`). A Cashfree `hosted_checkout_url` must be on a Cashfree host; one
+  stored elsewhere is ignored and customers get the SDK hand-off. Re-save it on a Cashfree host.
+- **Webhooks and events:** restricted keys can only subscribe to, list, read and redeliver events of resources
+  they may read; `*` needs every read scope.
+- **Invitations:** `invite_url` is returned only when the invitation is not e-mailed.
+- **Hosted pages:** `POST /checkout/subscription/{id}/{action}` answers 404 for anything but `cancel` and `keep`.
+- **Caddy:** a custom Caddyfile should add `delete rt` to its access-log query filter.
+
 ## After the upgrade
 
 - `/health/ready` returns 200 on every replica (it checks that the migrations have run).

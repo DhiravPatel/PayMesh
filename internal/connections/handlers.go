@@ -282,7 +282,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 	if cfg.Currencies == nil {
 		cfg.Currencies = append([]string(nil), caps.Currencies...)
 	}
-	if err := invalid(checkConfig(a, caps, &cfg)); err != nil {
+	if err := invalid(append(checkConfig(a, caps, &cfg), checkAdapterSettings(a, conn)...)); err != nil {
 		return err
 	}
 
@@ -533,14 +533,27 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 			obj, err = s.object(ctx, tx, c)
 			return err
 		}
+		// What the connection sends customers to and which account it charges are as sensitive
+		// as its credentials: in live, changing provider settings (not only reconciliation
+		// ones), the enabled methods or allow_experimental needs the re-authentication that
+		// creating the connection does (09 §9.4; API keys are exempt).
+		settingsDelta := settingsDiff(c.Settings, cfg.Settings)
+		methodsChanged := string(mustJSON(cfg.EnabledMethods)) != string(mustJSON(c.EnabledMethods))
+		if sc.Environment == string(sdk.EnvLive) &&
+			(providerSettings(cfg.Settings) != providerSettings(c.Settings) || methodsChanged || allowExp != c.AllowExperimental) {
+			if err := httpx.RequireReauth(r, s.now()); err != nil {
+				return err
+			}
+		}
 		next := *c
 		next.Settings = cfg.Settings
 		next.ConfigVersion = c.ConfigVersion + 1
-		caps, err := capabilitiesFor(ctx, c.Adapter, s.reg.SDKConn(&next))
+		nextConn := s.reg.SDKConn(&next)
+		caps, err := capabilitiesFor(ctx, c.Adapter, nextConn)
 		if err != nil {
 			return apierr.Invalid("settings", "the %s adapter rejected this configuration", c.AdapterCode).Wrap(err)
 		}
-		if err := invalid(checkConfig(c.Adapter, caps, &cfg)); err != nil {
+		if err := invalid(append(checkConfig(c.Adapter, caps, &cfg), checkAdapterSettings(c.Adapter, nextConn)...)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE provider_connections SET display_name=$2, enabled_methods=$3, currencies=$4, limits=$5, fees=$6,
@@ -554,8 +567,18 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
-		if _, err := audit.Write(ctx, tx, auditEvent(r, "connection.updated", id, map[string]any{"changed": changed,
-			"config_version": next.ConfigVersion})); err != nil {
+		details := map[string]any{"changed": changed, "config_version": next.ConfigVersion}
+		// Old and new values of what changed (settings hold no credentials).
+		if len(settingsDelta) > 0 {
+			details["settings"] = settingsDelta
+		}
+		if methodsChanged {
+			details["enabled_methods"] = map[string]any{"old": c.EnabledMethods, "new": cfg.EnabledMethods}
+		}
+		if allowExp != c.AllowExperimental {
+			details["allow_experimental"] = map[string]any{"old": c.AllowExperimental, "new": allowExp}
+		}
+		if _, err := audit.Write(ctx, tx, auditEvent(r, "connection.updated", id, details)); err != nil {
 			return err
 		}
 		c, err = s.loadTx(ctx, tx, sc, id)

@@ -918,6 +918,21 @@ func (s *SubscriptionsService) ChangeMandate(ctx context.Context, id string, par
 	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/mandate_change", id), nil, params, opts)
 }
 
+// SubscriptionCreditRefundParams is the body of RefundCredit. Amount nil refunds all the credit left.
+type SubscriptionCreditRefundParams struct {
+	Amount *int64 `json:"amount,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// RefundCredit refunds the credit a cancelled or completed subscription had left from its paid
+// charges, newest first. The refunds count toward the key's refund limits.
+func (s *SubscriptionsService) RefundCredit(ctx context.Context, id string, params *SubscriptionCreditRefundParams, opts ...RequestOption) (*SubscriptionCreditRefund, error) {
+	if params == nil {
+		params = &SubscriptionCreditRefundParams{}
+	}
+	return doObj[SubscriptionCreditRefund](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/refund_credit", id), nil, params, opts)
+}
+
 // CancelMandateChange drops a waiting mandate move; the subscription stays on its mandate.
 func (s *SubscriptionsService) CancelMandateChange(ctx context.Context, id string, opts ...RequestOption) (*Subscription, error) {
 	return doObj[Subscription](ctx, s.c, http.MethodPost, pathf("/v1/subscriptions/%s/mandate_change/cancel", id), nil, nil, opts)

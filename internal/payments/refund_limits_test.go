@@ -162,3 +162,39 @@ func TestRefundReauthThresholdCountsRollingTotal(t *testing.T) {
 		t.Fatalf("re-authenticated refund: %q", code)
 	}
 }
+
+// The refund limit is one budget in minor units whatever the currency: refunds the actor made in
+// another currency count too, so a second currency gets no fresh budget, and neither does the
+// re-authentication threshold.
+func TestActorRefundLimitIsOneBudgetAcrossCurrencies(t *testing.T) {
+	h := newHarness(t)
+	h.addConn(0, nil)
+	p1, p2 := h.succeededCard(10000), h.succeededCard(10000)
+	limit := int64(3000)
+	const actor = "key_multi_currency_limit"
+
+	if code, ae := h.refundAs(p1.ID, actor, 2000, &limit); code != "" {
+		t.Fatalf("first refund: %s %v", code, ae)
+	}
+	// As if that refund had been of a payment in another currency.
+	h.execSystem(`UPDATE refunds SET currency = 'USD' WHERE created_by = $1`, actor)
+	code, ae := h.refundAs(p2.ID, actor, 1001, &limit)
+	if code != "permission_denied" || ae.Details["refunded_in_window"] != int64(2000) {
+		t.Fatalf("refund in a second currency past the shared budget: %q %v", code, ae)
+	}
+	if code, ae := h.refundAs(p2.ID, actor, 1000, &limit); code != "" {
+		t.Fatalf("refund within what is left of the budget: %s %v", code, ae)
+	}
+
+	const reauthActor = "usr_multi_currency_reauth"
+	amount := int64(1000)
+	if _, err := h.e.CreateRefund(h.ctx, h.s, RefundParams{PaymentID: p1.ID, Amount: &amount, ActorID: reauthActor,
+		ReauthThreshold: 1500}); err != nil {
+		t.Fatal(err)
+	}
+	h.execSystem(`UPDATE refunds SET currency = 'USD' WHERE created_by = $1`, reauthActor)
+	_, err := h.e.CreateRefund(h.ctx, h.s, RefundParams{PaymentID: p2.ID, Amount: &amount, ActorID: reauthActor, ReauthThreshold: 1500})
+	if ae, ok := apierr.As(err); !ok || ae.Code != "reauthentication_required" {
+		t.Fatalf("threshold in a second currency: %v", err)
+	}
+}

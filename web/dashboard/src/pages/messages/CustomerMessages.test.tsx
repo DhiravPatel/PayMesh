@@ -166,4 +166,19 @@ describe('Customer messages', () => {
     expect(screen.queryByRole('button', { name: 'Add endpoint' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send a test SMS message' })).not.toBeInTheDocument();
   });
+
+  it('lets a developer test an endpoint but not add, change or delete one (it receives phone numbers and manage links)', async () => {
+    mockFetch({
+      ...base,
+      'GET /v1/auth/session': { body: { ...SESSION, memberships: [{ tenant_id: 'ten_A', tenant_name: 'Acme India', role: 'developer' }] } },
+      'GET /v1/admin/message_endpoints': { body: { ...EMPTY_LIST, data: [SMS] } },
+      'GET /v1/admin/customer_messages': { body: EMPTY_LIST },
+    });
+    renderApp('/customer-messages');
+    expect(await screen.findByRole('button', { name: 'Send a test SMS message' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add endpoint' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit the SMS endpoint' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pause the SMS endpoint' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete the SMS endpoint' })).not.toBeInTheDocument();
+  });
 });

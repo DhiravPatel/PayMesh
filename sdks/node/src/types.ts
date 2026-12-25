@@ -1817,6 +1817,8 @@ export interface Subscription {
   pending_amount: number;
   /** Why: they add up to `pending_amount`. */
   pending_lines: SubscriptionLine[];
+  /** The credit an ended subscription had left that is not refunded yet; 0 while it lives. */
+  refundable_credit: number;
   /** The coupon that reduces the next payments. */
   coupon_id?: string;
   /** Payments the coupon still reduces; absent with `coupon_id`: all. */
@@ -1994,6 +1996,24 @@ export interface SubscriptionListParams {
 export interface SubscriptionCancelParams {
   at_period_end?: boolean;
   reason?: string;
+}
+
+/** Body of `POST /v1/subscriptions/{id}/refund_credit`. Without `amount`, all the credit left. */
+export interface SubscriptionCreditRefundParams {
+  amount?: number;
+  reason?: 'requested_by_customer' | 'duplicate' | 'fraudulent' | 'order_cancelled' | 'other';
+}
+
+/** The answer of `POST /v1/subscriptions/{id}/refund_credit`. */
+export interface SubscriptionCreditRefund {
+  object: 'subscription_credit_refund';
+  subscription_id: string;
+  /** What `refunds` pay back, in minor units. */
+  amount: number;
+  currency: string;
+  refunds: Refund[];
+  /** The credit still left to refund. */
+  refundable_credit: number;
 }
 
 /** Body of `POST /v1/subscriptions/{id}/mandate_change`. Give either `mandate_id` or `method`. */

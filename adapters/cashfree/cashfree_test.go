@@ -170,12 +170,12 @@ func TestCreatePaymentPerMethod(t *testing.T) {
 func TestCreatePaymentLiveModeAndRedirect(t *testing.T) {
 	ps := testkit.NewProviderServer(t)
 	ps.Handle("POST", "/pg/orders", testkit.JSON(200, orderJSON("ACTIVE")))
-	conn := newConn(ps, map[string]string{"hosted_checkout_url": "https://checkout.example/pay?s={payment_session_id}", "api_version": "2025-01-01"})
+	conn := newConn(ps, map[string]string{"hosted_checkout_url": "https://payments-test.cashfree.com/order/?s={payment_session_id}", "api_version": "2025-01-01"})
 	obs, err := New().CreatePayment(context.Background(), conn, createReq(sdk.PaymentMethod{Type: sdk.MethodCard}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if obs.NextAction.Type != sdk.NextActionRedirect || obs.NextAction.Redirect.URL != "https://checkout.example/pay?s=session_abc123" || obs.NextAction.Redirect.Method != "GET" {
+	if obs.NextAction.Type != sdk.NextActionRedirect || obs.NextAction.Redirect.URL != "https://payments-test.cashfree.com/order/?s=session_abc123" || obs.NextAction.Redirect.Method != "GET" {
 		t.Fatalf("next action = %+v", obs.NextAction.Redirect)
 	}
 	if ps.Calls()[0].Header.Get("x-api-version") != "2025-01-01" {

@@ -293,6 +293,7 @@ func (s *Service) listEvents(w http.ResponseWriter, r *http.Request) error {
 		args := []any{sc.TenantID, sc.Environment, testObjectType}
 		q := `SELECT ` + eventColumns + ` FROM outbox_events WHERE tenant_id = $1 AND environment = $2 AND object_type <> $3`
 		q += typeClause(f.types, &args)
+		q += readableClause(httpx.Principal(r), &args)
 		if f.from != nil {
 			args = append(args, *f.from)
 			q += " AND created_at >= $" + itoa(len(args))
@@ -368,6 +369,9 @@ func (s *Service) getEvent(w http.ResponseWriter, r *http.Request) error {
 		}
 		if e.ObjectType == testObjectType {
 			return apierr.Missing("event", id)
+		}
+		if err := requireReadableEvent(r, e.Type); err != nil {
+			return err
 		}
 		out = e.render(s.requestAPIVersion(r.Context(), tx, r, sc.TenantID))
 		return nil

@@ -253,6 +253,21 @@ func TestMerchantOperationsMatchTheContract(t *testing.T) {
 	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/mandate_change/cancel", "")
 	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/cancel", `{"at_period_end":true,"reason":"r"}`)
 	a.call(200, "POST", "/v1/subscriptions/"+subscription+"/cancel", "")
+	// A credit left when it ended, paid back from a payment of the subscription.
+	if err := d.System(ctx, func(tx db.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE subscriptions SET pending_amount=-150 WHERE id=$1`, subscription); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO subscription_charges (id, tenant_id, environment, subscription_id, plan_id, cycle, period_start, period_end,
+			amount, currency, status, lines, payment_id) SELECT $2, tenant_id, environment, id, plan_id, 99, now(), now(), 5000, currency, 'paid', '[]', $3
+			FROM subscriptions WHERE id=$1`, subscription, ids.New(ids.SubscriptionCharge), paid)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.call(200, "POST", "/v1/subscriptions/"+subscription+"/refund_credit", `{"amount":100,"reason":"requested_by_customer"}`); got["refundable_credit"] != 50.0 {
+		t.Fatalf("credit refund: %v", got)
+	}
 	a.call(200, "GET", "/v1/subscriptions?limit=3&status=active,cancelled&customer_id="+cus, "")
 
 	// Checkout and payment links.

@@ -5,6 +5,7 @@ import io.paymesh.RequestOptions;
 import io.paymesh.model.PlanChangePreview;
 import io.paymesh.model.Subscription;
 import io.paymesh.model.SubscriptionCharge;
+import io.paymesh.model.SubscriptionCreditRefund;
 import io.paymesh.net.ApiRequestor;
 import java.util.Collections;
 import java.util.Map;
@@ -102,6 +103,19 @@ public final class SubscriptionService extends BaseService {
 
   public Subscription changeMandate(String id, Map<String, Object> params, RequestOptions opts) {
     return request("POST", path("/v1/subscriptions/%s/mandate_change", id), params, opts, Subscription.class);
+  }
+
+  /**
+   * Refunds the credit a cancelled or completed subscription had left from its paid charges, newest first. Params:
+   * optional {@code amount} (default: all the credit left) and {@code reason}. The refunds count toward the key's refund
+   * limits.
+   */
+  public SubscriptionCreditRefund refundCredit(String id, Map<String, Object> params) {
+    return refundCredit(id, params, RequestOptions.NONE);
+  }
+
+  public SubscriptionCreditRefund refundCredit(String id, Map<String, Object> params, RequestOptions opts) {
+    return request("POST", path("/v1/subscriptions/%s/refund_credit", id), params == null ? Map.of() : params, opts, SubscriptionCreditRefund.class);
   }
 
   /** Drops a waiting mandate move; the subscription stays on its current mandate. */

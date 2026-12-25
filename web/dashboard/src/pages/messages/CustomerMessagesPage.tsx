@@ -54,7 +54,13 @@ interface Draft {
 }
 
 function Endpoints() {
-  const canManage = useCan('webhooks:manage');
+  // Sending a test takes webhooks:write; adding, changing or deleting an endpoint also takes
+  // customers:read_pii and mandates:write, since it receives full phone numbers and subscription
+  // manage links (internal/messages requireManage).
+  const canTest = useCan('webhooks:manage');
+  const canPII = useCan('customers:read_pii');
+  const canMandates = useCan('mandates:manage');
+  const canManage = canTest && canPII && canMandates;
   const { environment } = useSession();
   const toast = useToast();
   const q = useQuery({ queryKey: ['messages', 'endpoints'], queryFn: messages.endpoints });
@@ -162,20 +168,24 @@ function Endpoints() {
             {
               header: <span className="sr-only">Actions</span>,
               cell: (e) =>
-                canManage && (
+                canTest && (
                   <div className="row-actions">
                     <Button size="sm" aria-label={`Send a test ${channelLabel(e.channel)} message`} disabled={e.status !== 'active'} onClick={() => openTest(e)}>
                       Test
                     </Button>
-                    <Button size="sm" aria-label={`Edit the ${channelLabel(e.channel)} endpoint`} onClick={() => open({ id: e.id, channel: e.channel as Channel, url: e.target, kinds: e.kinds })}>
-                      Edit
-                    </Button>
-                    <Button size="sm" aria-label={`${e.status === 'paused' ? 'Resume' : 'Pause'} the ${channelLabel(e.channel)} endpoint`} onClick={() => setStatus.mutate(e)}>
-                      {e.status === 'paused' ? 'Resume' : 'Pause'}
-                    </Button>
-                    <Button size="sm" variant="danger" aria-label={`Delete the ${channelLabel(e.channel)} endpoint`} onClick={() => setRemoving(e)}>
-                      Delete
-                    </Button>
+                    {canManage && (
+                      <>
+                        <Button size="sm" aria-label={`Edit the ${channelLabel(e.channel)} endpoint`} onClick={() => open({ id: e.id, channel: e.channel as Channel, url: e.target, kinds: e.kinds })}>
+                          Edit
+                        </Button>
+                        <Button size="sm" aria-label={`${e.status === 'paused' ? 'Resume' : 'Pause'} the ${channelLabel(e.channel)} endpoint`} onClick={() => setStatus.mutate(e)}>
+                          {e.status === 'paused' ? 'Resume' : 'Pause'}
+                        </Button>
+                        <Button size="sm" variant="danger" aria-label={`Delete the ${channelLabel(e.channel)} endpoint`} onClick={() => setRemoving(e)}>
+                          Delete
+                        </Button>
+                      </>
+                    )}
                   </div>
                 ),
             },

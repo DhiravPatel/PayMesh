@@ -798,6 +798,13 @@ class SubscriptionCancelParams(RequestOptions, total=False):
     reason: str
 
 
+class SubscriptionCreditRefundParams(RequestOptions, total=False):
+    """Without ``amount``, all the credit left is refunded."""
+
+    amount: int
+    reason: str
+
+
 class SubscriptionMandateChangeParams(RequestOptions, total=False):
     """Give either ``mandate_id`` (an existing mandate of the customer) or ``method`` (asks the
     customer to approve a new one). ``max_amount``, ``connection_id`` and ``return_url`` go only

@@ -825,6 +825,18 @@ final class ClientTest extends TestCase
         self::assertSame('POST /v1/subscriptions/sub_1/mandate_change/cancel', $r[1]->getMethod() . ' ' . $r[1]->getUri()->getPath());
     }
 
+    public function testSubscriptionRefundCredit(): void
+    {
+        $client = $this->client();
+        $this->http->queueJson(200, ['object' => 'subscription_credit_refund', 'subscription_id' => 'sub_1', 'amount' => 1000, 'currency' => 'INR', 'refunds' => [], 'refundable_credit' => 0]);
+
+        self::assertSame(0, $client->subscriptions->refundCredit('sub_1', ['amount' => 1000])->refundable_credit);
+
+        $r = $this->http->requests;
+        self::assertSame('POST /v1/subscriptions/sub_1/refund_credit', $r[0]->getMethod() . ' ' . $r[0]->getUri()->getPath());
+        self::assertSame('{"amount":1000}', (string) $r[0]->getBody());
+    }
+
     public function testObjectsAreReadOnlyAndKeepUnknownFields(): void
     {
         $client = $this->client();

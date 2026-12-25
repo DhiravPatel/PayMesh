@@ -5,6 +5,8 @@ the PayMesh API version.
 
 ## Unreleased
 
+- `subscriptions.refundCredit` (`SubscriptionCreditRefundParams`, `SubscriptionCreditRefund`): refund the credit an
+  ended subscription had left; `Subscription.refundable_credit` shows it.
 - `subscriptions.changeMandate` (`SubscriptionMandateChangeParams`) and `subscriptions.cancelMandateChange`:
   move a subscription to another mandate; `Subscription.pending_mandate` shows a move waiting for approval.
 - The constructor throws for a plain `http://` `baseUrl` with a host other than localhost, 127.0.0.1 or

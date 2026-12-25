@@ -543,11 +543,12 @@ func TestInvitationEmail(t *testing.T) {
 	r := m.call("POST", "/v1/admin/users", `{"email":"new@example.com","role":"auditor"}`,
 		with(bearerCookies(b), HeaderCSRF, b.csrf, HeaderIdempotencyKey, "inv-mail-1")...)
 	b.must(201, r)
-	link := r.json(t)["invite_url"].(string)
-	if r.json(t)["invite_emailed"] != true {
+	// The e-mailed link goes to the invited address only: the inviter does not get it, or they
+	// could set the password of an account for an address they do not own.
+	if r.json(t)["invite_emailed"] != true || r.json(t)["invite_url"] != nil || strings.Contains(string(r.body), "token=") {
 		t.Fatalf("invitation %s", r.body)
 	}
-	if mails := m.runJobs(); len(mails) != 1 || !hasMail(mails, "new@example.com", link) {
+	if mails := m.runJobs(); len(mails) != 1 || !hasMail(mails, "new@example.com", "/dashboard/accept-invite#token=") {
 		t.Fatalf("mails %+v", mails)
 	}
 }

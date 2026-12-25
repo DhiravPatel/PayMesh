@@ -47,6 +47,7 @@ from ._models import (
     PlanChangePreview,
     Subscription,
     SubscriptionCharge,
+    SubscriptionCreditRefund,
     SubscriptionMetrics,
     Overview,
     Payment,
@@ -140,6 +141,7 @@ if TYPE_CHECKING:
         PlanUpdateParams,
         PlanChangePreviewParams,
         SubscriptionCancelParams,
+        SubscriptionCreditRefundParams,
         SubscriptionMandateChangeParams,
         SubscriptionCreateParams,
         SubscriptionListParams,
@@ -780,6 +782,14 @@ class Subscriptions(SyncResource):
         """
         path = "/v1/subscriptions/%s/mandate_change" % _p(id)
         return self._request("POST", path, params, Subscription)
+
+    def refund_credit(
+        self, id: str, **params: Unpack[SubscriptionCreditRefundParams]
+    ) -> SubscriptionCreditRefund:
+        """Refunds the credit a cancelled or completed subscription had left from its paid
+        charges, newest first. The refunds count toward the key's refund limits."""
+        path = "/v1/subscriptions/%s/refund_credit" % _p(id)
+        return self._request("POST", path, params, SubscriptionCreditRefund)
 
     def cancel_mandate_change(self, id: str, **params: Unpack[RequestOptions]) -> Subscription:
         """Drops a waiting mandate move; the subscription stays on its current mandate."""

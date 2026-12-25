@@ -86,8 +86,10 @@ export default function SubscriptionDetail() {
   const [changing, setChanging] = useState(false);
   const [movingMandate, setMovingMandate] = useState(false);
   const [droppingMove, setDroppingMove] = useState(false);
+  const [refundingCredit, setRefundingCredit] = useState(false);
   const [coupon, setCoupon] = useState<'apply' | 'remove' | null>(null);
   const canManage = useCan('mandates:manage');
+  const canRefund = useCan('refunds:create');
   const q = useQuery({
     queryKey: ['subscriptions', 'detail', id],
     queryFn: () => subscriptions.get(id),
@@ -109,6 +111,14 @@ export default function SubscriptionDetail() {
   const bill = useApiMutation({ fn: (_: 'bill', key) => subscriptions.action(id, 'bill_now', {}, key), invalidate, successMessage: 'Debit sent.' });
   const removeCoupon = useApiMutation({ fn: (_: 'remove', key) => subscriptions.setCoupon(id, null, key), invalidate, successMessage: 'Coupon removed.' });
   const dropMove = useApiMutation({ fn: (_: 'drop', key) => subscriptions.cancelMandateChange(id, key), invalidate, successMessage: 'The subscription stays on its mandate.' });
+  const refundCredit = useApiMutation({
+    fn: (_: 'refund', key) => subscriptions.refundCredit(id, {}, key),
+    invalidate: [...invalidate, ['refunds']],
+    successMessage: (r) =>
+      r.refundable_credit > 0
+        ? `${formatMoney(r.amount, r.currency)} refunded. ${formatMoney(r.refundable_credit, r.currency)} could not be refunded from the subscription's payments.`
+        : `${formatMoney(r.amount, r.currency)} refunded.`,
+  });
   const keep = useApiMutation({ fn: (_: 'keep', key) => subscriptions.keep(id, key), invalidate, successMessage: 'The subscription continues.' });
   const actCharge = useApiMutation({
     fn: (a: ChargeAction, key) => subscriptions.chargeAction(id, a.charge.id, a.action, key),
@@ -159,6 +169,15 @@ export default function SubscriptionDetail() {
       />
       {s.status === 'unpaid' && <Callout tone="warning">Every try to debit the customer failed, so billing stopped. Send the customer the payment link, or retry or void the unpaid charge.</Callout>}
       {s.pause_reason === 'mandate' && <Callout tone="warning">The mandate is paused. Billing continues when it is active again.</Callout>}
+      {ended && s.refundable_credit > 0 && (
+        <Callout tone="info">
+          <p>
+            The customer had {formatMoney(s.refundable_credit, s.currency)} of credit left when the subscription ended. It can be refunded from the subscription&apos;s
+            payments.
+          </p>
+          {canRefund && <Button onClick={() => setRefundingCredit(true)}>Refund credit</Button>}
+        </Callout>
+      )}
       {s.cancel_at_period_end && !ended && (
         <Callout tone="warning">
           This subscription ends on its next billing date.{s.pending_amount > 0 && ' What the plan change still owes is debited that day.'}
@@ -331,6 +350,19 @@ export default function SubscriptionDetail() {
         confirmLabel="Keep the current mandate"
         onConfirm={() => dropMove.mutateAsync('drop')}
         effect={<p>The new mandate is no longer used for this subscription. One PayMesh made for the change is withdrawn, so the customer cannot approve it any more.</p>}
+      />
+      <ConfirmDialog
+        open={refundingCredit}
+        onClose={() => setRefundingCredit(false)}
+        title="Refund credit"
+        tone="primary"
+        confirmLabel={`Refund ${formatMoney(s.refundable_credit, s.currency)}`}
+        onConfirm={() => refundCredit.mutateAsync('refund')}
+        effect={
+          <p>
+            {formatMoney(s.refundable_credit, s.currency)} is refunded from the subscription&apos;s latest payments to the customer. It counts toward your refund limit.
+          </p>
+        }
       />
       <ConfirmDialog
         open={coupon === 'remove'}

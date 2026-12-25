@@ -178,13 +178,25 @@ func (s *Service) checkRefundReversals(ctx context.Context, deadline time.Time) 
 	return nil
 }
 
-// shareOfRefund is the part of a transfer a refund takes back: transfer * refund / captured, rounded down.
-func shareOfRefund(transfer, refund, captured int64) int64 {
-	if captured <= 0 {
+// shareOfRefund is the part of a transfer a refund takes back when the refunds before it that took
+// transfers back total before: floor(transfer * (before + refund) / captured) - floor(transfer * before /
+// captured). The shares of a payment's refunds add up to floor(transfer * their total / captured), so
+// rounding down does not pile up over many small refunds (each rounding down on its own left up to one
+// minor unit per transfer per refund with the recipient), and each refund's share depends only on the
+// refunds before it, not on when the job comes by. Never more than the transfer.
+func shareOfRefund(transfer, before, refund, captured int64) int64 {
+	if captured <= 0 || refund <= 0 || transfer <= 0 {
 		return 0
 	}
-	v := new(big.Int).Mul(big.NewInt(transfer), big.NewInt(refund))
-	return v.Quo(v, big.NewInt(captured)).Int64()
+	before = max(before, 0)
+	upTo := func(refunded int64) *big.Int {
+		v := new(big.Int).Mul(big.NewInt(transfer), big.NewInt(min(refunded, captured)))
+		return v.Quo(v, big.NewInt(captured))
+	}
+	if before >= captured {
+		return 0
+	}
+	return new(big.Int).Sub(upTo(before+refund), upTo(before)).Int64()
 }
 
 var errRefundReversalTaken = errors.New("transfers: the refund's reversal was carried out already")
@@ -207,7 +219,9 @@ var errRefundChanged = errors.New("transfers: the refund changed while its rever
 // later: the outcome must not depend on when the job comes by (a later refund without reverse_transfers
 // would otherwise make an earlier partial one take everything back). The last column says whether every one
 // of those refunds asked for reverse_transfers: only then does the recipient owe all that is left (a final
-// refund taking transfers back after refunds that did not must not take back their shares too).
+// refund taking transfers back after refunds that did not must not take back their shares too). The
+// last-but-one column totals the refunds before this one (same order, same charge) that asked for
+// reverse_transfers too, from which shareOfRefund works out this refund's share.
 const refundForReversal = `SELECT r.status, r.amount, p.amount_captured,
 	(SELECT coalesce(sum(o.amount), 0) FROM refunds o JOIN payment_attempts a ON a.id = o.attempt_id AND a.tenant_id = o.tenant_id
 		WHERE o.payment_id = r.payment_id AND o.tenant_id = r.tenant_id AND o.status = 'succeeded' AND o.provider_payment_id IS NULL
@@ -215,17 +229,21 @@ const refundForReversal = `SELECT r.status, r.amount, p.amount_captured,
 	NOT EXISTS (SELECT 1 FROM refunds o JOIN payment_attempts a ON a.id = o.attempt_id AND a.tenant_id = o.tenant_id
 		WHERE o.payment_id = r.payment_id AND o.tenant_id = r.tenant_id AND o.status = 'succeeded' AND o.provider_payment_id IS NULL
 		AND NOT a.duplicate_capture AND (coalesce(o.completed_at, o.created_at), o.id) <= (coalesce(r.completed_at, r.created_at), r.id)
-		AND NOT EXISTS (SELECT 1 FROM refund_transfer_reversals x WHERE x.refund_id = o.id AND x.tenant_id = o.tenant_id))
+		AND NOT EXISTS (SELECT 1 FROM refund_transfer_reversals x WHERE x.refund_id = o.id AND x.tenant_id = o.tenant_id)),
+	(SELECT coalesce(sum(o.amount), 0) FROM refunds o JOIN payment_attempts a ON a.id = o.attempt_id AND a.tenant_id = o.tenant_id
+		WHERE o.payment_id = r.payment_id AND o.tenant_id = r.tenant_id AND o.status = 'succeeded' AND o.provider_payment_id IS NULL
+		AND NOT a.duplicate_capture AND (coalesce(o.completed_at, o.created_at), o.id) < (coalesce(r.completed_at, r.created_at), r.id)
+		AND EXISTS (SELECT 1 FROM refund_transfer_reversals x WHERE x.refund_id = o.id AND x.tenant_id = o.tenant_id))
 	FROM refunds r JOIN payments p ON p.id = r.payment_id AND p.tenant_id = r.tenant_id WHERE r.id = $1 AND r.tenant_id = $2`
 
 // reverseForRefund stores the reversals of a succeeded refund and asks the provider for them.
 func (s *Service) reverseForRefund(ctx context.Context, rr *RefundReversal) error {
 	sc := rr.scope()
 	var status string
-	var amount, captured, upTo int64
+	var amount, captured, upTo, askedBefore int64
 	var allAsked bool
 	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
-		return tx.QueryRow(ctx, refundForReversal, rr.RefundID, sc.TenantID).Scan(&status, &amount, &captured, &upTo, &allAsked)
+		return tx.QueryRow(ctx, refundForReversal, rr.RefundID, sc.TenantID).Scan(&status, &amount, &captured, &upTo, &allAsked, &askedBefore)
 	})
 	if err != nil {
 		return err
@@ -257,7 +275,7 @@ func (s *Service) reverseForRefund(ctx context.Context, rr *RefundReversal) erro
 		// Read again under a share lock: a refund reversed by the bank since the read above (succeeded, then
 		// failed) takes nothing back, and cannot be reversed until these reversals are stored.
 		if err := tx.QueryRow(ctx, refundForReversal+` FOR SHARE OF r`, rr.RefundID, sc.TenantID).Scan(&status, &amount, &captured, &upTo,
-			&allAsked); err != nil {
+			&allAsked, &askedBefore); err != nil {
 			return err
 		}
 		if sdk.RefundState(status) != sdk.RefundSucceeded {
@@ -282,7 +300,7 @@ func (s *Service) reverseForRefund(ctx context.Context, rr *RefundReversal) erro
 			left := t.Amount - t.AmountReversed - pending
 			share := left
 			if !full {
-				share = min(shareOfRefund(t.Amount, amount, captured), left)
+				share = min(shareOfRefund(t.Amount, askedBefore, amount, captured), left)
 			}
 			if share <= 0 {
 				continue

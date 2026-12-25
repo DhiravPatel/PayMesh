@@ -199,7 +199,8 @@ func (st *streamState) prune() {
 }
 
 // fetch returns unseen events of the scope from the look-back window, oldest first.
-func (s *Service) fetchStream(ctx context.Context, sc db.Scope, st *streamState, types []string) ([]*storedEvent, string, error) {
+// p restricts the events to the types it may read (readableClause).
+func (s *Service) fetchStream(ctx context.Context, sc db.Scope, p *auth.Principal, st *streamState, types []string) ([]*storedEvent, string, error) {
 	var out []*storedEvent
 	var version string
 	err := s.db.TenantRead(ctx, sc, func(tx db.Tx) error {
@@ -210,6 +211,7 @@ func (s *Service) fetchStream(ctx context.Context, sc db.Scope, st *streamState,
 			q := `SELECT ` + eventColumns + ` FROM outbox_events WHERE tenant_id = $1 AND environment = $2 AND object_type <> $3
 				AND (created_at, id) > ($4, $5)`
 			q += typeClause(types, &args)
+			q += readableClause(p, &args)
 			args = append(args, streamPage)
 			q += ` ORDER BY created_at, id LIMIT $` + itoa(len(args))
 			rows, err := tx.Query(ctx, q, args...)
@@ -336,7 +338,7 @@ func (s *Service) streamEvents(w http.ResponseWriter, r *http.Request) error {
 	end := time.NewTimer(streamMaxAge)
 	defer end.Stop()
 	for {
-		evs, version, err := s.fetchStream(ctx, sc, st, f.types)
+		evs, version, err := s.fetchStream(ctx, sc, httpx.Principal(r), st, f.types)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil

@@ -183,7 +183,7 @@ func (s *Service) previewChange(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			how := ProrateNext
-			if target.Frequency != x.Frequency { // a new schedule: nothing to prorate
+			if target.Frequency != x.Frequency || x.PeriodFrequency != "" && x.PeriodFrequency != x.Frequency { // a new schedule: nothing to prorate
 				how = ProrateNone
 			}
 			if p, lines, err = s.planChange(ctx, tx, x, m, planID, how); err != nil {

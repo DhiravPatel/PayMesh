@@ -99,6 +99,9 @@ func (x *sub) schedule() {
 // have, and the periods after it follow f. Periods already billed keep their dates.
 func (x *sub) reschedule(f string) {
 	a := periodStart(*x.AnchorAt, x.Frequency, x.Timezone, x.NextPeriod)
+	if x.PeriodFrequency == "" { // the running period stays as it was billed
+		x.PeriodFrequency = x.Frequency
+	}
 	x.AnchorAt, x.NextPeriod, x.Frequency = &a, 0, f
 	x.schedule()
 }

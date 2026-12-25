@@ -367,6 +367,16 @@ export interface PaymentAttempt {
 export type RefundStatus = Open<'pending' | 'processing' | 'succeeded' | 'failed' | 'unknown' | 'cancelled'>;
 export type RefundReason = Open<'requested_by_customer' | 'duplicate' | 'fraudulent' | 'order_cancelled' | 'other'>;
 
+/** The answer of `POST /v1/subscriptions/{id}/refund_credit`. */
+export interface SubscriptionCreditRefund {
+  object: 'subscription_credit_refund';
+  subscription_id: Id;
+  amount: number;
+  currency: string;
+  refunds: Refund[];
+  refundable_credit: number;
+}
+
 export interface Refund {
   id: Id;
   object: 'refund';
@@ -795,6 +805,8 @@ export interface Subscription {
   /** Added to the next payment by prorated plan changes. Negative: a credit, which carries over. */
   pending_amount: number;
   pending_lines: SubscriptionLine[];
+  /** The credit an ended subscription had left that is not refunded yet; 0 while it lives. */
+  refundable_credit: number;
   /** The coupon that reduces the next payments: `coupon_periods_left` of them, or all when absent. */
   coupon_id?: Id;
   coupon_periods_left?: number;
@@ -2464,9 +2476,9 @@ export interface User {
    * limit is set: a support user without a limit cannot refund at all. Ignored for every other role.
    */
   refund_limit?: number | null;
-  /** One-time invitation link, returned only by the request that created the invitation. */
+  /** One-time invitation link, returned only by the request that created the invitation, and only when the server does not e-mail it. */
   invite_url?: string;
-  /** The server also e-mails invite_url to the invited address. */
+  /** The server e-mailed the link to the invited address (invite_url is then left out). */
   invite_emailed?: boolean;
 }
 

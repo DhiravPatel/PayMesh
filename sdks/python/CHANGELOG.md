@@ -7,6 +7,8 @@ independently of the PayMesh API version.
 
 ### Added
 
+- `subscriptions.refund_credit()`: refund the credit an ended subscription had left;
+  `Subscription.refundable_credit` shows it.
 - `subscriptions.change_mandate()` and `subscriptions.cancel_mandate_change()`: move a subscription to
   another mandate; `Subscription.pending_mandate` shows a move waiting for approval.
 - `Client`/`AsyncClient` raise `ValueError` for a plain `http://` `base_url` with a host other than

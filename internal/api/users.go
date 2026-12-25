@@ -46,7 +46,9 @@ type userOut struct {
 	RefundLimit *int64 `json:"refund_limit"`
 	LastLoginAt *Time  `json:"last_login_at,omitempty"`
 	CreatedAt   Time   `json:"created_at"`
-	// InviteURL is returned once, by the request that created the invitation.
+	// InviteURL is returned once, by the request that created the invitation, and only when the
+	// server does not e-mail it (InviteEmailed false): otherwise whoever invites could open it and
+	// set the password of an account for an address they do not own.
 	InviteURL string `json:"invite_url,omitempty"`
 	// InviteEmailed: the server also e-mails InviteURL to the invited address.
 	InviteEmailed bool `json:"invite_emailed,omitempty"`
@@ -288,7 +290,11 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	u := &userOut{ID: inv.PublicID, Object: "user", Email: inv.Email, Name: inv.Name, Role: inv.Role, Status: "invited",
-		CreatedAt: Time(inv.CreatedAt), InviteURL: link, InviteEmailed: mail.Sends()}
+		CreatedAt: Time(inv.CreatedAt), InviteEmailed: mail.Sends()}
+	if !u.InviteEmailed {
+		// E-mail is off (or only written to files in development): the inviter passes the link on.
+		u.InviteURL = link
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.Created(w, u)
 	return nil

@@ -25,6 +25,13 @@ func TestFrequencyChange(t *testing.T) {
 	if o["frequency"] != "yearly" || o["amount"] != 400000.0 || o["next_billing_at"] != "2027-02-11T04:30:00.000Z" || o["current_period_end"] != "2027-02-11T04:30:00.000Z" {
 		t.Fatalf("after the change: %v", o)
 	}
+	// Found by the security review of December 2026: the running month was billed monthly, so a
+	// prorated change now (yearly to yearly) would price its rest at yearly prices. It waits.
+	yearly2 := h.newPlan(480000, "yearly")
+	h.call(400, "PATCH", path, fmt.Sprintf(`{"plan_id":%q,"proration":"next_payment"}`, yearly2))
+	if pv := h.call(200, "GET", path+"/plan_change_preview?plan_id="+yearly2, ""); len(pv["proration"].([]any)) != 0 {
+		t.Fatalf("preview prorates across frequencies: %v", pv)
+	}
 	h.goTo("2027-02-11T10:00:00+05:30")
 	h.debits(2)
 	c := h.charges(id)[1]

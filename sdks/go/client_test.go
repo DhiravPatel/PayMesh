@@ -627,6 +627,27 @@ func TestSubscriptionMandateChange(t *testing.T) {
 	}
 }
 
+func TestSubscriptionRefundCredit(t *testing.T) {
+	f := newFake(t, fakeResponse{status: 200, body: `{"object":"subscription_credit_refund","subscription_id":"sub_1","amount":1000,"currency":"INR",
+		"refunds":[{"id":"rfd_1","object":"refund","payment_id":"pay_1","amount":1000,"currency":"INR","status":"pending"}],"refundable_credit":500}`},
+		fakeResponse{status: 200, body: `{"object":"subscription_credit_refund","subscription_id":"sub_1","amount":500,"currency":"INR","refunds":[],"refundable_credit":0}`})
+	c, _ := testClient(f.URL)
+	ctx := context.Background()
+	amount := int64(1000)
+	r, err := c.Subscriptions.RefundCredit(ctx, "sub_1", &SubscriptionCreditRefundParams{Amount: &amount})
+	if err != nil || r.Amount != 1000 || len(r.Refunds) != 1 || r.Refunds[0].ID != "rfd_1" || r.RefundableCredit != 500 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err = c.Subscriptions.RefundCredit(ctx, "sub_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs := f.reqs()
+	if len(reqs) != 2 || reqs[0].Path != "/v1/subscriptions/sub_1/refund_credit" || reqs[0].Body != `{"amount":1000}` || reqs[1].Body != `{}` ||
+		reqs[0].Header.Get("Idempotency-Key") == "" {
+		t.Fatalf("%+v", reqs)
+	}
+}
+
 func TestPathSegmentsRejected(t *testing.T) {
 	f := newFake(t, fakeResponse{status: 200, body: paymentJSON})
 	c, _ := testClient(f.URL)

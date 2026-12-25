@@ -130,19 +130,3 @@ var customerText = map[string]string{
 	ReasonBuyer:      "Please enter your name and address: an invoice of INR 50,000 or more needs them.",
 	ReasonBuyerTaxID: "This GSTIN is not valid. Leave it empty if your business is not registered for GST.",
 }
-
-// PaymentInvoice implements checkout.Invoices.
-func (s *Service) PaymentInvoice(ctx context.Context, sc db.Scope, paymentID string) string {
-	var id string
-	err := s.DB.TenantRead(ctx, sc, func(tx db.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM invoices WHERE tenant_id=$1 AND environment=$2 AND payment_id=$3 AND kind='invoice'`,
-			sc.TenantID, sc.Environment, paymentID).Scan(&id)
-	})
-	if err != nil {
-		if !errors.Is(db.NotFound(err), db.ErrNotFound) {
-			s.Log.Warn("invoice lookup failed", "payment_id", paymentID, "error", err)
-		}
-		return ""
-	}
-	return s.URL(id)
-}

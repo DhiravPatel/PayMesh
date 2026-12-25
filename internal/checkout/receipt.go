@@ -14,7 +14,9 @@ func (s *Service) receiptPage(id string) hostedPage {
 }
 
 // handleReceipt is GET /checkout/receipt/{payment_id}[?token=]: the receipt of a succeeded payment
-// (receipt_url), to print or keep. Its token opens no other page.
+// (receipt_url), to print or keep. Its token opens no other page. The receipt link goes to API keys,
+// webhooks, the portal and subscription pages, so it links no invoice: an invoice shows the buyer's
+// details unmasked, and a draft's form issues it.
 func (s *Service) handleReceipt(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("payment_id")
 	if !ids.Valid(id, ids.Payment) {
@@ -65,9 +67,6 @@ func (s *Service) handleReceipt(w http.ResponseWriter, r *http.Request) error {
 	add("Order", p.OrderID)
 	add("Paid with", methodText(p.PaymentMethod))
 	add("Payment", p.ID)
-	if s.Invoices != nil {
-		v.ReceiptURL = s.Invoices.PaymentInvoice(ctx, sc, id)
-	}
 	if p.AmountRefunded > 0 {
 		add("Refunded", formatAmount(p.AmountRefunded, p.Currency))
 	}

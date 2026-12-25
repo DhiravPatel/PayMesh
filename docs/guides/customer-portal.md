@@ -99,7 +99,7 @@ copy them back from the event.
 - On the first visit the secret moves from the address bar into a cookie for this page only, so it does not
   stay in the browser history.
 - The subscription, receipt and invoice pages the portal links to have their own links, which keep working after
-  the portal expires, as the links in receipt e-mails do.
+  the portal expires, as the links in receipt e-mails do. Receipt pages do not link to invoices.
 - Removing a card is audited as `payment_method.detached` with `via` `customer_portal`; updating details as
   `customer.updated` with `via` `customer_portal`; opening a portal as `customer_portal_session.create`.
 - Whoever holds a link that allows the form can change the customer's e-mail address, and so where receipts go.

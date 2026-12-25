@@ -193,7 +193,20 @@ func TestRemovedUserCanReturn(t *testing.T) {
 	if r := m.browser().login("leaver@example.com", authTestPassword, nil); r.code != 401 {
 		t.Fatalf("sign-in after removal: %d", r.code)
 	}
-	_, token, _ := strings.Cut(do("POST", "/v1/admin/users", `{"email":"leaver@example.com","role":"support"}`).json(t)["invite_url"].(string), "token=")
+	m.runJobs() // earlier mail
+	do("POST", "/v1/admin/users", `{"email":"leaver@example.com","role":"support"}`)
+	// The server e-mails the link (the response carries none): take it from the mail.
+	var token string
+	for _, mail := range m.runJobs() {
+		if mail.to == "leaver@example.com" {
+			if _, rest, ok := strings.Cut(mail.body, "accept-invite#token="); ok {
+				token, _, _ = strings.Cut(strings.Fields(rest)[0], `"`)
+			}
+		}
+	}
+	if token == "" {
+		t.Fatal("no invitation mail")
+	}
 	if r := m.call("POST", "/v1/auth/invitations/accept", `{"token":"`+token+`","password":"`+authTestPassword+`"}`); r.code != 204 {
 		t.Fatalf("accept: %d %s", r.code, r.body)
 	}

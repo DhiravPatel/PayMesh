@@ -408,12 +408,21 @@ func TestNoRefundOfChargedBackMoney(t *testing.T) {
 	if err := refund(warned, 0); err != nil {
 		t.Fatalf("refund under an early warning: %v", err)
 	}
-	// A dispute counts in the payment's currency only (a stray record in another one is no
-	// chargeback of these minor units).
+	// A dispute reported in another currency (a provider's settlement currency, say) cannot be
+	// compared with the charge: it takes the whole charge, or the customer could be paid twice.
 	other := h.succeededCard(60000)
-	h.sql(`UPDATE disputes SET currency='USD' WHERE id=$1`, dispute(other, 20000, "lost"))
-	if err := refund(other, 60000); err != nil {
-		t.Fatalf("refund past a dispute in another currency: %v", err)
+	h.sql(`UPDATE disputes SET currency='USD' WHERE id=$1`, dispute(other, 200, "lost"))
+	if ae, ok := apierr.As(refund(other, 1)); !ok || ae.Code != "payment_not_refundable" || ae.Details["reason"] != "charged_back" {
+		t.Fatalf("refund past a dispute in another currency: %v", ae)
+	}
+	if ae, ok := apierr.As(refund(other, 0)); !ok || ae.Code != "payment_not_refundable" || ae.Details["reason"] != "charged_back" {
+		t.Fatalf("full refund past a dispute in another currency: %v", ae)
+	}
+	// One that took no money (won) blocks nothing, whatever its currency.
+	wonOther := h.succeededCard(60000)
+	h.sql(`UPDATE disputes SET currency='USD' WHERE id=$1`, dispute(wonOther, 200, "won"))
+	if err := refund(wonOther, 60000); err != nil {
+		t.Fatalf("refund past a won dispute in another currency: %v", err)
 	}
 
 	open := h.succeededCard(60000)

@@ -318,7 +318,8 @@ func orderBody(conn sdk.Connection, req sdk.CreatePaymentRequest) (createOrderBo
 
 // nextAction builds the client handoff. Cashfree documents no plain hosted-checkout URL: its
 // hosted (redirect) checkout is opened by the JS SDK with redirectTarget "_self". A redirect is
-// emitted only when the connection configures hosted_checkout_url.
+// emitted only when the connection configures hosted_checkout_url on one of Cashfree's hosts
+// (CheckHostedCheckoutURL; a stored URL elsewhere is ignored rather than followed).
 func nextAction(conn sdk.Connection, sessionID string) *sdk.NextAction {
 	mode := "sandbox"
 	if conn.Environment == sdk.EnvLive {
@@ -326,7 +327,7 @@ func nextAction(conn sdk.Connection, sessionID string) *sdk.NextAction {
 	}
 	payload := map[string]any{"payment_session_id": sessionID, "mode": mode}
 	if conn.Setting("payment_session_mode", "hosted") == "hosted" {
-		if tmpl := conn.Setting("hosted_checkout_url", ""); strings.Contains(tmpl, "{payment_session_id}") {
+		if tmpl := conn.Setting("hosted_checkout_url", ""); CheckHostedCheckoutURL(conn.Environment, tmpl) == nil {
 			u := strings.ReplaceAll(tmpl, "{payment_session_id}", url.QueryEscape(sessionID))
 			return &sdk.NextAction{Type: sdk.NextActionRedirect, Redirect: &sdk.RedirectAction{URL: u, Method: "GET"}}
 		}

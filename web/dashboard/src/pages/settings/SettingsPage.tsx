@@ -137,11 +137,12 @@ function UsersTab() {
     fn: (b: { email: string; role: string }, key) => users.invite(b, key),
     invalidate: [['users']],
     silentError: true,
-    successMessage: (u: User) => `Invitation created for ${u.email}.`,
+    successMessage: (u: User) => (u.invite_emailed && !u.invite_url ? `Invitation e-mailed to ${u.email}.` : `Invitation created for ${u.email}.`),
     onSuccess: (u: User) => {
       setInviting(false);
       setInvite({ email: '', role: 'developer' });
-      // Shown once, also when the server e-mails it (invite_emailed): the inviter can pass it on.
+      // Shown once, and only when the server does not e-mail it: an e-mailed link goes to the
+      // invited address alone (invite_emailed, no invite_url).
       if (u.invite_url) setInvited(u);
       else if (!u.invite_emailed) toast.error(`The connection dropped before the invitation link arrived, and it cannot be shown again. Remove ${u.email} and invite them again.`);
     },

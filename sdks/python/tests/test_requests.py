@@ -280,6 +280,7 @@ def test_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         (lambda c: c.subscriptions.retry_charge("sub_1", "sch_1"), "POST", "/v1/subscriptions/sub_1/charges/sch_1/retry"),
         (lambda c: c.subscriptions.change_mandate("sub_1", mandate_id="mdt_2"), "POST", "/v1/subscriptions/sub_1/mandate_change"),
         (lambda c: c.subscriptions.cancel_mandate_change("sub_1"), "POST", "/v1/subscriptions/sub_1/mandate_change/cancel"),
+        (lambda c: c.subscriptions.refund_credit("sub_1", amount=1000), "POST", "/v1/subscriptions/sub_1/refund_credit"),
         (lambda c: c.subscriptions.preview_plan_change("sub_1", plan_id="plan_2"), "GET", "/v1/subscriptions/sub_1/plan_change_preview"),
         (lambda c: c.invoices.create("pay_1"), "POST", "/v1/payments/pay_1/invoice"),
         (lambda c: c.invoices.create("pay_1", place_of_supply="KA", buyer={"name": "Asha"}), "POST", "/v1/payments/pay_1/invoice"),

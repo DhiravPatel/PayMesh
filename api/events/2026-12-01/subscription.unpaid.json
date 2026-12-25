@@ -112,6 +112,7 @@
         "notify_customer",
         "pending_amount",
         "pending_lines",
+        "refundable_credit",
         "metadata",
         "livemode",
         "created_at",
@@ -243,6 +244,12 @@
           "type": "integer",
           "format": "int64",
           "description": "Added to the next payment, in minor units: what prorated plan changes owe. Negative: a credit, which can pay whole payments and carries over."
+        },
+        "refundable_credit": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "description": "The credit a cancelled or completed subscription had left (a negative `pending_amount`) that is not refunded yet; see `POST /v1/subscriptions/{id}/refund_credit`. 0 for a live subscription, whose credit pays its next payments."
         },
         "pending_lines": {
           "type": "array",

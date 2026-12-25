@@ -19,7 +19,9 @@ POST /v1/admin/message_endpoints
 
 The answer has a `secret` (`whsec_…`), shown only now: keep it with your endpoint. An environment has at most one
 endpoint per channel (`sms`, `whatsapp`); with both, each message goes to both. In the dashboard: **Settings →
-Customer messages**. You need the `webhooks:write` scope.
+Customer messages**. Endpoints receive customers' phone numbers and their subscription pages, so adding,
+changing or removing one needs `webhooks:write`, `customers:read_pii` and `mandates:write`, and in live a recent
+password confirmation in the dashboard. Sending a test message needs `webhooks:write` only.
 
 | Kind | Sent when | To |
 |---|---|---|

@@ -256,3 +256,46 @@ func TestMessageHourlyLimit(t *testing.T) {
 		t.Fatalf("over the limit: queued %d", n)
 	}
 }
+
+// Changing a message endpoint takes customers:read_pii and mandates:write besides webhooks:write
+// (the endpoint receives full phone numbers and subscription manage links), and in live recent
+// re-authentication, as for webhook endpoints.
+func TestMessageEndpointManageScopes(t *testing.T) {
+	h := newHarness(t)
+	id := h.endpoint(h.url, "sms", `"receipt"`)
+	errCode := func(out map[string]any) string {
+		e, _ := out["error"].(map[string]any)
+		c, _ := e["code"].(string)
+		return c
+	}
+	for _, role := range []string{auth.RoleDeveloper, auth.RoleSupport, auth.RoleFinance} {
+		if code, out := h.call(role, "POST", "/v1/admin/message_endpoints", `{"url":"`+h.url+`","channel":"whatsapp","kinds":["receipt"]}`); code != 403 || errCode(out) != "permission_denied" {
+			t.Fatalf("%s create: %d %v", role, code, out)
+		}
+		if code, out := h.call(role, "PATCH", "/v1/admin/message_endpoints/"+id, `{"status":"paused"}`); code != 403 || errCode(out) != "permission_denied" {
+			t.Fatalf("%s update: %d %v", role, code, out)
+		}
+		if code, out := h.call(role, "DELETE", "/v1/admin/message_endpoints/"+id, ``); code != 403 || errCode(out) != "permission_denied" {
+			t.Fatalf("%s delete: %d %v", role, code, out)
+		}
+	}
+	// The developer can still see the endpoints.
+	if code, out := h.call(auth.RoleDeveloper, "GET", "/v1/admin/message_endpoints", ``); code != 200 {
+		t.Fatalf("developer list: %d %v", code, out)
+	}
+	if code, out := h.call(auth.RoleAdmin, "PATCH", "/v1/admin/message_endpoints/"+id, `{"status":"paused"}`); code != 200 {
+		t.Fatalf("admin update: %d %v", code, out)
+	}
+
+	// Live: a dashboard user who has not re-authenticated recently is refused.
+	h.sc.Environment = "live"
+	for _, c := range [][3]string{
+		{"POST", "/v1/admin/message_endpoints", `{"url":"https://sms.example.com/x","channel":"sms","kinds":["receipt"]}`},
+		{"PATCH", "/v1/admin/message_endpoints/" + id, `{"status":"active"}`},
+		{"DELETE", "/v1/admin/message_endpoints/" + id, ``},
+	} {
+		if code, out := h.call(auth.RoleOwner, c[0], c[1], c[2]); code != 403 || errCode(out) != "reauthentication_required" {
+			t.Fatalf("live %s without re-authentication: %d %v", c[0], code, out)
+		}
+	}
+}

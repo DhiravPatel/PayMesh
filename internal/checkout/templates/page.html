@@ -208,7 +208,6 @@
 {{define "receipt"}}
 <h1 class="pm-heading" tabindex="-1">{{.Heading}}</h1>
 <p>{{.MerchantOr}} received this payment. This is a payment receipt, not a tax invoice.</p>
-{{if .ReceiptURL}}<p><a class="pm-btn pm-btn-block" href="{{.ReceiptURL}}">View the invoice</a></p>{{end}}
 <p class="pm-noprint"><button type="button" id="pm-print" class="pm-btn pm-btn-secondary pm-btn-block" hidden>Print or save as PDF</button></p>
 {{end}}
 

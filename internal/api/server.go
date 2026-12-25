@@ -52,6 +52,12 @@ type Module interface {
 	Routes(m httpx.Mux)
 }
 
+// RefundMaker is a module that makes refunds for a request. The server gives it the controls of
+// POST /v1/refunds (RefundControls), so its refunds count toward the same limits.
+type RefundMaker interface {
+	SetRefundControls(func(r *http.Request, rp *payments.RefundParams) error)
+}
+
 // IdempotencyStore is the idempotency record store (*idempotency.Store in production).
 type IdempotencyStore interface {
 	Begin(ctx context.Context, sc db.Scope, key, method, path string, hash []byte, callers ...string) (idempotency.Result, error)
@@ -341,6 +347,9 @@ func New(cfg Config) (*Server, error) {
 	for _, mod := range cfg.Modules {
 		if mod != nil {
 			mod.Routes(m)
+			if rm, ok := mod.(RefundMaker); ok {
+				rm.SetRefundControls(s.RefundControls)
+			}
 		}
 	}
 	if len(s.regErrs) > 0 {

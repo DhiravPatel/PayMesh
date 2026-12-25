@@ -113,7 +113,10 @@ POST /v1/invoices/{id}/credit_notes
 - Webhooks: `invoice.issued`, `credit_note.issued`.
 - **Exports** of `invoices` list every issued document of the period, by when it was issued, with its
   taxes and place of supply, for your returns. Drafts are left out.
-- The receipt page of a payment links to its invoice.
+- The receipt page of a payment does not link to its invoice: receipt links go to every key that may read
+  payments, to webhooks and to the customer portal, and the invoice shows the buyer's details. Send the invoice
+  page from `GET /v1/invoices/{id}` with `expand[]=customer_pii`, or through portal links made by a key with
+  `customers:read_pii`.
 
 ## Not possible yet
 

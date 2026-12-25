@@ -70,6 +70,16 @@ final class SubscriptionService extends AbstractService
         return $this->request('POST', self::path('/v1/subscriptions/%s/mandate_change', $id), $params, $opts);
     }
 
+    /**
+     * Refunds the credit a cancelled or completed subscription had left from its paid charges, newest
+     * first. Params: optional 'amount' (default: all the credit left) and 'reason'. The refunds count
+     * toward the key's refund limits.
+     */
+    public function refundCredit(string $id, array $params = [], array $opts = []): PayMeshObject
+    {
+        return $this->request('POST', self::path('/v1/subscriptions/%s/refund_credit', $id), $params, $opts);
+    }
+
     /** Drops a waiting mandate move; the subscription stays on its current mandate. */
     public function cancelMandateChange(string $id, array $opts = []): PayMeshObject
     {

@@ -5,6 +5,8 @@ semantic versioning independently of the PayMesh API version.
 
 ## Unreleased
 
+- `Subscriptions.RefundCredit` (`SubscriptionCreditRefundParams`, `SubscriptionCreditRefund`): refund the credit an
+  ended subscription had left; `Subscription.RefundableCredit` shows it.
 - `Subscriptions.ChangeMandate` (`SubscriptionMandateChangeParams`) and `Subscriptions.CancelMandateChange`:
   move a subscription to another mandate; `Subscription.PendingMandate` shows a move waiting for approval.
 - A base URL with plain `http://` for a host other than localhost, 127.0.0.1 or ::1 is refused: every

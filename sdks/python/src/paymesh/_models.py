@@ -1227,6 +1227,17 @@ class SubscriptionLine(PayMeshObject):
     period_end: Optional[str]
 
 
+class SubscriptionCreditRefund(PayMeshObject):
+    """The answer of ``refund_credit``: the refunds made, what they pay back (``amount``) and the
+    credit still left to refund (``refundable_credit``)."""
+
+    subscription_id: str
+    amount: int
+    currency: str
+    refunds: List[Refund]
+    refundable_credit: int
+
+
 class SubscriptionPendingMandate(PayMeshObject):
     """A mandate move waiting for the customer's approval; until then the subscription debits
     ``mandate_id``. The move is dropped at ``approve_by``. ``checkout_url`` is the page where the
@@ -1272,6 +1283,8 @@ class Subscription(PayMeshObject):
     checkout_url: Optional[str]
     pending_amount: int
     pending_lines: List[SubscriptionLine]
+    #: The credit an ended subscription had left that is not refunded yet; 0 while it lives.
+    refundable_credit: int
     coupon_id: Optional[str]
     coupon_periods_left: Optional[int]
     #: Splits every payment; ``None`` without a plan.

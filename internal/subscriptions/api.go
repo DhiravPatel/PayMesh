@@ -56,6 +56,7 @@ func (s *Service) Routes(m httpx.Mux) {
 	httpx.Route(m, "POST /v1/subscriptions/{id}/bill_now", s.billNow)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/mandate_change", s.changeMandate)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/mandate_change/cancel", s.cancelMandateChange)
+	httpx.Route(m, "POST /v1/subscriptions/{id}/refund_credit", s.refundCredit)
 	httpx.Route(m, "GET /v1/subscriptions/{id}/charges", s.listCharges)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/charges/{charge_id}/retry", s.retryCharge)
 	httpx.Route(m, "POST /v1/subscriptions/{id}/charges/{charge_id}/void", s.voidCharge)
@@ -727,6 +728,12 @@ func (s *Service) planChange(ctx context.Context, tx db.Tx, x *sub, m *payments.
 		case !x.billing() || x.CancelAtPeriodEnd || x.NextBillingAt == nil || x.AnchorAt == nil:
 			return nil, nil, apierr.Transition("subscription %s has no next period to start the %s schedule from", x.ID, p.Frequency)
 		}
+	}
+	if proration == ProrateNext && x.PeriodFrequency != "" && x.PeriodFrequency != x.Frequency {
+		// The running period was billed at the frequency before a change: pricing its rest at the new
+		// frequency's prices would credit or charge the wrong amount.
+		return nil, nil, apierr.Invalid("proration", "the running period was billed %s, before the change to %s; a change can be prorated from the next period on",
+			x.PeriodFrequency, x.Frequency)
 	}
 	_, caps, err := s.Engine.LockMandate(ctx, tx, x.scope(), m.ID)
 	if err != nil {

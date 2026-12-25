@@ -48,7 +48,7 @@ settings_schema:
       description: hosted = redirect-style checkout (JS SDK redirectTarget _self, or hosted_checkout_url when set); sdk = hand off to the Cashfree SDK.
     hosted_checkout_url:
       type: string
-      description: Optional URL template containing {payment_session_id}; when set, hosted mode emits a plain redirect to it.
+      description: Optional https URL template on a Cashfree host (sandbox.cashfree.com or payments-test.cashfree.com in test, api.cashfree.com or payments.cashfree.com in live) containing {payment_session_id}; when set, hosted mode emits a plain redirect to it.
     default_customer_phone:
       type: string
       description: Phone number sent when a payment has no valid one (Cashfree needs one). Customers who share it also share the saved cards Cashfree shows for that number, so it is better to collect the real number.
